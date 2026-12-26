@@ -1,0 +1,77 @@
+//! Local directory subset of npm/cli lib/commands/pack.js.
+use modpkg_libnpmpack::{Options, Package};
+use modpkg_npm_package_arg::{Kind, npa};
+use serde_json::Map;
+use std::path::Path;
+
+pub fn pack(args: &[String], json: bool) -> Result<(), String> {
+    let mut options = Options {
+        destination: ".".into(),
+        dry_run: false,
+        ignore_scripts: false,
+        foreground: !json,
+    };
+    let mut iter = args.iter();
+    let mut roots = Vec::new();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--ignore-scripts" => options.ignore_scripts = true,
+            "--dry-run" => options.dry_run = true,
+            "--foreground-scripts" => options.foreground = true,
+            "--no-foreground-scripts" => options.foreground = false,
+            "--pack-destination" => {
+                options.destination = iter
+                    .next()
+                    .ok_or("EUSAGE: missing pack destination")?
+                    .into()
+            }
+            s if s.starts_with("--pack-destination=") => {
+                options.destination = s["--pack-destination=".len()..].into()
+            }
+            s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported pack option: {s}")),
+            s => roots.push(s),
+        }
+    }
+    if roots.is_empty() {
+        roots.push(".");
+    }
+    if !options.dry_run {
+        options.destination = options
+            .destination
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+    } else if let Ok(path) = options.destination.canonicalize() {
+        options.destination = path;
+    }
+    let mut packages = Vec::new();
+    for root in roots {
+        let spec = npa(root, Path::new(".")).map_err(|e| e.to_string())?;
+        if spec.kind != Kind::Directory {
+            return Err("ENOTSUP: pack expects a local directory".into());
+        }
+        packages.push(
+            Package::load(Path::new(
+                &spec.fetch_spec.ok_or("EUSAGE: missing directory")?,
+            ))
+            .map_err(|e| e.to_string())?,
+        );
+    }
+    let mut results = Map::new();
+    let mut filenames = vec![];
+    for package in packages {
+        let data = package.pack(&options).map_err(|e| e.to_string())?;
+        filenames.push(package.filename());
+        results.insert(package.name, data);
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?
+        );
+    } else {
+        for name in filenames {
+            println!("{name}");
+        }
+    }
+    Ok(())
+}

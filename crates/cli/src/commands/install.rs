@@ -89,8 +89,27 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     for spec in specs {
         let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
+        if cmd == "install" && arg.kind == Kind::Directory {
+            let (target, manifest) = arb
+                .local_package(&arg.raw_spec)
+                .map_err(|e| e.to_string())?;
+            let name = manifest["name"]
+                .as_str()
+                .ok_or("Missing name in local package")?;
+            let section = if dev {
+                "devDependencies"
+            } else {
+                "dependencies"
+            };
+            root[section][name] = format!("file:{target}").into();
+            root[section].as_object_mut().unwrap().sort_keys();
+            continue;
+        }
         let name = arg.name.ok_or("EUSAGE: expected package name")?;
-        if !matches!(arg.kind, Kind::Range | Kind::Version | Kind::Tag) {
+        if !matches!(
+            arg.kind,
+            Kind::Range | Kind::Version | Kind::Tag | Kind::Alias
+        ) {
             return Err("ENOTSUP: only registry specs supported".into());
         }
         if cmd == "uninstall" {
@@ -112,7 +131,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             };
             let manifest = modpkg_pacote::registry::manifest(&cfg, &name, wanted)?;
             let version = manifest["version"].as_str().ok_or("missing version")?;
-            let save = if exact {
+            let save = if arg.kind == Kind::Alias {
+                arg.raw_spec
+            } else if exact {
                 version.to_owned()
             } else if arg.kind == Kind::Range && spec != name {
                 arg.raw_spec
@@ -133,8 +154,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             updates.push(name);
         }
     }
-    let ideal =
-        Arborist::build_ideal_tree_with_updates(root.clone(), lock.as_ref(), &updates, |edge| {
+    let ideal = arb
+        .build_ideal_tree_at(root.clone(), lock.as_ref(), &updates, |edge| {
             if edge.from.is_empty()
                 && let Some(pkg) = selected.remove(&edge.name)
             {

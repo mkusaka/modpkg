@@ -1,0 +1,40 @@
+use std::{fs, process::Command};
+#[test]
+fn local_dependency_lifecycle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("vendor")).unwrap();
+    fs::write(
+        root.join("vendor/package.json"),
+        r#"{"name":"fixture","version":"1.2.3"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        "{\r\n\t\"name\": \"root\"\r\n}\r\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    run(&["install", "./vendor", "--offline"]);
+    let file = fs::read_to_string(root.join("package.json")).unwrap();
+    assert!(file.contains("\r\n\t\"dependencies\""));
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    for command in ["ci", "install"] {
+        run(&[command, "--offline"]);
+        assert_eq!(
+            fs::canonicalize(root.join("node_modules/fixture")).unwrap(),
+            fs::canonicalize(root.join("vendor")).unwrap()
+        );
+        assert_eq!(lock, fs::read(root.join("package-lock.json")).unwrap());
+    }
+    run(&["uninstall", "fixture", "--offline"]);
+    assert!(!root.join("node_modules/fixture").exists());
+    assert!(root.join("vendor/package.json").exists());
+}

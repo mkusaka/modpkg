@@ -2,12 +2,21 @@
 mod commands {
     pub mod ci;
     pub mod config;
+    pub mod dist_tag;
     pub mod explain;
+    pub mod init;
     pub mod install;
     pub mod ls;
+    pub mod outdated;
+    pub mod pack;
+    pub mod ping;
     pub mod pkg;
+    pub mod prefix;
+    pub mod query;
     pub mod run_script;
+    pub mod search;
     pub mod view;
+    pub mod whoami;
 }
 mod utils {
     pub mod queryable;
@@ -32,6 +41,26 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, rest @ ..] if matches!(a.as_str(), "pack") => commands::pack::pack(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "search") => commands::search::search(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "dist-tag") => {
+            commands::dist_tag::dist_tag(rest, json)?
+        }
+        [a, rest @ ..] if matches!(a.as_str(), "whoami") => commands::whoami::whoami(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "query") => commands::query::query(rest, json)?,
+        [a] if a == "prefix" => println!("{}", commands::prefix::local_prefix()?.display()),
+        [a] if a == "root" => println!(
+            "{}",
+            commands::prefix::local_prefix()?
+                .join("node_modules")
+                .display()
+        ),
+        [a, rest @ ..] if a == "init" => commands::init::init(rest, json)?,
+        [a, ..] if a == "get" => commands::config::config(&args, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
+            commands::outdated::outdated(rest, json)?
+        }
         [a, rest @ ..] if matches!(a.as_str(), "explain" | "why") => {
             commands::explain::explain(rest, json)?
         }

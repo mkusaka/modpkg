@@ -1,0 +1,24 @@
+[package]
+name = "modpkg-libnpmpack"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "libnpmpack"
+repository = "https://github.com/npm/cli"
+path = "workspaces/libnpmpack"
+revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
+
+[dependencies]
+modpkg-run-script = { path = "../run-script" }
+modpkg-package-json = { path = "../package-json" }
+modpkg-npm-packlist = { path = "../npm-packlist" }
+modpkg-ssri = { path = "../ssri" }
+modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
+modpkg-node-semver = { path = "../node-semver" }
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+tar = "0.4"
+flate2 = "1"

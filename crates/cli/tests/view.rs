@@ -112,6 +112,7 @@ fn view_fields() {
             json!([["latest", "next"], ["next"]]),
         ),
         (&["purple@^1", "items"], json!([{"tags":["one","two"]}])),
+        (&["rename@npm:purple@1.0.1", "version"], json!(["1.0.1"])),
         (&["purple", "versions"], json!(["1.0.0", "1.0.1"])),
         (&["purple", "dist-tags.latest"], json!(["1.0.0"])),
     ];
@@ -129,4 +130,162 @@ fn view_fields() {
     let out = invoke(d, &["view", "--offline", "purple@2", "version"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("E404"));
+}
+
+#[test]
+fn outdated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    fs::write(
+        d.join(".npmrc"),
+        format!("registry=http://{}/", listener.local_addr().unwrap()),
+    )
+    .unwrap();
+    fs::write(d.join("package.json"),r#"{"name":"root","dependencies":{"example":"^1"},"devDependencies":{"absent":"*"},"optionalDependencies":{"optional":"*"}}"#).unwrap();
+    let package = d.join("node_modules/example");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"example","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0; 4096];
+        let mut read = 0;
+        while !buffer[..read].ends_with(b"\r\n\r\n") {
+            let n = stream.read(&mut buffer[read..]).unwrap();
+            assert_ne!(n, 0);
+            read += n;
+        }
+        assert!(buffer.starts_with(b"GET /example "));
+        let body=json!({"name":"example","dist-tags":{"latest":"2.0.0"},"versions":{
+          "1.0.0":{"name":"example","version":"1.0.0"},
+          "1.1.0":{"name":"example","version":"1.1.0"},
+          "2.0.0":{"name":"example","version":"2.0.0"}},"time":{"1.0.0":"2019-01-01","1.1.0":"2019-01-02","2.0.0":"2020-01-01"}}).to_string();
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    });
+    let out = invoke(d, &["outdated", "--json", "--long"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    worker.join().unwrap();
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["example"]["current"], "1.0.0");
+    assert_eq!(data["example"]["wanted"], "1.1.0");
+    assert_eq!(data["example"]["latest"], "2.0.0");
+    assert_eq!(data["example"]["type"], "dependencies");
+    assert_eq!(data["example"]["dependent"], "root");
+    assert_eq!(data.as_object().unwrap().len(), 1);
+    let out = invoke(
+        d,
+        &[
+            "outdated",
+            "--json",
+            "--offline",
+            "--before=2019-01-01",
+            "example",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!({})
+    );
+}
+
+fn local_registry(d: &Path, expected: &'static str, body: Value) -> std::thread::JoinHandle<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    fs::write(
+        d.join(".npmrc"),
+        format!("registry=http://{}/prefix/", listener.local_addr().unwrap()),
+    )
+    .unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0; 4096];
+        let mut read = 0;
+        while !buffer[..read].ends_with(b"\r\n\r\n") {
+            let n = stream.read(&mut buffer[read..]).unwrap();
+            assert_ne!(n, 0);
+            read += n;
+        }
+        assert!(
+            buffer.starts_with(expected.as_bytes()),
+            "{}",
+            String::from_utf8_lossy(&buffer[..read])
+        );
+        let body = body.to_string();
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    })
+}
+#[test]
+fn ping() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let server = local_registry(d, "GET /prefix/-/ping ", json!({"ok":true}));
+    let out = invoke(d, &["ping", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["details"], json!({"ok":true}));
+    assert!(doc["time"].is_number());
+    assert!(doc["registry"].as_str().unwrap().ends_with("/prefix/"));
+    let out = invoke(d, &["ping", "--registry=https://user:secret@reg.example"]);
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("secret"));
+}
+#[test]
+fn local_whoami() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join(".npmrc"), "registry=https://reg.example/\n").unwrap();
+    let out = invoke(d, &["whoami"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ENEEDAUTH"));
+    fs::write(d.join(".npmrc"),"registry=https://reg.example/\n//reg.example/:username=alice\n//reg.example/:_password=cHc=\n").unwrap();
+    let out = invoke(d, &["whoami", "--json", "--offline"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"\"alice\"\n");
+}
+#[test]
+fn list_dist_tags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let server = local_registry(
+        d,
+        "GET /prefix/-/package/@local%2fexample/dist-tags ",
+        json!({"latest":"2.0.0","_etag":"private","beta":"2.1.0-beta"}),
+    );
+    let out = invoke(d, &["dist-tag", "ls", "@local/example"]);
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    assert_eq!(out.stdout, b"beta: 2.1.0-beta\nlatest: 2.0.0\n");
+}
+#[test]
+fn search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let server = local_registry(
+        d,
+        "GET /prefix/-/v1/search?text=foo+bar&size=2&from=0&quality=0.65&popularity=0.98&maintenance=0.5 ",
+        json!({"objects":[{"package":{"name":"a","maintainers":[{"username":"blocked"}]}},{"package":{"name":"b","version":"1.2.3"}}]}),
+    );
+    let out = invoke(
+        d,
+        &[
+            "search",
+            "FOO",
+            "bar",
+            "--json",
+            "--searchlimit=2",
+            "--searchexclude=blocked",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!([{"name":"b","version":"1.2.3"}])
+    );
 }

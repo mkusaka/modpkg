@@ -1,0 +1,185 @@
+//! Local directory packing from libnpmpack, pacote/lib/dir and npm/cli/lib/utils/tar.
+use flate2::{Compression, write::GzEncoder};
+use modpkg_package_json::PackageJson;
+use modpkg_run_script::{RunOptions, run_script_pkg};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+use tar::{Builder, Header};
+
+pub struct Options {
+    pub dry_run: bool,
+    pub destination: PathBuf,
+    pub ignore_scripts: bool,
+    pub foreground: bool,
+}
+
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    pub root: PathBuf,
+    manifest: Value,
+}
+
+fn read_manifest(root: &Path) -> io::Result<PackageJson> {
+    if !root.join("package.json").symlink_metadata()?.is_file() {
+        return Err(io::Error::other("expected regular package.json"));
+    }
+    let pkg = PackageJson::load(root).map_err(io::Error::other)?;
+    for key in ["bundleDependencies", "bundledDependencies"] {
+        let value = &pkg.content[key];
+        if !(value.is_null() || value == false || value.as_array().is_some_and(Vec::is_empty)) {
+            return Err(io::Error::other(
+                "ENOTSUP: bundled dependencies in local pack",
+            ));
+        }
+    }
+    Ok(pkg)
+}
+
+impl Package {
+    pub fn load(dir: &Path) -> io::Result<Self> {
+        let root = dir.canonicalize()?;
+        let manifest = read_manifest(&root)?.content;
+        let name = manifest["name"].as_str().unwrap_or_default();
+        let version = manifest["version"].as_str().unwrap_or_default();
+        if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
+            || modpkg_node_semver::valid(version).is_none()
+            || version.contains(['/', '\\', ':'])
+        {
+            return Err(io::Error::other(
+                "Invalid package, must have name and version",
+            ));
+        }
+        Ok(Self {
+            name: name.into(),
+            version: version.into(),
+            root,
+            manifest,
+        })
+    }
+
+    pub fn filename(&self) -> String {
+        format!(
+            "{}-{}.tgz",
+            self.name.trim_start_matches('@').replace('/', "-"),
+            self.version
+        )
+    }
+
+    fn lifecycle(
+        &self,
+        event: &str,
+        pkg: &Value,
+        options: &Options,
+        integrity: Option<&str>,
+    ) -> io::Result<()> {
+        if options.ignore_scripts {
+            return Ok(());
+        }
+        let mut opts = RunOptions::new(&self.root, event);
+        opts.inherit = options.foreground;
+        opts.env.insert(
+            "npm_package_resolved".into(),
+            self.root.to_string_lossy().into_owned(),
+        );
+        if let Some(sri) = integrity {
+            opts.env
+                .insert("npm_package_integrity".into(), sri.to_owned());
+        }
+        let out = run_script_pkg(&opts, pkg)?;
+        if out.code != 0 {
+            return Err(io::Error::other(format!(
+                "{event} failed with code {}: {}",
+                out.code,
+                String::from_utf8_lossy(&out.stderr)
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn pack(&self, options: &Options) -> io::Result<Value> {
+        self.lifecycle("prepack", &self.manifest, options, None)?;
+        self.lifecycle(
+            "prepare",
+            &read_manifest(&self.root)?.content,
+            options,
+            None,
+        )?;
+        let mut current = read_manifest(&self.root)?;
+        let list = modpkg_npm_packlist::packlist(&self.root, &current.content)?;
+        let bins = modpkg_npm_packlist::bins(&current.content);
+        let strip = current
+            .content
+            .as_object_mut()
+            .and_then(|p| p.shift_remove("patchedDependencies"))
+            .is_some();
+        let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::best()));
+        let mut files = Vec::new();
+        let mut unpacked = 0usize;
+        let filename = self.filename();
+        let dest = options.destination.join(&filename);
+        for path in list {
+            let source = self.root.join(&path);
+            if source == dest {
+                continue;
+            }
+            let meta = source.symlink_metadata()?;
+            if !meta.is_file() || !source.canonicalize()?.starts_with(&self.root) {
+                return Err(io::Error::other("pack input changed during traversal"));
+            }
+            let data = if path == "package.json" && strip {
+                current.render().map_err(io::Error::other)?.into_bytes()
+            } else {
+                fs::read(&source)?
+            };
+            let mut mode = 0o644;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                mode |= meta.permissions().mode() & 0o111;
+            }
+            if bins.contains(&path) {
+                mode |= 0o111;
+            }
+            let mut header = Header::new_ustar();
+            header.set_mode(mode);
+            header.set_size(data.len() as u64);
+            header.set_mtime(499_162_500);
+            header.set_uid(0);
+            header.set_gid(0);
+            tar.append_data(
+                &mut header,
+                Path::new("package").join(&path),
+                data.as_slice(),
+            )?;
+            unpacked += data.len();
+            files.push(json!({"path":path,"size":data.len(),"mode":mode}));
+        }
+        let bytes = tar.into_inner()?.finish()?;
+        let integrity = modpkg_ssri::from_data(&bytes, "sha512")?.to_string();
+        let shasum = modpkg_ssri::from_data(&bytes, "sha1")?
+            .digest
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        if !options.dry_run {
+            let mut temp = tempfile::NamedTempFile::new_in(&options.destination)?;
+            temp.write_all(&bytes)?;
+            temp.persist(&dest)?;
+        }
+        self.lifecycle("postpack", &self.manifest, options, Some(&integrity))?;
+        files.sort_by_cached_key(|v| {
+            let path = v["path"].as_str().unwrap_or_default();
+            (path.starts_with(char::is_lowercase), path.to_lowercase())
+        });
+        Ok(
+            json!({"id":format!("{}@{}",self.name,self.version),"name":self.name,"version":self.version,
+            "size":bytes.len(),"unpackedSize":unpacked,"shasum":shasum,"integrity":integrity,
+            "filename":filename,"files":files,"entryCount":files.len(),"bundled":[]}),
+        )
+    }
+}

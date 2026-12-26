@@ -20,6 +20,10 @@ fn checked_url(raw: &str) -> io::Result<Url> {
     }
     Ok(url)
 }
+pub fn basic_username(raw: &str, c: &Config) -> io::Result<Option<String>> {
+    auth::username(&checked_url(raw)?, c)
+}
+
 pub fn public_metadata(raw: &str, c: &Config) -> io::Result<bool> {
     let url = checked_url(raw)?;
     Ok(

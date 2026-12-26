@@ -135,6 +135,18 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let mut budget = 100_000;
     for arg in args {
         let path = Path::new(arg);
+        // macOS resolves /var to /private/var. Windows canonical paths may
+        // acquire a verbatim prefix, so canonicalize both sides together.
+        let canonical = path
+            .is_absolute()
+            .then(|| path.canonicalize().ok())
+            .flatten();
+        let canonical_root = canonical.as_ref().and_then(|_| root.canonicalize().ok());
+        let path = canonical
+            .as_deref()
+            .zip(canonical_root.as_deref())
+            .and_then(|(absolute, base)| absolute.strip_prefix(base).ok())
+            .unwrap_or(path);
         let loc = path
             .strip_prefix(&root)
             .unwrap_or(path)

@@ -126,3 +126,35 @@ fn lockfile_only() {
     let result = read_json(base, &["ls", "--package-lock-only"], true);
     assert_eq!(result["dependencies"]["a"]["version"], "1.0.0");
 }
+
+#[test]
+fn normalized_location_separators() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    manifest(base, "", json!({"name":"root","dependencies":{"foo":"1"}}));
+    manifest(
+        base,
+        "node_modules/foo",
+        json!({"name":"foo","version":"1.0.0"}),
+    );
+    let out = read_json(base, &["explain", r".\node_modules\foo\"], true);
+    assert_eq!(out[0]["location"], "node_modules/foo");
+}
+
+#[cfg(unix)]
+#[test]
+fn absolute_location_under_symlinked_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("real");
+    let alias = dir.path().join("alias");
+    manifest(&base, "", json!({"name":"root","dependencies":{"foo":"1"}}));
+    manifest(
+        &base,
+        "node_modules/foo",
+        json!({"name":"foo","version":"1.0.0"}),
+    );
+    std::os::unix::fs::symlink(&base, &alias).unwrap();
+    let path = alias.join("node_modules/foo");
+    let out = read_json(&base, &["explain", path.to_str().unwrap()], true);
+    assert_eq!(out[0]["location"], "node_modules/foo");
+}

@@ -25,23 +25,35 @@ impl Arborist {
         root: Value,
         lock: Option<&Tree>,
         update_names: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        Self::new(".").build_ideal_tree_at(root, lock, update_names, fetch)
+    }
+
+    pub fn build_ideal_tree_at(
+        &self,
+        root: Value,
+        lock: Option<&Tree>,
+        update_names: &[String],
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
-        inventory.add(Node::new("", root)?);
+        let mut root_node = Node::new("", root)?;
+        let locals = self.load_local_nodes(&mut root_node)?;
+        inventory.add(root_node);
         if let Some(locked) = lock {
             for (loc, node) in locked.inventory.iter() {
                 if loc.is_empty() {
                     continue;
                 }
-                if node.target.is_some() {
-                    return Err(Error::new(
-                        "ENOTSUP",
-                        "Cannot update trees containing links",
-                    ));
+                if node.target.is_some() || !loc.starts_with("node_modules/") {
+                    continue;
                 }
                 inventory.add(node.clone());
             }
+        }
+        for (_, node) in locals.nodes {
+            inventory.add(node);
         }
         let mut tree = Tree { inventory };
         tree.resolve_edges();
@@ -51,7 +63,7 @@ impl Arborist {
         let mut visited = HashSet::new();
         while let Some(from) = pending.pop_front() {
             let source = &tree.inventory.nodes[&from];
-            if ["overrides", "workspaces"]
+            if ["overrides"]
                 .iter()
                 .any(|field| !source.package[*field].is_null())
             {
@@ -67,12 +79,25 @@ impl Arborist {
             names.sort();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
-                let explicit = from.is_empty() && update_names.contains(&name);
+                let explicit = from.is_empty()
+                    && update_names.contains(&name)
+                    && !edge.spec.starts_with("file:")
+                    && !edge.spec.starts_with("./");
                 if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_valid(&edge) {
                     if let Some(to) = edge.to {
-                        pending.push_back(to);
+                        let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
+                        pending.push_back(next);
                     }
                     continue;
+                }
+                if edge.kind == crate::EdgeType::Workspace
+                    || edge.spec.starts_with("file:")
+                    || edge.spec.starts_with("./")
+                {
+                    return Err(Error::new(
+                        "ERESOLVE",
+                        format!("Invalid local package {name}"),
+                    ));
                 }
                 let manifest = match fetch(&edge) {
                     Err(e) if edge.optional() && matches!(e.code, "ETARGET" | "E404") => continue,

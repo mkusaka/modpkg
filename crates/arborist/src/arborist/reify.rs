@@ -84,7 +84,6 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
     }
 
     for key in [
-        "workspaces",
         "overrides",
         "patchedDependencies",
         "packageExtensions",
@@ -148,6 +147,7 @@ impl Arborist {
             .get("")
             .ok_or_else(|| Error::new("EUSAGE", "Lockfile has no root"))?;
         for key in [
+            "workspaces",
             "dependencies",
             "devDependencies",
             "optionalDependencies",
@@ -158,25 +158,82 @@ impl Arborist {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }
         }
-        Self::validate_lock(&lock, options)?;
+        self.validate_lock(&lock, options)?;
         let tree = Self::load_from_shrinkwrap(lock, Some(pkg))?;
         Self::validate_graph(&tree)?;
         Ok(tree)
     }
 
-    fn validate_lock(lock: &Shrinkwrap, options: ReifyOptions) -> Result<(), Error> {
+    fn validate_lock(&self, lock: &Shrinkwrap, options: ReifyOptions) -> Result<(), Error> {
         let mut paths = std::collections::HashSet::new();
+        let mut root = Node::new(
+            "",
+            lock.packages
+                .get("")
+                .ok_or_else(|| Error::new("EUSAGE", "Missing lockfile root"))?
+                .clone(),
+        )?;
+        let locals = self.load_local_nodes(&mut root)?;
+        for (location, node) in locals.iter() {
+            let meta = lock.packages.get(location).ok_or_else(|| {
+                Error::new("EUSAGE", format!("Missing local dependency: {location}"))
+            })?;
+            if let Some(target) = &node.target {
+                if meta["link"] != true || meta["resolved"] != target.as_str() {
+                    return Err(Error::new("EINVALIDLOCATION", location));
+                }
+            } else {
+                check_supported(&node.package, false, options)?;
+                if !node.package["bin"].is_null() && !options.no_bin_links {
+                    return Err(Error::new(
+                        "ENOTSUP",
+                        "Linking local binaries is unsupported",
+                    ));
+                }
+                if !options.ignore_scripts && !node.package["scripts"]["prepare"].is_null() {
+                    return Err(Error::new(
+                        "ENOTSUP",
+                        "Local prepare scripts are unsupported",
+                    ));
+                }
+                for field in [
+                    "version",
+                    "dependencies",
+                    "devDependencies",
+                    "peerDependencies",
+                    "peerDependenciesMeta",
+                    "optionalDependencies",
+                ] {
+                    if meta[field] != node.package[field] {
+                        return Err(Error::new("EUSAGE", format!("Stale {field} in {location}")));
+                    }
+                }
+            }
+        }
         for (location, meta) in &lock.packages {
-            check_supported(meta, location.is_empty(), options)?;
             if location.is_empty() {
+                check_supported(meta, true, options)?;
                 continue;
             }
-            validate_location(location, lock)?;
             if !paths.insert(location.to_ascii_lowercase()) {
                 return Err(Error::new(
                     "EINVALIDLOCATION",
                     format!("Case collision: {location}"),
                 ));
+            }
+            if let Some(local) = locals.get(location) {
+                if local.target.is_some() {
+                    validate_location(location, lock)?;
+                }
+                continue;
+            }
+            check_supported(meta, false, options)?;
+            validate_location(location, lock)?;
+            if location
+                .match_indices("/node_modules/")
+                .any(|(i, _)| locals.get(&location[..i]).is_some())
+            {
+                return Err(Error::new("EINVALIDLOCATION", location));
             }
             if !meta["resolved"]
                 .as_str()
@@ -244,10 +301,18 @@ impl Arborist {
             packages: tree
                 .inventory
                 .iter()
-                .map(|(key, n)| (key.to_owned(), n.package.clone()))
+                .map(|(key, n)| {
+                    (
+                        key.to_owned(),
+                        n.target.as_deref().map_or_else(
+                            || n.package.clone(),
+                            |target| serde_json::json!({"link":true,"resolved":target}),
+                        ),
+                    )
+                })
                 .collect(),
         };
-        Self::validate_lock(&lock, options)?;
+        self.validate_lock(&lock, options)?;
         Self::validate_graph(&tree)?;
         self.install_tree(tree, options, extract)
     }
@@ -303,7 +368,7 @@ impl Arborist {
         let mut nodes: Vec<_> = tree
             .inventory
             .iter()
-            .filter(|(loc, _)| !loc.is_empty())
+            .filter(|(loc, node)| loc.starts_with("node_modules/") && node.target.is_none())
             .collect();
         nodes.sort_by_key(|(loc, _)| loc.matches('/').count());
         for (location, node) in nodes {
@@ -381,6 +446,11 @@ impl Arborist {
                     bins.link(&dest, &pkg, false, false, false)
                         .map_err(io_error)?;
                 }
+            }
+        }
+        for (location, node) in tree.inventory.iter() {
+            if let Some(target) = &node.target {
+                super::local::link_directory(location, target, &stage.0)?;
             }
         }
         let current = self.path.join("node_modules");

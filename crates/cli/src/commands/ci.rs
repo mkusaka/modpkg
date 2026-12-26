@@ -44,7 +44,7 @@ pub fn reify(
         let url = node.package["resolved"]
             .as_str()
             .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
-        let registry = url::Url::parse(cfg.registry_for(&node.name))
+        let registry = url::Url::parse(cfg.registry_for(node.package_name()))
             .map_err(|_| Error::new("EREGISTRY", "Invalid registry"))?;
         let remote = url::Url::parse(url).map_err(|_| Error::new("ERESOLVED", &node.name))?;
         if remote.origin() != registry.origin() && cfg.get("allow-remote") != Some("all") {

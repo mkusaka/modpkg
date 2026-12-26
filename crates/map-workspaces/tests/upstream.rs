@@ -118,3 +118,20 @@ fn invalid_inputs() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn reject_external_manifest_links() {
+    let root = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let manifest = external.path().join("package.json");
+    fs::write(&manifest, "{}").unwrap();
+    fs::create_dir(root.path().join("a")).unwrap();
+    std::os::unix::fs::symlink(manifest, root.path().join("a/package.json")).unwrap();
+    assert_eq!(
+        map_workspaces(&json!({"workspaces":["a"]}), root.path(), &[])
+            .unwrap_err()
+            .code,
+        "EINVALIDLOCATION"
+    );
+}

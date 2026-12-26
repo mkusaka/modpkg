@@ -184,6 +184,16 @@ pub fn map_workspaces(pkg: &Value, cwd: &Path, ignore: &[&str]) -> Result<Worksp
                 continue;
             }
             let manifest = path.join("package.json");
+            if manifest.is_symlink()
+                && !manifest
+                    .canonicalize()
+                    .is_ok_and(|p| cwd.canonicalize().is_ok_and(|root| p.starts_with(root)))
+            {
+                return Err(error(
+                    "EINVALIDLOCATION",
+                    "workspace package.json points outside the project",
+                ));
+            }
             let bytes = match fs::read(&manifest) {
                 Ok(bytes) => bytes,
                 Err(e)

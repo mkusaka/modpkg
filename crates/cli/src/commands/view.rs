@@ -171,14 +171,15 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
         pkg = format!("{name}{}", &pkg[1..]);
     }
     let n = npa(&pkg, Path::new(".")).map_err(|e| e.to_string())?;
+    let n = n.sub_spec.as_deref().unwrap_or(&n);
     if !matches!(n.kind, Kind::Version | Kind::Range | Kind::Tag) {
         return Err("ENOTSUP: expected a registry package".into());
     }
-    let name = n.name.ok_or("EUSAGE: expected package name")?;
+    let name = n.name.as_deref().ok_or("EUSAGE: expected package name")?;
     let url = format!(
         "{}/{}",
-        cfg.registry_for(&name).trim_end_matches('/'),
-        n.escaped_name.ok_or("invalid registry name")?
+        cfg.registry_for(name).trim_end_matches('/'),
+        n.escaped_name.as_deref().ok_or("invalid registry name")?
     );
     let pack = modpkg_pacote::registry::packument(&url, &cfg)?;
     if !pack.is_object() {
@@ -202,7 +203,7 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
     }
     for (v, row) in &rows {
         if fields.is_empty() {
-            summary(&name, v, row);
+            summary(name, v, row);
             continue;
         }
         if let Some(obj) = row.as_object() {

@@ -115,29 +115,44 @@ pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
     Ok(pack)
 }
 
+pub fn pick_options(config: &Config, name: &str) -> Result<Options, String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as i64;
+    Ok(Options {
+        before: cutoff(config, name, now)?,
+        default_tag: config.get("tag").unwrap_or("latest").into(),
+        node_version: config.get("node-version").map(String::from),
+        npm_version: config.get("npm-version").map(String::from),
+        ..Default::default()
+    })
+}
+
 pub fn manifest(config: &Config, name: &str, spec: &str) -> Result<Value, String> {
     let request = resolve(Some(name), spec, Path::new(".")).map_err(|e| e.to_string())?;
+    // Alias installation paths belong to Arborist. Registry selection, age exemptions,
+    // package identity and version selection refer to the original package.
+    let request = request.sub_spec.as_deref().unwrap_or(&request);
+    let name = request
+        .name
+        .as_deref()
+        .ok_or("missing registry package name")?;
+    let spec = request.fetch_spec.as_deref().unwrap_or(&request.raw_spec);
     if !matches!(request.kind, Kind::Tag | Kind::Version | Kind::Range) {
         return Err("ENOTSUP: expected registry package".into());
     }
-    let escaped = request.escaped_name.ok_or("invalid package name")?;
+    let escaped = request
+        .escaped_name
+        .as_deref()
+        .ok_or("invalid package name")?;
     let url = format!(
         "{}/{}",
         config.registry_for(name).trim_end_matches('/'),
         escaped
     );
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis() as i64;
-    let opts = Options {
-        before: cutoff(config, name, now)?,
-        default_tag: config.get("tag").unwrap_or("latest").into(),
-        node_version: config.get("node-version").map(String::from),
-        npm_version: config.get("npm-version").map(String::from),
-        ..Default::default()
-    };
+    let opts = pick_options(config, name)?;
     let pack = packument(&url, config)?;
     let mut selected =
         pick_manifest(&pack, spec, &opts).map_err(|e| format!("{}: {}", e.code, e.message))?;
@@ -261,6 +276,15 @@ mod tests {
         );
         env.insert("npm_config_offline".into(), "true".into());
         assert_eq!(manifest(&load(&env), "@org/pkg", "^1").unwrap(), selected);
+        assert_eq!(
+            manifest(&load(&env), "local-name", "npm:@org/pkg@^1").unwrap(),
+            selected
+        );
+        assert!(
+            manifest(&load(&env), "local-name", "npm:@org/pkg@^2")
+                .unwrap_err()
+                .starts_with("ETARGET")
+        );
         assert!(
             manifest(&load(&env), "@org/missing", "^1")
                 .unwrap_err()

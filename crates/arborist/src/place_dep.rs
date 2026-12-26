@@ -40,7 +40,7 @@ impl Tree {
                 }
                 best = Some((child_location(parent, &edge.name), action));
             }
-            if target.is_top() {
+            if parent.is_empty() {
                 break;
             }
             parent = parent

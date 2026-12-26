@@ -36,3 +36,9 @@ path = "../package-json"
 path = "../node-semver"
 [dependencies.modpkg-npm-pick-manifest]
 path = "../npm-pick-manifest"
+
+[dependencies.modpkg-npm-registry-fetch]
+path = "../npm-registry-fetch"
+
+[dependencies.modpkg-libnpmpack]
+path = "../libnpmpack"

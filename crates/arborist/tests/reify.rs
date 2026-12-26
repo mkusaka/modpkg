@@ -275,3 +275,94 @@ fn failing_optional_descendant_removes_its_branch() {
     assert!(!p.0.path.join("node_modules/a").exists());
     assert!(!p.0.path.join("node_modules/b").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn workspace_and_local_links_round_trip() {
+    let p = Project::new("local-project");
+    let root = json!({"name":"root","workspaces":["packages/*"],"dependencies":{"local":"file:./vendor/lib"}});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    for (path, pkg) in [
+        (
+            "packages/ui",
+            json!({"name":"@scope/ui","version":"1.0.0","dependencies":{"x":"1"}}),
+        ),
+        ("vendor/lib", json!({"name":"local","version":"1.0.0"})),
+    ] {
+        let dir = p.0.path.join(path);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let tree=p.0.build_ideal_tree_at(root,None,&[],|edge|{
+        assert_eq!(edge.name,"x");
+        Ok(json!({"name":"x","version":"1.0.0","integrity":"sha512-fixture","resolved":"https://registry.example/x"}))
+    }).unwrap();
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(
+        lock["packages"]["node_modules/@scope/ui"],
+        json!({"link":true,"resolved":"packages/ui"})
+    );
+    assert_eq!(
+        lock["packages"]["node_modules/local"],
+        json!({"link":true,"resolved":"vendor/lib"})
+    );
+    p.write(&lock);
+    let extract = |node: &modpkg_arborist::Node, dir: &std::path::Path| {
+        assert_eq!(node.name, "x");
+        fs::write(dir.join("package.json"), node.package.to_string()).unwrap();
+        Ok(())
+    };
+    p.0.reify_tree(tree, Default::default(), extract).unwrap();
+    p.0.reify(extract).unwrap();
+    for (source, dest) in [
+        ("node_modules/@scope/ui", "packages/ui"),
+        ("node_modules/local", "vendor/lib"),
+    ] {
+        assert_eq!(
+            p.0.path.join(source).canonicalize().unwrap(),
+            p.0.path.join(dest).canonicalize().unwrap()
+        );
+    }
+    assert!(p.0.path.join("node_modules/x/package.json").is_file());
+}
+
+#[test]
+fn reject_directory_escape_before_reading_local_manifests() {
+    let p = Project::new("local-escape");
+    for spec in [
+        "file:../other",
+        "file:/absolute",
+        "file:node_modules/a",
+        "file:./x/../../y",
+        "file:C:/outside",
+        "file:./",
+    ] {
+        assert_eq!(
+            p.0.local_package(spec).unwrap_err().code,
+            "EINVALIDLOCATION"
+        );
+    }
+    let pkg = json!({"dependencies":{"a":"file:vendor/a"}});
+    fs::write(p.0.path.join("package.json"), pkg.to_string()).unwrap();
+    let target = p.0.path.join("vendor/a");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(
+        target.join("package.json"),
+        r#"{"name":"a","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/a":{"link":true,"resolved":"../outside"},"vendor/a":{"version":"1.0.0"}}});
+    p.write(&lock);
+    assert_eq!(
+        p.0.reify(|_, _| panic!()).unwrap_err().code,
+        "EINVALIDLOCATION"
+    );
+    lock["packages"]["node_modules/a"]["resolved"] = json!("vendor/a");
+    lock["packages"]["node_modules/a/node_modules/b"] = json!({"version":"1.0.0"});
+    p.write(&lock);
+    assert_eq!(
+        p.0.reify(|_, _| panic!()).unwrap_err().code,
+        "EINVALIDLOCATION"
+    );
+    p.assert_preserved();
+}

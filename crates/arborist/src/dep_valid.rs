@@ -81,6 +81,11 @@ impl Tree {
         {
             return false;
         }
+        if edge.from.is_empty() && (edge.spec.starts_with("file:") || edge.spec.starts_with("./")) {
+            let spec = edge.spec.strip_prefix("file:").unwrap_or(&edge.spec);
+            return target.target.as_deref()
+                == Some(spec.trim_start_matches("./").trim_end_matches('/'));
+        }
         if edge.kind == crate::EdgeType::Workspace {
             return target.target.as_deref() == edge.spec.strip_prefix("file:");
         }

@@ -51,9 +51,23 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
         let value = match key {
-            "offline" | "prefer-offline" | "global" => value.unwrap_or("true"),
-            "cache" | "registry" | "tag" | "userconfig" | "globalconfig" | "location"
-            | "fetch-timeout" | "fetch-retries" => value
+            "offline" | "prefer-offline" | "global" | "parseable" | "prefer-online" => {
+                value.unwrap_or("true")
+            }
+            "cache"
+            | "registry"
+            | "tag"
+            | "userconfig"
+            | "globalconfig"
+            | "location"
+            | "searchlimit"
+            | "searchexclude"
+            | "fetch-timeout"
+            | "fetch-retries"
+            | "before"
+            | "min-release-age"
+            | "min-release-age-exclude"
+            | "omit" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|s| !s.is_empty())
                 .ok_or("EUSAGE: missing option value")?,
