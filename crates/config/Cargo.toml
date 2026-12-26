@@ -14,3 +14,6 @@ name = "@npmcli/config"
 repository = "https://github.com/npm/cli"
 revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
 path = "workspaces/config"
+
+[dev-dependencies]
+tempfile = "3"

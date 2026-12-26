@@ -110,7 +110,6 @@ fn invalid_entries_rejected_before_extract() {
     for (key, value, code) in [
         ("link", json!(true), "ENOTSUP"),
         ("hasInstallScript", json!(true), "ENOTSUP"),
-        ("bin", json!({"a":"a.js"}), "ENOTSUP"),
         ("version", json!("2.0.0"), "EUSAGE"),
     ] {
         let mut lock = lockfile();

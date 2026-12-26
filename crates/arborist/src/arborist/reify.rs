@@ -54,7 +54,26 @@ fn validate_location(location: &str, lock: &Shrinkwrap) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_supported(pkg: &Value, root: bool) -> Result<(), Error> {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReifyOptions {
+    pub ignore_scripts: bool,
+    pub run_root_scripts: bool,
+    pub no_bin_links: bool,
+}
+
+fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(), Error> {
+    if !pkg.is_object() {
+        return Err(Error::new(
+            "EINVALIDPACKAGEDATA",
+            "Expected a package object",
+        ));
+    }
+    for key in ["dependencies", "devDependencies", "scripts"] {
+        if !pkg[key].is_null() && !pkg[key].is_object() {
+            return Err(Error::new("EINVALIDPACKAGEDATA", format!("Invalid {key}")));
+        }
+    }
+
     for key in [
         "workspaces",
         "overrides",
@@ -66,12 +85,10 @@ fn check_supported(pkg: &Value, root: bool) -> Result<(), Error> {
         "bundledDependencies",
         "inBundle",
         "hasShrinkwrap",
-        "hasInstallScript",
         "link",
         "os",
         "cpu",
         "libc",
-        "gypfile",
     ] {
         if !pkg[key].is_null() && pkg[key] != false {
             return Err(Error::new(
@@ -80,8 +97,14 @@ fn check_supported(pkg: &Value, root: bool) -> Result<(), Error> {
             ));
         }
     }
-    if !root && !pkg["bin"].is_null() {
-        return Err(Error::new("ENOTSUP", "Binary links are unsupported"));
+    if options.ignore_scripts || root && options.run_root_scripts {
+        return Ok(());
+    }
+    if pkg["hasInstallScript"] == true || pkg["gypfile"] == true {
+        return Err(Error::new(
+            "ENOTSUP",
+            "Unsupported dependency lifecycle policy",
+        ));
     }
     for key in [
         "preinstall",
@@ -92,6 +115,9 @@ fn check_supported(pkg: &Value, root: bool) -> Result<(), Error> {
         "prepare",
         "postprepare",
     ] {
+        if !root && key == "prepublish" {
+            break;
+        }
         if !pkg["scripts"][key].is_null() {
             return Err(Error::new(
                 "ENOTSUP",
@@ -111,6 +137,10 @@ impl Drop for Stage {
 
 impl Arborist {
     pub fn frozen_tree(&self) -> Result<Tree, Error> {
+        self.frozen_tree_with_options(ReifyOptions::default())
+    }
+
+    pub fn frozen_tree_with_options(&self, options: ReifyOptions) -> Result<Tree, Error> {
         let lock = Shrinkwrap::load(&self.path)?;
         if lock.version > 3 {
             return Err(Error::new(
@@ -119,7 +149,7 @@ impl Arborist {
             ));
         }
         let pkg = read_manifest(&self.path)?;
-        check_supported(&pkg, true)?;
+        check_supported(&pkg, true, options)?;
         let root = lock
             .packages
             .get("")
@@ -129,13 +159,20 @@ impl Arborist {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }
         }
+        Self::validate_lock(&lock, options)?;
+        let tree = Self::load_from_shrinkwrap(lock, Some(pkg))?;
+        Self::validate_graph(&tree)?;
+        Ok(tree)
+    }
+
+    fn validate_lock(lock: &Shrinkwrap, options: ReifyOptions) -> Result<(), Error> {
         let mut paths = std::collections::HashSet::new();
         for (location, meta) in &lock.packages {
-            check_supported(meta, location.is_empty())?;
+            check_supported(meta, location.is_empty(), options)?;
             if location.is_empty() {
                 continue;
             }
-            validate_location(location, &lock)?;
+            validate_location(location, lock)?;
             if !paths.insert(location.to_ascii_lowercase()) {
                 return Err(Error::new(
                     "EINVALIDLOCATION",
@@ -154,7 +191,10 @@ impl Arborist {
                 ));
             }
         }
-        let tree = Self::load_from_shrinkwrap(lock, Some(pkg))?;
+        Ok(())
+    }
+
+    fn validate_graph(tree: &Tree) -> Result<(), Error> {
         let flags = tree.calc_dep_flags(Flags::default());
         for (location, node) in tree.inventory.iter() {
             if flags[location].extraneous {
@@ -175,16 +215,73 @@ impl Arborist {
                 }
             }
         }
-        Ok(tree)
+        Ok(())
+    }
+
+    pub fn reify(
+        &self,
+        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+    ) -> Result<Tree, Error> {
+        self.reify_with_options(ReifyOptions::default(), extract)
+    }
+
+    pub fn reify_with_options(
+        &self,
+        options: ReifyOptions,
+        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+    ) -> Result<Tree, Error> {
+        let tree = self.frozen_tree_with_options(options)?;
+        self.install_tree(tree, options, extract)
+    }
+
+    pub fn reify_tree(
+        &self,
+        tree: Tree,
+        options: ReifyOptions,
+        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+    ) -> Result<Tree, Error> {
+        let lock = Shrinkwrap {
+            version: 3,
+            packages: tree
+                .inventory
+                .iter()
+                .map(|(key, n)| (key.to_owned(), n.package.clone()))
+                .collect(),
+        };
+        Self::validate_lock(&lock, options)?;
+        Self::validate_graph(&tree)?;
+        self.install_tree(tree, options, extract)
+    }
+
+    fn root_script(&self, tree: &Tree, event: &str, options: ReifyOptions) -> Result<(), Error> {
+        if options.ignore_scripts || !options.run_root_scripts {
+            return Ok(());
+        }
+        let root = tree
+            .root()
+            .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", "Missing root"))?;
+        let mut opts = modpkg_run_script::RunOptions::new(&self.path, event);
+        opts.inherit = true;
+        let result = modpkg_run_script::run_script_pkg(&opts, &root.package).map_err(io_error)?;
+        if result.code != 0 {
+            return Err(Error::new(
+                "ELIFECYCLE",
+                format!("{event} exited with {}", result.code),
+            ));
+        }
+        Ok(())
     }
 
     /// The extractor must confine all archive writes to its empty destination,
     /// reject symlinks and verify integrity before returning success.
-    pub fn reify(
+    fn install_tree(
         &self,
+        tree: Tree,
+        options: ReifyOptions,
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
-        let tree = self.frozen_tree()?;
+        self.root_script(&tree, "preinstall", options)?;
+        let mut bins = modpkg_bin_links::BinLinks::default();
         let path = self
             .path
             .join(format!(".modpkg-stage-{}", std::process::id()));
@@ -204,17 +301,35 @@ impl Arborist {
             fs::create_dir(&dest).map_err(io_error)?;
             extract(node, &dest)?;
             let pkg = read_manifest(&dest)?;
-            check_supported(&pkg, false)?;
+            check_supported(&pkg, false, options)?;
+            if pkg["dependencies"] != node.package["dependencies"]
+                && !(pkg["dependencies"].as_object().is_none_or(|o| o.is_empty())
+                    && node.package["dependencies"]
+                        .as_object()
+                        .is_none_or(|o| o.is_empty()))
+            {
+                return Err(Error::new(
+                    "EINVALIDPACKAGEDATA",
+                    format!("Unexpected dependency declarations at {location}"),
+                ));
+            }
             if pkg["name"] != node.package_name() || pkg["version"] != node.package["version"] {
                 return Err(Error::new("EINVALIDPACKAGEDATA", location));
             }
             for entry in ["node_modules", "binding.gyp"] {
+                if entry == "binding.gyp" && options.ignore_scripts {
+                    continue;
+                }
                 if dest.join(entry).symlink_metadata().is_ok() {
                     return Err(Error::new(
                         "ENOTSUP",
                         format!("Unexpected {entry} at {location}"),
                     ));
                 }
+            }
+            if !options.no_bin_links {
+                bins.link(&dest, &pkg, false, false, false)
+                    .map_err(io_error)?;
             }
         }
         let current = self.path.join("node_modules");
@@ -254,6 +369,16 @@ impl Arborist {
         }
         if replace {
             fs::remove_dir_all(previous).map_err(io_error)?;
+        }
+        for event in [
+            "install",
+            "postinstall",
+            "prepublish",
+            "preprepare",
+            "prepare",
+            "postprepare",
+        ] {
+            self.root_script(&tree, event, options)?;
         }
         Ok(tree)
     }

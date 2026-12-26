@@ -1,0 +1,136 @@
+//! Selected upstream cases from get-node-modules, bin-target, get-paths, fix-bin, link-gently.
+use modpkg_bin_links::{BinLinks, bin_target, fix_bin, get_node_modules, get_paths, get_prefix};
+use serde_json::json;
+use std::{fs, path::Path};
+
+#[test]
+fn scoped_and_unscoped_paths() {
+    for name in ["foo", "@foo/bar"] {
+        let path = Path::new("/path/to/node_modules").join(name);
+        assert_eq!(
+            get_node_modules(&path).unwrap(),
+            Path::new("/path/to/node_modules")
+        );
+        assert_eq!(get_prefix(&path).unwrap(), Path::new("/path/to"));
+        assert_eq!(
+            bin_target(&path, false).unwrap(),
+            Path::new("/path/to/node_modules/.bin")
+        );
+        assert_eq!(
+            bin_target(&path, true).unwrap(),
+            if cfg!(windows) {
+                Path::new("/path/to")
+            } else {
+                Path::new("/path/bin")
+            }
+        );
+    }
+}
+
+#[test]
+fn normalize_bin_keys() {
+    let pkg = json!({"name":"evil","bin":{
+        "../../sentinel":"bin/sentinel.js","/tmp/absolute":"bin/absolute.js",
+        r"..\..\windows":"bin/windows.js",r"C:\outside\drive":"bin/drive.js","invalid":123
+    }});
+    let original = pkg.clone();
+    let path = Path::new("/path/to/project/node_modules/evil");
+    let target = bin_target(path, false).unwrap();
+    let expected: Vec<_> = ["sentinel", "absolute", "windows", "drive"]
+        .into_iter()
+        .flat_map(|name| {
+            let mut paths = vec![target.join(name)];
+            if cfg!(windows) {
+                paths.push(target.join(format!("{name}.cmd")));
+                paths.push(target.join(format!("{name}.ps1")));
+            }
+            paths
+        })
+        .collect();
+    assert_eq!(get_paths(path, &pkg, false, false).unwrap(), expected);
+    assert_eq!(pkg, original);
+}
+
+#[test]
+fn windows_hashbang() {
+    let cwd = tempfile::tempdir().unwrap();
+    let file = cwd.path().join("whb");
+    for newline in ["\r\n", "\n"] {
+        fs::write(
+            &file,
+            format!("#!/usr/bin/env node{newline}console.log('hello')\r\n"),
+        )
+        .unwrap();
+        fix_bin(&file).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "#!/usr/bin/env node\nconsole.log('hello')\r\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_ne!(fs::metadata(&file).unwrap().permissions().mode() & 0o100, 0);
+        }
+    }
+}
+
+#[test]
+fn missing_or_duplicate_bin() {
+    let cwd = tempfile::tempdir().unwrap();
+    let path = cwd.path().join("node_modules/@scope/foo");
+    fs::create_dir_all(&path).unwrap();
+    let pkg = json!({"name":"@scope/foo","bin":"index.js"});
+    let mut links = BinLinks::default();
+    assert!(
+        links
+            .link(&path, &pkg, false, false, false)
+            .unwrap()
+            .is_empty()
+    );
+    links.reset_seen();
+    fs::write(path.join("index.js"), "#!/usr/bin/env node\n").unwrap();
+    assert!(
+        links
+            .link(&path, &pkg, true, false, true)
+            .unwrap()
+            .is_empty()
+    );
+    let result = links.link(&path, &pkg, false, false, false).unwrap();
+    assert_eq!(result, get_paths(&path, &pkg, false, false).unwrap());
+    for file in &result {
+        assert!(file.is_file());
+    }
+    assert!(
+        links
+            .link(&path, &pkg, false, false, true)
+            .unwrap()
+            .is_empty()
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_link(&result[0]).unwrap(),
+        Path::new("../@scope/foo/index.js")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn protect_unrelated_global_files() {
+    let cwd = tempfile::tempdir().unwrap();
+    let path = cwd.path().join("lib/node_modules/foo");
+    fs::create_dir_all(&path).unwrap();
+    let dest = cwd.path().join("bin/foo");
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(path.join("index.js"), "#!/usr/bin/env node\n").unwrap();
+    fs::write(&dest, "preserve").unwrap();
+    let pkg = json!({"name":"foo","bin":"index.js","man":["foo.1.gz"]});
+    let err = BinLinks::default()
+        .link(&path, &pkg, true, true, false)
+        .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "preserve");
+    assert_eq!(
+        get_paths(&path, &pkg, true, true).unwrap(),
+        vec![dest, cwd.path().join("share/man/man1/foo.1.gz")]
+    );
+}

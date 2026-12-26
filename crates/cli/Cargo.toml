@@ -24,3 +24,7 @@ path = "../pacote"
 path = "../config"
 [dependencies.url]
 version = "2"
+[dependencies.modpkg-run-script]
+path = "../run-script"
+[dev-dependencies]
+tempfile = "3"

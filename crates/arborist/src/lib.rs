@@ -5,7 +5,7 @@ pub mod inventory;
 pub mod node;
 pub mod shrinkwrap;
 
-pub use arborist::{Arborist, Tree};
+pub use arborist::{Arborist, ReifyOptions, Tree};
 pub use edge::{Edge, EdgeType};
 pub use inventory::Inventory;
 pub use node::Node;

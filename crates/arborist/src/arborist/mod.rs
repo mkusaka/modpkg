@@ -29,3 +29,4 @@ impl Tree {
         self.inventory.get("")
     }
 }
+pub use reify::ReifyOptions;

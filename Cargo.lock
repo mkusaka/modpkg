@@ -485,10 +485,20 @@ name = "modpkg-arborist"
 version = "0.1.0"
 dependencies = [
  "indexmap",
+ "modpkg-bin-links",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
  "modpkg-npm-package-arg",
+ "modpkg-run-script",
  "serde_json",
+]
+
+[[package]]
+name = "modpkg-bin-links"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -506,7 +516,9 @@ dependencies = [
  "modpkg-arborist",
  "modpkg-config",
  "modpkg-pacote",
+ "modpkg-run-script",
  "serde_json",
+ "tempfile",
  "url",
 ]
 
@@ -515,6 +527,7 @@ name = "modpkg-config"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
  "url",
 ]
 

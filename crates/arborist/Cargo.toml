@@ -6,6 +6,8 @@ license = "ISC"
 publish = false
 
 [dependencies]
+modpkg-bin-links = { path = "../bin-links" }
+modpkg-run-script = { path = "../run-script" }
 modpkg-map-workspaces = { path = "../map-workspaces" }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }
 modpkg-node-semver = { path = "../node-semver" }
