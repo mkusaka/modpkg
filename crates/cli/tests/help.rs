@@ -29,3 +29,20 @@ fn single_topic_and_alias() {
     assert!(invoke(&["help", "exec"], true).contains("No automatic package downloads"));
     invoke(&["help", "unknown"], false);
 }
+
+#[test]
+fn search_multiple_terms_long_output_and_misses() {
+    let text = invoke(&["help-search", "DEPENdencies", "offline"], true);
+    assert!(text.starts_with("Top hits for \"DEPENdencies\" \"offline\""));
+    let first = text.lines().nth(2).unwrap();
+    assert!(first.contains("DEPENdencies:") && first.contains("offline:"));
+    assert!(text.lines().filter(|s| s.starts_with("mod help ")).count() <= 10);
+    let text = invoke(&["help-search", "--long", "--sbom-format"], true);
+    assert!(text.contains("mod help sbom"));
+    assert!(text.contains("software bill of materials"));
+    assert_eq!(
+        invoke(&["help-search", "zzz_not_found"], true).trim(),
+        "No matches in help for: zzz_not_found"
+    );
+    invoke(&["help-search"], false);
+}

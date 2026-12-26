@@ -8,6 +8,7 @@ mod commands {
     pub mod dist_tag;
     pub mod exec;
     pub mod explain;
+    pub mod explore;
     pub mod fund;
     pub mod help;
     pub mod init;
@@ -15,10 +16,12 @@ mod commands {
     pub mod install_test;
     pub mod ls;
     pub mod outdated;
+    pub mod owner;
     pub mod pack;
     pub mod ping;
     pub mod pkg;
     pub mod prefix;
+    pub mod profile;
     pub mod prune;
     pub mod publish;
     pub mod query;
@@ -75,6 +78,16 @@ fn run() -> Result<(), String> {
             }
             return Ok(());
         }
+        if cmd == "help-search" {
+            return commands::help::help_search(tail);
+        }
+        if cmd == "explore" {
+            let code = commands::explore::explore(tail)?;
+            if code != 0 {
+                std::process::exit(code)
+            }
+            return Ok(());
+        }
         if matches!(cmd.as_str(), "exec" | "x") {
             let code = commands::exec::exec(tail)?;
             if code != 0 {
@@ -103,6 +116,8 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs" | "homepage") => {
             commands::repo::repo(a, rest, json)?
         }
+        [a, rest @ ..] if a == "owner" => commands::owner::owner(rest, json)?,
+        [a, rest @ ..] if a == "profile" => commands::profile::profile(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "fix" => commands::pkg::fix(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {

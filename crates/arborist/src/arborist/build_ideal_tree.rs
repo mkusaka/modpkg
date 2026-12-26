@@ -39,7 +39,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
-        let locals = self.load_local_nodes(&mut root_node)?;
+        let locals = self.load_local_nodes(&mut root_node, &self.overlays)?;
         inventory.add(root_node);
         if let Some(locked) = lock {
             for (loc, node) in locked.inventory.iter() {
@@ -89,6 +89,7 @@ impl Arborist {
         let original = lock.and_then(|tree| tree.original.clone());
         let mut tree = Tree {
             legacy_peer_deps: self.legacy_peer_deps,
+            overlays: self.overlays.clone(),
             inventory,
             original,
         };
@@ -129,7 +130,12 @@ impl Arborist {
                 }
                 let directory =
                     !tarball && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"));
-                let explicit = from.is_empty() && update_names.contains(&name) && !directory;
+                let selected = if self.overlays.is_empty() {
+                    from.is_empty()
+                } else {
+                    self.overlays.contains_key(&from)
+                };
+                let explicit = selected && update_names.contains(&name) && !directory;
                 if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_valid(&edge) {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
@@ -164,7 +170,16 @@ impl Arborist {
             }
         }
         tree.prune_extraneous();
-        for (_, node) in tree.inventory.iter() {
+        for (loc, node) in tree.inventory.iter() {
+            if !self.overlays.is_empty()
+                && !loc.starts_with("node_modules/")
+                && loc.contains("/node_modules/")
+            {
+                return Err(Error::new(
+                    "ENOTSUP",
+                    format!("Nested workspace installation required at {loc}"),
+                ));
+            }
             if let Some(edge) = node.edges_out.values().find(|edge| !tree.edge_valid(edge)) {
                 return Err(Error::new(
                     "ERESOLVE",

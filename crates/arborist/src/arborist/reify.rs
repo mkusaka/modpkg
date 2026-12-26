@@ -149,7 +149,7 @@ impl Arborist {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }
         }
-        self.validate_lock(&lock, options)?;
+        self.validate_lock(&lock, options, &Default::default())?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
         if self.legacy_peer_deps {
             tree.prune_extraneous();
@@ -158,7 +158,12 @@ impl Arborist {
         Ok(tree)
     }
 
-    fn validate_lock(&self, lock: &Shrinkwrap, options: ReifyOptions) -> Result<(), Error> {
+    fn validate_lock(
+        &self,
+        lock: &Shrinkwrap,
+        options: ReifyOptions,
+        overlays: &super::Overlays,
+    ) -> Result<(), Error> {
         let mut paths = std::collections::HashSet::new();
         let mut root = Node::new(
             "",
@@ -167,7 +172,7 @@ impl Arborist {
                 .ok_or_else(|| Error::new("EUSAGE", "Missing lockfile root"))?
                 .clone(),
         )?;
-        let locals = self.load_local_nodes(&mut root)?;
+        let locals = self.load_local_nodes(&mut root, overlays)?;
         for (location, node) in locals.iter() {
             let meta = lock.packages.get(location).ok_or_else(|| {
                 Error::new("EUSAGE", format!("Missing local dependency: {location}"))
@@ -186,10 +191,15 @@ impl Arborist {
                 }
                 check_supported(&node.package)?;
                 if !node.package["bin"].is_null() && !options.no_bin_links {
-                    return Err(Error::new(
-                        "ENOTSUP",
-                        "Linking local binaries is unsupported",
-                    ));
+                    let base = self.path.join(location).canonicalize().map_err(io_error)?;
+                    for (_, src) in modpkg_bin_links::bins(&node.package) {
+                        let path = base.join(src);
+                        if path.try_exists().map_err(io_error)?
+                            && !path.canonicalize().map_err(io_error)?.starts_with(&base)
+                        {
+                            return Err(Error::new("EINVALIDLOCATION", location));
+                        }
+                    }
                 }
                 for field in [
                     "version",
@@ -379,7 +389,7 @@ impl Arborist {
                 })
                 .collect(),
         };
-        self.validate_lock(&lock, options)?;
+        self.validate_lock(&lock, options, &tree.overlays)?;
         Self::validate_graph(tree)
     }
 
@@ -516,11 +526,12 @@ impl Arborist {
                 if inert.contains(location) {
                     continue;
                 }
-                let path = self.path.join(target);
+                let (_, manifest) = self.local_package(target)?;
+                super::local::link_directory(location, target, &stage.0, true)?;
                 staged.push(super::rebuild::Task {
                     location: location.to_owned(),
-                    manifest: read_manifest(&path)?,
-                    path,
+                    manifest,
+                    path: stage.0.join(location),
                     metadata: serde_json::json!({"resolved":format!("file:{target}")}),
                     flags: flags[location],
                     link: true,
@@ -545,7 +556,15 @@ impl Arborist {
         tree.build_queues(staged, options, &project["allowScripts"])?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
-                super::local::link_directory(location, target, &stage.0)?;
+                let temp = stage.0.join(location);
+                if !temp.is_symlink() {
+                    return Err(Error::new("EINVALIDLOCATION", location));
+                }
+                #[cfg(windows)]
+                fs::remove_dir(&temp).map_err(io_error)?;
+                #[cfg(not(windows))]
+                fs::remove_file(&temp).map_err(io_error)?;
+                super::local::link_directory(location, target, &stage.0, false)?;
             }
         }
         tree.write_hidden(&modules)?;

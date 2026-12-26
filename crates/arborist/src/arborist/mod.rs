@@ -12,10 +12,13 @@ mod reify;
 use crate::{Inventory, Node};
 use std::path::{Path, PathBuf};
 
+type Overlays = std::collections::BTreeMap<String, (serde_json::Value, serde_json::Value)>;
+
 #[derive(Debug)]
 pub struct Arborist {
     pub path: PathBuf,
     legacy_peer_deps: bool,
+    overlays: Overlays,
 }
 
 impl Arborist {
@@ -29,6 +32,7 @@ impl Arborist {
         Self {
             path: path.as_ref().to_owned(),
             legacy_peer_deps: false,
+            overlays: Overlays::new(),
         }
     }
 }
@@ -36,6 +40,7 @@ impl Arborist {
 #[derive(Debug)]
 pub struct Tree {
     pub(crate) legacy_peer_deps: bool,
+    overlays: Overlays,
     pub(crate) original: Option<std::sync::Arc<crate::Shrinkwrap>>,
     pub inventory: Inventory,
 }

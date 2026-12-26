@@ -109,6 +109,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Inspect, edit or normalize package.json.",
     ),
     (
+        "publish",
+        "[directory] --dry-run [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
+        "Preview a local package. Runs lifecycle scripts unless disabled. Registry uploads are unavailable.",
+    ),
+    (
         "pack",
         "[directory...] [--dry-run] [--pack-destination path] [--ignore-scripts] [--json]",
         "Pack local directories without bundled dependencies. Dry runs can still execute lifecycle scripts.",
@@ -143,7 +148,47 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "[--registry url] [--json]",
         "Check registry connectivity.",
     ),
-    ("config", "get <key...>", "Read configuration values."),
+    (
+        "config",
+        "get [key...]\n  mod config list [--json]\n  mod config set <key=value...> [--location project]\n  mod config delete <key...>",
+        "Read and update configuration.",
+    ),
+    ("get", "[key...]", "Read configuration values."),
+    (
+        "set",
+        "<key=value...> [--location project]",
+        "Write configuration values.",
+    ),
+    (
+        "fund",
+        "[package] [--json]",
+        "Inspect package funding links.",
+    ),
+    (
+        "docs",
+        "[package...] [--json]",
+        "Print package documentation links.",
+    ),
+    (
+        "bugs",
+        "[package...] [--json]",
+        "Print package issue tracker links.",
+    ),
+    (
+        "repo",
+        "[package...] [--json]",
+        "Print package repository links.",
+    ),
+    (
+        "explore",
+        "<package> [-- <command>]",
+        "Open a shell or run a shell command inside a local installed package.",
+    ),
+    (
+        "help-search",
+        "<text...> [--long]",
+        "Search built-in command descriptions and options.",
+    ),
     (
         "cache",
         "verify [--cache path] [--json]",
@@ -162,25 +207,6 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Show usage for an implemented command.",
     ),
 ];
-
-fn canonical(name: &str) -> &str {
-    match name {
-        "i" | "add" => "install",
-        "up" => "update",
-        "remove" | "rm" => "uninstall",
-        "list" => "ls",
-        "why" => "explain",
-        "info" | "show" | "v" => "view",
-        "run-script" => "run",
-        "x" => "exec",
-        "it" => "install-test",
-        "sit" | "cit" | "clean-install-test" => "install-ci-test",
-        "ddp" => "dedupe",
-        "rb" => "rebuild",
-        "get" => "config",
-        other => other,
-    }
-}
 
 pub fn help(args: &[String]) -> Result<(), String> {
     match args {
@@ -204,7 +230,8 @@ pub fn help(args: &[String]) -> Result<(), String> {
             println!("\nCompatibility is partial. Check command help for supported options.");
         }
         [name] => {
-            let key = canonical(name);
+            let key = crate::utils::cmd_list::deref(name).unwrap_or(name);
+            let key = if key == "homepage" { "docs" } else { key };
             let Some((cmd, usage, description)) = COMMANDS.iter().find(|(cmd, _, _)| *cmd == key)
             else {
                 return Err(format!("No help available for {}", name.escape_default()));
@@ -215,7 +242,16 @@ pub fn help(args: &[String]) -> Result<(), String> {
             );
             if matches!(
                 key,
-                "run" | "test" | "start" | "stop" | "restart" | "pkg" | "exec" | "pack" | "sbom"
+                "run"
+                    | "test"
+                    | "start"
+                    | "stop"
+                    | "restart"
+                    | "pkg"
+                    | "exec"
+                    | "pack"
+                    | "publish"
+                    | "sbom"
             ) {
                 println!(
                     "\nWorkspace options\n  -w, --workspace <name-or-path> (repeatable)\n  --workspaces\n  --include-workspace-root"
@@ -223,6 +259,85 @@ pub fn help(args: &[String]) -> Result<(), String> {
             }
         }
         _ => return Err("EUSAGE: mod help [command]".into()),
+    }
+    Ok(())
+}
+
+/// npm/cli lib/commands/help-search.js, searching the embedded local topics.
+pub fn help_search(args: &[String]) -> Result<(), String> {
+    use std::cmp::Reverse;
+    let mut long = false;
+    let mut terms = vec![];
+    for arg in args {
+        match arg.as_str() {
+            "-l" | "--long" => long = true,
+            s if s.is_empty() || s.chars().any(char::is_control) => {
+                return Err("EUSAGE: invalid search term".into());
+            }
+            s => terms.push(s),
+        }
+    }
+    if terms.is_empty() {
+        return Err("EUSAGE: mod help-search <text...>".into());
+    }
+    let mut results = vec![];
+    for &(name, usage, description) in COMMANDS {
+        let content = format!("mod {name} {usage}\n{description}");
+        let lower = content.to_lowercase();
+        let mut hits = std::collections::BTreeMap::new();
+        for term in &terms {
+            let n = lower.matches(&term.to_lowercase()).count();
+            if n > 0 {
+                hits.insert(term, n);
+            }
+        }
+        if !hits.is_empty() {
+            let rank = (
+                Reverse(hits.len()),
+                Reverse(hits.values().sum::<usize>()),
+                Reverse(content.lines().count()),
+                name,
+            );
+            let counts = hits
+                .iter()
+                .map(|(word, n)| format!("{word}:{n}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            results.push((rank, name, counts, content));
+        }
+    }
+    if results.is_empty() {
+        println!("No matches in help for: {}\n", terms.join(" "));
+        return Ok(());
+    }
+    results.sort_by_key(|r| r.0);
+    if !long {
+        println!(
+            "Top hits for {}\n{}",
+            terms
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            "—".repeat(80)
+        );
+    }
+    for (index, (_, name, counts, content)) in results.iter().take(10).enumerate() {
+        let cmd = format!("mod help {name}");
+        let spaces = 80usize.saturating_sub(cmd.len() + counts.len()).max(1);
+        if long && index > 0 {
+            println!()
+        }
+        println!("{cmd}{}{counts}", " ".repeat(spaces));
+        if long {
+            println!("{}\n{content}", "-".repeat(80))
+        }
+    }
+    if !long {
+        println!(
+            "{}\n(run with -l or --long to see more context)",
+            "—".repeat(80)
+        )
     }
     Ok(())
 }

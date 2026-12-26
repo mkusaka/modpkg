@@ -149,3 +149,34 @@ fn alias_deduplication_integrity_and_metadata() {
     assert_eq!(data["relationships"].as_array().unwrap().len(), 2);
     assert_eq!(data["packages"][1]["checksums"][0]["algorithm"], "SHA256");
 }
+
+#[test]
+fn workspaces_and_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = json!({"name":"root","version":"1.0.0","workspaces":["packages/*"]});
+    let a = json!({"name":"a","version":"1.0.0","dependencies":{"dog":"^1.0.0"}});
+    let b = json!({"name":"b","version":"1.0.0"});
+    write(dir, "", root.clone());
+    write(dir, "packages/a", a.clone());
+    write(dir, "packages/b", b.clone());
+    let lock = json!({"name":"root","version":"1.0.0","lockfileVersion":3,"packages":{
+        "":root,"node_modules/a":{"link":true,"resolved":"packages/a"},"node_modules/b":{"link":true,"resolved":"packages/b"},
+        "node_modules/dog":{"version":"1.0.0"},"packages/a":a,"packages/b":b
+    }});
+    fs::write(dir.join("package-lock.json"), lock.to_string()).unwrap();
+    let list = |flags: &[&str]| {
+        let mut args = vec!["--package-lock-only", "--sbom-format=spdx"];
+        args.extend_from_slice(flags);
+        report(dir, &args)["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(list(&[]), ["root", "dog", "a", "b"]);
+    assert_eq!(list(&["--no-workspaces"]), ["root"]);
+    assert_eq!(list(&["-w", "a"]), ["root", "dog", "a"]);
+    assert_eq!(list(&["-w", "b"]), ["root", "b"]);
+}

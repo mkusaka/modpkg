@@ -67,6 +67,7 @@ impl Arborist {
         }
         let mut tree = Tree {
             legacy_peer_deps: self.legacy_peer_deps,
+            overlays: Default::default(),
             inventory,
             original,
         };

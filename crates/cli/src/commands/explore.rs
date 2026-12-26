@@ -1,0 +1,68 @@
+//! npm/cli lib/commands/explore.js for local installed packages.
+use modpkg_package_json::PackageJson;
+use modpkg_run_script::{RunOptions, run_script_pkg};
+
+pub fn explore(args: &[String]) -> Result<i32, String> {
+    const USAGE: &str = "EUSAGE: mod explore <package> [-- <command>]";
+    let mut shell = None;
+    let mut name = None;
+    let mut command = vec![];
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--" => {
+                command.extend(iter.cloned());
+                break;
+            }
+            "--shell" => shell = Some(iter.next().ok_or(USAGE)?.to_owned()),
+            s if s.starts_with("--shell=") => shell = Some(s["--shell=".len()..].to_owned()),
+            s if s.starts_with('-') => return Err(USAGE.into()),
+            s if name.is_none() => name = Some(s),
+            _ => {
+                command.push(arg.clone());
+                command.extend(iter.cloned());
+                break;
+            }
+        }
+    }
+    let name = name.ok_or(USAGE)?;
+    let root = super::prefix::local_prefix()?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    modpkg_npm_package_arg::resolve(Some(name), "*", &root).map_err(|_| USAGE)?;
+    let dir = root.join("node_modules").join(name);
+    let missing = || format!("It doesn't look like {name} is installed.");
+    let actual = dir.canonicalize().map_err(|_| missing())?;
+    if !actual.starts_with(&root)
+        || actual == root
+        || actual == root.join("node_modules")
+        || actual.join("package.json").is_symlink()
+    {
+        return Err("EINVALIDLOCATION: expected a package inside this project".into());
+    }
+    let mut pkg = PackageJson::load(&actual).map_err(|_| missing())?;
+    pkg.normalize()?;
+    let mut opts = RunOptions::new(&dir, "_explore");
+    opts.inherit = true;
+    let script = command.join(" ");
+    opts.cmd = Some(if script.trim().is_empty() {
+        println!(
+            "\nExploring {}\nType 'exit' or ^D when finished\n",
+            dir.display()
+        );
+        shell
+            .or_else(|| std::env::var(if cfg!(windows) { "ComSpec" } else { "SHELL" }).ok())
+            .unwrap_or_else(|| {
+                if cfg!(windows) {
+                    "cmd.exe".into()
+                } else {
+                    "sh".into()
+                }
+            })
+    } else {
+        script.trim().into()
+    });
+    run_script_pkg(&opts, &pkg.content)
+        .map(|out| out.code)
+        .map_err(|e| e.to_string())
+}

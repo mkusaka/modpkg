@@ -76,3 +76,61 @@ fn dry_run_and_clean_reinstall() {
     assert_eq!(fs::read_to_string(&lock).unwrap(), bytes);
     assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
 }
+
+#[test]
+fn save_a_workspace_dependency_in_selected_manifests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let original = r#"{"name":"root","workspaces":["packages/*"]}"#;
+    fs::write(dir.join("package.json"), original).unwrap();
+    for name in ["app", "docs", "shared"] {
+        let member = dir.join("packages").join(name);
+        fs::create_dir_all(&member).unwrap();
+        fs::write(
+            member.join("package.json"),
+            serde_json::json!({"name":name,"version":"1.2.3"}).to_string(),
+        )
+        .unwrap();
+    }
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .args(args)
+            .args(["--ignore-scripts", "--offline"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    run(&["install", "shared", "-w", "app", "-w", "docs"]);
+    run(&["ci"]);
+    let load = |path: &str| {
+        serde_json::from_slice::<serde_json::Value>(&fs::read(dir.join(path)).unwrap()).unwrap()
+    };
+    for name in ["app", "docs"] {
+        let key = format!("packages/{name}");
+        assert_eq!(
+            load(&format!("{key}/package.json"))["dependencies"]["shared"],
+            "^1.2.3"
+        );
+        assert_eq!(
+            load("package-lock.json")["packages"][key]["dependencies"]["shared"],
+            "^1.2.3"
+        );
+    }
+    run(&["remove", "shared", "--workspace=docs"]);
+    assert_eq!(
+        fs::read_to_string(dir.join("package.json")).unwrap(),
+        original
+    );
+    assert!(
+        load("packages/docs/package.json")
+            .get("dependencies")
+            .is_none()
+    );
+    assert!(
+        load("packages/app/package.json")
+            .get("dependencies")
+            .is_some()
+    );
+    run(&["ci"]);
+}

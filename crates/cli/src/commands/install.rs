@@ -53,7 +53,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut requested = None;
     let mut save = None;
     let mut exact = false;
-    let mut it = args.iter();
+    let selection = super::workspaces::select(args)?;
+    let mut it = selection.args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--package-lock-only" => lock_only = true,
@@ -78,10 +79,16 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     exact |= cfg.get("save-exact") == Some("true");
     lock_only |= cfg.get("package-lock-only") == Some("true");
     let run_root = cmd == "install" && specs.is_empty();
-    let mut pkg = modpkg_package_json::PackageJson::load(Path::new("."))?;
-    let mut root = pkg.content.clone();
-    let original = root.clone();
-    let arb = Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
+    let mut project_manifest = modpkg_package_json::PackageJson::load(&project)?.content;
+    let members = if project_manifest.get("workspaces").is_some() {
+        modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
+            .map_err(|e| e.to_string())?
+    } else {
+        Default::default()
+    };
+    let mut arb =
+        Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let lock = if Path::new("package-lock.json")
         .try_exists()
         .map_err(|e| e.to_string())?
@@ -108,114 +115,171 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         "peerDependencies",
         "optionalDependencies",
     ];
-    for section in sections {
-        if let Some(v) = root.get(section)
-            && !v.is_object()
-        {
-            return Err(format!("EINVALIDPACKAGEDATA: {section}"));
-        }
-    }
-    if cmd == "uninstall" && specs.is_empty() {
-        return Err("EUSAGE: missing package name".into());
-    }
-    if cmd == "update" && specs.is_empty() {
+    let mut edits = Vec::new();
+    for (member, dir) in selection.targets {
+        let dir = if member.is_some() {
+            fs::canonicalize(dir).map_err(|e| e.to_string())?
+        } else {
+            project.clone()
+        };
+        let location = dir
+            .strip_prefix(&project)
+            .map_err(|_| "EWORKSPACES: run from the project root")?
+            .to_str()
+            .ok_or("Invalid workspace path")?
+            .replace('\\', "/");
+        let mut pkg = modpkg_package_json::PackageJson::load(&dir)?;
+        let mut root = pkg.content.clone();
+        let original = root.clone();
         for section in sections {
-            if let Some(map) = root[section].as_object() {
-                updates.extend(map.keys().cloned())
+            if let Some(v) = root.get(section)
+                && !v.is_object()
+            {
+                return Err(format!("EINVALIDPACKAGEDATA: {section}"));
             }
         }
-    }
-    for spec in specs {
-        let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
-        if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
-            let manifest = if arg.kind == Kind::Remote {
-                modpkg_pacote::remote::manifest(&cfg, &arg)?
-            } else {
-                if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
-                    return Err("EALLOWGIT: use --allow-git=root for direct dependencies".into());
-                }
-                modpkg_pacote::git::manifest(&cfg, &arg)?
-            };
-            let name = arg.name.unwrap_or(
-                manifest["name"]
-                    .as_str()
-                    .ok_or("Missing package name")?
-                    .to_owned(),
-            );
-            save_dep(&mut root, &name, arg.raw_spec.into(), requested);
-            selected.insert(name.clone(), manifest);
-            updates.push(name);
-            continue;
+        if cmd == "uninstall" && specs.is_empty() {
+            return Err("EUSAGE: missing package name".into());
         }
-        if cmd == "install" && arg.kind == Kind::File {
-            if cfg.get("allow-file") == Some("none") {
-                return Err("EALLOWFILE".into());
-            }
-            let manifest = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
-            let name = manifest["name"]
-                .as_str()
-                .ok_or("Missing name in tarball")?
-                .to_owned();
-            save_dep(&mut root, &name, manifest["resolved"].clone(), requested);
-            selected.insert(name.clone(), manifest);
-            updates.push(name);
-            continue;
-        }
-        if cmd == "install" && arg.kind == Kind::Directory {
-            let (target, manifest) = arb
-                .local_package(&arg.raw_spec)
-                .map_err(|e| e.to_string())?;
-            let name = manifest["name"]
-                .as_str()
-                .ok_or("Missing name in local package")?;
-            save_dep(&mut root, name, format!("file:{target}").into(), requested);
-            continue;
-        }
-        let name = arg.name.ok_or("EUSAGE: expected package name")?;
-        if !matches!(
-            arg.kind,
-            Kind::Range | Kind::Version | Kind::Tag | Kind::Alias
-        ) {
-            return Err("ENOTSUP: only registry specs supported".into());
-        }
-        if cmd == "uninstall" {
+        if cmd == "update" && specs.is_empty() {
             for section in sections {
-                if let Some(map) = root.get_mut(section).and_then(Value::as_object_mut) {
-                    map.shift_remove(&name);
-                    if map.is_empty() {
-                        root.as_object_mut().unwrap().shift_remove(section);
+                if let Some(map) = root[section].as_object() {
+                    updates.extend(map.keys().cloned())
+                }
+            }
+        }
+        for spec in specs.iter().cloned() {
+            let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
+            if !location.is_empty()
+                && cmd == "install"
+                && matches!(
+                    arg.kind,
+                    Kind::File | Kind::Directory | Kind::Git | Kind::Remote
+                )
+            {
+                return Err(
+                    "ENOTSUP: workspace edits require registry or workspace package names".into(),
+                );
+            }
+            if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
+                let manifest = if arg.kind == Kind::Remote {
+                    modpkg_pacote::remote::manifest(&cfg, &arg)?
+                } else {
+                    if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
+                        return Err(
+                            "EALLOWGIT: use --allow-git=root for direct dependencies".into()
+                        );
+                    }
+                    modpkg_pacote::git::manifest(&cfg, &arg)?
+                };
+                let name = arg.name.unwrap_or(
+                    manifest["name"]
+                        .as_str()
+                        .ok_or("Missing package name")?
+                        .to_owned(),
+                );
+                save_dep(&mut root, &name, arg.raw_spec.into(), requested);
+                selected.insert((location.clone(), name.clone()), manifest);
+                updates.push(name);
+                continue;
+            }
+            if cmd == "install" && arg.kind == Kind::File {
+                if cfg.get("allow-file") == Some("none") {
+                    return Err("EALLOWFILE".into());
+                }
+                let manifest = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
+                let name = manifest["name"]
+                    .as_str()
+                    .ok_or("Missing name in tarball")?
+                    .to_owned();
+                save_dep(&mut root, &name, manifest["resolved"].clone(), requested);
+                selected.insert((location.clone(), name.clone()), manifest);
+                updates.push(name);
+                continue;
+            }
+            if cmd == "install" && arg.kind == Kind::Directory {
+                let (target, manifest) = arb
+                    .local_package(&arg.raw_spec)
+                    .map_err(|e| e.to_string())?;
+                let name = manifest["name"]
+                    .as_str()
+                    .ok_or("Missing name in local package")?;
+                save_dep(&mut root, name, format!("file:{target}").into(), requested);
+                continue;
+            }
+            let name = arg.name.ok_or("EUSAGE: expected package name")?;
+            if !matches!(
+                arg.kind,
+                Kind::Range | Kind::Version | Kind::Tag | Kind::Alias
+            ) {
+                return Err("ENOTSUP: only registry specs supported".into());
+            }
+            if cmd == "uninstall" {
+                for section in sections {
+                    if let Some(map) = root.get_mut(section).and_then(Value::as_object_mut) {
+                        map.shift_remove(&name);
+                        if map.is_empty() {
+                            root.as_object_mut().unwrap().shift_remove(section);
+                        }
                     }
                 }
+            } else if cmd == "update" {
+                updates.push(name)
+            } else {
+                let wanted = if spec == name {
+                    "latest"
+                } else {
+                    &arg.raw_spec
+                };
+                let local = members
+                    .get(&name)
+                    .map(|path| modpkg_package_json::PackageJson::load(path))
+                    .transpose()?
+                    .map(|p| p.content)
+                    .filter(|p| {
+                        p["version"].as_str().is_some_and(|v| {
+                            spec == name || modpkg_node_semver::satisfies(v, wanted)
+                        })
+                    });
+                let use_local = local.is_some();
+                let manifest = if let Some(package) = local {
+                    package
+                } else {
+                    modpkg_pacote::registry::manifest(&cfg, &name, wanted)?
+                };
+                let version = manifest["version"].as_str().ok_or("missing version")?;
+                let save = if arg.kind == Kind::Alias {
+                    arg.raw_spec
+                } else if exact {
+                    version.to_owned()
+                } else if arg.kind == Kind::Range && spec != name {
+                    arg.raw_spec
+                } else {
+                    format!("{}{version}", cfg.get("save-prefix").unwrap_or("^"))
+                };
+                save_dep(&mut root, &name, save.into(), requested);
+                if use_local {
+                    continue;
+                }
+                selected.insert((location.clone(), name.clone()), manifest);
+                updates.push(name);
             }
-        } else if cmd == "update" {
-            updates.push(name)
+        }
+        if location.is_empty() {
+            project_manifest = root.clone();
         } else {
-            let wanted = if spec == name {
-                "latest"
-            } else {
-                &arg.raw_spec
-            };
-            let manifest = modpkg_pacote::registry::manifest(&cfg, &name, wanted)?;
-            let version = manifest["version"].as_str().ok_or("missing version")?;
-            let save = if arg.kind == Kind::Alias {
-                arg.raw_spec
-            } else if exact {
-                version.to_owned()
-            } else if arg.kind == Kind::Range && spec != name {
-                arg.raw_spec
-            } else {
-                format!("{}{version}", cfg.get("save-prefix").unwrap_or("^"))
-            };
-            save_dep(&mut root, &name, save.into(), requested);
-            selected.insert(name.clone(), manifest);
-            updates.push(name);
+            arb = arb
+                .with_workspace_manifest(&dir, root.clone())
+                .map_err(|e| e.to_string())?;
+        }
+        if root != original {
+            pkg.replace(root)?;
+            edits.push((dir.join("package.json"), pkg.render()?));
         }
     }
     let ideal = arb
-        .build_ideal_tree_at(root.clone(), lock.as_ref(), &updates, |edge| {
-            if edge.from.is_empty()
-                && let Some(pkg) = selected.remove(&edge.name)
-            {
+        .build_ideal_tree_at(project_manifest, lock.as_ref(), &updates, |edge| {
+            if let Some(pkg) = selected.remove(&(edge.from.clone(), edge.name.clone())) {
                 return Ok(pkg);
             }
             if edge.from.is_empty()
@@ -273,17 +337,16 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         Some(stage("package-lock.json", &serialized)?)
     };
 
-    let pkg_file = if root != original {
-        pkg.replace(root)?;
-        Some(stage("package.json", &pkg.render()?)?)
-    } else {
-        None
-    };
+    let mut staged = Vec::new();
+    for (path, text) in edits {
+        let file = stage(path.to_str().ok_or("Invalid package path")?, &text)?;
+        staged.push((path, file));
+    }
     if !lock_only {
         reify(&cfg, Some(ideal), run_root)?
     }
-    if let Some(f) = pkg_file {
-        f.persist("package.json").map_err(|e| e.to_string())?;
+    for (path, file) in staged {
+        file.persist(path).map_err(|e| e.to_string())?;
     }
     if let Some(f) = lock_file {
         f.persist("package-lock.json").map_err(|e| e.to_string())?;

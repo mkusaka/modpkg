@@ -865,3 +865,116 @@ fn legacy_peer_deps_applies_to_frozen_and_actual_trees() {
         .edges_out["missing"]
         .missing());
 }
+
+#[cfg(unix)]
+#[test]
+fn workspace_edit_is_in_memory_until_after_reify() {
+    let p = Project::new("workspace-edit");
+    let root = json!({"name":"project","workspaces":["packages/*"]});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let path = p.0.path.join("packages/app");
+    fs::create_dir_all(&path).unwrap();
+    let manifest = path.join("package.json");
+    let original = json!({"name":"app","version":"1.0.0"});
+    fs::write(&manifest, original.to_string()).unwrap();
+    let mut edited = original.clone();
+    edited["dependencies"] = json!({"new-dep":"^1.0.0"});
+    let build = || {
+        Arborist::new(&p.0.path).with_workspace_manifest(&path,edited.clone()).unwrap()
+        .build_ideal_tree_at(root.clone(),None,&["new-dep".into()],|edge|{
+            assert_eq!(edge.from,"packages/app");
+            assert_eq!(fs::read_to_string(&manifest).unwrap(),original.to_string());
+            Ok(json!({"name":"new-dep","version":"1.0.0","integrity":"sha512-fixture","resolved":"https://registry.example/new-dep"}))
+        }).unwrap()
+    };
+    let tree = build();
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(
+        lock["packages"]["packages/app"]["dependencies"],
+        edited["dependencies"]
+    );
+    assert!(lock["packages"][""]["dependencies"].is_null());
+    assert!(p
+        .0
+        .reify_incremental(tree, Default::default(), |_, _| Err(Error::new(
+            "EFETCH", "offline"
+        )))
+        .is_err());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original.to_string());
+    p.assert_preserved();
+    let (_, reused) =
+        p.0.reify_incremental(build(), Default::default(), |node, dest| {
+            assert_eq!(fs::read_to_string(&manifest).unwrap(), original.to_string());
+            fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert!(!reused);
+    assert!(p.0.path.join("node_modules/new-dep/package.json").exists());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original.to_string());
+    let stale = build();
+    fs::write(&manifest, edited.to_string()).unwrap();
+    let err =
+        p.0.reify_incremental(stale, Default::default(), |_, _| panic!("stale workspace"))
+            .unwrap_err();
+    assert_eq!(err.code, "ESTALE");
+    p.write(&lock);
+    p.0.frozen_tree().unwrap();
+}
+
+#[test]
+fn workspace_edit_rejects_undeclared_or_renamed_packages() {
+    let p = Project::new("workspace-guard");
+    let path = p.0.path.join("folder");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let new = || Arborist::new(&p.0.path);
+    assert_eq!(
+        new()
+            .with_workspace_manifest("folder", json!({"name":"other"}))
+            .unwrap_err()
+            .code,
+        "EINVALIDPACKAGEDATA"
+    );
+    let arb = new()
+        .with_workspace_manifest("folder", json!({"name":"app"}))
+        .unwrap();
+    assert_eq!(
+        arb.build_ideal_tree_at(json!({}), None, &[], |_| panic!("no dependencies"))
+            .unwrap_err()
+            .code,
+        "EWORKSPACES"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_bins_link_after_explicit_prepare_and_stay_in_package() {
+    use std::os::unix::fs::symlink;
+    let p = Project::new("workspace-bin");
+    let root = json!({"workspaces":["packages/*"],"allowScripts":{"file:packages/app":true}});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let dir = p.0.path.join("packages/app");
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = json!({"name":"@scope/app","version":"1.0.0","bin":{"app":"app.js"},
+        "scripts":{"prepare":"echo prepared > app.js"}});
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    let tree =
+        p.0.build_ideal_tree_at(root, None, &[], |_| panic!("no registry"))
+            .unwrap();
+    let lock = tree.lockfile_v3().unwrap();
+    p.write(&lock);
+    p.0.reify_tree(tree, Default::default(), |_, _| panic!("no extraction"))
+        .unwrap();
+    let bin = p.0.path.join("node_modules/.bin/app");
+    assert_eq!(fs::read_to_string(&bin).unwrap().trim(), "prepared");
+    assert_eq!(
+        bin.canonicalize().unwrap(),
+        dir.join("app.js").canonicalize().unwrap()
+    );
+    p.0.reify(|_, _| panic!("no extraction")).unwrap();
+    assert!(bin.is_file());
+    fs::remove_file(dir.join("app.js")).unwrap();
+    symlink("../../package.json", dir.join("app.js")).unwrap();
+    assert_eq!(p.0.frozen_tree().unwrap_err().code, "EINVALIDLOCATION");
+}

@@ -70,7 +70,56 @@ impl Arborist {
         Ok((relative, pkg))
     }
 
-    pub(super) fn load_local_nodes(&self, root: &mut Node) -> Result<Inventory, Error> {
+    /// Preview workspace dependency edits without writing package.json.
+    /// Paths are directory names, absolute or relative to this project.
+    pub fn with_workspace_manifest(
+        mut self,
+        path: impl AsRef<Path>,
+        manifest: Value,
+    ) -> Result<Self, Error> {
+        let path = path.as_ref();
+        let invalid = || Error::new("EINVALIDLOCATION", path.display().to_string());
+        let relative = if path.is_absolute() {
+            let base = self.path.canonicalize().map_err(|_| invalid())?;
+            path.strip_prefix(&self.path)
+                .or_else(|_| path.strip_prefix(&base))
+                .map_err(|_| invalid())?
+        } else {
+            path
+        };
+        let (target, original) =
+            self.local_package(&relative.to_str().ok_or_else(invalid)?.replace('\\', "/"))?;
+        if !manifest.is_object()
+            || manifest["name"] != original["name"]
+            || manifest["version"] != original["version"]
+        {
+            return Err(Error::new("EINVALIDPACKAGEDATA", target));
+        }
+        let mut edited = original.clone();
+        for field in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "peerDependenciesMeta",
+            "optionalDependencies",
+        ] {
+            match manifest.get(field) {
+                Some(value) if value.is_object() => edited[field] = value.clone(),
+                None => {
+                    edited.as_object_mut().unwrap().shift_remove(field);
+                }
+                _ => return Err(Error::new("EINVALIDPACKAGEDATA", field)),
+            }
+        }
+        self.overlays.insert(target, (original, edited));
+        Ok(self)
+    }
+
+    pub(super) fn load_local_nodes(
+        &self,
+        root: &mut Node,
+        overlays: &super::Overlays,
+    ) -> Result<Inventory, Error> {
         let mut locals = Inventory::default();
         if self.legacy_peer_deps {
             root.ignore_peers();
@@ -80,6 +129,7 @@ impl Arborist {
                 .map_err(|e| Error::new(e.code, e.message))?;
             root.load_workspaces(workspaces, &self.path)?;
         }
+        let mut applied = std::collections::HashSet::new();
         for edge in root.edges_out.values() {
             if edge.kind != EdgeType::Workspace
                 && !edge.spec.starts_with("file:")
@@ -91,7 +141,16 @@ impl Arborist {
                 self.validate_tarball(&edge.spec)?;
                 continue;
             }
-            let (target, pkg) = self.local_package(&edge.spec)?;
+            let (target, mut pkg) = self.local_package(&edge.spec)?;
+            if let Some((original, edited)) = overlays.get(&target) {
+                if &pkg != original {
+                    return Err(Error::new("ESTALE", format!("Workspace changed: {target}")));
+                }
+                if edge.kind == EdgeType::Workspace {
+                    applied.insert(target.clone());
+                }
+                pkg = edited.clone();
+            }
             let location = format!("node_modules/{}", edge.name);
             let mut link = Node::new(&location, pkg.clone())?;
             link.target = Some(target.clone());
@@ -99,15 +158,31 @@ impl Arborist {
             locals.add(Node::new(&target, pkg)?);
             locals.add(link);
         }
+        if applied.len() != overlays.len() {
+            return Err(Error::new(
+                "EWORKSPACES",
+                "Edited package is not a declared workspace",
+            ));
+        }
         Ok(locals)
     }
 }
 
-pub(super) fn link_directory(location: &str, target: &str, stage: &Path) -> Result<(), Error> {
+pub(super) fn link_directory(
+    location: &str,
+    target: &str,
+    stage: &Path,
+    temporary: bool,
+) -> Result<(), Error> {
     let dest = stage.join(location);
     fs::create_dir_all(dest.parent().unwrap()).map_err(|e| Error::new("EIO", e.to_string()))?;
     let mut relative = PathBuf::new();
     for _ in location.split('/').skip(1) {
+        relative.push("..");
+    }
+    // During the rebuild queues node_modules is still one directory deeper
+    // than its final destination. Bin targets are relative to the link.
+    if temporary {
         relative.push("..");
     }
     relative.push(target);
