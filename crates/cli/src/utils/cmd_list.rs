@@ -156,6 +156,23 @@ pub fn deref(name: &str) -> Option<&'static str> {
     matches.next().is_none().then_some(*command)
 }
 
+fn exec_takes_value(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--registry"
+            | "--cache"
+            | "--fetch-retries"
+            | "--fetch-timeout"
+            | "--min-release-age"
+            | "--workspace"
+            | "-w"
+            | "--package"
+            | "--call"
+            | "-c"
+            | "--script-shell"
+    )
+}
+
 // npm exec accepts either an explicit separator or a positional executable.
 // All tokens after either belong to the child, including npm option names.
 pub fn exec_options_end(args: &[String]) -> usize {
@@ -163,9 +180,7 @@ pub fn exec_options_end(args: &[String]) -> usize {
     while let Some(arg) = args.get(index) {
         match arg.as_str() {
             "--" => break,
-            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
-            | "--min-release-age" | "--workspace" | "-w" | "--package" | "--call" | "-c"
-            | "--script-shell" | "--prefix" => index += 2,
+            a if a == "--prefix" || exec_takes_value(a) => index += 2,
             a if a.starts_with('-') => index += 1,
             _ => break,
         }
@@ -250,18 +265,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 if matches!(
                     args[i].as_str(),
                     "--workspace" | "-w" | "--node-gyp" | "--loglevel" | "--script-shell"
-                ) || (command == "exec"
-                    && matches!(
-                        args[i].as_str(),
-                        "--call"
-                            | "-c"
-                            | "--package"
-                            | "--registry"
-                            | "--cache"
-                            | "--fetch-retries"
-                            | "--fetch-timeout"
-                            | "--min-release-age"
-                    ))
+                ) || (command == "exec" && exec_takes_value(&args[i]))
                 {
                     i += 2;
                 } else if args[i] == "--prefix" {

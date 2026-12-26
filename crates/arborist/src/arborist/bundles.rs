@@ -1,5 +1,6 @@
 //! Bundled archives from build-ideal-tree.js and reify.js. The parent tarball
-//! provides the bytes for every inBundle node, including nested dependencies.
+//! provides the bytes for its bundled descendants. Project-level bundle flags
+//! describe the next pack and still require materializing dependencies.
 use crate::{Error, Node, Tree};
 use serde_json::Value;
 use std::{collections::HashSet, fs, path::Path};
@@ -118,12 +119,25 @@ impl Tree {
         self.validate_bundles()
     }
 
+    /// Project-level bundleDependencies mark packages for a future pack. Only
+    /// dependencies bundled inside an ancestor archive skip extraction.
+    pub fn is_archive_member(&self, node: &Node) -> bool {
+        node.package["inBundle"] == true
+            && node.location.match_indices("/node_modules/").any(|(i, _)| {
+                self.inventory
+                    .get(&node.location[..i])
+                    .is_some_and(|parent| {
+                        !parent.is_top() && names(&parent.package).is_ok_and(|n| !n.is_empty())
+                    })
+            })
+    }
+
     // A lockfile cannot make an arbitrary package a bundle member by setting
     // inBundle. It must be reachable from one of the archive's selected roots.
     pub(super) fn validate_bundles(&self) -> Result<(), Error> {
         let mut reached = HashSet::new();
         for (loc, node) in self.inventory.iter() {
-            if node.is_top() || node.target.is_some() || node.package["inBundle"] == true {
+            if node.is_top() || node.target.is_some() || self.is_archive_member(node) {
                 continue;
             }
             let bundled = names(&node.package)?;
@@ -168,6 +182,32 @@ impl Tree {
                         queue.push(next.clone());
                     }
                 }
+            }
+        }
+        if let Some(root) = self.root() {
+            let mut queue: Vec<_> = names(&root.package)?
+                .iter()
+                .filter_map(|name| root.edges_out.get(name)?.to.clone())
+                .collect();
+            let mut seen = HashSet::new();
+            while let Some(location) = queue.pop() {
+                if !seen.insert(location.clone()) {
+                    continue;
+                }
+                let package = &self.inventory.nodes[&location];
+                if package.package["inBundle"] == true && !self.is_archive_member(package) {
+                    reached.insert(location);
+                }
+                if let Some(target) = &package.target {
+                    queue.push(target.clone());
+                }
+                queue.extend(
+                    package
+                        .edges_out
+                        .values()
+                        .filter(|e| e.kind != crate::EdgeType::Dev)
+                        .filter_map(|e| e.to.clone()),
+                );
             }
         }
         for (loc, node) in self.inventory.iter() {

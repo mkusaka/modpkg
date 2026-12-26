@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub fn query(args: &[String], _json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
     let mut frozen = false;
     let mut expected = None;
     let mut count = None;
@@ -34,7 +34,9 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
     }
     let selector = selector.ok_or("EUSAGE: query <selector>")?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let root = if frozen && cwd.join("package-lock.json").is_file() {
+    let root = if let Some(root) = &selection.workspace_prefix {
+        root.clone()
+    } else if frozen && cwd.join("package-lock.json").is_file() {
         cwd
     } else {
         super::prefix::local_prefix()?

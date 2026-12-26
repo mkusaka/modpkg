@@ -244,6 +244,12 @@ fn omit_unsupported_optional_platform_and_keep_lock_unchanged() {
     lock["packages"]["node_modules/a"]["optional"] = json!(true);
     fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
     p.write(&lock);
+    let preview =
+        p.0.frozen_tree()
+            .unwrap()
+            .inert(Default::default())
+            .unwrap();
+    assert_eq!(preview.into_iter().collect::<Vec<_>>(), ["node_modules/a"]);
     let installed = p.0.reify(|_, _| panic!("unexpected extraction")).unwrap();
     assert_eq!(installed.inventory.iter().len(), 1);
     assert!(!p.0.path.join("node_modules/a").exists());
@@ -471,6 +477,7 @@ fn dev_optional_and_peer_omissions() {
             omit,
             ..Default::default()
         };
+        let preview = tree.inert(options).unwrap();
         let installed =
             p.0.reify_with_options(options, |node, dest| {
                 let mut pkg = node.package.clone();
@@ -487,6 +494,7 @@ fn dev_optional_and_peer_omissions() {
             ("prod", false),
         ] {
             let loc = format!("node_modules/{name}");
+            assert_eq!(preview.contains(&loc), missing);
             assert_eq!(
                 installed.inventory.get(&loc).is_none(),
                 missing,
@@ -1304,4 +1312,75 @@ fn wildcard_dependencies_require_a_concrete_lock_version() {
     p.write(&lock);
     assert_eq!(p.0.frozen_tree().unwrap_err().code, "EINVALIDLOCK");
     p.assert_preserved();
+}
+
+// npm/cli's own lock has registry dependencies with version and dependency
+// declarations but neither resolved nor integrity. Keep the trusted identity.
+#[test]
+fn sparse_registry_entries_keep_identity_and_lock_bytes() {
+    for (name, spec) in [("a", "^1"), ("@scope/target", "npm:@scope/target@^1")] {
+        let p = Project::new("sparse-lock");
+        let root = json!({"dependencies":{"a":spec}});
+        fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+        let lock = json!({"lockfileVersion":3,"packages":{"":root,
+            "node_modules/a":{"name":name,"version":"1.0.0","dependencies":{"b":"2"}},
+            "node_modules/a/node_modules/b":{"version":"2.0.0"}
+        }});
+        p.write(&lock);
+        let previous = fs::read(p.0.path.join("package-lock.json")).unwrap();
+        let mut fetched = Vec::new();
+        p.0.reify(|node, dest| {
+            assert_eq!(node.registry_names, [node.package_name()]);
+            fetched.push(node.package_name().to_owned());
+            fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(fetched, [name, "b"]);
+        assert_eq!(
+            fs::read(p.0.path.join("package-lock.json")).unwrap(),
+            previous
+        );
+    }
+}
+
+#[test]
+fn sparse_registry_entries_never_fill_partial_or_untrusted_records() {
+    let p = Project::new("sparse-lock-invalid");
+    for meta in [
+        json!({"version":"1.0.0","resolved":"https://registry.example/a"}),
+        json!({"version":"1.0.0","integrity":"sha512-fixture"}),
+        json!({"version":"1.0.0","name":"other"}),
+        json!({"version":"1.0.0","integrity":null,"resolved":null}),
+        json!({"version":"1.0.0","resolved":"ftp://example/a","integrity":"sha512-fixture"}),
+    ] {
+        let mut lock = lockfile();
+        lock["packages"]["node_modules/a"] = meta;
+        p.write(&lock);
+        assert!(p
+            .0
+            .reify(|_, _| panic!("No registry fallback for malformed metadata"))
+            .is_err());
+        p.assert_preserved();
+    }
+}
+
+#[test]
+fn project_bundle_members_are_still_extracted_from_the_registry() {
+    let p = Project::new("project-bundle");
+    let root = json!({"dependencies":{"a":"^1"},"bundleDependencies":["a"]});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let lock = json!({"lockfileVersion":3,"packages":{"":root,
+        "node_modules/a":{"version":"1.0.0","inBundle":true,"dependencies":{"b":"^2"}},
+        "node_modules/b":{"version":"2.0.0","inBundle":true,"resolved":"https://registry.example/b","integrity":"sha512-fixture"}
+    }});
+    p.write(&lock);
+    let mut fetched = Vec::new();
+    p.0.reify(|node, dest| {
+        fetched.push(node.name.clone());
+        fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(fetched, ["a", "b"]);
 }

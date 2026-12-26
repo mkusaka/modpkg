@@ -11,6 +11,14 @@ pub struct Selection {
 }
 
 pub fn select(args: &[String]) -> Result<Selection, String> {
+    select_inner(args, false)
+}
+
+pub fn select_implicit(args: &[String]) -> Result<Selection, String> {
+    select_inner(args, true)
+}
+
+fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
     let mut all = None;
     let mut include_root = false;
     let mut filters = vec![];
@@ -42,6 +50,24 @@ pub fn select(args: &[String]) -> Result<Selection, String> {
         return Err("Can not use --no-workspaces and --workspace at the same time".into());
     }
     let prefix = super::prefix::local_prefix()?;
+    if implicit
+        && all != Some(false)
+        && filters.is_empty()
+        && let Some((name, root)) = super::prefix::workspace_parent(&prefix)?
+    {
+        let mut targets = vec![];
+        if include_root {
+            let pkg = PackageJson::load(&root)?;
+            let root_name = pkg.content["name"].as_str().unwrap_or("undefined");
+            targets.push((Some(root_name.to_owned()), root.clone()));
+        }
+        targets.push((Some(name), prefix));
+        return Ok(Selection {
+            workspace_prefix: Some(root),
+            args: rest,
+            targets,
+        });
+    }
     if all != Some(true) && filters.is_empty() {
         return Ok(Selection {
             workspace_prefix: None,

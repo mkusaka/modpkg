@@ -36,7 +36,7 @@ pub fn min_satisfying<'a>(versions: &[&'a str], r: &str) -> Option<&'a str> {
 mod min_version;
 mod outside;
 pub use min_version::{min_version, min_version_with};
-pub use outside::{gtr, ltr, outside};
+pub use outside::{gtr, gtr_with, ltr, ltr_with, outside};
 mod simplify;
 mod subset;
 pub use simplify::{simplify, simplify_with};

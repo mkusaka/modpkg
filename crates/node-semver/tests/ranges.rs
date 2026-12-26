@@ -218,3 +218,134 @@ fn outside_invalid_direction() {
         .is_err()
     );
 }
+
+// Additional differential cases verified against the pinned node-semver.
+#[test]
+fn simplify_invalid_range_and_singleton() {
+    assert_eq!(
+        simplify(&["1.0.0", "2.0.0"], "not-a-range").as_deref(),
+        Ok("")
+    );
+    assert_eq!(simplify(&["foo"], "*").as_deref(), Ok(""));
+    assert_eq!(simplify(&["foo", "1.0.0"], "*"), Err(Error::InvalidVersion));
+    assert_eq!(
+        simplify_with(
+            &["01.0.0", "2.0.0"],
+            ">=01.0.0",
+            Options {
+                loose: true,
+                ..Options::default()
+            }
+        )
+        .as_deref(),
+        Ok("*")
+    );
+}
+
+#[test]
+fn minimum_version_drops_comparator_build_metadata() {
+    for (range, expected) in [
+        (">1.0.0+build", "1.0.1"),
+        (">=v1.0.0+build", "1.0.0"),
+        (">1.0.0-pre+build", "1.0.0-pre.0"),
+        (">=01.0.0+build", "1.0.0"),
+    ] {
+        let v = min_version_with(
+            range,
+            Options {
+                loose: true,
+                ..Options::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(v.to_string(), expected);
+        assert!(v.build.is_empty());
+    }
+}
+
+#[test]
+fn wildcard_patch_prerelease_is_checked_before_expansion() {
+    for (suffix, strict, loose) in [
+        ("-beta", true, true),
+        ("-", false, true),
+        ("-bad/", false, false),
+        ("-01", false, true),
+        ("pre", false, true),
+        ("-a..b", false, false),
+    ] {
+        for (is_loose, valid) in [(false, strict), (true, loose)] {
+            let o = Options {
+                loose: is_loose,
+                include_prerelease: false,
+            };
+            let expected = valid.then_some(">=1.0.0 <1.1.0-0");
+            for prefix in ["1.0.x", "~1.0.*", "~>1.0.X"] {
+                let raw = format!("{prefix}{suffix}");
+                assert_eq!(
+                    valid_range_with(&raw, o).as_deref(),
+                    expected,
+                    "{raw} {o:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wildcard_order_is_enforced_only_by_plain_xranges() {
+    for loose in [false, true] {
+        let o = Options {
+            loose,
+            include_prerelease: false,
+        };
+        for raw in ["1.x.2", "x.1.2", "=1.x.2", ">1.x.2"] {
+            assert_eq!(valid_range_with(raw, o), None, "{raw} {o:?}");
+        }
+        for (raw, expected) in [
+            ("^1.x.2", ">=1.0.0 <2.0.0-0"),
+            ("~1.x.2", ">=1.0.0 <2.0.0-0"),
+            ("^x.1.2", "*"),
+            ("~x.1.2", "*"),
+            ("1.x.2 - 2.x.4", ">=1.0.0 <3.0.0-0"),
+        ] {
+            assert_eq!(
+                valid_range_with(raw, o).as_deref(),
+                Some(expected),
+                "{raw} {o:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn comparator_normalization_order() {
+    for (raw, expected) in [
+        ("==x", "*"),
+        ("==1", ">=1.0.0 <2.0.0-0"),
+        ("~ > 1.2.3", ">=1.2.3 <1.3.0-0"),
+        ("~= 1.2.3", ">=1.2.3 <1.3.0-0"),
+        ("^= 1.2.3", ">=1.2.3 <2.0.0-0"),
+        (">=v0.0.0", ">=0.0.0"),
+        (">=0.0.0+build", "*"),
+    ] {
+        assert_eq!(valid_range(raw).as_deref(), Some(expected), "{raw}");
+    }
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    for (raw, expected) in [
+        ("1.2.3 - broken", "1.2.3"),
+        ("broken - 1.2.3", "1.2.3"),
+        (">==0.0.0", ">=0.0.0"),
+        ("==1.2.3", "1.2.3"),
+    ] {
+        assert_eq!(valid_range(raw), None, "{raw}");
+        assert_eq!(
+            valid_range_with(raw, loose).as_deref(),
+            Some(expected),
+            "{raw}"
+        );
+    }
+}

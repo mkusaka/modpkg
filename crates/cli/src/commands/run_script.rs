@@ -75,7 +75,7 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>) {
 }
 
 pub fn run(args: &[String], command: &str) -> Result<i32, String> {
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
     let args = &selection.args;
     let prefix = selection
         .workspace_prefix

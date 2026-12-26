@@ -118,24 +118,40 @@ struct Partial {
     precision: usize,
 }
 impl Partial {
-    fn parse(s: &str, o: Options) -> Result<Self, Error> {
+    fn parse(s: &str, o: Options, plain_xrange: bool) -> Result<Self, Error> {
         if let Ok(version) = SemVer::parse_with(s, o) {
             return Ok(Self {
                 version,
                 precision: 3,
             });
         }
-        let s = s.trim_start_matches('v');
+        let s = s.trim_start_matches(['v', '=']);
         let mut digits = [0; 3];
         let mut precision = 0;
         let mut parts = s.splitn(3, '.');
         for (idx, part) in parts.by_ref().enumerate() {
             let part = if idx == 2 {
-                part.split_once('-').map_or(part, |(v, _)| v)
+                let width = match part.as_bytes().first() {
+                    Some(b'x' | b'X' | b'*') => 1,
+                    _ => part.bytes().take_while(u8::is_ascii_digit).count(),
+                };
+                let (patch, suffix) = part.split_at(width);
+                // XRANGEPLAIN accepts prerelease suffixes on wildcard patches.
+                // Validate the suffix even though expansion drops it.
+                if !suffix.is_empty() {
+                    SemVer::parse_with(&format!("0.0.0{suffix}"), o)?;
+                }
+                patch
             } else {
                 part
             };
             if matches!(part, "x" | "X" | "*") {
+                continue;
+            }
+            // Only replaceXRange enforces invalidXRangeOrder. Tildes,
+            // carets and hyphens expand up to the first wildcard.
+            if idx != precision && !plain_xrange {
+                number(part, o.loose)?;
                 continue;
             }
             if idx != precision || idx >= 2 {
@@ -176,8 +192,8 @@ impl Partial {
     }
 }
 fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
-    let lo = Partial::parse(a, o)?;
-    let hi = Partial::parse(b, o)?;
+    let lo = Partial::parse(a, o, false)?;
+    let hi = Partial::parse(b, o, false)?;
     let mut out = vec![];
     if lo.precision > 0 {
         out.push(lo.lower(o));
@@ -199,7 +215,12 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
     } else {
         split_operator(token)
     };
-    let p = Partial::parse(s, o)?;
+    let s = if matches!(op, "^" | "~") {
+        s.trim_start_matches(['v', '='])
+    } else {
+        s
+    };
+    let p = Partial::parse(s, o, !matches!(op, "^" | "~"))?;
     let v = &p.version;
     if p.precision == 0 {
         return Ok(if matches!(op, ">" | "<") {
@@ -231,7 +252,8 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
         return Ok(vec![lo, format!("<{}-0", p.next(idx))]);
     }
     if p.precision == 3 {
-        return Ok(vec![format!("{op}{v}")]);
+        // The >=0.0.0 wildcard check precedes comparator normalization.
+        return Ok(vec![token.to_owned()]);
     }
     let z = if o.include_prerelease { "-0" } else { "" };
     Ok(vec![match op {
@@ -259,8 +281,10 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
         .collect();
     let mut list = vec![];
     let mut valid = normalized.is_empty();
-    if let [from, "-", to] = words.as_slice() {
-        list = hyphen_replace(from, to, o)?;
+    if let [from, "-", to] = words.as_slice()
+        && let Ok(expanded) = hyphen_replace(from, to, o)
+    {
+        list = expanded;
         valid = true;
     } else {
         let mut iter = words.iter().copied().peekable();
@@ -272,10 +296,17 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
                 continue;
             }
             let mut token = word.to_string();
+            if word == "~" && iter.peek() == Some(&">") {
+                iter.next();
+                token.push('>');
+            }
             if (word.ends_with('=')
                 && !word.ends_with("==")
                 && word.bytes().any(|b| b.is_ascii_digit()))
-                || matches!(word, "~" | "~>" | "^" | "<" | "<=" | ">" | ">=" | "=")
+                || matches!(
+                    word,
+                    "~" | "~>" | "^" | "~=" | "^=" | "<" | "<=" | ">" | ">=" | "="
+                )
             {
                 if word.starts_with(['~', '^']) {
                     while iter.peek() == Some(&"") {
@@ -306,7 +337,11 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
             continue;
         }
         let c = Comparator::parse_with(&s, o)?;
-        if s == "<0.0.0-0" {
+        if c.operator == "<"
+            && c.semver
+                .as_ref()
+                .is_some_and(|v| v.core() == [0, 0, 0] && v.prerelease == ["0"])
+        {
             return Ok(vec![c]);
         }
         if !out.contains(&c) {

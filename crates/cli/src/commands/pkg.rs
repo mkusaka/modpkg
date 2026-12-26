@@ -1,5 +1,5 @@
 // Partial Rust port of npm/cli lib/commands/pkg.js.
-use super::workspaces::{Selection, select};
+use super::workspaces::{Selection, select_implicit};
 use crate::utils::queryable;
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
@@ -11,7 +11,7 @@ struct Options {
 }
 
 fn options(args: &[String], json: bool) -> Result<Options, String> {
-    let mut selection = select(args)?;
+    let mut selection = select_implicit(args)?;
     let prefix = selection
         .workspace_prefix
         .as_deref()

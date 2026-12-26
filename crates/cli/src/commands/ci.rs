@@ -152,6 +152,29 @@ pub(super) fn extract_node(
     node: &modpkg_arborist::Node,
     dest: &Path,
 ) -> Result<(), Error> {
+    // npm can omit both distribution fields. Derive the registry from the
+    // validated incoming edge and resolve only the exact locked version.
+    if node.package.get("resolved").is_none() && node.package.get("integrity").is_none() {
+        let [name] = node.registry_names.as_slice() else {
+            return Err(Error::new(
+                "ERESOLVED",
+                "Expected a single trusted registry identity",
+            ));
+        };
+        let version = node
+            .version
+            .as_deref()
+            .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+        let pkg = modpkg_pacote::registry::manifest(cfg, name, version)
+            .map_err(|e| Error::new("EFETCH", e))?;
+        if pkg["name"] != *name || pkg["version"] != version {
+            return Err(Error::new("EMANIFESTMISMATCH", &node.name));
+        }
+        let mut hydrated = node.clone();
+        hydrated.package["resolved"] = pkg["resolved"].clone();
+        hydrated.package["integrity"] = pkg["integrity"].clone();
+        return extract_node(cfg, root, &hydrated, dest);
+    }
     let url = node.package["resolved"]
         .as_str()
         .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
@@ -262,18 +285,21 @@ pub fn reify_quiet(
     let mut changed = 0;
     let mut removed = 0;
     if !unchanged {
-        let flags = dry.then(|| tree.calc_dep_flags(Default::default()));
+        let inert = dry
+            .then(|| tree.inert(options))
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let omitted = |loc: &str| {
-            flags
+            inert
                 .as_ref()
-                .is_some_and(|map| map.get(loc).is_some_and(|f| f.should_omit(options.omit)))
+                .is_some_and(|locations| locations.contains(loc))
         };
         for (loc, n) in tree
             .inventory
             .iter()
             .filter(|(k, _)| k.starts_with("node_modules/") || k.contains("/node_modules/"))
         {
-            if omitted(loc) || n.package["inBundle"] == true {
+            if omitted(loc) || tree.is_archive_member(n) {
                 continue;
             }
             match actual.as_ref().and_then(|t| t.inventory.get(loc)) {

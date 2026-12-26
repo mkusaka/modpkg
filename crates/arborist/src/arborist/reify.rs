@@ -123,6 +123,36 @@ impl Drop for Stage {
     }
 }
 
+impl Tree {
+    /// Predict the set skipped by reify before extraction. A failed fetch can
+    /// make additional optional dependencies inert during the actual install.
+    pub fn inert(&self, options: ReifyOptions) -> Result<IndexSet<String>, Error> {
+        self.inert_with_flags(options, &self.calc_dep_flags(Flags::default()))
+    }
+
+    fn inert_with_flags(
+        &self,
+        options: ReifyOptions,
+        flags: &indexmap::IndexMap<&str, Flags>,
+    ) -> Result<IndexSet<String>, Error> {
+        let environment = Environment::current();
+        let mut inert = IndexSet::new();
+        for (location, node) in self.inventory.iter() {
+            if flags[location].should_omit(options.omit) {
+                inert.insert(location.to_owned());
+                continue;
+            }
+            if let Err(err) = check_platform(&node.package, false, environment) {
+                if !flags[location].optional {
+                    return Err(Error::new(err.code, format!("{}: {location}", err.message)));
+                }
+                inert.extend(self.optional_set(location, &inert).unwrap());
+            }
+        }
+        Ok(inert)
+    }
+}
+
 impl Arborist {
     pub fn frozen_tree(&self) -> Result<Tree, Error> {
         self.frozen_tree_with_options(ReifyOptions::default())
@@ -260,7 +290,9 @@ impl Arborist {
             }) {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
-            if meta["inBundle"] == true {
+            if meta.get("resolved").is_none() && meta.get("integrity").is_none() {
+                // Verify the registry identity from resolved incoming edges
+                // after constructing the graph. Do not infer it from the path.
                 continue;
             }
             if let Some(url) = meta["resolved"].as_str().filter(|s| s.starts_with("git+")) {
@@ -310,6 +342,9 @@ impl Arborist {
                 || !meta["integrity"].as_str().is_some_and(|s| !s.is_empty())
                 || meta["version"].as_str().is_none()
             {
+                if meta["inBundle"] == true {
+                    return Err(Error::new("EINVALIDBUNDLE", location));
+                }
                 return Err(Error::new(
                     "ENOTSUP",
                     format!("Expected registry metadata for {location}"),
@@ -323,6 +358,25 @@ impl Arborist {
         tree.validate_bundles()?;
         let flags = tree.flags_for_install(Flags::default(), true);
         for (location, node) in tree.inventory.iter() {
+            if !node.is_top()
+                && node.target.is_none()
+                && !tree.is_archive_member(node)
+                && node.package.get("resolved").is_none()
+            {
+                let names = tree.registry_package_names(node);
+                if names.len() != 1
+                    || names[0] != node.package_name()
+                    || !node
+                        .version
+                        .as_deref()
+                        .is_some_and(|v| modpkg_node_semver::valid(v).is_some())
+                {
+                    return Err(Error::new(
+                        "EINVALIDLOCK",
+                        format!("Missing registry identity for {location}"),
+                    ));
+                }
+            }
             if node.package["resolved"]
                 .as_str()
                 .is_some_and(|s| s.starts_with("git+"))
@@ -504,21 +558,8 @@ impl Arborist {
             tree.root()
                 .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?,
         );
-        let environment = Environment::current();
         let flags = tree.calc_dep_flags(Flags::default());
-        let mut inert = IndexSet::new();
-        for (location, node) in tree.inventory.iter() {
-            if flags[location].should_omit(options.omit) {
-                inert.insert(location.to_owned());
-                continue;
-            }
-            if let Err(err) = check_platform(&node.package, false, environment) {
-                if !flags[location].optional {
-                    return Err(Error::new(err.code, format!("{}: {location}", err.message)));
-                }
-                inert.extend(tree.optional_set(location, &inert).unwrap());
-            }
-        }
+        let mut inert = tree.inert_with_flags(options, &flags)?;
         self.root_script(&tree, "preinstall", options)?;
         if incremental && inert.is_empty() && self.unchanged(&tree, options) {
             self.finish_install(&tree, options)?;
@@ -546,7 +587,7 @@ impl Arborist {
             for batch in level.chunks(limit) {
                 let mut jobs = Vec::new();
                 for &(location, node) in batch {
-                    if inert.contains(location) || node.package["inBundle"] == true {
+                    if inert.contains(location) || tree.is_archive_member(node) {
                         continue;
                     }
                     let dest = stage.0.join(location);
@@ -561,7 +602,7 @@ impl Arborist {
                 };
                 let bundled = batch
                     .iter()
-                    .filter(|(_, node)| node.package["inBundle"] == true)
+                    .filter(|(_, node)| tree.is_archive_member(node))
                     .map(|(loc, node)| ((*node, stage.0.join(loc)), Ok(())));
                 for ((node, dest), result) in jobs.into_iter().zip(results).chain(bundled) {
                     let location = node.location.as_str();
@@ -605,7 +646,7 @@ impl Arborist {
                             !tree
                                 .inventory
                                 .get(&key)
-                                .is_some_and(|child| child.package["inBundle"] == true)
+                                .is_some_and(|child| tree.is_archive_member(child))
                         })
                     {
                         return Err(Error::new(

@@ -265,3 +265,88 @@ fn workspace_selection_and_hoisted_dependencies() {
     run(root, &["explain", "first", "--no-workspaces"], false);
     run(root, &["explain", "shared", "--no-workspaces"], true);
 }
+
+#[test]
+fn workspace_link_resolution_and_declared_missing_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({"name":"root","version":"1.0.0","workspaces":["packages/*"],"dependencies":{"@org/a":"*"}});
+    manifest(root, "", pkg.clone());
+    let a = json!({"name":"@org/a","version":"1.2.3"});
+    let b = json!({"name":"b","version":"1.0.0"});
+    manifest(root, "packages/a", a.clone());
+    manifest(root, "packages/b", b.clone());
+    fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":{
+            "":pkg,"packages/a":a,"packages/b":b,
+            "node_modules/@org/a":{"link":true,"resolved":"packages/a"},
+            "node_modules/b":{"link":true,"resolved":"packages/b"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let frozen = read_json(root, &["ls", "--package-lock-only"], true);
+    assert_eq!(
+        frozen["dependencies"]["@org/a"]["resolved"],
+        "file:../../packages/a"
+    );
+    assert_eq!(
+        frozen["dependencies"]["b"]["resolved"],
+        "file:../packages/b"
+    );
+    let implicit = read_json(
+        &root.join("packages/a"),
+        &["ls", "--package-lock-only"],
+        true,
+    );
+    assert_eq!(implicit["dependencies"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        implicit["dependencies"]["@org/a"],
+        frozen["dependencies"]["@org/a"]
+    );
+    let actual = read_json(root, &["ls"], false);
+    assert_eq!(actual["dependencies"]["@org/a"]["missing"], true);
+    assert!(
+        actual["dependencies"]["@org/a"]["required"]
+            .as_str()
+            .unwrap()
+            .starts_with("file:")
+    );
+    assert_eq!(
+        actual["dependencies"]["b"]["resolved"],
+        "file:../packages/b"
+    );
+}
+
+#[test]
+fn selected_workspace_link_dependencies_reset_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({"name":"root","workspaces":["packages/*"]});
+    let a = json!({"name":"a","version":"1.0.0","dependencies":{"b":"1"}});
+    let b = json!({"name":"b","version":"1.0.0","dependencies":{"third":"*"}});
+    manifest(root, "", pkg.clone());
+    manifest(root, "packages/a", a.clone());
+    manifest(root, "packages/b", b.clone());
+    fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":{
+            "":pkg,"packages/a":a,"packages/b":b,
+            "node_modules/a":{"link":true,"resolved":"packages/a"},
+            "node_modules/b":{"link":true,"resolved":"packages/b"},
+            "node_modules/third":{"version":"2.0.0"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let value = read_json(
+        root,
+        &["ls", "--package-lock-only", "--depth=0", "-w", "a"],
+        true,
+    );
+    assert_eq!(
+        value["dependencies"]["a"]["dependencies"]["b"]["dependencies"]["third"]["version"],
+        "2.0.0"
+    );
+}

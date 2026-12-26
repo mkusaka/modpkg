@@ -126,6 +126,10 @@ impl Tree {
                 n.package["resolved"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("http"))
+                    || (!n.is_top()
+                        && n.target.is_none()
+                        && n.package.get("resolved").is_none()
+                        && !self.is_archive_member(n))
             })
             .map(|(location, node)| (location.to_owned(), self.registry_package_names(node)))
             .collect();

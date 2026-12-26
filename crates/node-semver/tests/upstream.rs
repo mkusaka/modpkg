@@ -156,6 +156,8 @@ fn outside_ranges() {
                 Ok(expected),
                 "{v} {direction} {r}"
             );
+            let check = if direction == ">" { gtr_with } else { ltr_with };
+            assert_eq!(check(v, r, options(o)), Ok(expected), "{v} {direction} {r}");
         }
     }
 }

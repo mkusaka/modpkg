@@ -164,6 +164,13 @@ def workspaces(root, command):
             assert (root / "node_modules" / name).resolve() == path.resolve()
             results.append(json.loads((path / "package.json").read_text()))
         results.append(json.loads((root / "package-lock.json").read_text()))
+    member = root / "packages" / "server"
+    for args in [["install", "shared"], ["uninstall", "shared"]]:
+        subprocess.run(command + args + ["--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+                       cwd=member, check=True, timeout=30, stdout=subprocess.PIPE)
+        assert not (member / "package-lock.json").exists()
+        for path in [member / "package.json", root / "package.json", root / "package-lock.json"]:
+            results.append(json.loads(path.read_text()))
     return results
 
 
@@ -238,6 +245,22 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     expected = repair(Path(d) / "npm-repair", oracle, registry)
     found = repair(Path(d) / "mod-repair", [binary], registry)
     assert found == expected, (found, expected)
+    # Distribution fields may both be absent in an npm-generated lock.
+    for label, command in [("npm", oracle), ("mod", [binary])]:
+        project = Path(d) / (label + "-minimal")
+        project.mkdir()
+        root = {"name": "app", "version": "1.0.0", "dependencies": {"multi": "*"}}
+        lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
+                "packages": {"": root, "node_modules/multi": {"version": "1.0.0"}}}
+        (project / "package.json").write_text(json.dumps(root))
+        path = project / "package-lock.json"
+        path.write_text(json.dumps(lock))
+        for extra in [[], ["--offline"]]:
+            subprocess.run(command + ["ci", "--registry", registry, "--ignore-scripts", "--no-audit",
+                           "--cache", str(project / "cache")] + extra, cwd=project,
+                           check=True, timeout=30, stdout=subprocess.PIPE)
+            assert path.read_text() == json.dumps(lock)
+            assert json.loads((project / "node_modules/multi/package.json").read_text())["version"] == "1.0.0"
     prefix = Path(d) / "global"
     def global_run(*args):
         subprocess.run([binary, *args, "-g", "--prefix", str(prefix), "--registry", registry,

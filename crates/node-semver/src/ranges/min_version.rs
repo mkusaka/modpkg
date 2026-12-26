@@ -17,6 +17,8 @@ pub fn min_version_with(s: &str, o: crate::Options) -> Result<Option<SemVer>, Er
             set.iter()
                 .filter_map(|c| {
                     let mut v = c.semver.clone()?;
+                    // Upstream clones comparator.semver.version, without build metadata.
+                    v.build.clear();
                     match c.operator {
                         ">" => {
                             if v.prerelease.is_empty() {

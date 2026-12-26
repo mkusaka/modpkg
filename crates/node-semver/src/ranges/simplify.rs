@@ -7,17 +7,27 @@ pub fn simplify_with<'a>(
     range: impl Into<RangeInput<'a>>,
     o: Options,
 ) -> Result<String, Error> {
-    let input = range.into();
-    let r = Range::from_input(input, o)?;
-    let range = match input {
-        RangeInput::Raw(raw) => raw,
-        _ => &r.raw,
-    };
+    // JavaScript's sort never calls compare for a single element. An invalid
+    // singleton is then rejected by satisfies, leaving no matching versions.
+    if let [s] = versions
+        && SemVer::parse_with(s, o).is_err()
+    {
+        return Ok(String::new());
+    }
     let mut sorted = versions
         .iter()
         .map(|s| SemVer::parse_with(s, o).map(|v| (v, *s)))
         .collect::<Result<Vec<_>, _>>()?;
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let input = range.into();
+    // satisfies returns false on invalid ranges.
+    let Ok(r) = Range::from_input(input, o) else {
+        return Ok(String::new());
+    };
+    let range = match input {
+        RangeInput::Raw(raw) => raw,
+        _ => &r.raw,
+    };
     let mut first = None;
     let mut groups = vec![];
     for (i, (v, _)) in sorted.iter().enumerate() {

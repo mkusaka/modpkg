@@ -54,7 +54,12 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut requested = None;
     let mut save = None;
     let mut exact = false;
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
+    // Workspace edits target the selected manifest, but the lockfile and
+    // dependency tree belong to the root project.
+    if let Some(root) = &selection.workspace_prefix {
+        std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+    }
     let mut it = selection.args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {

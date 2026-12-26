@@ -122,7 +122,7 @@ fn human(node: &Value, depth: usize) -> String {
 }
 
 pub fn explain(args: &[String], json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let args = &selection.args;
     if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {

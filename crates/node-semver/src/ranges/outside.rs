@@ -1,10 +1,16 @@
 use crate::{Comparator, Error, Options, Range, SemVer};
 
 pub fn gtr(v: &str, r: &str) -> Result<bool, Error> {
-    outside(v, r, ">", Options::default())
+    gtr_with(v, r, Options::default())
+}
+pub fn gtr_with(v: &str, r: &str, o: Options) -> Result<bool, Error> {
+    outside(v, r, ">", o)
 }
 pub fn ltr(v: &str, r: &str) -> Result<bool, Error> {
-    outside(v, r, "<", Options::default())
+    ltr_with(v, r, Options::default())
+}
+pub fn ltr_with(v: &str, r: &str, o: Options) -> Result<bool, Error> {
+    outside(v, r, "<", o)
 }
 pub fn outside(v: &str, r: &str, direction: &str, o: Options) -> Result<bool, Error> {
     let version = SemVer::parse_with(v, o)?;

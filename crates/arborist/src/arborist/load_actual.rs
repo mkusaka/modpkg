@@ -160,6 +160,19 @@ impl Tree {
             .values()
             .filter(|edge| edge.kind == crate::EdgeType::Workspace && edge.to.is_none())
         {
+            // Only undeclared workspaces may be intentionally absent. An
+            // explicitly declared dependency still needs its installed link.
+            if [
+                "dependencies",
+                "devDependencies",
+                "optionalDependencies",
+                "peerDependencies",
+            ]
+            .iter()
+            .any(|key| root.package[*key].get(&edge.name).is_some())
+            {
+                continue;
+            }
             let Some(target) = edge
                 .spec
                 .strip_prefix("file:")

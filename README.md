@@ -76,9 +76,15 @@ are not a coverage percentage.
 npm install --prefix target/oracle --ignore-scripts --no-audit --no-fund npm@12.2.3
 oracle=target/oracle/node_modules/npm/bin/npm-cli.js
 python3 tools/compatibility.py target/debug/mod "$oracle"
+python3 tools/npm-monorepo.py target/debug/mod "$oracle" ../upstream/cli
 cargo +ohm build --release --locked --bin mod
 python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compare-serial
 ```
+
+The monorepo test copies npm's own lockfile and workspace manifests to an
+empty directory. It compares dry-run package paths, names and versions with
+and without development, optional and peer dependencies across all eight
+combinations. It does not download the dependency tree.
 
 The differential test checks local help against the command list in the pinned npm release. It uses isolated projects and a loopback registry and
 compares package queries, installed payload files, lock mismatch rejection,

@@ -52,6 +52,21 @@ fn human(items: &[Item<'_>], index: usize, prefix: &str) {
     }
 }
 
+// Arborist Link.resolved is relative to the link's containing directory.
+fn link_resolved(location: &str, target: &str) -> String {
+    let parent = location.rsplit_once('/').map_or("", |(p, _)| p);
+    let mut from = parent.split('/').filter(|s| !s.is_empty()).peekable();
+    let mut to = target.split('/').filter(|s| !s.is_empty()).peekable();
+    while from.peek().is_some() && from.peek() == to.peek() {
+        from.next();
+        to.next();
+    }
+    format!(
+        "file:{}",
+        from.map(|_| "..").chain(to).collect::<Vec<_>>().join("/")
+    )
+}
+
 fn parse_depth(value: &str) -> Result<usize, String> {
     value.parse().map_err(|_| "EUSAGE: invalid depth".into())
 }
@@ -84,7 +99,7 @@ fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
 }
 
 pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let args = &selection.args;
     let mut omit = HashSet::new();
@@ -160,6 +175,12 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     if root.errors.iter().any(|e| e.code == "EJSONPARSE") {
         return Err("EJSONPARSE: Failed to parse root package.json".into());
     }
+    let workspace_paths: HashSet<_> = root
+        .edges_out
+        .values()
+        .filter(|e| e.kind == EdgeType::Workspace)
+        .filter_map(|e| e.spec.strip_prefix("file:"))
+        .collect();
     let flags = tree.calc_dep_flags(Flags::default());
     let mut extras = BTreeMap::<&str, Vec<&Node>>::new();
     for (loc, node) in tree.inventory.iter() {
@@ -247,7 +268,9 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 if deduped {
                     label.push_str(" deduped");
                 } else {
-                    if let Some(url) = n.package["resolved"]
+                    if let Some(target) = &n.target {
+                        output["resolved"] = json!(link_resolved(&n.location, target));
+                    } else if let Some(url) = n.package["resolved"]
                         .as_str()
                         .or_else(|| n.package["_resolved"].as_str())
                     {
@@ -285,11 +308,20 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 let optional = if e.optional() { "OPTIONAL " } else { "" };
                 label = format!("UNMET {optional}DEPENDENCY {}@{}", name, e.spec);
                 if !e.optional() {
+                    let required = if e.kind == EdgeType::Workspace {
+                        format!(
+                            "file:{}",
+                            cwd.join(e.spec.trim_start_matches("file:")).display()
+                        )
+                    } else {
+                        e.spec.clone()
+                    };
+                    output["required"] = json!(required);
                     output["missing"] = json!(true);
                     issue = Some(format!(
                         "missing: {}@{}, required by {}",
                         name,
-                        e.spec,
+                        required,
                         id(parent)
                     ));
                 }
@@ -304,7 +336,10 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
             items[parent_idx].children.push(child_idx);
             items.push(Item {
                 node: node.filter(|_| !deduped),
-                depth: if edge.is_some_and(|e| e.kind == EdgeType::Workspace) {
+                depth: if node
+                    .and_then(|n| n.target.as_deref())
+                    .is_some_and(|target| workspace_paths.contains(target))
+                {
                     0
                 } else {
                     level + 1

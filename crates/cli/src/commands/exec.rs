@@ -6,7 +6,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     if args.get(index).is_some_and(|arg| arg != "--") {
         cli_args.insert(index, "--".into())
     }
-    let selection = super::workspaces::select(&cli_args)?;
+    let selection = super::workspaces::select_implicit(&cli_args)?;
     let prefix = selection
         .workspace_prefix
         .as_deref()

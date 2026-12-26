@@ -282,3 +282,65 @@ fn pkg_options_before_command_and_subcommand() {
     text(root, &["--workspace", "b", "pkg", "delete", "files[0]"]);
     assert_eq!(text(root, &["pkg", "-w", "b", "get", "files"]), "b bin\n");
 }
+
+// npm/cli workspaces/config test for loadLocalPrefix implicit workspaces.
+#[test]
+fn implicit_workspace_selection_and_overrides() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let child = root.join("packages/a");
+    let sub = child.join("src");
+    fs::create_dir(&sub).unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    for (args, expected) in [
+        (vec!["prefix"], root.to_owned()),
+        (vec!["root"], root.join("node_modules")),
+        (vec!["prefix", "--no-workspaces"], child.clone()),
+    ] {
+        let observed = text(&sub, &args);
+        assert_eq!(
+            Path::new(observed.trim()).canonicalize().unwrap(),
+            expected.canonicalize().unwrap()
+        );
+    }
+    let get = |dir: &Path, args: &[&str]| serde_json::from_str::<Value>(&text(dir, args)).unwrap();
+    for args in [
+        vec!["pkg", "get", "name", "--json"],
+        vec!["pkg", "get", "name", "--workspaces", "--json"],
+    ] {
+        assert_eq!(get(&sub, &args), json!({"@test/a":{"name":"@test/a"}}));
+    }
+    assert_eq!(
+        get(&sub, &["pkg", "get", "name", "--json", "-w", "b"]),
+        json!({"b":{"name":"b"}})
+    );
+    assert_eq!(
+        get(&sub, &["pkg", "get", "name", "--json", "--no-workspaces"]),
+        json!({"name":"@test/a"})
+    );
+    assert_eq!(
+        get(
+            &sub,
+            &["pkg", "get", "name", "--json", "--include-workspace-root"]
+        ),
+        json!({"root":{"name":"root"},"@test/a":{"name":"@test/a"}})
+    );
+    assert_eq!(
+        get(
+            root,
+            &["--prefix", "packages/a", "pkg", "get", "name", "--json"]
+        ),
+        json!({"name":"@test/a"})
+    );
+    assert_eq!(
+        get(&sub, &["run", "--json"])["@test/a"]["test"],
+        "echo @test/a"
+    );
+    assert_eq!(
+        get(
+            &root.join("packages/excluded"),
+            &["pkg", "get", "name", "--json"]
+        ),
+        json!({"name":"excluded"})
+    );
+}
