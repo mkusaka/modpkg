@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod normalize;
 mod update_dependencies;
 pub use update_dependencies::update_dependencies;
 

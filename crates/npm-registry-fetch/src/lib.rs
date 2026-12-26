@@ -130,11 +130,39 @@ pub fn post_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
         .map_err(|_| Error::other("failed to read registry response"))
 }
 pub fn get_with_config(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
+    request_get(raw, c, false)
+}
+/// Public tarball requests must never inherit credentials or follow redirects.
+pub fn validate_remote_url(raw: &str) -> io::Result<()> {
+    let url = checked_url(raw)?;
+    if raw.chars().any(char::is_control)
+        || raw.contains('\\')
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || (url.scheme() != "https"
+            && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+    {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "EALLOWREMOTE: expected HTTPS tarball URL without credentials",
+        ));
+    }
+    Ok(())
+}
+pub fn get_remote(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
+    validate_remote_url(raw)?;
+    request_get(raw, c, true)
+}
+fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<Vec<u8>> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
     let url = checked_url(raw)?;
-    let auth = auth::authorization(&url, c)?;
+    let auth = if remote {
+        None
+    } else {
+        auth::authorization(&url, c)?
+    };
     let read = |key, default| setting(c, key, default);
     let agent = agent_for(&url, c)?;
     let retries = read("fetch-retries", 2)?;
@@ -184,7 +212,7 @@ pub fn get_with_config(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
                 let next = current
                     .join(location)
                     .map_err(|_| Error::other("invalid registry redirect"))?;
-                if hop == 5 || url.origin() != next.origin() {
+                if remote || hop == 5 || url.origin() != next.origin() {
                     return Err(Error::new(
                         ErrorKind::PermissionDenied,
                         "denied registry redirect",

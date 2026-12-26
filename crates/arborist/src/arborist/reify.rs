@@ -227,6 +227,30 @@ impl Arborist {
             {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
+            if let Some(url) = meta["resolved"].as_str().filter(|s| s.starts_with("git+")) {
+                let local = url.starts_with("git+file:///");
+                if !(local || url.starts_with("git+https://"))
+                    || !url.split_once('#').is_some_and(|(_, sha)| {
+                        matches!(sha.len(), 40 | 64) && sha.bytes().all(|c| c.is_ascii_hexdigit())
+                    })
+                    || !meta["version"].is_string()
+                {
+                    return Err(Error::new("EINVALIDGIT", location));
+                }
+                if local {
+                    let declared = location
+                        .strip_prefix("node_modules/")
+                        .and_then(|name| root.edges_out.get(name));
+                    if !declared.is_some_and(|edge| {
+                        edge.raw_spec.starts_with("git+file:///")
+                            && Node::new(location, meta.clone())
+                                .is_ok_and(|node| node.dep_valid(&edge.raw_spec))
+                    }) {
+                        return Err(Error::new("EINVALIDGIT", location));
+                    }
+                }
+                continue;
+            }
             let local_tarball = meta["resolved"]
                 .as_str()
                 .filter(|url| url.starts_with("file:"));
@@ -262,6 +286,16 @@ impl Arborist {
     fn validate_graph(tree: &Tree) -> Result<(), Error> {
         let flags = tree.calc_dep_flags(Flags::default());
         for (location, node) in tree.inventory.iter() {
+            if node.package["resolved"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("git+"))
+                && !node.edges_in.iter().any(|(from, name)| {
+                    let edge = &tree.inventory.nodes[from].edges_out[name];
+                    crate::dep_valid::is_git(&edge.spec) && node.dep_valid(&edge.spec)
+                })
+            {
+                return Err(Error::new("EINVALIDGIT", location));
+            }
             if flags[location].extraneous {
                 return Err(Error::new(
                     "EUSAGE",
@@ -269,6 +303,7 @@ impl Arborist {
                 ));
             }
             for edge in node.edges_out.values() {
+                edge.check_remote()?;
                 if !tree.edge_valid(edge) {
                     return Err(Error::new(
                         "EUSAGE",

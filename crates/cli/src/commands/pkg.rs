@@ -128,3 +128,16 @@ fn delete_at(path: &Path, args: &[String]) -> Result<(), String> {
     pkg.replace(content)?;
     pkg.save().map_err(|e| format!("package.json: {e}"))
 }
+
+pub fn fix(args: &[String], _json: bool) -> Result<(), String> {
+    let selection = super::workspaces::select(args)?;
+    if !selection.args.is_empty() {
+        return Err("EUSAGE: pkg fix expects no arguments".into());
+    }
+    for (_, path) in selection.targets {
+        let mut pkg = PackageJson::load(&path)?;
+        pkg.fix()?;
+        pkg.save().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

@@ -30,8 +30,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "--package-lock-only" => lock_only = true,
             "-D" | "--save-dev" => dev = true,
             "-E" | "--save-exact" => exact = true,
-            "--omit" | "--include" | "--registry" | "--cache" | "--min-release-age"
-            | "--before" => {
+            "--allow-remote" | "--allow-git" | "--allow-file" | "--omit" | "--include"
+            | "--registry" | "--cache" | "--min-release-age" | "--before" => {
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
             }
@@ -90,7 +90,36 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     for spec in specs {
         let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
+        if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
+            let manifest = if arg.kind == Kind::Remote {
+                modpkg_pacote::remote::manifest(&cfg, &arg)?
+            } else {
+                if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
+                    return Err("EALLOWGIT: use --allow-git=root for direct dependencies".into());
+                }
+                modpkg_pacote::git::manifest(&cfg, &arg)?
+            };
+            let name = arg.name.unwrap_or(
+                manifest["name"]
+                    .as_str()
+                    .ok_or("Missing package name")?
+                    .to_owned(),
+            );
+            let section = if dev {
+                "devDependencies"
+            } else {
+                "dependencies"
+            };
+            root[section][&name] = arg.raw_spec.into();
+            root[section].as_object_mut().unwrap().sort_keys();
+            selected.insert(name.clone(), manifest);
+            updates.push(name);
+            continue;
+        }
         if cmd == "install" && arg.kind == Kind::File {
+            if cfg.get("allow-file") == Some("none") {
+                return Err("EALLOWFILE".into());
+            }
             let manifest = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
             let name = manifest["name"]
                 .as_str()
@@ -182,7 +211,30 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             if edge.from.is_empty()
                 && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"))
             {
+                if cfg.get("allow-file") == Some("none") {
+                    return Err(Error::new("EALLOWFILE", &edge.name));
+                }
                 return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
+                    .map_err(|e| Error::new("EFETCH", e));
+            }
+            if let Ok(spec) =
+                modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
+                && spec.kind == Kind::Git
+            {
+                if !edge.from.is_empty() || !matches!(cfg.get("allow-git"), Some("root" | "all")) {
+                    return Err(Error::new("EALLOWGIT", &edge.name));
+                }
+                return modpkg_pacote::git::manifest(&cfg, &spec)
+                    .map_err(|e| Error::new("EGITCHECKOUT", e));
+            }
+            if let Ok(spec) =
+                modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
+                && spec.kind == Kind::Remote
+            {
+                if !edge.from.is_empty() {
+                    return Err(Error::new("EALLOWREMOTE", &edge.name));
+                }
+                return modpkg_pacote::remote::manifest(&cfg, &spec)
                     .map_err(|e| Error::new("EFETCH", e));
             }
             modpkg_pacote::registry::manifest(&cfg, &edge.name, &edge.spec)

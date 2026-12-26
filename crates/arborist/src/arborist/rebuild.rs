@@ -79,12 +79,18 @@ impl Tree {
         }
         let resolved = task.metadata["resolved"].as_str()?;
         let node = self.inventory.get(&task.location)?;
+        let identity = crate::script_allowed::version_from_tgz(resolved);
         let registry = !node.edges_in.is_empty()
             && node.edges_in.iter().all(|(from, name)| {
                 let edge = &self.inventory.nodes[from].edges_out[name];
                 resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(|spec| {
                     let source = spec.sub_spec.as_deref().unwrap_or(&spec);
                     matches!(source.kind, Kind::Tag | Kind::Range | Kind::Version)
+                        && identity.as_ref().is_some_and(|(name, version)| {
+                            source.name.as_ref() == Some(name)
+                                && task.manifest["name"] == name.as_str()
+                                && task.manifest["version"] == *version
+                        })
                 })
             });
         is_script_allowed(policy, resolved, registry)

@@ -527,6 +527,7 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "modpkg-bin-links",
+ "modpkg-hosted-git-info",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
  "modpkg-npm-install-checks",
@@ -713,9 +714,13 @@ dependencies = [
 name = "modpkg-package-json"
 version = "0.1.0"
 dependencies = [
+ "modpkg-bin-links",
+ "modpkg-hosted-git-info",
+ "modpkg-node-semver",
  "serde",
  "serde_json",
  "tempfile",
+ "walkdir",
 ]
 
 [[package]]
@@ -726,6 +731,8 @@ dependencies = [
  "globset",
  "modpkg-cacache",
  "modpkg-config",
+ "modpkg-git",
+ "modpkg-hosted-git-info",
  "modpkg-npm-package-arg",
  "modpkg-npm-pick-manifest",
  "modpkg-npm-registry-fetch",

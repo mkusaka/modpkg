@@ -3,3 +3,5 @@ mod lines_to_revs;
 mod revs;
 pub use lines_to_revs::{RevDoc, Revs, lines_to_revs, valid_sha};
 pub use revs::{revs, validate_remote};
+mod archive;
+pub use archive::archive;

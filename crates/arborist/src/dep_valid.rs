@@ -5,6 +5,37 @@ use modpkg_node_semver::{Options, Range, SemVer};
 use modpkg_npm_package_arg::{resolve, Kind, PackageSpec};
 use std::path::Path;
 
+fn git_origin(spec: &PackageSpec) -> Option<String> {
+    match modpkg_hosted_git_info::from_url(&spec.raw_spec) {
+        Some(host) => host
+            .auth
+            .is_none()
+            .then(|| host.render("https", true, true)),
+        None => spec.fetch_spec.clone(),
+    }
+}
+
+impl Edge {
+    /// Arbitrary remote tarballs require an explicit project declaration;
+    /// registry-generated tarball URLs are handled by the registry client.
+    pub(crate) fn check_remote(&self) -> Result<(), crate::Error> {
+        if (!self.from.is_empty() || self.spec != self.raw_spec)
+            && resolve(Some(&self.name), &self.spec, Path::new("."))
+                .is_ok_and(|spec| spec.kind == Kind::Remote)
+        {
+            return Err(crate::Error::new(
+                "EALLOWREMOTE",
+                "Remote tarballs require an explicit root dependency",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn is_git(spec: &str) -> bool {
+    resolve(None, spec, Path::new(".")).is_ok_and(|arg| arg.kind == Kind::Git)
+}
+
 fn satisfies(version: Option<&str>, spec: &str) -> bool {
     let opts = Options {
         loose: true,
@@ -47,8 +78,10 @@ impl Node {
                     return false;
                 };
                 if repo.kind != Kind::Git
-                    || repo.fetch_spec.is_none()
-                    || repo.fetch_spec != spec.fetch_spec
+                    || spec.git_subdir.is_some()
+                    || repo.git_subdir.is_some()
+                    || git_origin(&repo).is_none()
+                    || git_origin(&repo) != git_origin(spec)
                 {
                     return false;
                 }

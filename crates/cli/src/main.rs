@@ -70,6 +70,7 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, b, rest @ ..] if a == "pkg" && b == "fix" => commands::pkg::fix(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
             commands::rebuild::rebuild(rest, json)?
         }

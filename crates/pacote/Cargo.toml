@@ -6,6 +6,8 @@ license = "ISC"
 publish = false
 
 [dependencies]
+modpkg-git = { path = "../git" }
+modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-cacache = { path = "../cacache" }
 modpkg-npm-registry-fetch = { path = "../npm-registry-fetch" }
 modpkg-ssri = { path = "../ssri" }

@@ -64,8 +64,15 @@ pub fn tarball(root: &Path, raw: &str, sri: &str) -> io::Result<Vec<u8>> {
 pub fn manifest(root: &Path, raw: &str) -> Result<Value, String> {
     let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    manifest_from_bytes(root, &bytes, &resolved)
+}
+pub(crate) fn manifest_from_bytes(
+    root: &Path,
+    bytes: &[u8],
+    resolved: &str,
+) -> Result<Value, String> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    super::extract(&bytes, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
+    super::extract(bytes, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
     let contents = fs::read(temp.path().join("package.json")).map_err(|e| e.to_string())?;
     let mut pkg: Value =
         serde_json::from_slice(&contents).map_err(|e| format!("EJSONPARSE: {e}"))?;
@@ -93,7 +100,7 @@ pub fn manifest(root: &Path, raw: &str) -> Result<Value, String> {
         map.shift_remove(key);
     }
     pkg["resolved"] = resolved.into();
-    pkg["integrity"] = from_data(&bytes, "sha512")
+    pkg["integrity"] = from_data(bytes, "sha512")
         .map_err(|e| e.to_string())?
         .to_string()
         .into();

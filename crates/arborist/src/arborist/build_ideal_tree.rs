@@ -49,6 +49,32 @@ impl Arborist {
                 if node.target.is_some() || !loc.starts_with("node_modules/") {
                     continue;
                 }
+                // Named refs cannot be compared against a pinned commit. A
+                // changed root spec needs to be resolved again by pacote.
+                if node.package["resolved"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("git+"))
+                    && loc == format!("node_modules/{}", node.name)
+                {
+                    if let Some(old) = locked.original.as_ref().and_then(|l| l.packages.get("")) {
+                        let previous = [
+                            "dependencies",
+                            "devDependencies",
+                            "optionalDependencies",
+                            "peerDependencies",
+                        ]
+                        .iter()
+                        .find_map(|section| old[section][&node.name].as_str());
+                        if inventory.nodes[""]
+                            .edges_out
+                            .get(&node.name)
+                            .map(|edge| edge.raw_spec.as_str())
+                            != previous
+                        {
+                            continue;
+                        }
+                    }
+                }
                 let mut retained = node.clone();
                 for edge in retained.edges_out.values_mut() {
                     edge.spec.clone_from(&edge.raw_spec);
@@ -80,6 +106,17 @@ impl Arborist {
             names.sort();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
+                edge.check_remote()?;
+                if edge.spec.to_ascii_lowercase().starts_with("git+file:")
+                    && (!from.is_empty()
+                        || !edge.spec.starts_with("git+file:///")
+                        || edge.raw_spec != edge.spec)
+                {
+                    return Err(Error::new(
+                        "EINVALIDGIT",
+                        "Local git dependencies require a direct project declaration",
+                    ));
+                }
                 let tarball = super::local::is_tarball(&edge.spec);
                 if tarball && !from.is_empty() {
                     return Err(Error::new(

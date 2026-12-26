@@ -5,7 +5,7 @@ use modpkg_npm_package_arg::{npa, Kind};
 use serde_json::Value;
 use std::path::Path;
 
-fn version_from_tgz(resolved: &str) -> Option<(String, &str)> {
+pub(crate) fn version_from_tgz(resolved: &str) -> Option<(String, &str)> {
     let path = resolved
         .strip_prefix("https://")
         .or_else(|| resolved.strip_prefix("http://"))?;

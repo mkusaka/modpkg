@@ -8,14 +8,20 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
         let (key, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        if matches!(
+            arg.as_str(),
+            "--no-audit" | "--no-fund" | "--no-update-notifier"
+        ) {
+            continue;
+        }
         let value = match key {
             "--strict-allow-scripts" | "--no-bin-links" | "--ignore-scripts" | "--offline"
                 if value.is_none() =>
             {
                 "true"
             }
-            "--omit" | "--include" | "--cache" | "--registry" | "--min-release-age"
-            | "--before" => value
+            "--allow-remote" | "--allow-git" | "--allow-file" | "--omit" | "--include"
+            | "--cache" | "--registry" | "--min-release-age" | "--before" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|v| !v.is_empty())
                 .ok_or("EUSAGE: missing value")?,
@@ -61,14 +67,58 @@ pub fn reify_quiet(
     quiet: bool,
 ) -> Result<(), String> {
     let options = options(cfg, run_root_scripts);
+    let root = if let Some(tree) = &ideal {
+        tree.root().ok_or("Missing project root")?.package.clone()
+    } else {
+        modpkg_package_json::PackageJson::load(Path::new("."))?.content
+    };
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
         let url = node.package["resolved"]
             .as_str()
             .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+        if url.starts_with("git+") {
+            if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
+                return Err(Error::new("EALLOWGIT", &node.name));
+            }
+            let declared = ["dependencies", "devDependencies", "optionalDependencies"]
+                .iter()
+                .filter_map(|k| root[*k][&node.name].as_str())
+                .any(|s| {
+                    modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new("."))
+                        .is_ok_and(|spec| modpkg_pacote::git::matches_origin(&spec, url))
+                });
+            if !declared || node.location != format!("node_modules/{}", node.name) {
+                return Err(Error::new(
+                    "EALLOWGIT",
+                    "Only directly declared Git sources are supported",
+                ));
+            }
+            let data = modpkg_pacote::git::tarball(cfg, url)
+                .map_err(|e| Error::new("EGITCHECKOUT", e.to_string()))?;
+            return modpkg_pacote::extract(&data, dest)
+                .map_err(|e| Error::new("ETAR", e.to_string()));
+        }
         let sri = node.package["integrity"]
             .as_str()
             .ok_or_else(|| Error::new("EINTEGRITY", &node.name))?;
-        let data = if url.starts_with("file:") {
+        let remote = ["dependencies", "devDependencies", "optionalDependencies"]
+            .iter()
+            .filter_map(|k| root[*k][&node.name].as_str())
+            .filter_map(|s| {
+                modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new(".")).ok()
+            })
+            .find(|spec| spec.kind == modpkg_npm_package_arg::Kind::Remote);
+        let data = if let Some(spec) =
+            remote.filter(|_| node.location == format!("node_modules/{}", node.name))
+        {
+            if !modpkg_pacote::remote::matches_origin(&spec, url) {
+                return Err(Error::new("EALLOWREMOTE", "Remote source mismatch"));
+            }
+            modpkg_pacote::remote::tarball(cfg, url, sri)
+        } else if url.starts_with("file:") {
+            if cfg.get("allow-file") == Some("none") {
+                return Err(Error::new("EALLOWFILE", &node.name));
+            }
             modpkg_pacote::file::tarball(Path::new("."), url, sri)
         } else {
             let registry = url::Url::parse(cfg.registry_for(node.package_name()))

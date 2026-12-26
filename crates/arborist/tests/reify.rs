@@ -561,3 +561,160 @@ fn prune_never_removes_link_targets_or_follows_scope_links() {
     assert!(!modules.join("extra").exists());
     assert!(src.join("code").exists());
 }
+
+// Build queue order, explicit script policy, bin linking and strict preflight
+// from test/arborist/rebuild.js. The fixtures run only local shell builtins.
+#[test]
+fn rebuild_script_policy_and_order() {
+    use modpkg_arborist::ReifyOptions;
+    let p = Project::new("rebuild-policy");
+    let mut lock = lockfile();
+    lock["packages"]["node_modules/a"]["resolved"] =
+        json!("https://registry.example/a/-/a-1.0.0.tgz");
+    lock["packages"]["node_modules/a"]["hasInstallScript"] = json!(true);
+    p.write(&lock);
+    let manifest = json!({"name":"a","version":"1.0.0","bin":{"a":"a.js","missing":"missing.js"},
+        "scripts":{"preinstall":"echo pre >> events","install":"echo install >> events","postinstall":"echo post >> events","prepare":"exit 1"}});
+    let extract = |_: &modpkg_arborist::Node, dest: &std::path::Path| {
+        fs::write(dest.join("package.json"), manifest.to_string()).unwrap();
+        fs::write(dest.join("a.js"), "#!/usr/bin/env node\n").unwrap();
+        Ok(())
+    };
+    let events = p.0.path.join("node_modules/a/events");
+    p.0.reify(extract).unwrap();
+    assert!(!events.exists());
+    assert!(p.0.path.join("node_modules/.bin/a").is_file());
+    assert!(!p.0.path.join("node_modules/.bin/missing").exists());
+    let report = p.0.rebuild(Default::default(), &[]).unwrap();
+    assert_eq!(report.unreviewed, ["node_modules/a"]);
+    assert!(report.scripts_run.is_empty());
+    let strict = ReifyOptions {
+        strict_allow_scripts: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        p.0.rebuild(strict, &[]).unwrap_err().code,
+        "ESTRICTALLOWSCRIPTS"
+    );
+    let set_policy = |policy: Value| {
+        let root = json!({"dependencies":{"a":"^1"},"allowScripts":policy});
+        fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    };
+    set_policy(json!({"a":true,"a@1.0.0":false}));
+    let denied = p.0.rebuild(strict, &[]).unwrap();
+    assert!(denied.scripts_run.is_empty());
+    assert!(denied.unreviewed.is_empty());
+    set_policy(json!({"a@1.0.0":true}));
+    let ignored = ReifyOptions {
+        ignore_scripts: true,
+        ..strict
+    };
+    p.0.rebuild(ignored, &[]).unwrap();
+    p.0.rebuild(strict, &["other".into()]).unwrap();
+    assert!(!events.exists());
+    let approved = p.0.rebuild(strict, &["a".into()]).unwrap();
+    assert_eq!(approved.scripts_run.len(), 3);
+    assert_eq!(
+        fs::read_to_string(&events)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect::<Vec<_>>(),
+        ["pre", "install", "post"]
+    );
+    p.0.reify_with_options(strict, extract).unwrap();
+    assert_eq!(
+        fs::read_to_string(&events)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect::<Vec<_>>(),
+        ["pre", "install", "post"]
+    );
+    fs::remove_file(&events).unwrap();
+    fs::remove_file(p.0.path.join("package-lock.json")).unwrap();
+    let mut claimed = manifest;
+    claimed["resolved"] = lock["packages"]["node_modules/a"]["resolved"].clone();
+    fs::write(
+        p.0.path.join("node_modules/a/package.json"),
+        claimed.to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        p.0.rebuild(strict, &[]).unwrap_err().code,
+        "ESTRICTALLOWSCRIPTS"
+    );
+    assert!(!events.exists());
+}
+
+#[test]
+fn git_lock_requires_declared_origin_and_immutable_commit() {
+    let p = Project::new("git-lock");
+    for (request, url, valid) in [
+        ("git+file:///fixture#main", "git+file:///fixture", true),
+        ("git+file:///fixture#main", "git+file:///another", false),
+        ("*", "git+file:///fixture", false),
+        ("*", "git+https://example.invalid/some/repo.git", false),
+        (
+            "github:some/repo",
+            "git+https://github.com/some/repo.git",
+            true,
+        ),
+        (
+            "github:some/repo",
+            "git+https://github.com/some/other.git",
+            false,
+        ),
+        (
+            "git+file:///fixture#3333333333333333333333333333333333333333",
+            "git+file:///fixture",
+            false,
+        ),
+    ] {
+        let root = json!({"dependencies":{"a":request}});
+        fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+        let mut lock = json!({"lockfileVersion":3,"packages":{
+            "":root,
+            "node_modules/a":{"version":"1.0.0","resolved":format!("{url}#{}","a".repeat(40))}
+        }});
+        p.write(&lock);
+        assert_eq!(p.0.frozen_tree().is_ok(), valid, "{request} => {url}");
+        lock["packages"]["node_modules/a"]["resolved"] = json!(format!("{url}#main"));
+        p.write(&lock);
+        assert!(p.0.frozen_tree().is_err());
+    }
+}
+
+#[test]
+fn local_git_dependency_is_never_fetched_transitively() {
+    let error = Arborist::build_ideal_tree(json!({"dependencies":{"a":"*"}}), |edge| {
+        assert_eq!(edge.name, "a");
+        Ok(json!({"name":"a","version":"1.0.0","dependencies":{"b":"git+file:///fixture"}}))
+    })
+    .unwrap_err();
+    assert_eq!(error.code, "EINVALIDGIT");
+}
+
+#[test]
+fn remote_tarball_requires_direct_declaration() {
+    let url = "https://example.invalid/package.tgz";
+    let root = json!({"dependencies":{"a":url}});
+    let p = Project::new("remote");
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let mut lock = lockfile();
+    lock["packages"][""] = root;
+    lock["packages"]["node_modules/a"]["resolved"] = json!(url);
+    p.write(&lock);
+    assert!(p.0.frozen_tree().is_ok());
+    lock["packages"]["node_modules/a"]["dependencies"] = json!({"b":url});
+    lock["packages"]["node_modules/b"] =
+        json!({"version":"2.0.0","resolved":url,"integrity":"sha512-fixture"});
+    p.write(&lock);
+    assert_eq!(p.0.frozen_tree().unwrap_err().code, "EALLOWREMOTE");
+    let err = Arborist::build_ideal_tree(json!({"dependencies":{"a":"*"}}), |edge| {
+        assert_eq!(edge.name, "a");
+        Ok(json!({"name":"a","version":"1.0.0","dependencies":{"b":url}}))
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EALLOWREMOTE");
+}
