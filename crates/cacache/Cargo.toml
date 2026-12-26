@@ -1,0 +1,10 @@
+[package]
+name = "modpkg-cacache"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[dependencies]
+modpkg-ssri = { path = "../ssri" }
+tempfile = "3"

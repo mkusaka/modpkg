@@ -2,41 +2,71 @@
 use crate::{Edge, Node, Tree};
 use modpkg_node_semver::{Options, Range, SemVer};
 
-impl Node {
-    pub fn dep_valid(&self, requested: &str) -> bool {
-        let spec = requested.trim();
-        if spec.is_empty() || spec == "*" {
-            return true;
-        }
-        let resolved = self.package["resolved"].as_str();
-        if spec.starts_with("https://") || spec.starts_with("http://") {
-            return resolved == Some(spec);
-        }
-        if let Some(alias) = spec.strip_prefix("npm:") {
-            let inner = alias
-                .rsplit_once('@')
-                .filter(|(name, _)| !name.is_empty())
-                .map_or("*", |(_, spec)| spec);
-            return !inner.starts_with("npm:") && self.dep_valid(inner);
-        }
-        let opts = Options {
-            loose: true,
-            ..Options::default()
-        };
-        if let Ok(range) = Range::parse_with(spec, opts) {
-            return self
-                .version
-                .as_deref()
-                .and_then(|v| SemVer::parse_with(v, opts).ok())
-                .is_some_and(|v| range.test(&v));
-        }
-        // Registry tags do not appear in the resolved tarball URL.
-        spec.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            && resolved.is_some_and(|r| r.starts_with("https://") || r.starts_with("http://"))
-    }
+use modpkg_npm_package_arg::{resolve, Kind, PackageSpec};
+use std::path::Path;
+
+fn satisfies(version: Option<&str>, spec: &str) -> bool {
+    let opts = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let Some(version) = version.and_then(|v| SemVer::parse_with(v, opts).ok()) else {
+        return false;
+    };
+    Range::parse_with(spec, opts).is_ok_and(|r| r.test(&version))
 }
 
+impl Node {
+    pub fn dep_valid(&self, requested: &str) -> bool {
+        let base = Path::new(".");
+        let spec = if requested.is_empty() { "*" } else { requested };
+        resolve(Some(&self.name), spec, base).is_ok_and(|parsed| self.valid_spec(&parsed))
+    }
+    fn valid_spec(&self, spec: &PackageSpec) -> bool {
+        let resolved = self.package["resolved"].as_str();
+        let fetch = spec.fetch_spec.as_deref();
+        match spec.kind {
+            Kind::Version | Kind::Range => {
+                fetch.is_some_and(|s| s == "*" || satisfies(self.version.as_deref(), s))
+            }
+            Kind::Remote => resolved.is_some() && resolved == fetch,
+            Kind::Tag => resolved
+                .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://")),
+            Kind::Alias => spec
+                .sub_spec
+                .as_deref()
+                .is_some_and(|sub| self.valid_spec(sub)),
+            Kind::Directory => self
+                .target
+                .as_deref()
+                .is_some_and(|t| Some(t) == spec.raw_spec.strip_prefix("file:")),
+            Kind::File => resolved.is_some() && resolved == spec.save_spec.as_deref(),
+            Kind::Git => {
+                let Some(repo) = resolved.and_then(|s| resolve(None, s, Path::new(".")).ok())
+                else {
+                    return false;
+                };
+                if repo.kind != Kind::Git
+                    || repo.fetch_spec.is_none()
+                    || repo.fetch_spec != spec.fetch_spec
+                {
+                    return false;
+                }
+                if let Some(commit) = &spec.git_committish {
+                    if (40..=64).contains(&commit.len())
+                        && commit.bytes().all(|c| c.is_ascii_hexdigit())
+                        && spec.git_committish != repo.git_committish
+                    {
+                        return false;
+                    }
+                }
+                spec.git_range
+                    .as_deref()
+                    .is_none_or(|range| satisfies(self.version.as_deref(), range))
+            }
+        }
+    }
+}
 impl Tree {
     pub fn edge_valid(&self, edge: &Edge) -> bool {
         let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
@@ -50,6 +80,9 @@ impl Tree {
             && target.location == format!("{}/node_modules/{}", source.location, edge.name)
         {
             return false;
+        }
+        if edge.kind == crate::EdgeType::Workspace {
+            return target.target.as_deref() == edge.spec.strip_prefix("file:");
         }
         target.dep_valid(&edge.spec)
             || source.package["acceptDependencies"][&edge.name]

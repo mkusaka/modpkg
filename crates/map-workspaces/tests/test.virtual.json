@@ -1,0 +1,398 @@
+{
+  "simple workspaces config": {
+    "lockfile": {
+      "name": "workspace-simple",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "workspace-simple",
+          "workspaces": {
+            "packages": [
+              "a",
+              "b"
+            ]
+          }
+        },
+        "a": {
+          "name": "a",
+          "version": "1.0.0",
+          "dependencies": {
+            "b": "^1.0.0"
+          }
+        },
+        "b": {
+          "name": "b",
+          "version": "1.0.0"
+        },
+        "node_modules/a": {
+          "resolved": "a",
+          "link": true
+        },
+        "node_modules/b": {
+          "resolved": "b",
+          "link": true
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:a"
+        },
+        "b": {
+          "version": "file:b"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "a"
+      ],
+      [
+        "b",
+        "b"
+      ]
+    ]
+  },
+  "should ignore nested node_modules": {
+    "lockfile": {
+      "name": "workspace-ignore-nm",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "workspace-ignore-nm",
+          "workspaces": {
+            "packages": [
+              "packages/**"
+            ]
+          }
+        },
+        "node_modules/a": {
+          "resolved": "packages/a",
+          "link": true
+        },
+        "packages/a": {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        "packages/a/node_modules/not-a-workspace": {
+          "name": "not-a-workspace"
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:packages/a"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "transitive dependencies": {
+    "lockfile": {
+      "name": "workspaces-transitive-deps",
+      "version": "1.0.0",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "workspaces-transitive-deps",
+          "version": "1.0.0",
+          "workspaces": [
+            "packages/**"
+          ]
+        },
+        "node_modules/a": {
+          "resolved": "packages/a",
+          "link": true
+        },
+        "node_modules/once": {
+          "name": "once",
+          "version": "1.4.0",
+          "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+          "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E=",
+          "dev": true,
+          "dependencies": {
+            "wrappy": "1"
+          }
+        },
+        "node_modules/wrappy": {
+          "name": "wrappy",
+          "version": "1.0.2",
+          "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+          "integrity": "sha1-tSQ9jz7BqjXxNkYFvA0QNuMKtp8=",
+          "dev": true
+        },
+        "packages/a": {
+          "name": "a",
+          "version": "1.0.0",
+          "devDependencies": {
+            "once": "^1.4.0"
+          }
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:packages/a"
+        },
+        "once": {
+          "version": "1.4.0",
+          "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+          "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E=",
+          "dev": true,
+          "requires": {
+            "wrappy": "1"
+          }
+        },
+        "wrappy": {
+          "version": "1.0.2",
+          "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+          "integrity": "sha1-tSQ9jz7BqjXxNkYFvA0QNuMKtp8=",
+          "dev": true
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "negate globs in workspaces config": {
+    "lockfile": {
+      "name": "negate-glob-example",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "negate-glob-example",
+          "workspaces": {
+            "packages": [
+              "packages/*",
+              "!packages/b"
+            ]
+          }
+        },
+        "packages/a": {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        "packages/b": {
+          "name": "b",
+          "version": "1.0.0"
+        },
+        "node_modules/a": {
+          "resolved": "packages/a",
+          "link": true
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:packages/a"
+        },
+        "b": {
+          "version": "file:packages/b"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "double-negated": {
+    "lockfile": {
+      "name": "negate-glob-example",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "negate-glob-example",
+          "workspaces": {
+            "packages": [
+              "packages/*",
+              "!!packages/b"
+            ]
+          }
+        },
+        "packages/a": {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        "packages/b": {
+          "name": "b",
+          "version": "1.0.0"
+        },
+        "node_modules/a": {
+          "resolved": "packages/a",
+          "link": true
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:packages/a"
+        },
+        "b": {
+          "version": "file:packages/b"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ],
+      [
+        "b",
+        "packages/b"
+      ]
+    ]
+  },
+  "triple-negated": {
+    "lockfile": {
+      "name": "negate-glob-example",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "negate-glob-example",
+          "workspaces": {
+            "packages": [
+              "packages/*",
+              "!!!packages/b"
+            ]
+          }
+        },
+        "packages/a": {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        "packages/b": {
+          "name": "b",
+          "version": "1.0.0"
+        },
+        "node_modules/a": {
+          "resolved": "packages/a",
+          "link": true
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:packages/a"
+        },
+        "b": {
+          "version": "file:packages/b"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "matched then negated then match again": {
+    "lockfile": {
+      "name": "negate-glob-example",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "negate-glob-example",
+          "workspaces": {
+            "packages": [
+              "packages/*",
+              "!packages/b",
+              "packages/b"
+            ]
+          }
+        },
+        "packages/a": {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        "packages/b": {
+          "name": "b",
+          "version": "1.0.0"
+        },
+        "node_modules/a": {
+          "resolved": "packages/a",
+          "link": true
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:packages/a"
+        },
+        "b": {
+          "version": "file:packages/b"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ],
+      [
+        "b",
+        "packages/b"
+      ]
+    ]
+  },
+  "matched then negated then match again then negate again": {
+    "lockfile": {
+      "name": "negate-glob-example",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "name": "negate-glob-example",
+          "workspaces": {
+            "packages": [
+              "packages/**",
+              "!packages/foo",
+              "packages/foo/*",
+              "!packages/foo/b"
+            ]
+          }
+        },
+        "packages/a": {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        "packages/foo/b": {
+          "name": "b",
+          "version": "1.0.0"
+        },
+        "node_modules/a": {
+          "resolved": "packages/a",
+          "link": true
+        }
+      },
+      "dependencies": {
+        "a": {
+          "version": "file:packages/a"
+        },
+        "b": {
+          "version": "file:packages/foo/b"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  }
+}

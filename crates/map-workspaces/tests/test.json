@@ -1,0 +1,702 @@
+{
+  "simple workspaces config": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    "tree": {
+      "a": {
+        "package.json": "{ \"name\": \"a\" }"
+      },
+      "b": {
+        "package.json": "{ \"name\": \"b\" }"
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "a"
+      ],
+      [
+        "b",
+        "b"
+      ]
+    ]
+  },
+  "simple workspaces config with scoped pkg": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "packages/*"
+        ]
+      }
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"@ruyadorno/scoped-a\" }"
+        },
+        "b": {
+          "package.json": "{ \"name\": \"@ruyadorno/scoped-b\" }"
+        }
+      }
+    },
+    "expected": [
+      [
+        "@ruyadorno/scoped-a",
+        "packages/a"
+      ],
+      [
+        "@ruyadorno/scoped-b",
+        "packages/b"
+      ]
+    ]
+  },
+  "workspaces config using simplistic glob": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "packages/*"
+        ]
+      }
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        },
+        "b": {
+          "package.json": "{ \"name\": \"b\" }"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ],
+      [
+        "b",
+        "packages/b"
+      ]
+    ]
+  },
+  "workspaces config using relative path globs": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "./packages/*",
+          "!./packages/b"
+        ]
+      }
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        },
+        "b": {
+          "package.json": "{ \"name\": \"b\" }"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "duplicated workspaces glob pattern": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "packages/**",
+          "packages/nested/**"
+        ]
+      }
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        },
+        "nested": {
+          "b": {
+            "package.json": "{ \"name\": \"b\" }"
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ],
+      [
+        "b",
+        "packages/nested/b"
+      ]
+    ]
+  },
+  "empty packages declaration": {
+    "pkg": {
+      "workspaces": {
+        "packages": []
+      }
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        }
+      }
+    },
+    "expected": []
+  },
+  "no package name": {
+    "pkg": {
+      "workspaces": [
+        "packages/**"
+      ]
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"version\": \"1.0.0\" }"
+        },
+        "b": {
+          "package.json": "{ \"name\": \"\", \"version\": \"1.0.0\" }"
+        },
+        "@foo": {
+          "bar": {
+            "package.json": "{ \"version\": \"1.0.0\" }"
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "@foo/bar",
+        "packages/@foo/bar"
+      ],
+      [
+        "a",
+        "packages/a"
+      ],
+      [
+        "b",
+        "packages/b"
+      ]
+    ]
+  },
+  "empty folders": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "a",
+          "b",
+          "c"
+        ]
+      }
+    },
+    "tree": {
+      "a": {
+        "package.json": "{ \"name\": \"a\" }"
+      },
+      "b": {
+        "package.json": "{ \"name\": \"b\" }"
+      },
+      "c": {}
+    },
+    "expected": [
+      [
+        "a",
+        "a"
+      ],
+      [
+        "b",
+        "b"
+      ]
+    ]
+  },
+  "nested glob lookups": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "packages/**"
+        ]
+      }
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "use of / at end of defined globs": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "a/",
+          "b/"
+        ]
+      }
+    },
+    "tree": {
+      "a": {
+        "package.json": "{ \"name\": \"a\" }"
+      },
+      "b": {
+        "package.json": "{ \"name\": \"b\" }"
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "a"
+      ],
+      [
+        "b",
+        "b"
+      ]
+    ]
+  },
+  "nested node_modules": {
+    "pkg": {
+      "workspaces": [
+        "packages/*",
+        "foo/**"
+      ]
+    },
+    "tree": {
+      "node_modules": {
+        "d": {
+          "package.json": "{ \"name\": \"d\" }"
+        }
+      },
+      "foo": {
+        "bar": {
+          "node_modules": {
+            "f": {
+              "package.json": "{ \"name\": \"f\" }"
+            }
+          },
+          "baz": {
+            "e": {
+              "package.json": "{ \"name\": \"e\" }"
+            }
+          }
+        }
+      },
+      "packages": {
+        "node_modules": {
+          "g": {
+            "package.json": "{ \"name\": \"g\" }"
+          }
+        },
+        "a": {
+          "package.json": "{ \"name\": \"a\" }",
+          "node_modules": {
+            "c": {
+              "package.json": "{ \"name\": \"c\" }"
+            }
+          }
+        },
+        "b": {
+          "package.json": "{ \"name\": \"b\" }"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ],
+      [
+        "b",
+        "packages/b"
+      ],
+      [
+        "e",
+        "foo/bar/baz/e"
+      ]
+    ]
+  },
+  "root declared within workspaces": {
+    "pkg": {
+      "workspaces": [
+        "packages/*",
+        "."
+      ]
+    },
+    "tree": {
+      "node_modules": {
+        "b": {
+          "package.json": "{ \"name\": \"b\" }"
+        }
+      },
+      "packages": {
+        "a": {
+          "package.json": "{\"name\":\"a\",\"dependencies\":{\"b\":\"*\"}}"
+        }
+      },
+      "package.json": "{\"name\":\"root-workspace\",\"version\":\"1.0.0\"}"
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ],
+      [
+        "root-workspace",
+        ""
+      ]
+    ]
+  },
+  "ignore option": {
+    "ignore": [
+      "**/baz/**"
+    ],
+    "pkg": {
+      "workspaces": [
+        "packages/*",
+        "foo/**"
+      ]
+    },
+    "tree": {
+      "foo": {
+        "bar": {
+          "baz": {
+            "e": {
+              "package.json": "{ \"name\": \"e\" }"
+            }
+          },
+          "node_modules": {
+            "b": {
+              "package.json": "{ \"name\": \"b\" }"
+            }
+          }
+        }
+      },
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }",
+          "node_modules": {
+            "c": {
+              "package.json": "{ \"name\": \"c\" }"
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "negated pattern": {
+    "pkg": {
+      "workspaces": [
+        "packages/*",
+        "foo/**",
+        "!**/baz/**"
+      ]
+    },
+    "tree": {
+      "foo": {
+        "bar": {
+          "baz": {
+            "e": {
+              "package.json": "{ \"name\": \"e\" }"
+            }
+          },
+          "node_modules": {
+            "b": {
+              "package.json": "{ \"name\": \"b\" }"
+            }
+          }
+        }
+      },
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }",
+          "node_modules": {
+            "c": {
+              "package.json": "{ \"name\": \"c\" }"
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "multiple negated patterns": {
+    "pkg": {
+      "workspaces": [
+        "packages/*",
+        "!foo/**",
+        "foo/baz/*",
+        "!foo/baz/e",
+        "!packages/a"
+      ]
+    },
+    "tree": {
+      "foo": {
+        "bar": {
+          "baz": {
+            "e": {
+              "package.json": "{ \"name\": \"e\" }"
+            }
+          },
+          "node_modules": {
+            "b": {
+              "package.json": "{ \"name\": \"b\" }"
+            }
+          }
+        }
+      },
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }",
+          "node_modules": {
+            "c": {
+              "package.json": "{ \"name\": \"c\" }"
+            }
+          }
+        }
+      }
+    },
+    "expected": []
+  },
+  "overlapping negated pattern": {
+    "pkg": {
+      "workspaces": [
+        "packages/*",
+        "foo/**",
+        "**/baz/**",
+        "!**/baz/**"
+      ]
+    },
+    "tree": {
+      "foo": {
+        "bar": {
+          "baz": {
+            "e": {
+              "package.json": "{ \"name\": \"e\" }"
+            }
+          },
+          "node_modules": {
+            "b": {
+              "package.json": "{ \"name\": \"b\" }"
+            }
+          }
+        }
+      },
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }",
+          "node_modules": {
+            "c": {
+              "package.json": "{ \"name\": \"c\" }"
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "double negated patterns": {
+    "pkg": {
+      "workspaces": [
+        "!!packages/a"
+      ]
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "triple negated patterns": {
+    "pkg": {
+      "workspaces": [
+        "packages/*",
+        "!!!packages/a"
+      ]
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        }
+      }
+    },
+    "expected": []
+  },
+  "try to declare node_modules": {
+    "pkg": {
+      "workspaces": [
+        "foo/bar/node_modules/b"
+      ]
+    },
+    "tree": {
+      "foo": {
+        "bar": {
+          "node_modules": {
+            "b": {
+              "package.json": "{ \"name\": \"b\" }"
+            }
+          }
+        }
+      }
+    },
+    "expected": []
+  },
+  "backslashes are normalized": {
+    "pkg": {
+      "workspaces": [
+        "packages\\*"
+      ]
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "matched then negated then match again with wildcards": {
+    "pkg": {
+      "workspaces": [
+        "packages/**",
+        "!packages/b/**"
+      ]
+    },
+    "tree": {
+      "packages": {
+        "b": {
+          "a": {
+            "package.json": "{ \"name\": \"a\" }"
+          }
+        }
+      }
+    },
+    "expected": []
+  },
+  "matched then negated then match again": {
+    "pkg": {
+      "workspaces": [
+        "packages/**",
+        "!packages/b/**",
+        "packages/b/a"
+      ]
+    },
+    "tree": {
+      "packages": {
+        "b": {
+          "a": {
+            "package.json": "{ \"name\": \"a\" }"
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/b/a"
+      ]
+    ]
+  },
+  "match duplicates then exclude one": {
+    "pkg": {
+      "workspaces": [
+        "packages/**",
+        "!packages/b/**"
+      ]
+    },
+    "tree": {
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }"
+        },
+        "b": {
+          "a": {
+            "package.json": "{ \"name\": \"a\" }"
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  },
+  "ignore symlink workspace files": {
+    "pkg": {
+      "workspaces": {
+        "packages": [
+          "packages/**"
+        ]
+      }
+    },
+    "tree": {
+      "index.js": "console.log(\"hi\");",
+      "packages": {
+        "a": {
+          "package.json": "{ \"name\": \"a\" }",
+          "index.js": {
+            "symlink": "../../index.js"
+          }
+        }
+      }
+    },
+    "expected": [
+      [
+        "a",
+        "packages/a"
+      ]
+    ]
+  }
+}

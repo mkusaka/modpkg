@@ -1,0 +1,65 @@
+//! Queue of pending dependency requests from lib/arborist/build-ideal-tree.js.
+//! The caller supplies registry manifests. Only ordinary package placement
+//! is supported; reject unimplemented policies before returning a tree.
+use crate::{Arborist, Edge, Error, Inventory, Node, Tree};
+use serde_json::Value;
+use std::collections::{HashSet, VecDeque};
+
+impl Arborist {
+    pub fn build_ideal_tree(
+        root: Value,
+        mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        let mut inventory = Inventory::default();
+        inventory.add(Node::new("", root)?);
+        let mut tree = Tree { inventory };
+        let mut pending = VecDeque::from([String::new()]);
+        let mut visited = HashSet::new();
+        while let Some(from) = pending.pop_front() {
+            let source = &tree.inventory.nodes[&from];
+            if [
+                "overrides",
+                "workspaces",
+                "peerDependencies",
+                "optionalDependencies",
+            ]
+            .iter()
+            .any(|field| !source.package[*field].is_null())
+            {
+                return Err(Error::new(
+                    "ENOTSUP",
+                    format!("Unsupported dependency declarations at {from}"),
+                ));
+            }
+            if !visited.insert((from.clone(), source.version.clone())) {
+                continue;
+            }
+            let mut names: Vec<_> = source.edges_out.keys().cloned().collect();
+            names.sort();
+            for name in names {
+                let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
+                if tree.edge_valid(&edge) {
+                    continue;
+                }
+                let dep = Node::new(&format!("node_modules/{name}"), fetch(&edge)?)?;
+                if !dep.dep_valid(&edge.spec) {
+                    return Err(Error::new(
+                        "ETARGET",
+                        format!("No matching version for {name}@{}", edge.spec),
+                    ));
+                }
+                let placed = tree.place_dep(&edge, &dep)?;
+                pending.push_back(placed);
+            }
+        }
+        for (_, node) in tree.inventory.iter() {
+            if let Some(edge) = node.edges_out.values().find(|edge| !tree.edge_valid(edge)) {
+                return Err(Error::new(
+                    "ERESOLVE",
+                    format!("Unresolved {} from {}", edge.name, node.location),
+                ));
+            }
+        }
+        Ok(tree)
+    }
+}

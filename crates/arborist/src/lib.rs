@@ -11,14 +11,14 @@ pub use inventory::Inventory;
 pub use node::Node;
 pub use shrinkwrap::Shrinkwrap;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Error {
     pub code: &'static str,
     pub message: String,
 }
 
 impl Error {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -38,5 +38,8 @@ pub mod calc_dep_flags;
 mod gather_dep_set;
 mod optional_set;
 pub use calc_dep_flags::Flags;
+pub mod can_place_dep;
 mod dep_valid;
 mod peer_entry_sets;
+mod place_dep;
+pub use can_place_dep::{CanPlaceDep, Placement};

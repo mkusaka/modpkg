@@ -1,0 +1,20 @@
+[package]
+name = "modpkg-map-workspaces"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "@npmcli/map-workspaces"
+repository = "https://github.com/npm/map-workspaces"
+revision = "5efc5e303d8837f23921813f2f2810ce36e0f1e4"
+
+[dependencies]
+globset = "0.4"
+indexmap = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

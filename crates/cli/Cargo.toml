@@ -15,3 +15,12 @@ serde_json = { version = "1", features = ["preserve_order"] }
 [package.metadata.upstream]
 repository = "https://github.com/npm/cli"
 revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
+
+[dependencies.modpkg-arborist]
+path = "../arborist"
+[dependencies.modpkg-pacote]
+path = "../pacote"
+[dependencies.modpkg-config]
+path = "../config"
+[dependencies.url]
+version = "2"

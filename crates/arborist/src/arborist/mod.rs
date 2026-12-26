@@ -1,4 +1,7 @@
+mod build_ideal_tree;
+mod load_actual;
 mod load_virtual;
+mod reify;
 
 use crate::{Inventory, Node};
 use std::path::{Path, PathBuf};

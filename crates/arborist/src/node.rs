@@ -5,6 +5,7 @@ use serde_json::Value;
 
 #[derive(Debug, Clone)]
 pub struct Node {
+    pub errors: Vec<Error>,
     pub name: String,
     pub location: String,
     pub version: Option<String>,
@@ -32,6 +33,7 @@ impl Node {
             package["name"] = name.clone().into();
         }
         let mut node = Self {
+            errors: Vec::new(),
             name,
             version: package["version"].as_str().map(str::to_owned),
             location: location.into(),
@@ -89,6 +91,32 @@ impl Node {
                     },
                 );
             }
+        }
+        Ok(())
+    }
+}
+
+impl Node {
+    pub(crate) fn load_workspaces(
+        &mut self,
+        workspaces: modpkg_map_workspaces::Workspaces,
+        base: &std::path::Path,
+    ) -> Result<(), Error> {
+        for (name, path) in workspaces {
+            let relative = path
+                .strip_prefix(base)
+                .map_err(|_| Error::new("EINVALIDLOCATION", path.display().to_string()))?;
+            let spec = format!("file:{}", relative.to_string_lossy().replace('\\', "/"));
+            self.edges_out.insert(
+                name.clone(),
+                Edge {
+                    from: self.location.clone(),
+                    to: None,
+                    name,
+                    spec,
+                    kind: EdgeType::Workspace,
+                },
+            );
         }
         Ok(())
     }

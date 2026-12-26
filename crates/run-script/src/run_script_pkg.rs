@@ -1,0 +1,53 @@
+use super::{RunOptions, ScriptResult, make_spawn_args};
+use serde_json::Value;
+use std::io;
+
+pub fn script_command<'a>(opts: &'a RunOptions, pkg: &'a Value) -> Option<&'a str> {
+    let scripts = &pkg["scripts"];
+    let script = |event: &str| scripts[event].as_str().filter(|s| !s.is_empty());
+    if let Some(cmd) = opts
+        .cmd
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| script(&opts.event))
+    {
+        return Some(cmd);
+    }
+    if opts.event == "install"
+        && script("preinstall").is_none()
+        && pkg["gypfile"] != false
+        && opts.path.join("binding.gyp").is_file()
+    {
+        return Some("node-gyp rebuild");
+    }
+    None
+}
+
+pub fn run_script_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptResult> {
+    opts.validate()?;
+    let Some(cmd) = script_command(opts, pkg) else {
+        return Ok(ScriptResult::default());
+    };
+    let mut command = make_spawn_args(opts, pkg, cmd)?;
+    let (status, stdout, stderr) = if opts.inherit {
+        (command.status()?, Vec::new(), Vec::new())
+    } else {
+        let output = command.output()?;
+        (output.status, output.stdout, output.stderr)
+    };
+    #[cfg(unix)]
+    let signal = {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    };
+    #[cfg(not(unix))]
+    let signal: Option<i32> = None;
+    Ok(ScriptResult {
+        code: status
+            .code()
+            .unwrap_or_else(|| 128 + signal.unwrap_or_default()),
+        stdout,
+        stderr,
+        signal,
+    })
+}

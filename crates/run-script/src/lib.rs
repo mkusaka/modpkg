@@ -1,0 +1,68 @@
+//! Native port of @npmcli/run-script (ISC, see LICENSE).
+mod make_spawn_args;
+mod package_envs;
+mod run_script_pkg;
+mod set_path;
+
+pub use make_spawn_args::make_spawn_args;
+pub use package_envs::package_envs;
+pub use run_script_pkg::{run_script_pkg, script_command};
+
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Default)]
+pub struct RunOptions {
+    pub path: PathBuf,
+    pub event: String,
+    pub args: Vec<String>,
+    pub cmd: Option<String>,
+    pub script_shell: Option<PathBuf>,
+    pub env: BTreeMap<String, String>,
+    pub bin_paths: Vec<PathBuf>,
+    pub node_gyp: Option<PathBuf>,
+    pub inherit: bool,
+}
+
+impl RunOptions {
+    pub fn new(path: &Path, event: &str) -> Self {
+        Self {
+            path: path.into(),
+            event: event.into(),
+            ..Self::default()
+        }
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        if self.event.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "valid event not provided to runScript",
+            ));
+        }
+        if self.path.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "valid path not provided to runScript",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ScriptResult {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub signal: Option<i32>,
+}
+
+pub fn run_script(opts: &RunOptions) -> io::Result<ScriptResult> {
+    opts.validate()?;
+    let pkg = serde_json::from_slice(&fs::read(opts.path.join("package.json"))?)?;
+    run_script_pkg(opts, &pkg)
+}

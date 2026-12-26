@@ -1,0 +1,248 @@
+//! Read-side port of @npmcli/config. The caller provides a resolved project root.
+mod env_replace;
+mod nerf_dart;
+mod parse_field;
+pub use env_replace::env_replace;
+pub use nerf_dart::nerf_dart;
+use parse_field::{parse_field, unquote};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+pub type Error = io::Error;
+type Env = BTreeMap<String, String>;
+type Layer = BTreeMap<String, Vec<String>>;
+const REGISTRY: &str = "https://registry.npmjs.org/";
+
+#[derive(Clone, Copy, Debug, Ord, PartialOrd, Eq, PartialEq)]
+pub enum Source {
+    Default,
+    Builtin,
+    Global,
+    User,
+    Project,
+    Environment,
+    Cli,
+}
+
+#[derive(Clone, Default)]
+pub struct Config {
+    layers: BTreeMap<Source, Layer>,
+}
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("sources", &self.layers.keys())
+            .finish_non_exhaustive()
+    }
+}
+
+fn load_env(env: &Env) -> Env {
+    let mut map = Env::new();
+    for (name, v) in env {
+        if v.is_empty()
+            || !name
+                .get(..11)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("npm_config_"))
+        {
+            continue;
+        }
+        let raw = &name[11..];
+        let key = if raw.starts_with("//") {
+            raw.to_owned()
+        } else {
+            raw.chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    if i > 0 && c == '_' {
+                        '-'
+                    } else {
+                        c.to_ascii_lowercase()
+                    }
+                })
+                .collect()
+        };
+        map.insert(key, v.clone());
+    }
+    map
+}
+fn global_prefix(env: &Env) -> PathBuf {
+    if let Some(prefix) = env.get("PREFIX") {
+        return prefix.into();
+    }
+    let node = env
+        .get("PATH")
+        .into_iter()
+        .flat_map(env::split_paths)
+        .find(|p| {
+            p.join(if cfg!(windows) { "node.exe" } else { "node" })
+                .is_file()
+        });
+    let prefix = node
+        .map(|mut p| {
+            if !cfg!(windows) {
+                p.pop();
+            }
+            p
+        })
+        .unwrap_or_else(|| PathBuf::from("/usr/local"));
+    if !cfg!(windows)
+        && let Some(dest) = env.get("DESTDIR")
+    {
+        return Path::new(dest).join(prefix.strip_prefix("/").unwrap_or(&prefix));
+    }
+    prefix
+}
+impl Config {
+    pub fn load(root: &Path) -> Result<Self, Error> {
+        Self::load_with_cli(root, &Env::new())
+    }
+    pub fn load_with_cli(root: &Path, cli: &Env) -> Result<Self, Error> {
+        let env = env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .collect();
+        Self::load_from(root, &env, cli, None)
+    }
+    pub fn load_from(
+        root: &Path,
+        env: &Env,
+        cli: &Env,
+        builtin: Option<&Path>,
+    ) -> Result<Self, Error> {
+        let cwd = std::path::absolute(root)?;
+        let home = env
+            .get("HOME")
+            .or_else(|| env.get("USERPROFILE"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| cwd.clone());
+        let cache = if cfg!(windows) {
+            env.get("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.clone())
+                .join("npm-cache")
+        } else {
+            home.join(".npm")
+        };
+        let prefix = global_prefix(env);
+        let mut config = Self::default();
+        let defaults = Layer::from([
+            ("registry".into(), vec![REGISTRY.into()]),
+            ("offline".into(), vec!["false".into()]),
+            ("cache".into(), vec![cache.to_string_lossy().into_owned()]),
+            ("prefix".into(), vec![prefix.to_string_lossy().into_owned()]),
+            (
+                "userconfig".into(),
+                vec![home.join(".npmrc").to_string_lossy().into_owned()],
+            ),
+            (
+                "globalconfig".into(),
+                vec![prefix.join("etc/npmrc").to_string_lossy().into_owned()],
+            ),
+        ]);
+        config.layers.insert(Source::Default, defaults);
+        let parse = |k: &str, v: &str| parse_field(k, v, env, &home, &cwd);
+        if let Some(path) = builtin {
+            config.load_file(Source::Builtin, path, env, parse)?;
+        }
+        for (source, values) in [(Source::Cli, cli), (Source::Environment, &load_env(env))] {
+            let layer = values
+                .iter()
+                .map(|(k, v)| (k.clone(), v.split("\n\n").map(|f| parse(k, f)).collect()))
+                .collect();
+            config.layers.insert(source, layer);
+        }
+        let project = cwd.join(".npmrc");
+        if config.get("global") != Some("true")
+            && config.get("location") != Some("global")
+            && config.get("userconfig").map(Path::new) != Some(&project)
+        {
+            config.load_file(Source::Project, &project, env, parse)?;
+        }
+        let user = PathBuf::from(config.get("userconfig").unwrap());
+        config.load_file(Source::User, &user, env, parse)?;
+        let global = if config.source("globalconfig") == Some(Source::Default) {
+            PathBuf::from(config.get("prefix").unwrap()).join("etc/npmrc")
+        } else {
+            PathBuf::from(config.get("globalconfig").unwrap())
+        };
+        config.load_file(Source::Global, &global, env, parse)?;
+        Ok(config)
+    }
+    fn load_file(
+        &mut self,
+        source: Source,
+        path: &Path,
+        env: &Env,
+        parse: impl Fn(&str, &str) -> String,
+    ) -> Result<(), Error> {
+        let raw = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let mut layer = Layer::new();
+        let mut arrays = BTreeSet::new();
+        for line in raw.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with(['#', ';']) {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                break;
+            }
+            let (raw_key, val) = line.split_once('=').unwrap_or((line, "true"));
+            let key = env_replace(&unquote(raw_key), env);
+            let key = if let Some(k) = key.strip_suffix("[]") {
+                arrays.insert(k.to_owned());
+                k.to_owned()
+            } else {
+                key
+            };
+            if key == "__proto__" || key.is_empty() {
+                continue;
+            }
+            let value = parse(&key, &unquote(val));
+            if arrays.contains(&key) {
+                layer.entry(key).or_default().push(value);
+            } else {
+                layer.insert(key, vec![value]);
+            }
+        }
+        self.layers.insert(source, layer);
+        Ok(())
+    }
+    pub fn source(&self, key: &str) -> Option<Source> {
+        self.layers
+            .iter()
+            .rev()
+            .find_map(|(source, values)| values.contains_key(key).then_some(*source))
+    }
+    pub fn get_all(&self, key: &str) -> &[String] {
+        self.layers
+            .values()
+            .rev()
+            .find_map(|values| values.get(key))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.get_all(key).last().map(String::as_str)
+    }
+    pub fn registry_for(&self, package: &str) -> &str {
+        let scope = package
+            .strip_prefix('@')
+            .and_then(|p| p.split_once('/'))
+            .map(|(s, _)| s)
+            .or_else(|| self.get("scope").map(|s| s.trim_start_matches('@')));
+        scope
+            .and_then(|s| self.get(&format!("@{s}:registry")))
+            .or_else(|| self.get("registry"))
+            .unwrap_or(REGISTRY)
+    }
+    pub fn cache(&self) -> PathBuf {
+        Path::new(self.get("cache").unwrap_or(".npm")).join("_cacache")
+    }
+    pub fn offline(&self) -> bool {
+        self.get("offline") == Some("true")
+    }
+}

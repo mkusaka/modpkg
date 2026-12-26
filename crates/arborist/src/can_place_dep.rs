@@ -1,0 +1,108 @@
+//! Ordinary dependency placement checks, from lib/can-place-dep.js.
+//! Peer-group replacement and audit-driven downgrades are not yet modeled.
+use crate::{Edge, Node, Tree};
+use modpkg_node_semver::compare;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Ok,
+    Keep,
+    Replace,
+    Conflict,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CanPlaceDep {
+    pub prefer_dedupe: bool,
+    pub explicit_request: bool,
+}
+
+pub(crate) fn child_location(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        format!("node_modules/{name}")
+    } else {
+        format!("{parent}/node_modules/{name}")
+    }
+}
+
+impl CanPlaceDep {
+    pub fn check(&self, tree: &Tree, target: &Node, edge: &Edge, dep: &Node) -> Placement {
+        use Placement::*;
+        let current = tree
+            .inventory
+            .get(&child_location(&target.location, &edge.name));
+        if !dep.errors.is_empty() {
+            return if current.is_some() { Replace } else { Ok };
+        }
+        if let Some(declared) = target.edges_out.get(&edge.name) {
+            if declared.peer() && !target.is_top() {
+                return Conflict;
+            }
+            if current.is_none() && declared.from != edge.from && !dep.dep_valid(&declared.spec) {
+                return Conflict;
+            }
+        }
+        if let Some(current) = current {
+            self.check_current(tree, target, edge, dep, current)
+        } else {
+            self.check_no_current(tree, target, edge, dep)
+        }
+    }
+
+    fn check_current(
+        &self,
+        tree: &Tree,
+        target: &Node,
+        edge: &Edge,
+        dep: &Node,
+        current: &Node,
+    ) -> Placement {
+        use Placement::*;
+        let dedupe = self.prefer_dedupe || edge.peer();
+        let matches = current.package_name() == dep.package_name()
+            && current.version == dep.version
+            && current.package["resolved"] == dep.package["resolved"]
+            && current.package["integrity"] == dep.package["integrity"];
+        if matches && (current.dep_valid(&edge.spec) || !dep.dep_valid(&edge.spec)) {
+            return if self.explicit_request { Replace } else { Keep };
+        }
+        let try_replace = dep
+            .version
+            .as_deref()
+            .zip(current.version.as_deref())
+            .is_some_and(|(new, old)| compare(new, old).is_ok_and(|ord| ord.is_ge()));
+        let can_replace = current
+            .edges_in
+            .iter()
+            .all(|(from, name)| dep.dep_valid(&tree.inventory.nodes[from].edges_out[name].spec));
+        if try_replace && can_replace {
+            return Replace;
+        }
+        if current.dep_valid(&edge.spec) && (!self.explicit_request || dedupe) {
+            return Keep;
+        }
+        if (dedupe && !try_replace && can_replace) || (!edge.peer() && target.location == edge.from)
+        {
+            return Replace;
+        }
+        Conflict
+    }
+
+    fn check_no_current(&self, tree: &Tree, target: &Node, edge: &Edge, dep: &Node) -> Placement {
+        if target.location != edge.from {
+            if let Some(current) = tree.resolve(&target.location, &edge.name) {
+                let prefix = format!("{}/node_modules/", target.location);
+                for (from, name) in &tree.inventory.nodes[&current].edges_in {
+                    let other = &tree.inventory.nodes[from].edges_out[name];
+                    if from.starts_with(&prefix)
+                        && tree.edge_valid(other)
+                        && !dep.dep_valid(&other.spec)
+                    {
+                        return Placement::Conflict;
+                    }
+                }
+            }
+        }
+        Placement::Ok
+    }
+}

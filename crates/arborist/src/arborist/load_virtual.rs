@@ -20,7 +20,22 @@ impl Arborist {
             .or_else(|| lock.packages.remove(""))
             .unwrap_or_else(|| json!({}));
         let mut inventory = Inventory::default();
-        inventory.add(Node::new("", root)?);
+        let mut root_node = Node::new("", root)?;
+        if !root_node.package["workspaces"].is_null() {
+            let base = std::path::Path::new("");
+            let mut data = json!({"packages":{}});
+            data["packages"] = Value::Object(lock.packages);
+            data["packages"][""] = root_node.package.clone();
+            let workspaces = modpkg_map_workspaces::map_virtual(&data, base)
+                .map_err(|e| Error::new(e.code, e.message))?;
+            if let Value::Object(packages) = data["packages"].take() {
+                lock.packages = packages;
+            } else {
+                unreachable!()
+            }
+            root_node.load_workspaces(workspaces, base)?;
+        }
+        inventory.add(root_node);
         let mut links = Vec::new();
         for (location, meta) in lock.packages {
             if location.is_empty() {
@@ -51,7 +66,13 @@ impl Arborist {
 }
 
 impl Tree {
-    fn resolve_edges(&mut self) {
+    pub(crate) fn resolve_edges(&mut self) {
+        for node in self.inventory.nodes.values_mut() {
+            node.edges_in.clear();
+            for edge in node.edges_out.values_mut() {
+                edge.to = None;
+            }
+        }
         let requests: Vec<_> = self
             .inventory
             .iter()
@@ -73,7 +94,7 @@ impl Tree {
         }
     }
 
-    fn resolve(&self, from: &str, name: &str) -> Option<String> {
+    pub(crate) fn resolve(&self, from: &str, name: &str) -> Option<String> {
         let mut parent = from;
         loop {
             let candidate = if parent.is_empty() {

@@ -1,5 +1,6 @@
 // Modified Rust port of selected npm CLI commands. See LICENSE.
 mod commands {
+    pub mod ci;
     pub mod pkg;
 }
 mod utils {
@@ -11,11 +12,12 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, rest @ ..] if a == "ci" && !json => commands::ci::ci(rest)?,
         [a] if matches!(a.as_str(), "-v" | "--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"))
         }
         [a] if matches!(a.as_str(), "-h" | "--help") => {
-            println!("mod pkg get [field ...] [--json]")
+            println!("mod ci [--offline] [--cache path]\nmod pkg get [field ...] [--json]")
         }
         [a, b, fields @ ..]
             if a == "pkg" && b == "get" && fields.iter().all(|s| !s.starts_with('-')) =>

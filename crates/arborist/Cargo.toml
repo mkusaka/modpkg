@@ -6,6 +6,8 @@ license = "ISC"
 publish = false
 
 [dependencies]
+modpkg-map-workspaces = { path = "../map-workspaces" }
+modpkg-npm-package-arg = { path = "../npm-package-arg" }
 modpkg-node-semver = { path = "../node-semver" }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = "2"

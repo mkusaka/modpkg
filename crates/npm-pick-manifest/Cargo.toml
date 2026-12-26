@@ -1,0 +1,17 @@
+[package]
+name = "modpkg-npm-pick-manifest"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[dependencies]
+modpkg-node-semver = { path = "../node-semver" }
+modpkg-npm-package-arg = { path = "../npm-package-arg" }
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[package.metadata.upstream]
+name = "npm-pick-manifest"
+repository = "https://github.com/npm/npm-pick-manifest"
+revision = "32e5062c2c6ba159df789432797ba6d49baaae55"

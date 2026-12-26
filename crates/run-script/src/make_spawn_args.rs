@@ -1,0 +1,75 @@
+use super::{RunOptions, package_envs, set_path::set_path};
+use serde_json::Value;
+use std::{
+    io,
+    path::{PathBuf, absolute},
+    process::Command,
+};
+
+fn sh_command(cmd: &str, args: &[String]) -> String {
+    let mut command = cmd.to_owned();
+    for arg in args {
+        command.push_str(" '");
+        command.push_str(&arg.replace('\'', "'\\''"));
+        command.push('\'');
+    }
+    command
+}
+
+#[cfg(windows)]
+fn shell_command(shell: PathBuf, cmd: &str, args: &[String]) -> io::Result<Command> {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new(&shell);
+    let name = shell.file_stem().unwrap_or_default().to_string_lossy();
+    if !name.eq_ignore_ascii_case("cmd") {
+        command.arg("-c").arg(sh_command(cmd, args));
+        return Ok(command);
+    }
+    let mut line = cmd.to_owned();
+    for arg in args {
+        if arg.contains(['\n', '\r', '%', '!', '"']) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported cmd.exe argument",
+            ));
+        }
+        line.push_str(" \"");
+        line.push_str(arg);
+        for _ in arg.chars().rev().take_while(|&c| c == '\\') {
+            line.push('\\');
+        }
+        line.push('"');
+    }
+    command
+        .args(["/d", "/s", "/c"])
+        .raw_arg(format!("\"{line}\""));
+    Ok(command)
+}
+
+pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<Command> {
+    let cwd = absolute(&opts.path)?;
+    let shell = opts
+        .script_shell
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "cmd.exe" } else { "sh" }));
+    #[cfg(windows)]
+    let mut command = shell_command(shell, cmd, &opts.args)?;
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = Command::new(shell);
+        command.arg("-c").arg(sh_command(cmd, &opts.args));
+        command
+    };
+    command
+        .current_dir(&cwd)
+        .envs(&opts.env)
+        .envs(package_envs(pkg))
+        .env("npm_package_json", cwd.join("package.json"))
+        .env("npm_lifecycle_event", &opts.event)
+        .env("npm_lifecycle_script", cmd)
+        .env("PATH", set_path(opts, &cwd)?);
+    if let Some(node_gyp) = &opts.node_gyp {
+        command.env("npm_config_node_gyp", node_gyp);
+    }
+    Ok(command)
+}

@@ -1,0 +1,93 @@
+"""Exercise the Rust CLI against a real npm release and a local HTTP registry."""
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+binary = str(Path(sys.argv[1]).resolve())
+oracle = ["node", str(Path(sys.argv[2]).resolve())]
+if subprocess.check_output(oracle + ["--version"], text=True).strip() != "12.2.3":
+    raise RuntimeError("Expected npm 12.2.3")
+
+
+def archive():
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tgz:
+        for name, data in [
+            ("package.json", b'{"name":"demo","version":"1.0.0"}'),
+            ("lib/index.js", b"module.exports = 42;"),
+        ]:
+            entry = tarfile.TarInfo("package/" + name)
+            entry.size = len(data)
+            tgz.addfile(entry, io.BytesIO(data))
+    return buf.getvalue()
+
+
+data = archive()
+
+
+class Registry(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/demo.tgz":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def exercise(root, command, url):
+    root.mkdir()
+    manifest = {"name": "fixture", "version": "1.0.0", "dependencies": {"demo": "^1.0.0"}}
+    meta = {"version": "1.0.0", "resolved": url,
+            "integrity": "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()}
+    lock = {"name": "fixture", "version": "1.0.0", "lockfileVersion": 3,
+            "requires": True, "packages": {"": manifest, "node_modules/demo": meta}}
+    files = {"package.json": json.dumps(manifest), "package-lock.json": json.dumps(lock)}
+    for name, content in files.items():
+        (root / name).write_text(content)
+    env = dict(os.environ, npm_config_registry=url.rsplit("/", 1)[0] + "/", npm_config_audit="false", npm_config_fund="false",
+               npm_config_update_notifier="false", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+
+    def run(*args, ok=True):
+        result = subprocess.run(command + list(args), cwd=root, env=env, capture_output=True,
+                                text=True, timeout=40)
+        if (result.returncode == 0) != ok:
+            raise AssertionError((args, result.returncode, result.stderr))
+        return result.stdout
+
+    result = [run("pkg", "get", *fields) for fields in
+              [[], ["version"], ["--json", "dependencies.demo"], ["--json", "absent"]]]
+    modules = root / "node_modules"
+    for args in [[], ["--offline"]]:
+        modules.mkdir(exist_ok=True)
+        (modules / "old").touch()
+        run("ci", "--cache", str(root / "cache"), *args)
+        assert not (modules / "old").exists()
+        assert all((root / name).read_text() == content for name, content in files.items())
+        result.append({str(p.relative_to(modules)): p.read_bytes()
+                       for p in modules.rglob("*") if p.is_file() and p.name != ".package-lock.json"})
+    manifest["dependencies"]["demo"] = "^2.0.0"
+    (root / "package.json").write_text(json.dumps(manifest))
+    run("ci", "--offline", ok=False)
+    assert (modules / "demo/lib/index.js").exists()
+    return result
+
+
+with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}/demo.tgz"
+    expected = exercise(Path(d) / "npm", oracle, url)
+    found = exercise(Path(d) / "mod", [binary], url)
+    assert found == expected, (found, expected)
+    srv.shutdown()
+    print("pkg get, clean install, offline replay and lock mismatch passed")

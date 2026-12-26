@@ -74,3 +74,17 @@ fn virtual_tree_with_hoisting_links_and_cycles() {
     assert!(c.edges_out["peer"].peer());
     assert!(!c.edges_out["peer"].missing());
 }
+
+#[test]
+fn prefer_workspace_version() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"workspaces_root","workspaces":["packages/*"],"dependencies":{"foo":"2.3.4"}},
+        "packages/foo":{"name":"foo","version":"1.0.0"},
+        "node_modules/foo":{"link":true,"resolved":"packages/foo"}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let edge = &tree.root().unwrap().edges_out["foo"];
+    assert_eq!(edge.kind, modpkg_arborist::EdgeType::Workspace);
+    assert!(tree.edge_valid(edge));
+}
