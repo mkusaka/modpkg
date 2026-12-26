@@ -61,6 +61,8 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                 options.destination = s["--pack-destination=".len()..].into()
             }
             "--registry"
+            | "--replace-registry-host"
+            | "--allow-remote"
             | "--cache"
             | "--before"
             | "--min-release-age"
@@ -144,8 +146,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                 let manifest = modpkg_pacote::registry::manifest(&config, &name, &spec.raw_spec)?;
                 let url = manifest["resolved"].as_str().ok_or("Missing tarball URL")?;
                 let sri = manifest["integrity"].as_str().ok_or("Missing integrity")?;
-                modpkg_npm_registry_fetch::validate_remote_url(url).map_err(|e| e.to_string())?;
-                let bytes = modpkg_pacote::tarball_with_config(url, sri, &config)
+                let (_, bytes) = super::ci::registry_download(&config, &name, url, sri)
                     .map_err(|e| e.to_string())?;
                 tarball(bytes, Some(&manifest))?
             }

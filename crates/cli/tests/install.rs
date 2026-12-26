@@ -134,3 +134,38 @@ fn save_a_workspace_dependency_in_selected_manifests() {
     );
     run(&["ci"]);
 }
+
+#[test]
+fn trailing_prefix_and_explicit_booleans_are_applied_before_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("nested project");
+    fs::create_dir(&project).unwrap();
+    fs::write(
+        project.join("package.json"),
+        r#"{"scripts":{"install":"exit 1"}}"#,
+    )
+    .unwrap();
+    let run = |options: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["i", "--prefix"])
+            .arg(&project)
+            .args(options)
+            .output()
+            .unwrap()
+    };
+    let dry = run(&["--dry-run=true", "--ignore-scripts=true"]);
+    assert!(dry.status.success(), "{dry:?}");
+    assert!(!project.join("package-lock.json").exists());
+    let real = run(&[
+        "--dry-run",
+        "--dry-run=false",
+        "--ignore-scripts=true",
+        "--bin-links=false",
+    ]);
+    assert!(real.status.success(), "{real:?}");
+    assert!(project.join("package-lock.json").is_file());
+    assert!(!dir.path().join("node_modules").exists());
+    assert!(!dir.path().join("package-lock.json").exists());
+    assert!(!run(&["--dry-run=maybe"]).status.success());
+}

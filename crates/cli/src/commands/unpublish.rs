@@ -16,7 +16,18 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         }
     }
     let (cfg, args) = super::config::parse_options(&rest)?;
-    let dry = cfg.get("dry-run") == Some("true");
+    let dry = match cfg.get("dry-run") {
+        Some("true") => true,
+        None | Some("false") => false,
+        _ => return Err("EUSAGE: invalid dry-run setting".into()),
+    };
+    if !dry
+        && rest
+            .iter()
+            .any(|a| matches!(a.as_str(), "--dry-run" | "--dry-run=true"))
+    {
+        return Err("EUSAGE: conflicting dry-run options".into());
+    }
     if !dry
         && (cfg.source("registry") != Some(modpkg_config::Source::Cli)
             || selection.workspace_prefix.is_some())

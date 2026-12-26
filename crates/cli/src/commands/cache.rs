@@ -134,14 +134,11 @@ fn add(cfg: &Config, specs: &[String]) -> Result<(), String> {
             .as_str()
             .ok_or("missing tarball integrity")?;
         let registry = super::ping::endpoint(cfg.registry_for(name), escaped)?;
-        let remote = url::Url::parse(url).map_err(|_| "invalid tarball URL")?;
-        if registry.origin() != remote.origin() {
-            return Err("EALLOWREMOTE: tarball registry mismatch".into());
-        }
-        let bytes = modpkg_pacote::tarball_with_config(url, sri, cfg).map_err(|e| e.to_string())?;
-        if modpkg_npm_registry_fetch::public_metadata(url, cfg).map_err(|e| e.to_string())? {
+        let (url, bytes) =
+            super::ci::registry_download(cfg, name, url, sri).map_err(|e| e.to_string())?;
+        if modpkg_npm_registry_fetch::public_metadata(&url, cfg).map_err(|e| e.to_string())? {
             let integrity = modpkg_ssri::Integrity::parse(sri).map_err(|e| e.to_string())?;
-            entry_index::record(&cfg.cache(), url, &integrity, bytes.len())
+            entry_index::record(&cfg.cache(), &url, &integrity, bytes.len())
                 .map_err(|e| e.to_string())?;
         }
         modpkg_pacote::registry::index_packument(registry.as_str(), cfg)

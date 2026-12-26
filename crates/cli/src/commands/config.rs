@@ -62,6 +62,8 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             | "prefer-online" => value.unwrap_or("true"),
             "cache"
             | "registry"
+            | "allow-remote"
+            | "replace-registry-host"
             | "prefix"
             | "scope"
             | "otp"

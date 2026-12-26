@@ -3,13 +3,13 @@
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
     process::{Command, Output},
-    thread,
-    time::{Duration, Instant},
 };
+
+#[path = "support/registry.rs"]
+mod registry;
 
 const ID: &str = "12345678-1234-4321-8765-000000000000";
 
@@ -27,61 +27,25 @@ fn capture(root: &Path, args: &[&str], route: &str, response: Value) -> (Output,
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let registry = format!("http://{}/npm/", server.local_addr().unwrap());
-    let worker = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(6);
-        let stream = loop {
-            if let Ok((stream, _)) = server.accept() {
-                break stream;
-            }
-            assert!(Instant::now() < deadline, "missing loopback request");
-            thread::sleep(Duration::from_millis(5));
-        };
-        stream.set_nonblocking(false).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let mut socket = BufReader::new(stream);
-        let mut line = String::new();
-        socket.read_line(&mut line).unwrap();
-        let mut length = 0;
-        loop {
-            let mut header = String::new();
-            assert!(socket.read_line(&mut header).unwrap() > 0);
-            let header = header.to_ascii_lowercase();
-            if header == "\r\n" {
-                break;
-            }
-            assert!(!header.starts_with("authorization:") && !header.starts_with("npm-otp:"));
-            if let Some(v) = header.strip_prefix("content-length:") {
-                length = v.trim().parse().unwrap()
-            }
-        }
-        let mut data = vec![0; length];
-        socket.read_exact(&mut data).unwrap();
-        let response = response.to_string();
-        write!(
-            socket.get_mut(),
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
-            response.len()
-        )
-        .unwrap();
-        (line, data)
-    });
+    let mut replies = vec![];
+    let stage = route.starts_with("POST /npm/-/stage/package/");
+    if stage {
+        replies.push(("404 Not Found", json!({})));
+    }
+    replies.push(("200 OK", response));
+    let worker = registry::serve(server, replies);
     let out = command(root, args)
         .args(["--registry", &registry])
         .output()
         .unwrap();
     assert!(out.status.success(), "{args:?}: {out:?}");
-    let (request, body) = worker.join().unwrap();
-    assert_eq!(request, format!("{route} HTTP/1.1\r\n"));
-    (
-        out,
-        if body.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&body).unwrap()
-        },
-    )
+    let mut requests = worker.join().unwrap();
+    if stage {
+        assert_eq!(requests[0].0, "GET /npm/@demo%2fone");
+    }
+    let (request, body) = requests.pop().unwrap();
+    assert_eq!(request, route);
+    (out, body)
 }
 
 #[test]

@@ -121,3 +121,31 @@ fn skip_private_workspace() {
     assert_eq!(out.trim(), "+ b@1.0.0");
     assert!(invoke(dir, &["--dry-run"], false).contains("EPRIVATE"));
 }
+
+#[test]
+fn configured_tags_respect_manifest_and_cli_precedence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "tag=beta\naccess=restricted\ndry-run=true\n",
+    )
+    .unwrap();
+    let mut pkg = json!({"name":"@sample/project","version":"1.0.0-beta.0"});
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .arg("publish")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    write(root, pkg.clone());
+    assert!(run(&[]).contains("tag beta and restricted"));
+    pkg["publishConfig"] = json!({"tag":"canary","access":"public"});
+    write(root, pkg);
+    assert!(run(&[]).contains("tag canary and public"));
+    assert!(run(&["--tag=next", "--access=restricted"]).contains("tag next and restricted"));
+}

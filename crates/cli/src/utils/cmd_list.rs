@@ -192,7 +192,42 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if i < args.len() {
         let name = args.remove(i);
         let command = deref(&name).unwrap_or(&name).to_owned();
-        if !args
+        // Arguments after the separator belong to the child process.
+        let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        if matches!(
+            command.as_str(),
+            "install"
+                | "ci"
+                | "uninstall"
+                | "update"
+                | "run"
+                | "test"
+                | "start"
+                | "stop"
+                | "restart"
+                | "pkg"
+                | "ls"
+                | "audit"
+                | "exec"
+                | "pack"
+        ) {
+            while i < end {
+                if args[i] == "--prefix" {
+                    let path = args
+                        .get(i + 1)
+                        .filter(|p| !p.is_empty() && *p != "--")
+                        .ok_or("Missing prefix")?;
+                    prefixes.push((i..i + 2, path.clone()));
+                    i += 2;
+                } else {
+                    if let Some(path) = args[i].strip_prefix("--prefix=") {
+                        prefixes.push((i..i + 1, path.to_owned()));
+                    }
+                    i += 1;
+                }
+            }
+        }
+        if !args[..end]
             .iter()
             .any(|a| matches!(a.as_str(), "-g" | "--global" | "--location=global"))
             && !matches!(

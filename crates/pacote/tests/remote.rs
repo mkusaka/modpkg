@@ -130,3 +130,20 @@ fn explicit_origin_and_no_redirects() {
     assert!(manifest(&cfg, &spec).unwrap_err().contains("redirect"));
     join.join().unwrap();
 }
+
+#[test]
+fn registry_tarball_requires_origin_and_directory_before_cache_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let registry = "https://mirror.example/repo/";
+    let cfg = config(tmp.path(), registry, "root", true);
+    for bad in [
+        "https://mirror.example/repo",
+        "https://mirror.example/repo-other/a.tgz",
+        "https://mirror.example/repo/../a.tgz",
+        "https://mirror.example:8443/repo/a.tgz",
+        "http://mirror.example/repo/a.tgz",
+    ] {
+        let err = modpkg_pacote::remote::registry_tarball(&cfg, registry, bad, "").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{bad}");
+    }
+}

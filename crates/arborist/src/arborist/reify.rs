@@ -158,7 +158,7 @@ impl Arborist {
             tree.prune_extraneous();
         }
         self.verify_patches(&tree)?;
-        Self::validate_graph(&tree)?;
+        Self::validate_graph(&tree, true)?;
         // A clean install trusts peerOptional lock entries but omits providers
         // reachable only through optional peer edges.
         if tree.inventory.iter().any(|(_, n)| {
@@ -319,7 +319,7 @@ impl Arborist {
         Ok(())
     }
 
-    fn validate_graph(tree: &Tree) -> Result<(), Error> {
+    fn validate_graph(tree: &Tree, frozen: bool) -> Result<(), Error> {
         tree.validate_bundles()?;
         let flags = tree.flags_for_install(Flags::default(), true);
         for (location, node) in tree.inventory.iter() {
@@ -341,6 +341,10 @@ impl Arborist {
             }
             for edge in node.edges_out.values() {
                 edge.check_remote()?;
+                // Frozen installs trust optional peer ranges in existing locks.
+                if frozen && edge.kind == crate::EdgeType::PeerOptional {
+                    continue;
+                }
                 if !tree.edge_valid(edge) {
                     return Err(Error::new(
                         "EUSAGE",
@@ -460,7 +464,7 @@ impl Arborist {
         };
         self.validate_lock(&lock, options, &tree.overlays)?;
         self.verify_patches(tree)?;
-        Self::validate_graph(tree)
+        Self::validate_graph(tree, false)
     }
 
     fn root_script(&self, tree: &Tree, event: &str, options: ReifyOptions) -> Result<(), Error> {

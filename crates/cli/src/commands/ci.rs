@@ -27,29 +27,33 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             );
             continue;
         }
-        let value = match key {
-            "--legacy-peer-deps"
-            | "--dry-run"
-            | "--json"
-            | "--strict-allow-scripts"
-            | "--no-bin-links"
-            | "--ignore-scripts"
-            | "--offline"
-            | "--prefer-offline"
-            | "--prefer-online"
-                if value.is_none() =>
-            {
-                "true"
-            }
-            "--offline" | "--prefer-offline" | "--prefer-online"
-                if matches!(value, Some("true" | "false")) =>
-            {
-                value.unwrap()
-            }
-            "--no-offline" | "--no-prefer-offline" | "--no-prefer-online" if value.is_none() => {
-                cli.insert(key[5..].into(), "false".into());
+        if let Some(flag) = key.strip_prefix("--") {
+            let positive = flag.strip_prefix("no-").unwrap_or(flag);
+            if matches!(
+                positive,
+                "legacy-peer-deps"
+                    | "dry-run"
+                    | "json"
+                    | "strict-allow-scripts"
+                    | "bin-links"
+                    | "ignore-scripts"
+                    | "offline"
+                    | "prefer-offline"
+                    | "prefer-online"
+                    | "production"
+                    | "optional"
+                    | "fund"
+            ) {
+                let value = match value {
+                    None | Some("true") => true,
+                    Some("false") => false,
+                    _ => return Err(format!("EUSAGE: invalid boolean for {key}")),
+                };
+                cli.insert(positive.into(), (value == (positive == flag)).to_string());
                 continue;
             }
+        }
+        let value = match key {
             "--save-prefix" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
@@ -82,10 +86,6 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 .ok_or("EUSAGE: missing value")?,
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
-        if key == "--no-bin-links" {
-            cli.insert("bin-links".into(), "false".into());
-            continue;
-        }
         let key = &key[2..];
         if matches!(key, "omit" | "include") {
             if !matches!(value, "dev" | "optional" | "peer" | "prod") {
@@ -130,6 +130,21 @@ pub fn reify(
     run_root_scripts: bool,
 ) -> Result<(), String> {
     reify_quiet(cfg, ideal, run_root_scripts, false)
+}
+/// Return the effective URL alongside the bytes for the npm cache index.
+pub(super) fn registry_download(
+    cfg: &modpkg_config::Config,
+    name: &str,
+    url: &str,
+    sri: &str,
+) -> std::io::Result<(String, Vec<u8>)> {
+    let registry = cfg.registry_for(name);
+    let replacement = cfg.get("replace-registry-host").unwrap_or("npmjs");
+    let resolved =
+        modpkg_arborist::registry_resolved::registry_resolved(url, registry, replacement)
+            .ok_or_else(|| std::io::Error::other("ERESOLVED: invalid tarball URL"))?;
+    let bytes = modpkg_pacote::remote::registry_tarball(cfg, registry, &resolved, sri)?;
+    Ok((resolved, bytes))
 }
 pub(super) fn extract_node(
     cfg: &modpkg_config::Config,
@@ -198,11 +213,7 @@ pub(super) fn extract_node(
                 "Conflicting registry identities",
             ));
         }
-        let replacement = cfg.get("replace-registry-host").unwrap_or("npmjs");
-        let resolved =
-            modpkg_arborist::registry_resolved::registry_resolved(url, registry, replacement)
-                .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
-        modpkg_pacote::remote::registry_tarball(cfg, registry, &resolved, sri)
+        registry_download(cfg, target, url, sri).map(|(_, data)| data)
     }
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
     modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
@@ -343,8 +354,16 @@ pub fn options(
     };
     let production = std::env::var("NODE_ENV").is_ok_and(|s| s == "production");
     let omit = |kind: &str| {
-        (contains("omit", kind) || (kind == "dev" && production && cfg.get_all("omit").is_empty()))
-            && !contains("include", kind)
+        let legacy = match kind {
+            "dev" => cfg.get("production").map(|v| v == "true"),
+            "optional" => cfg.get("optional").map(|v| v == "false"),
+            _ => None,
+        };
+        !contains("include", kind)
+            && legacy.unwrap_or_else(|| {
+                contains("omit", kind)
+                    || (kind == "dev" && production && cfg.get_all("omit").is_empty())
+            })
     };
     modpkg_arborist::ReifyOptions {
         strict_allow_scripts: cfg.get("strict-allow-scripts") == Some("true"),

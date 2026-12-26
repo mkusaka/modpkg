@@ -17,6 +17,8 @@ use url::Url;
 #[derive(Default)]
 pub struct Options {
     pub stage: bool,
+    pub default_tag: Option<String>,
+    pub default_access: Option<String>,
     pub tag: Option<String>,
     pub access: Option<String>,
     pub ignore_scripts: bool,
@@ -44,12 +46,17 @@ fn check_manifest(root: &Path, opts: &Options) -> Result<(Value, String, String)
         return Err("EPACKAGEEXTENSIONS: packageExtensions is only honored at the project root and must not be published.".into());
     }
     let config = &manifest["publishConfig"];
-    let explicit = opts.tag.as_deref().or_else(|| config["tag"].as_str());
+    let explicit = opts
+        .tag
+        .as_deref()
+        .or_else(|| config["tag"].as_str())
+        .or(opts.default_tag.as_deref());
     let tag = explicit.unwrap_or("latest");
     let access = opts
         .access
         .as_deref()
         .or_else(|| config["access"].as_str())
+        .or(opts.default_access.as_deref())
         .unwrap_or("default");
     let name = manifest["name"].as_str().ok_or("Missing package name")?;
     if valid_range(tag).is_some() {
@@ -146,6 +153,14 @@ pub fn publish(
         if confirmed != target {
             return Err("EMANIFESTMISMATCH: package name changed during packing".into());
         }
+        check_registry_versions(
+            &base,
+            config,
+            &manifest,
+            opts.tag.is_none()
+                && opts.default_tag.is_none()
+                && manifest["publishConfig"]["tag"].is_null(),
+        )?;
         let payload = build_metadata(&base, &archive, &tag, &access)?;
         if opts.stage {
             let bytes = post_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
@@ -188,9 +203,20 @@ fn endpoint(
         || config
             .get("provenance-file")
             .is_some_and(|v| !matches!(v, "null" | ""))
-        || config.get("otp").is_some_and(|v| !matches!(v, "null" | ""))
     {
-        return Err("ENOTSUP: provenance and OTP publishing are unavailable".into());
+        return Err("ENOTSUP: provenance publishing is unavailable".into());
+    }
+    if config.source("registry") != Some(modpkg_config::Source::Cli)
+        || config.interpolated("registry")
+        || config.get("registry").map(|s| s.trim_end_matches('/'))
+            != Some(raw.trim_end_matches('/'))
+    {
+        return Err("EREGISTRY: publish requires an explicit --registry".into());
+    }
+    if config.get("otp").is_some_and(|v| !matches!(v, "null" | ""))
+        && (stage || !raw.starts_with("https://"))
+    {
+        return Err("ENOTSUP: OTP requires HTTPS and a direct publish".into());
     }
     if manifest.get("private").is_some() && manifest["private"] != false {
         return Err("EPRIVATE: refusing private package".into());
@@ -263,4 +289,58 @@ fn build_metadata(
         root["description"] = description.clone()
     }
     serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata".into())
+}
+
+/// Check existing versions before either staging or publishing. Only a missing
+/// packument is treated as a first publish. Do not upload on transport errors.
+fn check_registry_versions(
+    base: &Url,
+    config: &Config,
+    manifest: &Value,
+    implicit_tag: bool,
+) -> Result<(), String> {
+    let name = manifest["name"].as_str().ok_or("Missing package name")?;
+    let version = SemVer::parse(manifest["version"].as_str().ok_or("Missing version")?)
+        .map_err(|_| "EBADSEMVER")?;
+    let spec = resolve(Some(name), "*", Path::new(".")).map_err(|_| "Invalid package name")?;
+    let target = modpkg_npm_registry_fetch::endpoint(
+        base.as_str(),
+        spec.escaped_name.as_deref().ok_or("Invalid package name")?,
+    )?;
+    let bytes = match modpkg_npm_registry_fetch::get_with_config(target.as_str(), config) {
+        Err(e) if e.to_string().starts_with("E404:") => return Ok(()),
+        result => result.map_err(|e| e.to_string())?,
+    };
+    let doc: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid registry response")?;
+    if doc["name"] != name {
+        return Err("EMANIFESTMISMATCH: unexpected registry package".into());
+    }
+    let Some(entries) = doc.get("versions") else {
+        return Ok(());
+    };
+    let mut highest = None;
+    for (key, data) in entries.as_object().ok_or("Invalid registry versions")? {
+        let prior = SemVer::parse(key).map_err(|_| "Invalid registry version")?;
+        if prior == version {
+            return Err(format!(
+                "You cannot publish over the previously published versions: {version}."
+            ));
+        }
+        if prior.prerelease.is_empty()
+            && data["deprecated"] != true
+            && data["deprecated"].as_str().is_none_or(str::is_empty)
+            && highest.as_ref().is_none_or(|v| &prior > v)
+        {
+            highest = Some(prior);
+        }
+    }
+    if implicit_tag
+        && let Some(previous) = highest
+        && previous > version
+    {
+        return Err(format!(
+            "Cannot implicitly apply the \"latest\" tag because previously published version {previous} is higher than the new version {version}. You must specify a tag using --tag."
+        ));
+    }
+    Ok(())
 }

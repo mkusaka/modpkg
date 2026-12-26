@@ -60,16 +60,13 @@ pub fn registry_tarball(
     resolved: &str,
     sri: &str,
 ) -> io::Result<Vec<u8>> {
-    use modpkg_npm_registry_fetch::endpoint;
     let denied = || {
         Error::new(
             ErrorKind::PermissionDenied,
             "EALLOWREMOTE: tarball outside selected registry",
         )
     };
-    let base = endpoint(registry, "").map_err(|_| denied())?;
-    let candidate = endpoint(resolved, "").map_err(|_| denied())?;
-    if base.origin() == candidate.origin() && candidate.path().starts_with(base.path()) {
+    if modpkg_npm_registry_fetch::in_registry(registry, resolved) {
         super::tarball_with_config(resolved, sri, config)
     } else if config.get("allow-remote") == Some("all") {
         tarball(config, resolved, sri)

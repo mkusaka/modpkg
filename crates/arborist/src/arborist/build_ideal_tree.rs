@@ -134,6 +134,7 @@ impl Arborist {
         // Otherwise two competing consumers can both be hoisted while their
         // incompatible providers are still waiting on the ordinary queue.
         let mut peer_queue = VecDeque::new();
+        let mut repaired = HashSet::new();
         let mut visited = HashSet::new();
         while let Some((from, peer_only)) = peer_queue
             .pop_front()
@@ -227,6 +228,25 @@ impl Arborist {
                     .any(Edge::peer)
                 {
                     peer_queue.push_back(placed.clone());
+                }
+                // npm/cli #8726: a peerOptional was valid while missing. A
+                // later branch can introduce an incompatible provider. Revisit
+                // its consumers once per provider version to avoid churn.
+                let provider = &tree.inventory.nodes[&placed];
+                for (consumer, key) in &provider.edges_in {
+                    let dependent = &tree.inventory.nodes[consumer];
+                    let peer = &dependent.edges_out[key];
+                    if peer.kind == crate::EdgeType::PeerOptional
+                        && !tree.edge_valid(peer)
+                        && repaired.insert((
+                            consumer.clone(),
+                            placed.clone(),
+                            provider.version.clone(),
+                        ))
+                        && visited.remove(&(consumer.clone(), dependent.version.clone(), false))
+                    {
+                        pending.push_back(consumer.clone());
+                    }
                 }
                 pending.push_back(placed);
             }

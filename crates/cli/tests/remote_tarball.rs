@@ -33,10 +33,13 @@ fn run(d: &Path, args: &[&str], ok: bool) -> String {
 }
 
 fn archive(d: &Path) -> Vec<u8> {
+    named_archive(d, "demo")
+}
+fn named_archive(d: &Path, name: &str) -> Vec<u8> {
     fs::create_dir(d.join("source")).unwrap();
     fs::write(
         d.join("source/package.json"),
-        r#"{"name":"demo","version":"1.0.0"}"#,
+        json!({"name":name,"version":"1.0.0"}).to_string(),
     )
     .unwrap();
     fs::write(
@@ -45,7 +48,8 @@ fn archive(d: &Path) -> Vec<u8> {
     )
     .unwrap();
     run(d, &["pack", "./source", "--offline"], true);
-    fs::read(d.join("demo-1.0.0.tgz")).unwrap()
+    let file = name.trim_start_matches('@').replace('/', "-");
+    fs::read(d.join(format!("{file}-1.0.0.tgz"))).unwrap()
 }
 fn serve(server: TcpListener, path: &'static str, data: Vec<u8>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -148,4 +152,25 @@ fn registry_host_replacement_preserves_lock_and_checks_registry_path() {
             true,
         );
     }
+}
+
+#[test]
+fn alias_uses_the_registry_of_the_target_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let data = named_archive(d, "@org/demo");
+    let sri = from_data(&data, "sha512").unwrap().to_string();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = server.local_addr().unwrap();
+    fs::write(d.join(".npmrc"),format!("registry=http://127.0.0.1:1/\n@org:registry=http://{host}/org/\nfetch-timeout=3000\nfetch-retries=0")).unwrap();
+    let root = json!({"name":"app","version":"1.0.0","dependencies":{"alias":"npm:@org/demo@^1"}});
+    fs::write(d.join("package.json"), root.to_string()).unwrap();
+    let doc = json!({"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{"":root,"node_modules/alias":{"name":"@org/demo","version":"1.0.0","integrity":sri,"resolved":"https://registry.npmjs.org/@org/demo/-/demo-1.0.0.tgz"}}});
+    let lock = d.join("package-lock.json");
+    fs::write(&lock, doc.to_string()).unwrap();
+    let worker = serve(server, "/org/@org/demo/-/demo-1.0.0.tgz", data);
+    run(d, &["ci"], true);
+    worker.join().unwrap();
+    assert_eq!(fs::read_to_string(lock).unwrap(), doc.to_string());
+    assert!(d.join("node_modules/alias/package.json").is_file());
 }

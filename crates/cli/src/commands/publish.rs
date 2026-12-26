@@ -9,6 +9,7 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
 
 pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), String> {
     let mut registry = None;
+    let mut cli = std::collections::BTreeMap::new();
     let mut offline = false;
     let selection = super::workspaces::select(args)?;
     let mut opts = Options {
@@ -22,10 +23,21 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
     let mut preview = false;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--dry-run" => preview = true,
+            "--dry-run" | "--dry-run=true" => preview = true,
+            "--otp" if !stage => {
+                let otp = iter
+                    .next()
+                    .filter(|v| !v.starts_with('-') && !v.is_empty())
+                    .ok_or("EUSAGE: missing OTP")?;
+                cli.insert("otp".into(), otp.clone());
+            }
+            s if !stage && s.starts_with("--otp=") && s.len() > 6 => {
+                cli.insert("otp".into(), s[6..].into());
+            }
             "--global-ignore-file" => {
                 opts.global_ignore_file = Some(
                     iter.next()
+                        .filter(|v| !v.starts_with('-'))
                         .ok_or("EUSAGE: missing global ignore file")?
                         .into(),
                 )
@@ -60,7 +72,10 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             _ => return Err("EUSAGE: mod publish [directory] (--dry-run | --registry url)".into()),
         }
     }
-    let config = modpkg_config::Config::load(std::path::Path::new("."))
+    if let Some(value) = &registry {
+        cli.insert("registry".into(), value.clone());
+    }
+    let config = modpkg_config::Config::load_with_cli(std::path::Path::new("."), &cli)
         .map_err(|_| "Invalid publish configuration")?;
     if opts.global_ignore_file.is_none() {
         opts.global_ignore_file = config
@@ -68,8 +83,18 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             .filter(|v| !v.is_empty())
             .map(Into::into);
     }
+    opts.default_tag = config.get("tag").map(String::from);
+    opts.default_access = config
+        .get("access")
+        .filter(|v| !matches!(*v, "" | "null"))
+        .map(String::from);
+    silent |= config.get("loglevel") == Some("silent");
     opts.ignore_scripts |= config.get("ignore-scripts") == Some("true");
-    preview |= config.get("dry-run") == Some("true");
+    match config.get("dry-run") {
+        Some("true") => preview = true,
+        Some("false") | None => (),
+        _ => return Err("EUSAGE: invalid dry-run setting".into()),
+    }
     if !preview {
         if registry.is_none() {
             return Err("ENOTSUP: use --dry-run or specify --registry explicitly".into());

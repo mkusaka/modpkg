@@ -2,12 +2,9 @@
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
     process::{Command, Output},
-    thread,
-    time::{Duration, Instant},
 };
 
 fn invoke(root: &Path, registry: &str, args: &[&str]) -> Output {
@@ -22,51 +19,20 @@ fn invoke(root: &Path, registry: &str, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn request(listener: TcpListener, status: &'static str) -> thread::JoinHandle<(String, Value)> {
-    thread::spawn(move || {
-        listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(8);
-        let stream = loop {
-            if let Ok((stream, _)) = listener.accept() {
-                stream.set_nonblocking(false).unwrap();
-                break stream;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for local publish"
-            );
-            thread::sleep(Duration::from_millis(5));
-        };
-        stream
-            .set_read_timeout(Some(Duration::from_secs(4)))
-            .unwrap();
-        let mut reader = BufReader::new(stream);
-        let mut head = String::new();
-        reader.read_line(&mut head).unwrap();
-        let mut length = None;
-        loop {
-            let mut line = String::new();
-            assert!(reader.read_line(&mut line).unwrap() > 0);
-            if line == "\r\n" {
-                break;
-            }
-            let line = line.to_ascii_lowercase();
-            assert!(!line.starts_with("authorization:"));
-            if let Some(value) = line.strip_prefix("content-length:") {
-                length = Some(value.trim().parse::<usize>().unwrap())
-            }
-        }
-        let mut bytes = vec![0; length.unwrap()];
-        reader.read_exact(&mut bytes).unwrap();
-        let body = r#"{"token":"fixture-secret"}"#;
-        write!(
-            reader.get_mut(),
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
-        (head, serde_json::from_slice(&bytes).unwrap())
-    })
+#[path = "support/registry.rs"]
+mod registry;
+
+fn request(
+    listener: TcpListener,
+    status: &'static str,
+) -> std::thread::JoinHandle<Vec<(String, Value)>> {
+    registry::serve(
+        listener,
+        vec![
+            ("404 Not Found", json!({})),
+            (status, json!({"token":"fixture-secret"})),
+        ],
+    )
 }
 
 #[test]
@@ -86,8 +52,10 @@ fn scoped_put_contains_manifest_tarball_and_integrity() {
     assert!(out.status.success(), "{out:?}");
     assert!(root.join("marker").is_file());
     assert!(!root.join("demo-pkg-1.2.3.tgz").exists());
-    let (head, body) = server.join().unwrap();
-    assert_eq!(head.trim(), "PUT /registry/@demo%2fpkg HTTP/1.1");
+    let requests = server.join().unwrap();
+    assert_eq!(requests[0].0, "GET /registry/@demo%2fpkg");
+    let (head, body) = &requests[1];
+    assert_eq!(head, "PUT /registry/@demo%2fpkg");
     assert_eq!(body["_id"], "@demo/pkg");
     assert_eq!(body["description"], "sample");
     assert_eq!(body["dist-tags"], json!({"next":"1.2.3"}));
@@ -159,6 +127,77 @@ fn invalid_registry_or_unsupported_mode_never_sends_credentials() {
         assert!(!out.status.success(), "{out:?}");
         assert!(!String::from_utf8_lossy(&out.stderr).contains("fixture-secret"));
         assert!(out.stdout.is_empty());
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn no_implicit_downgrade_or_duplicate_versions() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"example","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (prior, args, error) in [
+        (
+            json!({"1.0.0":{}}),
+            vec!["--tag=next"],
+            "previously published",
+        ),
+        (json!({"1.1.0":{},"1.4.0":{}}), vec![], "1.4.0"),
+        (json!({"1.1.0":{}}), vec!["--tag=previous"], ""),
+        (
+            json!({"1.1.0":{"deprecated":"obsolete"},"2.0.0-beta.1":{}}),
+            vec![],
+            "",
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let mut replies = vec![("200 OK", json!({"name":"example","versions":prior}))];
+        if error.is_empty() {
+            replies.push(("201 Created", json!({})));
+        }
+        let server = registry::serve(listener, replies);
+        let out = invoke(root, &url, &args);
+        assert_eq!(out.status.success(), error.is_empty(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(error),
+            "{out:?}"
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].0, "GET /example");
+        if error.is_empty() {
+            assert_eq!(requests[1].0, "PUT /example");
+        }
+    }
+}
+
+#[test]
+fn reject_http_otp_and_malformed_dry_run_before_upload() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"example","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    for args in [
+        vec!["--otp", "123456"],
+        vec!["--otp=123456"],
+        vec!["--global-ignore-file", "--dry-run"],
+    ] {
+        let out = invoke(root, &url, &args);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("123456"));
     }
     assert_eq!(
         listener.accept().unwrap_err().kind(),

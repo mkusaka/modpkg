@@ -135,16 +135,11 @@ fn baseline(name: &str, version: &str, cfg: &Config, dest: &Path) -> Result<(), 
         fetched = modpkg_pacote::registry::manifest(cfg, name, version)?;
         &fetched
     };
-    let registry = url::Url::parse(cfg.registry_for(name)).map_err(msg)?;
-    let resolved =
-        url::Url::parse(package["resolved"].as_str().ok_or("Missing tarball URL")?).map_err(msg)?;
-    if registry.origin() != resolved.origin() {
-        return Err(format!("EALLOWREMOTE: {name}"));
-    }
-    let bytes = modpkg_pacote::tarball_with_config(
+    let (_, bytes) = super::ci::registry_download(
+        cfg,
+        name,
         package["resolved"].as_str().ok_or("Missing tarball URL")?,
         package["integrity"].as_str().ok_or("Missing integrity")?,
-        cfg,
     )
     .map_err(msg)?;
     modpkg_pacote::extract(&bytes, dest).map_err(msg)?;
@@ -270,7 +265,9 @@ pub fn patch(args: &[String]) -> Result<(), String> {
             "--edit-dir" => dir = Some(value()?),
             "--patches-dir" => patches = value()?,
             "--keep-edit-dir" => keep = true,
-            "--cache" | "--registry" => flags.push(format!("{k}={}", value()?)),
+            "--cache" | "--registry" | "--replace-registry-host" | "--allow-remote" => {
+                flags.push(format!("{k}={}", value()?))
+            }
             "--offline"
             | "--ignore-scripts"
             | "--prefer-offline"

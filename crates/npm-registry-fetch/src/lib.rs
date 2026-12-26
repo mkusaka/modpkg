@@ -52,6 +52,21 @@ pub fn endpoint(registry: &str, path: &str) -> Result<Url, String> {
     }
     Ok(url)
 }
+/// Test a full tarball URL against the configured origin and directory.
+pub fn in_registry(registry: &str, raw: &str) -> bool {
+    let Ok(base) = endpoint(registry, "") else {
+        return false;
+    };
+    let Ok(candidate) = checked_url(raw) else {
+        return false;
+    };
+    candidate.query().is_none()
+        && candidate.fragment().is_none()
+        && !raw.contains('\\')
+        && !raw.chars().any(char::is_control)
+        && candidate.origin() == base.origin()
+        && candidate.path().starts_with(base.path())
+}
 pub fn basic_username(raw: &str, c: &Config) -> io::Result<Option<String>> {
     auth::username(&checked_url(raw)?, c)
 }

@@ -101,3 +101,82 @@ fn nest_peer_set_of_non_root_dep() {
         Some("node_modules/k/node_modules/y")
     );
 }
+
+// npm 12.2.3 install includes the nested optional provider for this conflict.
+// Its lock metadata marks the provider extraneous; npm ci omits it on replay.
+#[test]
+fn nested_optional_peer_is_extraneous_during_clean_install() {
+    let tree = fixture("nest-peer-optional");
+    let mut lock = tree.lockfile_v3().unwrap();
+    let nested="node_modules/@isaacs/test-conflicted-optional-peer-dep-meta-peer-optional/node_modules/@isaacs/test-conflicted-optional-peer-dep-peer";
+    assert_eq!(
+        lock["packages"][nested],
+        json!({"version":"2.0.0","extraneous":true})
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree.root().unwrap().package.clone();
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    for (loc, pkg) in lock["packages"].as_object_mut().unwrap() {
+        if loc.is_empty() {
+            continue;
+        }
+        pkg["resolved"] = format!("https://registry.example/{loc}.tgz").into();
+        pkg["integrity"] = "sha512-fixture".into();
+    }
+    fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+    let arb = Arborist::new(tmp.path());
+    let frozen = arb.frozen_tree().unwrap();
+    assert!(frozen.inventory.get(nested).is_none());
+    assert_eq!(frozen.inventory.iter().len(), 6);
+    let reloaded = arb.load_virtual().unwrap();
+    let ideal = arb
+        .build_ideal_tree_at(root, Some(&reloaded), &[], |_| {
+            panic!("existing providers should be reused")
+        })
+        .unwrap();
+    assert!(ideal.inventory.get(nested).is_some());
+}
+
+// npm/cli #8726. A previously absent optional peer becomes invalid after the
+// second branch brings in a provider. CI preserves it, install resolves it.
+#[test]
+fn requeue_optional_peer_after_later_placement() {
+    let root = json!({"name":"test-8726-install","version":"1.0.0","dependencies":{"alpha":"1.0.0","beta":"1.0.0"}});
+    let tree=Arborist::build_ideal_tree(root.clone(),|edge|{
+        Ok(match edge.name.as_str(){
+            "alpha"=>json!({"name":"alpha","version":"1.0.0","peerDependencies":{"shared":"1.0.0"},"peerDependenciesMeta":{"shared":{"optional":true}}}),
+            "beta"=>json!({"name":"beta","version":"1.0.0","dependencies":{"shared":"^1.0.0"}}),
+            "shared"=>json!({"name":"shared","version":if edge.spec=="1.0.0"{"1.0.0"}else{"1.1.0"}}),
+            _=>panic!("unexpected dependency")
+        })
+    }).unwrap();
+    assert_eq!(
+        tree.inventory
+            .get("node_modules/shared")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.0.0")
+    );
+    let mut lock = tree.lockfile_v3().unwrap();
+    lock["packages"]["node_modules/shared"]["version"] = "1.1.0".into();
+    for (loc, pkg) in lock["packages"].as_object_mut().unwrap() {
+        if !loc.is_empty() {
+            pkg["integrity"] = "sha512-fixture".into();
+            pkg["resolved"] = format!("https://registry.example/{loc}.tgz").into();
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+    let frozen = Arborist::new(tmp.path()).frozen_tree().unwrap();
+    assert_eq!(
+        frozen
+            .inventory
+            .get("node_modules/shared")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.1.0")
+    );
+}
