@@ -134,3 +134,83 @@ fn comparators() {
         assert_eq!(to_comparators(r).unwrap(), expected, "{r}");
     }
 }
+
+#[test]
+fn major_minor_patch() {
+    for (a, b, c, expected, m) in [
+        ("1.2.3", "1.1.3", "1.2.1", 1, 0),
+        (" 1.2.3 ", " 1.1.3 ", " 1.2.1 ", 1, 0),
+        (" 2.2.3-4 ", " 1.2.3-4 ", " 1.2.2-4 ", 2, 0),
+        (" 3.2.3-pre ", " 1.3.3-pre ", " 1.2.3-pre ", 3, 0),
+        ("v5.2.3", "v1.5.3", "v1.2.5", 5, 0),
+        (" v8.2.3 ", " v1.8.3 ", " v1.2.8 ", 8, 0),
+        ("\t13.2.3", "\t1.13.3", "\t1.2.13", 13, 0),
+        ("=21.2.3", "=1.21.3", "=1.2.21", 21, 1),
+        ("v=34.2.3", "v=1.34.3", "v=1.2.34", 34, 1),
+    ] {
+        assert_eq!(major_with(a, options(m)), Ok(expected));
+        assert_eq!(minor_with(b, options(m)), Ok(expected));
+        assert_eq!(patch_with(c, options(m)), Ok(expected));
+    }
+}
+#[test]
+fn prerelease_parts() {
+    for (input, m, want) in [
+        ("1.2.2-alpha.1", 0, Some("alpha.1")),
+        ("0.6.1-1", 0, Some("1")),
+        ("1.0.0-beta.2", 0, Some("beta.2")),
+        ("v0.5.4-pre", 0, Some("pre")),
+        ("0.6.1beta", 1, Some("beta")),
+        ("1.0.0", 1, None),
+        ("~2.0.0-alpha.1", 0, None),
+        ("invalid version", 0, None),
+    ] {
+        assert_eq!(
+            prerelease_with(input, options(m)),
+            want.map(|s| s.split('.').map(String::from).collect())
+        );
+    }
+}
+#[test]
+fn reverse_comparison() {
+    assert_eq!(rcompare("1.0.0", "1.0.1"), Ok(Greater));
+    assert_eq!(rcompare("1.0.0", "1.0.0"), Ok(Equal));
+    assert_eq!(rcompare("1.0.0+0", "1.0.0"), Ok(Equal));
+    assert_eq!(rcompare("1.0.1", "1.0.0"), Ok(Less));
+}
+#[test]
+fn comparisons_and_predicates() {
+    for (pairs, order) in [
+        (&include!("fixtures/comparisons.in")[..], Greater),
+        (&include!("fixtures/equality.in")[..], Equal),
+    ] {
+        for &(a, b, m) in pairs {
+            for (x, y, expected) in [
+                (a, b, order),
+                (b, a, order.reverse()),
+                (a, a, Equal),
+                (b, b, Equal),
+            ] {
+                assert_eq!(compare_with(x, y, options(m)), Ok(expected));
+                for (op, ok) in [
+                    ("=", expected.is_eq()),
+                    ("!=", expected.is_ne()),
+                    (">", expected.is_gt()),
+                    ("<", expected.is_lt()),
+                    (">=", expected.is_ge()),
+                    ("<=", expected.is_le()),
+                ] {
+                    assert_eq!(cmp_with(x, op, y, options(m)), Ok(ok));
+                }
+                if m == 0 {
+                    assert_eq!(eq(x, y), Ok(expected.is_eq()));
+                    assert_eq!(neq(x, y), Ok(expected.is_ne()));
+                    assert_eq!(lt(x, y), Ok(expected.is_lt()));
+                    assert_eq!(gt(x, y), Ok(expected.is_gt()));
+                    assert_eq!(gte(x, y), Ok(expected.is_ge()));
+                    assert_eq!(lte(x, y), Ok(expected.is_le()));
+                }
+            }
+        }
+    }
+}

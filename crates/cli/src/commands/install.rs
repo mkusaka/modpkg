@@ -18,17 +18,51 @@ pub(super) fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, S
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(f)
 }
+fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>) {
+    let sections = [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ];
+    let section = requested
+        .or_else(|| sections.into_iter().find(|s| root[*s].get(name).is_some()))
+        .unwrap_or("dependencies");
+    for key in sections {
+        if key == section
+            || (key == "devDependencies" && section == "peerDependencies")
+            || (key == "peerDependencies" && section == "devDependencies")
+        {
+            continue;
+        }
+        if let Some(map) = root.get_mut(key).and_then(Value::as_object_mut)
+            && map.shift_remove(name).is_some()
+            && map.is_empty()
+        {
+            root.as_object_mut().unwrap().shift_remove(key);
+        }
+    }
+    root[section][name] = value;
+    root[section].as_object_mut().unwrap().sort_keys();
+}
+
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut flags = Vec::new();
     let mut specs = Vec::new();
     let mut lock_only = false;
-    let mut dev = false;
+    let mut requested = None;
+    let mut save = None;
     let mut exact = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--package-lock-only" => lock_only = true,
-            "-D" | "--save-dev" => dev = true,
+            "-D" | "--save-dev" => requested = Some("devDependencies"),
+            "-P" | "--save-prod" => requested = Some("dependencies"),
+            "-O" | "--save-optional" => requested = Some("optionalDependencies"),
+            "--save-peer" => requested = Some("peerDependencies"),
+            "--no-save" => save = Some(false),
+            "-S" | "--save" => save = Some(true),
             "-E" | "--save-exact" => exact = true,
             "--allow-remote" | "--allow-git" | "--allow-file" | "--omit" | "--include"
             | "--registry" | "--cache" | "--min-release-age" | "--before" => {
@@ -40,11 +74,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let cfg = config(&flags)?;
+    let persist = save.unwrap_or(cfg.get("save") != Some("false"));
+    exact |= cfg.get("save-exact") == Some("true");
+    lock_only |= cfg.get("package-lock-only") == Some("true");
     let run_root = cmd == "install" && specs.is_empty();
     let mut pkg = modpkg_package_json::PackageJson::load(Path::new("."))?;
     let mut root = pkg.content.clone();
     let original = root.clone();
-    let arb = Arborist::new(".");
+    let arb = Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let lock = if Path::new("package-lock.json")
         .try_exists()
         .map_err(|e| e.to_string())?
@@ -105,13 +142,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     .ok_or("Missing package name")?
                     .to_owned(),
             );
-            let section = if dev {
-                "devDependencies"
-            } else {
-                "dependencies"
-            };
-            root[section][&name] = arg.raw_spec.into();
-            root[section].as_object_mut().unwrap().sort_keys();
+            save_dep(&mut root, &name, arg.raw_spec.into(), requested);
             selected.insert(name.clone(), manifest);
             updates.push(name);
             continue;
@@ -125,13 +156,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 .as_str()
                 .ok_or("Missing name in tarball")?
                 .to_owned();
-            let section = if dev {
-                "devDependencies"
-            } else {
-                "dependencies"
-            };
-            root[section][&name] = manifest["resolved"].clone();
-            root[section].as_object_mut().unwrap().sort_keys();
+            save_dep(&mut root, &name, manifest["resolved"].clone(), requested);
             selected.insert(name.clone(), manifest);
             updates.push(name);
             continue;
@@ -143,13 +168,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             let name = manifest["name"]
                 .as_str()
                 .ok_or("Missing name in local package")?;
-            let section = if dev {
-                "devDependencies"
-            } else {
-                "dependencies"
-            };
-            root[section][name] = format!("file:{target}").into();
-            root[section].as_object_mut().unwrap().sort_keys();
+            save_dep(&mut root, name, format!("file:{target}").into(), requested);
             continue;
         }
         let name = arg.name.ok_or("EUSAGE: expected package name")?;
@@ -185,18 +204,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             } else if arg.kind == Kind::Range && spec != name {
                 arg.raw_spec
             } else {
-                format!("^{version}")
+                format!("{}{version}", cfg.get("save-prefix").unwrap_or("^"))
             };
-            let section = if dev || root["devDependencies"].get(&name).is_some() {
-                "devDependencies"
-            } else {
-                "dependencies"
-            };
-            if dev && let Some(m) = root.get_mut("dependencies").and_then(Value::as_object_mut) {
-                m.shift_remove(&name);
-            }
-            root[section][&name] = save.into();
-            root[section].as_object_mut().unwrap().sort_keys();
+            save_dep(&mut root, &name, save.into(), requested);
             selected.insert(name.clone(), manifest);
             updates.push(name);
         }
@@ -243,6 +253,12 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     if cfg.get("dry-run") == Some("true") {
         return reify(&cfg, Some(ideal), false);
+    }
+    if !persist {
+        if lock_only {
+            return Ok(());
+        }
+        return reify(&cfg, Some(ideal), run_root);
     }
     let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
     let serialized = serde_json::to_string_pretty(&resolved).map_err(|e| e.to_string())? + "\n";

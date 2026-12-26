@@ -829,3 +829,39 @@ fn incremental_repairs_missing_bins_and_rejects_unsafe_links() {
     assert!(!run());
     assert!(!modules.join("a").is_symlink());
 }
+
+#[test]
+fn legacy_peer_deps_applies_to_frozen_and_actual_trees() {
+    let p = Project::new("legacy-peer");
+    let mut lock = lockfile();
+    lock["packages"]["node_modules/a"]["peerDependencies"] = json!({"missing":"*"});
+    p.write(&lock);
+    assert_eq!(p.0.frozen_tree().unwrap_err().code, "EUSAGE");
+    let arb = Arborist::new(&p.0.path).with_legacy_peer_deps(true);
+    arb.reify(|_, dest| {
+        fs::write(
+            dest.join("package.json"),
+            json!({"name":"a","version":"1.0.0","peerDependencies":{"missing":"*"}}).to_string(),
+        )
+        .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    for tree in [arb.load_virtual().unwrap(), arb.load_actual().unwrap()] {
+        assert!(tree
+            .inventory
+            .get("node_modules/a")
+            .unwrap()
+            .edges_out
+            .is_empty());
+    }
+    assert!(p
+        .0
+        .load_actual()
+        .unwrap()
+        .inventory
+        .get("node_modules/a")
+        .unwrap()
+        .edges_out["missing"]
+        .missing());
+}

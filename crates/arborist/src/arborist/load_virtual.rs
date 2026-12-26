@@ -9,10 +9,15 @@ impl Arborist {
         let manifest = fs::read(self.path.join("package.json"))
             .ok()
             .and_then(|data| serde_json::from_slice(&data).ok());
-        Self::load_from_shrinkwrap(lock, manifest)
+        self.read_virtual(lock, manifest)
     }
 
-    pub fn load_from_shrinkwrap(
+    pub fn load_from_shrinkwrap(lock: Shrinkwrap, manifest: Option<Value>) -> Result<Tree, Error> {
+        Self::new(".").read_virtual(lock, manifest)
+    }
+
+    pub(super) fn read_virtual(
+        &self,
         mut lock: Shrinkwrap,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
@@ -61,6 +66,7 @@ impl Arborist {
             inventory.add(link);
         }
         let mut tree = Tree {
+            legacy_peer_deps: self.legacy_peer_deps,
             inventory,
             original,
         };
@@ -73,6 +79,9 @@ impl Arborist {
 impl Tree {
     pub(crate) fn resolve_edges(&mut self) {
         for node in self.inventory.nodes.values_mut() {
+            if self.legacy_peer_deps {
+                node.ignore_peers();
+            }
             node.edges_in.clear();
             for edge in node.edges_out.values_mut() {
                 edge.to = None;

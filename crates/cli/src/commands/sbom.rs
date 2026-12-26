@@ -1,0 +1,311 @@
+//! Dependency selection and validation from npm/cli lib/commands/sbom.js.
+mod cyclonedx;
+mod spdx;
+use modpkg_arborist::{Arborist, EdgeType, Flags, Node, Tree};
+use modpkg_npm_package_arg::{Kind, npa, resolve, to_purl};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+};
+
+struct Item<'a> {
+    node: &'a Node,
+    flags: Flags,
+    location: &'a str,
+    id: String,
+    purl: String,
+    license: Option<String>,
+    hash: Option<(String, String)>,
+    resolved: Option<String>,
+}
+
+impl Item<'_> {
+    fn spdx_id(&self) -> String {
+        format!(
+            "SPDXRef-Package-{}-{}",
+            self.node
+                .package_name()
+                .trim_start_matches('@')
+                .replace('/', "."),
+            self.node.version.as_deref().unwrap_or_default()
+        )
+    }
+}
+
+struct Report<'a> {
+    items: Vec<Item<'a>>,
+    edges: Vec<Vec<(usize, EdgeType)>>,
+    package_type: String,
+    timestamp: String,
+    uuid: String,
+    frozen: bool,
+}
+
+fn public_url(raw: &str) -> Option<String> {
+    if raw.starts_with("file:") {
+        return Some(raw.into());
+    }
+    let mut url = url::Url::parse(raw).ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        url.set_password(None).ok()?;
+        url.set_username("").ok()?;
+    }
+    url.set_query(None);
+    Some(url.to_string())
+}
+
+fn license(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .or_else(|| value["type"].as_str())
+        .filter(|s| !s.is_empty())
+}
+
+fn item<'a>(node: &'a Node, flags: Flags, location: &'a str) -> Result<Item<'a>, String> {
+    let pkg = &node.package;
+    let name = node.package_name();
+    let version = node
+        .version
+        .as_deref()
+        .ok_or_else(|| format!("EINVALIDPURLTYPE: missing version for {name}"))?;
+    let spec = resolve(Some(name), version, Path::new(".")).map_err(|e| e.to_string())?;
+    let mut purl = to_purl(&spec, None).map_err(|e| e.to_string())?;
+    let resolved = pkg["resolved"].as_str().and_then(public_url);
+    if let Some(ref url) = resolved
+        && npa(url, Path::new(".")).is_ok_and(|spec| spec.kind == Kind::Git)
+    {
+        purl.push_str("?vcs_url=");
+        purl.extend(url::form_urlencoded::byte_serialize(url.as_bytes()));
+    }
+    let license = license(&pkg["license"]).map(str::to_owned).or_else(|| {
+        let values = pkg["licenses"]
+            .as_array()?
+            .iter()
+            .filter_map(license)
+            .collect::<Vec<_>>();
+        (!values.is_empty()).then(|| values.join(" OR "))
+    });
+    let hash = if let Some(sri) = pkg["integrity"].as_str() {
+        let key = modpkg_ssri::Integrity::parse(sri).map_err(|e| e.to_string())?;
+        let h = key.preferred();
+        Some((
+            h.algorithm.to_ascii_uppercase(),
+            h.digest.iter().map(|n| format!("{n:02x}")).collect(),
+        ))
+    } else {
+        None
+    };
+    Ok(Item {
+        node,
+        flags,
+        location,
+        id: format!("{name}@{version}"),
+        purl,
+        license,
+        hash,
+        resolved,
+    })
+}
+
+fn uuid() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let hex: String = bytes.iter().map(|v| format!("{v:02x}")).collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    ))
+}
+
+fn collect<'a>(
+    tree: &'a Tree,
+    omit: Flags,
+    workspaces: Option<&HashSet<String>>,
+    disable: bool,
+    package_type: String,
+    frozen: bool,
+) -> Result<Report<'a>, String> {
+    let flags = tree.calc_dep_flags(Flags::default());
+    let mut pending = vec![""];
+    if workspaces.is_none() {
+        pending.extend(
+            tree.inventory
+                .iter()
+                .filter_map(|(loc, _)| flags[loc].extraneous.then_some(loc)),
+        );
+    }
+    let mut nodes = BTreeMap::new();
+    let mut problems = vec![];
+    let mut links = BTreeMap::new();
+    while let Some(loc) = pending.pop() {
+        if nodes.contains_key(loc) {
+            continue;
+        }
+        let Some(node) = tree.inventory.get(loc) else {
+            continue;
+        };
+        if flags[loc].should_omit(omit) && !flags[loc].extraneous {
+            continue;
+        }
+        if let Some(target) = node.target.as_deref() {
+            if links.insert(loc, target).is_none() {
+                pending.push(target)
+            }
+            continue;
+        }
+        nodes.insert(loc, node);
+        for edge in node.edges_out.values() {
+            let from = format!(
+                "{}@{}",
+                node.package_name(),
+                node.version.as_deref().unwrap_or_default()
+            );
+            if edge.missing() {
+                problems.push(format!(
+                    "missing: {}@{}, required by {from}",
+                    edge.name, edge.spec
+                ));
+            } else if let Some(to) = edge.to.as_deref() {
+                if !tree.edge_valid(edge) {
+                    let dep = tree.inventory.get(to).ok_or("Invalid dependency target")?;
+                    problems.push(format!(
+                        "invalid: {}@{}, {} required by {from}",
+                        dep.package_name(),
+                        dep.version.as_deref().unwrap_or_default(),
+                        edge.spec
+                    ));
+                }
+                if loc.is_empty()
+                    && (disable && edge.kind == EdgeType::Workspace
+                        || workspaces.is_some_and(|ws| !ws.contains(&edge.name)))
+                {
+                    continue;
+                }
+                pending.push(to);
+            }
+        }
+    }
+    if !problems.is_empty() {
+        problems.sort();
+        problems.dedup();
+        return Err(format!("ESBOMPROBLEMS: {}", problems.join("\n")));
+    }
+    let mut items = vec![];
+    let mut seen = BTreeMap::new();
+    let mut indices = BTreeMap::new();
+    for (loc, node) in nodes {
+        let location = links
+            .iter()
+            .find_map(|(&key, &value)| (loc == value).then_some(key))
+            .unwrap_or(loc);
+        let item = item(node, flags[loc], location)?;
+        let index = *seen.entry(item.id.clone()).or_insert_with(|| {
+            items.push(item);
+            items.len() - 1
+        });
+        indices.insert(loc, index);
+    }
+    if items.is_empty() {
+        return Err("ESBOMPROBLEMS: missing project root".into());
+    }
+    let edges = items
+        .iter()
+        .map(|item| {
+            item.node
+                .edges_out
+                .values()
+                .filter_map(|e| {
+                    let to = e.to.as_deref()?;
+                    indices
+                        .get(links.get(to).copied().unwrap_or(to))
+                        .map(|&index| (index, e.kind))
+                })
+                .collect()
+        })
+        .collect();
+    let now = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now());
+    Ok(Report {
+        items,
+        edges,
+        package_type,
+        timestamp: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        uuid: uuid()?,
+        frozen,
+    })
+}
+
+pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
+    let disable = args
+        .iter()
+        .any(|s| matches!(s.as_str(), "--no-workspaces" | "--workspaces=false"));
+    let selection = super::workspaces::select(args)?;
+    let mut format = None;
+    let mut package_type = "library";
+    let mut frozen = false;
+    let mut omit = Flags::default();
+    let mut iter = selection.args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--package-lock-only" {
+            frozen = true;
+            continue;
+        }
+        let (key, value) = match arg.split_once('=') {
+            Some(pair) => pair,
+            None => (
+                arg.as_str(),
+                iter.next()
+                    .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?
+                    .as_str(),
+            ),
+        };
+        match key {
+            "--sbom-format" => format = Some(value),
+            "--sbom-type" if matches!(value, "library" | "application" | "framework") => {
+                package_type = value
+            }
+            "--omit" if value == "dev" => omit.dev = true,
+            "--omit" if value == "peer" => omit.peer = true,
+            "--omit" if value == "optional" => omit.optional = true,
+            _ => return Err(format!("EUSAGE: unsupported sbom option {arg}")),
+        }
+    }
+    let Some(format @ ("spdx" | "cyclonedx")) = format else {
+        return Err("EUSAGE: Must specify --sbom-format flag with one of: cyclonedx, spdx.".into());
+    };
+    let root = super::prefix::local_prefix()?;
+    let names: HashSet<_> = selection
+        .targets
+        .into_iter()
+        .filter_map(|(name, _)| name)
+        .collect();
+    let arb = Arborist::new(root);
+    let tree = if frozen {
+        arb.load_virtual().map_err(|e| {
+            format!("A package-lock.json file is required in package-lock-only mode: {e}")
+        })?
+    } else {
+        arb.load_actual().map_err(|e| e.to_string())?
+    };
+    let report = collect(
+        &tree,
+        omit,
+        (!names.is_empty()).then_some(&names),
+        disable,
+        package_type.into(),
+        frozen,
+    )?;
+    let value = if format == "spdx" {
+        spdx::output(&report)
+    } else {
+        cyclonedx::output(&report)
+    };
+    println!("{value:#}");
+    Ok(())
+}

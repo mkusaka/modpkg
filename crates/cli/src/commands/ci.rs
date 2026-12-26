@@ -15,7 +15,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             continue;
         }
         let value = match key {
-            "--dry-run"
+            "--legacy-peer-deps"
+            | "--dry-run"
             | "--json"
             | "--strict-allow-scripts"
             | "--no-bin-links"
@@ -137,7 +138,7 @@ pub fn reify_quiet(
         .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
         modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
     };
-    let arb = Arborist::new(".");
+    let arb = Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let dry = cfg.get("dry-run") == Some("true");
     let actual = if ideal.is_some() {
         arb.load_actual().ok()

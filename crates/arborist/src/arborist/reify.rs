@@ -150,7 +150,10 @@ impl Arborist {
             }
         }
         self.validate_lock(&lock, options)?;
-        let tree = Self::load_from_shrinkwrap(lock, Some(pkg))?;
+        let mut tree = self.read_virtual(lock, Some(pkg))?;
+        if self.legacy_peer_deps {
+            tree.prune_extraneous();
+        }
         Self::validate_graph(&tree)?;
         Ok(tree)
     }

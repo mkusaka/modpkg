@@ -1,3 +1,4 @@
+mod load_peer_set;
 mod rebuild;
 pub use rebuild::RebuildReport;
 mod build_ideal_tree;
@@ -14,18 +15,27 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub struct Arborist {
     pub path: PathBuf,
+    legacy_peer_deps: bool,
 }
 
 impl Arborist {
+    /// Ignore peer edges when building a tree, without modifying the manifest.
+    pub fn with_legacy_peer_deps(mut self, enabled: bool) -> Self {
+        self.legacy_peer_deps = enabled;
+        self
+    }
+
     pub fn new(path: impl AsRef<Path>) -> Self {
         Self {
             path: path.as_ref().to_owned(),
+            legacy_peer_deps: false,
         }
     }
 }
 
 #[derive(Debug)]
 pub struct Tree {
+    pub(crate) legacy_peer_deps: bool,
     pub(crate) original: Option<std::sync::Arc<crate::Shrinkwrap>>,
     pub inventory: Inventory,
 }

@@ -1,0 +1,17 @@
+[package]
+name = "modpkg-libnpmfund"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[dependencies]
+modpkg-arborist = { path = "../arborist" }
+serde_json = { version = "1", features = ["preserve_order"] }
+url = "2"
+
+[package.metadata.upstream]
+name = "libnpmfund"
+repository = "https://github.com/npm/cli"
+path = "workspaces/libnpmfund"
+revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"

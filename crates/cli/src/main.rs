@@ -8,6 +8,7 @@ mod commands {
     pub mod dist_tag;
     pub mod exec;
     pub mod explain;
+    pub mod fund;
     pub mod help;
     pub mod init;
     pub mod install;
@@ -19,9 +20,12 @@ mod commands {
     pub mod pkg;
     pub mod prefix;
     pub mod prune;
+    pub mod publish;
     pub mod query;
     pub mod rebuild;
+    pub mod repo;
     pub mod run_script;
+    pub mod sbom;
     pub mod search;
     pub mod version;
     pub mod view;
@@ -29,11 +33,13 @@ mod commands {
     pub mod workspaces;
 }
 mod utils {
+    pub mod cmd_list;
     pub mod queryable;
 }
 
 fn run() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    utils::cmd_list::normalize(&mut args)?;
     match args.as_slice() {
         [] => return commands::help::help(&[]),
         [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
@@ -92,6 +98,12 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, rest @ ..] if a == "publish" => commands::publish::publish(rest, json)?,
+        [a, rest @ ..] if a == "fund" => commands::fund::fund(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs" | "homepage") => {
+            commands::repo::repo(a, rest, json)?
+        }
+        [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "fix" => commands::pkg::fix(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
             commands::rebuild::rebuild(rest, json)?

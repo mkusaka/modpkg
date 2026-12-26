@@ -88,6 +88,7 @@ impl Arborist {
         }
         let original = lock.and_then(|tree| tree.original.clone());
         let mut tree = Tree {
+            legacy_peer_deps: self.legacy_peer_deps,
             inventory,
             original,
         };
@@ -95,6 +96,7 @@ impl Arborist {
         tree.apply_overrides()?;
         tree.prune_extraneous();
 
+        let mut peers = super::load_peer_set::PeerSet::default();
         let mut requests = crate::place_dep::Requests::default();
         let mut pending = VecDeque::from([String::new()]);
         let mut visited = HashSet::new();
@@ -141,18 +143,23 @@ impl Arborist {
                         format!("Invalid local package {name}"),
                     ));
                 }
-                let manifest = match fetch(&edge) {
+                let manifest = match peers.take(&edge).map_or_else(|| fetch(&edge), Ok) {
                     Err(e) if edge.optional() && matches!(e.code, "ETARGET" | "E404") => continue,
                     other => other?,
                 };
-                let dep = Node::new(&format!("node_modules/{name}"), manifest)?;
+                let mut dep = Node::new(&format!("node_modules/{name}"), manifest)?;
+                if self.legacy_peer_deps {
+                    dep.ignore_peers();
+                }
                 if !dep.dep_valid(&edge.spec) {
                     return Err(Error::new(
                         "ETARGET",
                         format!("No matching version for {name}@{}", edge.spec),
                     ));
                 }
-                let placed = tree.place_dep_request(&edge, &dep, explicit, &mut requests)?;
+                let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
+                let placed =
+                    tree.place_dep_request(&edge, &dep, explicit, &mut requests, &constraints)?;
                 pending.push_back(placed);
             }
         }

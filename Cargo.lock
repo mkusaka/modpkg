@@ -562,8 +562,11 @@ dependencies = [
  "modpkg-arborist",
  "modpkg-cacache",
  "modpkg-config",
+ "modpkg-hosted-git-info",
  "modpkg-libnpmexec",
+ "modpkg-libnpmfund",
  "modpkg-libnpmpack",
+ "modpkg-libnpmpublish",
  "modpkg-libnpmversion",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
@@ -620,6 +623,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "modpkg-libnpmfund"
+version = "0.1.0"
+dependencies = [
+ "modpkg-arborist",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "modpkg-libnpmpack"
 version = "0.1.0"
 dependencies = [
@@ -633,6 +645,18 @@ dependencies = [
  "serde_json",
  "tar",
  "tempfile",
+]
+
+[[package]]
+name = "modpkg-libnpmpublish"
+version = "0.1.0"
+dependencies = [
+ "modpkg-libnpmpack",
+ "modpkg-node-semver",
+ "modpkg-npm-package-arg",
+ "modpkg-package-json",
+ "modpkg-run-script",
+ "serde_json",
 ]
 
 [[package]]

@@ -64,3 +64,9 @@ default-features = false
 features = ["std"]
 [dependencies.spdx]
 version = "0.10"
+[dependencies.modpkg-libnpmfund]
+path = "../libnpmfund"
+[dependencies.modpkg-hosted-git-info]
+path = "../hosted-git-info"
+[dependencies.modpkg-libnpmpublish]
+path = "../libnpmpublish"

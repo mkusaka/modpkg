@@ -82,6 +82,9 @@ impl Package {
         }
         let mut opts = RunOptions::new(&self.root, event);
         opts.inherit = options.foreground;
+        if options.dry_run {
+            opts.env.insert("npm_config_dry_run".into(), "true".into());
+        }
         opts.env.insert(
             "npm_package_resolved".into(),
             self.root.to_string_lossy().into_owned(),

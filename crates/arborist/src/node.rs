@@ -46,6 +46,10 @@ impl Node {
         Ok(node)
     }
 
+    pub(crate) fn ignore_peers(&mut self) {
+        self.edges_out.retain(|_, edge| !edge.peer());
+    }
+
     pub fn is_top(&self) -> bool {
         !self.location.split('/').any(|part| part == "node_modules")
     }

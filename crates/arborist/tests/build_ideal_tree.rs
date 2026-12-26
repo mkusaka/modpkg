@@ -181,7 +181,7 @@ fn fresh_placements_match_a_full_virtual_reload() {
         if let Some(idx) = edge.name.strip_prefix("dep-") {
             let i: usize = idx.parse().unwrap();
             pkg["dependencies"] =
-                json!({"common":if i%2==0{"1"}else{"2"},format!("dep-{}",(i+1)%256):"1"});
+                json!({"common":if i.is_multiple_of(2){"1"}else{"2"},format!("dep-{}",(i+1)%256):"1"});
         } else if edge.spec == "2" {
             pkg["version"] = json!("2.0.0");
         }
@@ -202,4 +202,87 @@ fn fresh_placements_match_a_full_virtual_reload() {
         expected.sort();
         assert_eq!(incoming, expected, "{loc}");
     }
+}
+
+// The "peer with peers" and "cycle of peers" placement cases in test/can-place-dep.js.
+#[test]
+fn peer_with_peers_stays_nested_for_a_transitive_peer_conflict() {
+    let mut requests = Vec::new();
+    let root = json!({"dependencies":{"branch":"1","host":"1"}});
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        requests.push(edge.name.clone());
+        let pkg = match edge.name.as_str() {
+            "branch" => json!({"version":"1.0.0","dependencies":{"plugin":"1"}}),
+            "host" => json!({"version":format!("{}.0.0",edge.spec)}),
+            "plugin" => json!({"version":"1.0.0","peerDependencies":{"adapter":"1"}}),
+            "adapter" => json!({"version":"1.0.0","peerDependencies":{"host":"2","plugin":"1"}}),
+            _ => panic!("unexpected dependency"),
+        };
+        Ok(pkg)
+    })
+    .unwrap();
+    for name in ["plugin", "adapter", "host"] {
+        assert!(tree
+            .inventory
+            .get(&format!("node_modules/branch/node_modules/{name}"))
+            .is_some());
+    }
+    assert_eq!(
+        requests.iter().filter(|s| s.as_str() == "adapter").count(),
+        1
+    );
+    assert_eq!(requests.iter().filter(|s| s.as_str() == "host").count(), 2);
+}
+
+// A peer may narrow a broad parent request, regardless of name ordering.
+#[test]
+fn overlapping_peer_and_root_requests_use_the_compatible_provider() {
+    for plugin in ["a-plugin", "z-plugin"] {
+        let root = json!({"dependencies":{"host":"*",(plugin):"1"}});
+        let tree = Arborist::build_ideal_tree(root, |edge| {
+            Ok(match (edge.name.as_str(), edge.spec.as_str()) {
+                ("host", "*") => json!({"version":"2.0.0"}),
+                ("host", "1") => json!({"version":"1.1.0"}),
+                _ => json!({"version":"1.0.0","peerDependencies":{"host":"1"}}),
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            tree.inventory
+                .get("node_modules/host")
+                .unwrap()
+                .version
+                .as_deref(),
+            Some("1.1.0")
+        );
+        assert_eq!(tree.inventory.iter().len(), 3);
+    }
+}
+
+// The cyclic and conflicting peer cases under legacyPeerDeps.
+#[test]
+fn legacy_peer_deps_ignores_peer_edges_and_keeps_peer_metadata() {
+    let root =
+        json!({"dependencies":{"host":"1","plugin":"1"},"peerDependencies":{"unrequested":"2"}});
+    let arb = Arborist::new(".").with_legacy_peer_deps(true);
+    let ideal = arb
+        .build_ideal_tree_at(root, None, &[], |edge| {
+            Ok(match edge.name.as_str() {
+                "host" => json!({"version":"1.0.0","peerDependencies":{"plugin":"2"}}),
+                "plugin" => json!({"version":"1.0.0","peerDependencies":{"host":"2","extra":"2"}}),
+                _ => panic!("legacy peer dependencies must not be fetched"),
+            })
+        })
+        .unwrap();
+    assert_eq!(ideal.inventory.iter().len(), 3);
+    assert!(ideal
+        .inventory
+        .iter()
+        .all(|(_, node)| node.edges_out.values().all(|edge| !edge.peer())));
+    let lock = ideal.lockfile_v3().unwrap();
+    assert_eq!(
+        lock["packages"]["node_modules/plugin"]["peerDependencies"]["host"],
+        "2"
+    );
+    assert_eq!(lock["packages"][""]["peerDependencies"]["unrequested"], "2");
 }

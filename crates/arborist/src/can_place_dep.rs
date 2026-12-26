@@ -50,7 +50,20 @@ impl CanPlaceDep {
                 .get(&child_location(&target.location, &peer.name))
             {
                 if !provider.dep_valid(&peer.spec) {
-                    return Conflict;
+                    // A direct project dependency can constrain a broad
+                    // provider request. Keep the peer pending so the ideal
+                    // queue can select a version satisfying every consumer.
+                    let can_refine = edge.from.is_empty()
+                        && target.location.is_empty()
+                        && provider.target.is_none()
+                        && target.edges_out.contains_key(&peer.name)
+                        && provider.edges_in.iter().all(|(from, name)| {
+                            let constraint = &tree.inventory.nodes[from].edges_out[name].spec;
+                            modpkg_node_semver::intersects(constraint, &peer.spec).unwrap_or(false)
+                        });
+                    if !can_refine {
+                        return Conflict;
+                    }
                 }
             }
         }

@@ -44,6 +44,18 @@ fn range_parse() {
                 r.to_string()
             }
         });
+        assert_eq!(
+            valid_range_with(r, options(m)).as_deref(),
+            expected,
+            "{r} {m}"
+        );
+        if let Some(normalized) = expected {
+            assert_eq!(
+                valid_range_with(normalized, options(m & 2)).as_deref(),
+                expected,
+                "round trip {r} {m}"
+            );
+        }
         if actual.as_deref() != expected {
             eprintln!("{r:?} {m} {actual:?} != {expected:?}");
             failed += 1;
@@ -56,6 +68,11 @@ fn comparator_intersection() {
     for (a, b, expected, m) in include!("fixtures/comparator-intersection.in") {
         let parse = |s| Comparator::parse_with(s, options(m)).unwrap();
         assert_eq!(
+            parse(b).intersects(&parse(a), options(m)),
+            expected,
+            "{b} {a}"
+        );
+        assert_eq!(
             parse(a).intersects(&parse(b), options(m)),
             expected,
             "{a} {b}"
@@ -66,6 +83,7 @@ fn comparator_intersection() {
 fn range_intersection() {
     for (a, b, expected, m) in include!("fixtures/range-intersection.in") {
         let parse = |s| Range::parse_with(s, options(m)).unwrap();
+        assert_eq!(parse(b).intersects(&parse(a)), expected, "{b} {a}");
         assert_eq!(parse(a).intersects(&parse(b)), expected, "{a} {b}");
     }
 }

@@ -56,9 +56,8 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
         let value = match key {
-            "long" | "offline" | "prefer-offline" | "global" | "parseable" | "prefer-online" => {
-                value.unwrap_or("true")
-            }
+            "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"
+            | "parseable" | "prefer-online" => value.unwrap_or("true"),
             "cache"
             | "registry"
             | "audit-registry"
@@ -68,6 +67,7 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             | "globalconfig"
             | "location"
             | "searchlimit"
+            | "which"
             | "searchexclude"
             | "fetch-timeout"
             | "fetch-retries"
@@ -117,6 +117,7 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
                     "fetch-retries"
                         | "fetch-timeout"
                         | "searchlimit"
+                        | "which"
                         | "maxsockets"
                         | "min-release-age"
                 ) =>

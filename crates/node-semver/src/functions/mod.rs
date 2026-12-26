@@ -3,7 +3,10 @@ pub fn valid(s: &str) -> Option<String> {
     SemVer::parse(s).ok().map(|v| v.to_string())
 }
 pub fn compare(a: &str, b: &str) -> Result<std::cmp::Ordering, Error> {
-    Ok(SemVer::parse(a)?.cmp(&SemVer::parse(b)?))
+    compare_with(a, b, Options::default())
+}
+pub fn compare_with(a: &str, b: &str, options: Options) -> Result<std::cmp::Ordering, Error> {
+    Ok(SemVer::parse_with(a, options)?.cmp(&SemVer::parse_with(b, options)?))
 }
 pub fn satisfies(s: &str, r: &str) -> bool {
     satisfies_with(s, r, Options::default())
@@ -29,15 +32,27 @@ pub fn clean(s: &str) -> Option<String> {
     valid(s.trim().trim_start_matches(['=', 'v']))
 }
 pub fn major(s: &str) -> Result<u64, Error> {
-    Ok(SemVer::parse(s)?.major)
+    major_with(s, Options::default())
+}
+pub fn major_with(s: &str, o: Options) -> Result<u64, Error> {
+    Ok(SemVer::parse_with(s, o)?.major)
 }
 pub fn minor(s: &str) -> Result<u64, Error> {
-    Ok(SemVer::parse(s)?.minor)
+    minor_with(s, Options::default())
+}
+pub fn minor_with(s: &str, o: Options) -> Result<u64, Error> {
+    Ok(SemVer::parse_with(s, o)?.minor)
 }
 pub fn patch(s: &str) -> Result<u64, Error> {
-    Ok(SemVer::parse(s)?.patch)
+    patch_with(s, Options::default())
+}
+pub fn patch_with(s: &str, o: Options) -> Result<u64, Error> {
+    Ok(SemVer::parse_with(s, o)?.patch)
 }
 pub fn prerelease(s: &str) -> Option<Vec<String>> {
-    let pre = SemVer::parse(s).ok()?.prerelease;
+    prerelease_with(s, Options::default())
+}
+pub fn prerelease_with(s: &str, o: Options) -> Option<Vec<String>> {
+    let pre = SemVer::parse_with(s, o).ok()?.prerelease;
     (!pre.is_empty()).then_some(pre)
 }

@@ -89,6 +89,14 @@ impl SemVer {
     pub fn core(&self) -> [u64; 3] {
         [self.major, self.minor, self.patch]
     }
+    pub fn compare_main(&self, other: &Self) -> Ordering {
+        self.core().cmp(&other.core())
+    }
+    pub fn compare_pre(&self, other: &Self) -> Ordering {
+        let a = &self.prerelease;
+        let b = &other.prerelease;
+        a.is_empty().cmp(&b.is_empty()).then_with(|| cmp_ids(a, b))
+    }
     pub fn compare_build(&self, other: &Self) -> Ordering {
         self.cmp(other)
             .then_with(|| cmp_ids(&self.build, &other.build))
@@ -134,12 +142,8 @@ impl PartialOrd for SemVer {
 }
 impl Ord for SemVer {
     fn cmp(&self, other: &Self) -> Ordering {
-        let a = &self.prerelease;
-        let b = &other.prerelease;
-        self.core()
-            .cmp(&other.core())
-            .then(a.is_empty().cmp(&b.is_empty()))
-            .then_with(|| cmp_ids(a, b))
+        self.compare_main(other)
+            .then_with(|| self.compare_pre(other))
     }
 }
 

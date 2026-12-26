@@ -107,3 +107,28 @@ fn install_existing_manifest_and_reject_parent_tarball() {
         "fixture"
     );
 }
+
+#[test]
+fn no_save_and_section_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(root);
+    let orig = fs::read(root.join("package.json")).unwrap();
+    let file = "./vendor/test-foo-1.2.3.tgz";
+    run(root, &["--offline", "i", "--no-save", file], true);
+    assert!(root.join("node_modules/@test/foo/test.js").is_file());
+    assert_eq!(fs::read(root.join("package.json")).unwrap(), orig);
+    assert!(!root.join("package-lock.json").exists());
+    for (option, key) in [
+        ("-O", "optionalDependencies"),
+        ("-D", "devDependencies"),
+        ("-P", "dependencies"),
+    ] {
+        run(root, &["instal", "--offline", option, file], true);
+        let pkg: Value =
+            serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+        assert_eq!(pkg[key]["@test/foo"], "file:vendor/test-foo-1.2.3.tgz");
+        assert_eq!(pkg.as_object().unwrap().len(), 3);
+    }
+    run(root, &["clean-install", "--offline"], true);
+}

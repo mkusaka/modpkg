@@ -1,0 +1,208 @@
+//! Modified port of npm/cli lib/utils/cmd-list.js.
+//! Include unimplemented commands in ambiguity checks.
+const NAMES: &[(&str, &str)] = &[
+    ("access", "access"),
+    ("approve-scripts", "approve-scripts"),
+    ("audit", "audit"),
+    ("bugs", "bugs"),
+    ("cache", "cache"),
+    ("ci", "ci"),
+    ("completion", "completion"),
+    ("config", "config"),
+    ("dedupe", "dedupe"),
+    ("deny-scripts", "deny-scripts"),
+    ("deprecate", "deprecate"),
+    ("diff", "diff"),
+    ("dist-tag", "dist-tag"),
+    ("docs", "docs"),
+    ("doctor", "doctor"),
+    ("edit", "edit"),
+    ("exec", "exec"),
+    ("explain", "explain"),
+    ("explore", "explore"),
+    ("find-dupes", "find-dupes"),
+    ("fund", "fund"),
+    ("get", "get"),
+    ("help", "help"),
+    ("help-search", "help-search"),
+    ("init", "init"),
+    ("install", "install"),
+    ("install-ci-test", "install-ci-test"),
+    ("install-scripts", "install-scripts"),
+    ("install-test", "install-test"),
+    ("link", "link"),
+    ("ll", "ll"),
+    ("login", "login"),
+    ("logout", "logout"),
+    ("ls", "ls"),
+    ("org", "org"),
+    ("outdated", "outdated"),
+    ("owner", "owner"),
+    ("pack", "pack"),
+    ("patch", "patch"),
+    ("ping", "ping"),
+    ("pkg", "pkg"),
+    ("prefix", "prefix"),
+    ("profile", "profile"),
+    ("prune", "prune"),
+    ("publish", "publish"),
+    ("query", "query"),
+    ("rebuild", "rebuild"),
+    ("repo", "repo"),
+    ("restart", "restart"),
+    ("root", "root"),
+    ("run", "run"),
+    ("sbom", "sbom"),
+    ("search", "search"),
+    ("set", "set"),
+    ("stage", "stage"),
+    ("start", "start"),
+    ("stop", "stop"),
+    ("team", "team"),
+    ("test", "test"),
+    ("token", "token"),
+    ("trust", "trust"),
+    ("undeprecate", "undeprecate"),
+    ("uninstall", "uninstall"),
+    ("unpublish", "unpublish"),
+    ("update", "update"),
+    ("version", "version"),
+    ("view", "view"),
+    ("whoami", "whoami"),
+    ("author", "owner"),
+    ("home", "docs"),
+    ("issues", "bugs"),
+    ("info", "view"),
+    ("show", "view"),
+    ("find", "search"),
+    ("add", "install"),
+    ("unlink", "uninstall"),
+    ("remove", "uninstall"),
+    ("rm", "uninstall"),
+    ("r", "uninstall"),
+    ("un", "uninstall"),
+    ("rb", "rebuild"),
+    ("list", "ls"),
+    ("ln", "link"),
+    ("create", "init"),
+    ("i", "install"),
+    ("it", "install-test"),
+    ("cit", "install-ci-test"),
+    ("u", "update"),
+    ("up", "update"),
+    ("c", "config"),
+    ("s", "search"),
+    ("se", "search"),
+    ("tst", "test"),
+    ("t", "test"),
+    ("ddp", "dedupe"),
+    ("v", "view"),
+    ("run-script", "run"),
+    ("clean-install", "ci"),
+    ("clean-install-test", "install-ci-test"),
+    ("x", "exec"),
+    ("why", "explain"),
+    ("la", "ll"),
+    ("verison", "version"),
+    ("ic", "ci"),
+    ("innit", "init"),
+    ("in", "install"),
+    ("ins", "install"),
+    ("inst", "install"),
+    ("insta", "install"),
+    ("instal", "install"),
+    ("isnt", "install"),
+    ("isnta", "install"),
+    ("isntal", "install"),
+    ("isntall", "install"),
+    ("install-clean", "ci"),
+    ("isntall-clean", "ci"),
+    ("hlep", "help"),
+    ("dist-tags", "dist-tag"),
+    ("upgrade", "update"),
+    ("udpate", "update"),
+    ("rum", "run"),
+    ("sit", "install-ci-test"),
+    ("urn", "run"),
+    ("ogr", "org"),
+];
+
+pub fn deref(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        return None;
+    }
+    let mut normalized = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() {
+            normalized.push('-');
+        }
+        normalized.push(ch.to_ascii_lowercase());
+    }
+    let mut matches = NAMES.iter().filter(|(n, _)| n.starts_with(&normalized));
+    if let Some((_, command)) = NAMES.iter().find(|(n, _)| *n == normalized) {
+        return Some(command);
+    }
+    let (_, command) = matches.next()?;
+    matches.next().is_none().then_some(*command)
+}
+
+pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
+    let mut i = 0;
+    while let Some(a) = args.get(i) {
+        match a.as_str() {
+            "--json"
+            | "--offline"
+            | "--ignore-scripts"
+            | "--dry-run"
+            | "--no-audit"
+            | "--no-fund"
+            | "--workspaces"
+            | "--include-workspace-root" => i += 1,
+            "--registry" | "--cache" | "-w" | "--workspace" | "--omit" | "--include" => i += 2,
+            "--prefix" => {
+                let path = args.get(i + 1).ok_or("EUSAGE: missing prefix")?;
+                std::env::set_current_dir(path).map_err(|e| e.to_string())?;
+                args.drain(i..i + 2);
+            }
+            _ if a.starts_with("--prefix=") => {
+                std::env::set_current_dir(&a[9..]).map_err(|e| e.to_string())?;
+                args.remove(i);
+            }
+            _ if a.starts_with("--") && a.contains('=') => i += 1,
+            _ => break,
+        }
+    }
+    if i < args.len() {
+        let name = args.remove(i);
+        let command = deref(&name).unwrap_or(&name).to_owned();
+        args.insert(0, command);
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn direct_names_win_over_prefixes() {
+        for &(a, b) in NAMES {
+            assert_eq!(deref(a), Some(b));
+        }
+        assert_eq!(deref("installTest"), Some("install-test"));
+        assert_eq!(deref("install-cl"), Some("ci"));
+        assert_eq!(deref("ins"), Some("install"));
+        assert_eq!(deref("instalL"), None);
+        assert_eq!(deref("p"), None);
+        assert_eq!(deref(""), None);
+    }
+    #[test]
+    fn only_move_command() {
+        let mut args = ["--offline", "--cache", "i", "rum", "t", "--", "--help"]
+            .map(String::from)
+            .to_vec();
+        normalize(&mut args).unwrap();
+        assert_eq!(
+            args,
+            ["run", "--offline", "--cache", "i", "t", "--", "--help"]
+        );
+    }
+}

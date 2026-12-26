@@ -20,6 +20,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let removed = Arborist::new(".")
+        .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"))
         .prune(super::ci::options(&cfg, false), dry_run)
         .map_err(|e| e.to_string())?;
     if json {

@@ -72,6 +72,9 @@ impl Arborist {
 
     pub(super) fn load_local_nodes(&self, root: &mut Node) -> Result<Inventory, Error> {
         let mut locals = Inventory::default();
+        if self.legacy_peer_deps {
+            root.ignore_peers();
+        }
         if !root.package["workspaces"].is_null() {
             let workspaces = modpkg_map_workspaces::map_workspaces(&root.package, &self.path, &[])
                 .map_err(|e| Error::new(e.code, e.message))?;

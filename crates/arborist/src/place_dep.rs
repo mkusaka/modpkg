@@ -65,7 +65,7 @@ impl Requests {
 
 impl Tree {
     pub fn place_dep(&mut self, edge: &Edge, dep: &Node) -> Result<String, Error> {
-        self.place_dep_request(edge, dep, false, &mut Requests::default())
+        self.place_dep_request(edge, dep, false, &mut Requests::default(), &[])
     }
     pub(crate) fn place_dep_request(
         &mut self,
@@ -73,6 +73,7 @@ impl Tree {
         dep: &Node,
         explicit_request: bool,
         requests: &mut Requests,
+        peer_constraints: &[Edge],
     ) -> Result<String, Error> {
         if let Some(to) = edge
             .to
@@ -98,7 +99,13 @@ impl Tree {
                     ..Default::default()
                 }
                 .check(self, target, edge, dep);
-                if action == Placement::Conflict {
+                if action == Placement::Conflict
+                    || peer_constraints.iter().any(|peer| {
+                        self.inventory
+                            .get(&child_location(parent, &peer.name))
+                            .is_some_and(|provider| !provider.dep_valid(&peer.spec))
+                    })
+                {
                     break;
                 }
                 best = Some((child_location(parent, &edge.name), action));
@@ -117,7 +124,10 @@ impl Tree {
             )
         })?;
         if action != Placement::Keep {
-            let next = Node::new(&location, dep.package.clone())?;
+            let mut next = Node::new(&location, dep.package.clone())?;
+            if self.legacy_peer_deps {
+                next.ignore_peers();
+            }
             requests.add(self, next);
             self.apply_overrides()?;
         }

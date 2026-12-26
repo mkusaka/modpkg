@@ -152,6 +152,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("prefix", "", "Print the local project prefix."),
     ("root", "", "Print the local node_modules path."),
     (
+        "sbom",
+        "--sbom-format <cyclonedx|spdx> [--package-lock-only] [--omit type] [--sbom-type type]",
+        "Generate a JSON software bill of materials from the dependency tree.",
+    ),
+    (
         "help",
         "[command]",
         "Show usage for an implemented command.",
@@ -210,7 +215,7 @@ pub fn help(args: &[String]) -> Result<(), String> {
             );
             if matches!(
                 key,
-                "run" | "test" | "start" | "stop" | "restart" | "pkg" | "exec" | "pack"
+                "run" | "test" | "start" | "stop" | "restart" | "pkg" | "exec" | "pack" | "sbom"
             ) {
                 println!(
                     "\nWorkspace options\n  -w, --workspace <name-or-path> (repeatable)\n  --workspaces\n  --include-workspace-root"
