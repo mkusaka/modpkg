@@ -106,8 +106,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "audit",
-        "[fix --dry-run] [--audit-level level] [--json]",
-        "Send package names and versions to the audit registry for advisory reporting. Fix previews do not modify the project.",
+        "[fix] [--dry-run] [--package-lock-only] [--audit-level level] [--json]",
+        "Send package names and versions to the audit registry for advisory reporting. Fix supports in-range upgrades with unchanged dependencies.",
     ),
     (
         "run",
@@ -153,8 +153,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "unpublish",
-        "[package-spec] --dry-run [--force]",
-        "Preview removing a version or a whole package. Only reads registry metadata.",
+        "[package-spec] (--dry-run | --registry url) [--force]",
+        "Remove one version from an explicit registry. Removing the whole package or its last version requires --force. Workspace selection supports previews only.",
     ),
     (
         "stage",

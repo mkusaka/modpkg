@@ -44,6 +44,16 @@ impl Flags {
 
 impl Tree {
     pub fn calc_dep_flags(&self, root: Flags) -> IndexMap<&str, Flags> {
+        self.flags_for_install(root, false)
+    }
+
+    /// Fresh installs may need a nested peerOptional provider to isolate two
+    /// branches. npm still marks that provider extraneous in lock metadata.
+    pub(crate) fn flags_for_install(
+        &self,
+        root: Flags,
+        keep_optional_peers: bool,
+    ) -> IndexMap<&str, Flags> {
         let mut flags: IndexMap<_, _> = self
             .inventory
             .iter()
@@ -80,11 +90,25 @@ impl Tree {
                 };
                 let dev = current.dev || edge.kind == EdgeType::Dev;
                 let optional = current.optional || edge.optional();
+                // A nested optional peer may be the only thing preventing its
+                // consumer from resolving an incompatible ancestor provider.
+                // An optional peer without that conflict remains extraneous.
+                let nested_provider = keep_optional_peers
+                    && edge.kind == EdgeType::PeerOptional
+                    && to.rsplit_once("/node_modules/").is_some_and(|(parent, _)| {
+                        let ancestor = parent
+                            .rsplit_once("/node_modules/")
+                            .map_or("", |(prefix, _)| prefix);
+                        self.resolve(ancestor, &edge.name)
+                            .and_then(|key| self.inventory.get(&key))
+                            .is_some_and(|other| !other.dep_valid(&edge.spec))
+                    });
                 if flags[to].unset(Flags {
                     dev,
                     optional,
                     dev_optional: current.dev_optional || dev || optional,
-                    extraneous: current.extraneous || edge.kind == EdgeType::PeerOptional,
+                    extraneous: current.extraneous
+                        || edge.kind == EdgeType::PeerOptional && !nested_provider,
                     peer: current.peer || edge.peer(),
                 }) {
                     queue.push(to);

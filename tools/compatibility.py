@@ -1,5 +1,6 @@
 """Exercise the Rust CLI against a real npm release and a local HTTP registry."""
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -36,6 +37,25 @@ multi = {version: archive("multi", version) for version in ("1.0.0", "2.0.0")}
 
 
 class Registry(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/-/npm/v1/security/advisories/bulk":
+            self.send_error(404)
+            return
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
+        report = {}
+        if "1.0.0" in json.loads(body).get("multi", []):
+            report["multi"] = [{"id": 1, "severity": "high", "title": "Synthetic",
+                                "url": "https://example.invalid/advisory",
+                                "vulnerable_versions": "<1.0.1"}]
+        payload = json.dumps(report).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_GET(self):
         if self.path == "/multi":
             versions = {v: {"name": "multi", "version": v, "dist": {
@@ -171,6 +191,24 @@ def workspace_conflict(root, command, registry):
     return results
 
 
+def repair(root, command, registry):
+    root.mkdir()
+    manifest = {"name": "app", "version": "1.0.0", "dependencies": {"multi": "^1.0.0"}}
+    old = {"version": "1.0.0", "resolved": registry + "multi-1.0.0.tgz",
+           "integrity": "sha512-" + base64.b64encode(hashlib.sha512(multi["1.0.0"]).digest()).decode()}
+    lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3,
+            "requires": True, "packages": {"": manifest, "node_modules/multi": old}}
+    (root / "package.json").write_text(json.dumps(manifest))
+    path = root / "package-lock.json"
+    path.write_text(json.dumps(lock))
+    subprocess.run(command + ["audit", "fix", "--registry", registry,
+                              "--cache", str(root / "cache"), "--ignore-scripts"],
+                   cwd=root, check=True, timeout=30, stdout=subprocess.PIPE)
+    assert json.loads((root / "package.json").read_text()) == manifest
+    assert json.loads((root / "node_modules/multi/package.json").read_text())["version"] == "1.0.1"
+    return json.loads(path.read_text())
+
+
 with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
     # Compare the public command vocabulary without invoking destructive
     # commands. A successful help lookup does not imply behavior parity.
@@ -196,5 +234,9 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = workspace_conflict(Path(d) / "mod-conflict", [binary], registry)
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
         assert actual == wanted, (i, actual, wanted)
+    multi["1.0.1"] = archive("multi", "1.0.1")
+    expected = repair(Path(d) / "npm-repair", oracle, registry)
+    found = repair(Path(d) / "mod-repair", [binary], registry)
+    assert found == expected, (found, expected)
     srv.shutdown()
     print("pkg get, clean install, offline replay, lock mismatch and workspace edits passed")

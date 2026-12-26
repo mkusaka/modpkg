@@ -1,4 +1,4 @@
-//! Read-only audit against an isolated registry. Every package and advisory is synthetic.
+//! Test audit against an isolated registry. Every package and advisory is synthetic.
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -61,7 +61,7 @@ fn prerequisites() {
     for (flag, code) in [
         ("--offline", "ENOTCACHED"),
         ("--audit-level=silly", "EUSAGE"),
-        ("fix", "EUSAGE"),
+        ("unsupported", "EUSAGE"),
     ] {
         let out = invoke(d, &["audit", flag]);
         assert!(!out.status.success());
@@ -165,7 +165,7 @@ fn malformed_response_is_not_a_clean_report() {
 #[test]
 fn audit_fix_dry_run_plans_only_verified_compatible_versions() {
     use std::io::{BufRead, BufReader};
-    for rejected in [false, true] {
+    for (rejected, apply) in [(false, false), (true, false), (false, true), (true, true)] {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
         let root = json!({"name":"app","version":"1.0.0","dependencies":{"alias":"npm:example@~1.0.0","pinned":"1.0.0"}});
@@ -186,6 +186,7 @@ fn audit_fix_dry_run_plans_only_verified_compatible_versions() {
             for v in ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "2.0.0"] {
                 versions[v] = json!({"name":"example","version":v});
             }
+            versions["1.0.2"]["dist"] = json!({"tarball":format!("http://{}/example.tgz",listener.local_addr().unwrap()),"shasum":"0123456789abcdef0123456789abcdef01234567"});
             versions["1.0.3"]["dependencies"] = json!({"other":"1.0.0"});
             let pack = json!({"name":"example","versions":versions,"dist-tags":{"latest":"2.0.0"}});
             let advisory = json!({"id":13,"title":"Synthetic","severity":"high","vulnerable_versions":"<=1.0.1"});
@@ -235,7 +236,19 @@ fn audit_fix_dry_run_plans_only_verified_compatible_versions() {
                 .unwrap();
             }
         });
-        let out = invoke(d, &["audit", "fix", "--dry-run", "--json"]);
+        let out = invoke(
+            d,
+            &[
+                "audit",
+                "fix",
+                if apply {
+                    "--package-lock-only"
+                } else {
+                    "--dry-run"
+                },
+                "--json",
+            ],
+        );
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(!out.stdout.is_empty(), "{out:?}");
         let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -264,10 +277,18 @@ fn audit_fix_dry_run_plans_only_verified_compatible_versions() {
             fs::read_to_string(d.join("package.json")).unwrap(),
             root.to_string()
         );
-        assert_eq!(
-            fs::read_to_string(d.join("package-lock.json")).unwrap(),
-            lock.to_string()
-        );
+        let saved = fs::read_to_string(d.join("package-lock.json")).unwrap();
+        if apply && !rejected {
+            let next: Value = serde_json::from_str(&saved).unwrap();
+            let alias = &next["packages"]["node_modules/alias"];
+            assert_eq!(alias["version"], "1.0.2");
+            assert_eq!(alias["name"], "example");
+            assert!(alias["resolved"].as_str().unwrap().ends_with("example.tgz"));
+            assert!(alias["integrity"].as_str().unwrap().starts_with("sha1-"));
+            assert_eq!(next["packages"]["node_modules/pinned"]["version"], "1.0.0");
+        } else {
+            assert_eq!(saved, lock.to_string());
+        }
         worker.join().unwrap();
     }
 }

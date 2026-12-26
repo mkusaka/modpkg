@@ -6,6 +6,7 @@ license = "ISC"
 publish = false
 
 [dependencies]
+url = "2"
 tempfile = "3"
 modpkg-ssri = { path = "../ssri" }
 globset = "0.4"

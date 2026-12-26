@@ -537,6 +537,7 @@ dependencies = [
  "modpkg-ssri",
  "serde_json",
  "tempfile",
+ "url",
 ]
 
 [[package]]

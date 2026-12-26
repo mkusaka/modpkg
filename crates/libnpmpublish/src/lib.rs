@@ -1,5 +1,6 @@
 //! Directory publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
 //! and lib/commands/publish.js.
+mod unpublish;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use modpkg_config::Config;
 use modpkg_libnpmpack::{Archive, Options as PackOptions, Package};
@@ -10,6 +11,7 @@ use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+pub use unpublish::unpublish;
 use url::Url;
 
 #[derive(Default)]

@@ -159,6 +159,15 @@ impl Arborist {
         }
         self.verify_patches(&tree)?;
         Self::validate_graph(&tree)?;
+        // A clean install trusts peerOptional lock entries but omits providers
+        // reachable only through optional peer edges.
+        if tree.inventory.iter().any(|(_, n)| {
+            n.edges_out
+                .values()
+                .any(|e| e.kind == crate::EdgeType::PeerOptional)
+        }) {
+            tree.prune_extraneous();
+        }
         Ok(tree)
     }
 
@@ -312,7 +321,7 @@ impl Arborist {
 
     fn validate_graph(tree: &Tree) -> Result<(), Error> {
         tree.validate_bundles()?;
-        let flags = tree.calc_dep_flags(Flags::default());
+        let flags = tree.flags_for_install(Flags::default(), true);
         for (location, node) in tree.inventory.iter() {
             if node.package["resolved"]
                 .as_str()
@@ -486,6 +495,7 @@ impl Arborist {
         limit: usize,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
+        tree.carry_registry_names();
         let workspaces = workspace::workspace_paths(
             tree.root()
                 .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?,

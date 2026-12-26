@@ -78,6 +78,7 @@ pub(super) fn plan(
     bulk: &Value,
     initial: &Value,
     level: usize,
+    apply: bool,
 ) -> Result<(Value, bool), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut proposed = Vec::new();
@@ -116,12 +117,22 @@ pub(super) fn plan(
             .collect::<Result<Vec<_>, _>>()?;
         for node in nodes {
             if let Some(v) = choose(tree, node, &pack, &avoid, &opts) {
-                proposed.push((node.clone(), v));
+                let manifest = if apply {
+                    Some(modpkg_pacote::registry::from_packument(
+                        &pack, name, &v, &opts,
+                    )?)
+                } else {
+                    None
+                };
+                proposed.push((node.clone(), v, manifest));
             }
         }
     }
-    for (node, v) in &proposed {
+    for (node, v, manifest) in &proposed {
         let mut next = node.clone();
+        if let Some(manifest) = manifest {
+            next.package = manifest.clone();
+        }
         next.version = Some(v.clone());
         next.package["version"] = v.clone().into();
         tree.inventory.add(next);
@@ -140,7 +151,7 @@ pub(super) fn plan(
             .flat_map(|v| v["nodes"].as_array().unwrap())
             .filter_map(Value::as_str)
             .collect::<HashSet<_>>();
-        for (old, version) in proposed {
+        for (old, version, _) in proposed {
             if rejected.contains(old.location.as_str()) {
                 tree.inventory.add(old);
                 continue;

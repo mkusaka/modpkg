@@ -1,0 +1,172 @@
+//! Revision-based registry changes from npm/cli workspaces/libnpmpublish/lib/unpublish.js.
+use modpkg_config::{Config, Source};
+use modpkg_node_semver::{Options, SemVer};
+use modpkg_npm_package_arg::{Kind, PackageSpec};
+use modpkg_npm_registry_fetch::{
+    delete, endpoint, get_with_config, public_metadata, put_json, validate_remote_url,
+};
+use serde_json::Value;
+use url::Url;
+
+fn read(target: &Url, cfg: &Config) -> Result<Value, String> {
+    let mut url = target.clone();
+    url.query_pairs_mut().append_pair("write", "true");
+    let bytes = get_with_config(url.as_str(), cfg).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid registry response".into())
+}
+
+fn revision<'a>(doc: &'a Value, name: &str) -> Result<&'a str, String> {
+    if doc["name"] != name || doc.get("_id").is_some_and(|id| id != name) {
+        return Err("EMANIFESTMISMATCH: registry returned a different package".into());
+    }
+    doc["_rev"]
+        .as_str()
+        .filter(|r| {
+            !r.is_empty()
+                && r.len() <= 128
+                && r.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+        .ok_or_else(|| "Invalid package revision".into())
+}
+
+// Never allow a packument to choose an arbitrary DELETE endpoint. Scoped
+// packages may have either a scoped or a basename-only attachment filename.
+fn tarball(registry: &str, name: &str, version: &str, data: &Value) -> Result<Url, String> {
+    let err = "EREGISTRY: unexpected tarball URL";
+    if data.get("name").is_some_and(|n| n != name)
+        || data.get("version").is_some_and(|v| v != version)
+    {
+        return Err("EMANIFESTMISMATCH: unexpected registry version".into());
+    }
+    let raw = data["dist"]["tarball"].as_str().ok_or(err)?;
+    let short = name.rsplit('/').next().ok_or(err)?;
+    for file in [name, short] {
+        let expected = endpoint(registry, &format!("{name}/-/{file}-{version}.tgz"))?;
+        if raw == expected.as_str() {
+            return Ok(expected);
+        }
+    }
+    Err(err.into())
+}
+
+fn remove_version(doc: &mut Value, version: &str) -> Result<(), String> {
+    let obj = doc.as_object_mut().ok_or("Invalid packument")?;
+    obj.shift_remove("_revisions");
+    obj.shift_remove("_attachments");
+    let versions = obj
+        .get_mut("versions")
+        .and_then(Value::as_object_mut)
+        .ok_or("Invalid versions")?;
+    versions.shift_remove(version);
+    let options = Options {
+        loose: true,
+        ..Default::default()
+    };
+    let mut latest = None;
+    for key in versions.keys() {
+        let v = SemVer::parse_with(key, options).map_err(|_| "Invalid registry version")?;
+        if latest.as_ref().is_none_or(|(prev, _)| &v >= prev) {
+            latest = Some((v, key.clone()));
+        }
+    }
+    let tags = obj
+        .get_mut("dist-tags")
+        .and_then(Value::as_object_mut)
+        .ok_or("Invalid dist-tags")?;
+    let replace = tags.get("latest").is_some_and(|v| v == version);
+    tags.retain(|_, v| v.as_str() != Some(version));
+    if replace {
+        tags.insert(
+            "latest".into(),
+            latest.ok_or("No remaining versions")?.1.into(),
+        );
+    }
+    Ok(())
+}
+
+/// Return the initial version count for npm's success message.
+pub fn unpublish(
+    spec: &PackageSpec,
+    registry: &str,
+    cfg: &Config,
+    force: bool,
+    dry: bool,
+) -> Result<usize, String> {
+    let name = spec.name.as_deref().ok_or("Missing package name")?;
+    let version = spec.raw_spec.as_str();
+    let all = version == "*";
+    if all && !force {
+        return Err(
+            "EUSAGE: Refusing to delete entire project. Run with --force to do this.".into(),
+        );
+    }
+    if !all && (spec.kind != Kind::Version || SemVer::parse(version).is_err()) {
+        return Err("EUSAGE: expected an exact version".into());
+    }
+    let target = endpoint(
+        registry,
+        spec.escaped_name.as_deref().ok_or("Invalid package name")?,
+    )?;
+    if !dry {
+        if cfg.source("registry") != Some(Source::Cli)
+            || cfg.get("registry") != Some(registry)
+            || cfg.interpolated("registry")
+        {
+            return Err("EREGISTRY: unpublish requires an explicit --registry".into());
+        }
+        validate_remote_url(registry).map_err(|_| "EREGISTRY: unsafe registry URL")?;
+        if public_metadata(target.as_str(), cfg)
+            .map_err(|_| "ENEEDAUTH: invalid registry credentials")?
+            && !matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        {
+            return Err("ENEEDAUTH: scoped credentials required for unpublishing".into());
+        }
+    }
+    let mut doc = read(&target, cfg)?;
+    let versions = doc["versions"].as_object();
+    let count = versions.map_or(0, |v| v.len());
+    if !all {
+        if count == 0 {
+            return Err(format!(
+                "EUSAGE: Refusing to delete {name}@{version}: the registry returned no versions for {name}."
+            ));
+        }
+        if !versions.is_some_and(|v| v.contains_key(version)) {
+            return Ok(count);
+        }
+        if count == 1 && !force {
+            return Err("EUSAGE: Refusing to delete the last version of the package. It will block from republishing a new version for 24 hours. Run with --force to do this.".into());
+        }
+    }
+    if dry {
+        return Ok(count);
+    }
+    let rev = revision(&doc, name)?.to_owned();
+    let change = endpoint(target.as_str(), &format!("-rev/{rev}"))?;
+    if all || count == 1 {
+        delete(change.as_str(), cfg).map_err(|e| e.to_string())?;
+    } else {
+        let attachment = tarball(registry, name, version, &doc["versions"][version])?;
+        remove_version(&mut doc, version)?;
+        let bytes = serde_json::to_vec(&doc).map_err(|_| "Invalid registry metadata")?;
+        put_json(change.as_str(), cfg, &bytes).map_err(|e| e.to_string())?;
+        // A concurrent republish must never lose its attachment.
+        let cleanup = || -> Result<(), String> {
+            let updated = read(&target, cfg)?;
+            let next = revision(&updated, name)?;
+            if rev == next
+                || !updated["versions"]
+                    .as_object()
+                    .is_some_and(|versions| !versions.contains_key(version))
+            {
+                return Err("Unconfirmed registry revision".into());
+            }
+            let url = endpoint(attachment.as_str(), &format!("-rev/{next}"))?;
+            delete(url.as_str(), cfg).map_err(|e| e.to_string())?;
+            Ok(())
+        };
+        cleanup()
+            .map_err(|e| format!("Package metadata updated, tarball deletion incomplete: {e}"))?;
+    }
+    Ok(count)
+}

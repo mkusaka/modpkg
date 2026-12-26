@@ -1,4 +1,4 @@
-//! npm/cli lib/commands/unpublish.js, preview only. This code never sends a registry write.
+//! npm/cli lib/commands/unpublish.js. Registry changes require explicit CLI selection.
 use modpkg_npm_package_arg::{Kind, npa, resolve};
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
@@ -16,11 +16,15 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         }
     }
     let (cfg, args) = super::config::parse_options(&rest)?;
-    if cfg.get("dry-run") != Some("true") {
-        return Err("ENOTSUP: unpublish requires --dry-run".into());
+    let dry = cfg.get("dry-run") == Some("true");
+    if !dry
+        && (cfg.source("registry") != Some(modpkg_config::Source::Cli)
+            || selection.workspace_prefix.is_some())
+    {
+        return Err("ENOTSUP: use --dry-run or specify --registry for a single package".into());
     }
     if args.len() > 1 {
-        return Err("EUSAGE: mod unpublish [package-spec] --dry-run".into());
+        return Err("EUSAGE: mod unpublish [package-spec] (--dry-run | --registry url)".into());
     }
     for (_, path) in selection.targets {
         let manifest = if path
@@ -63,26 +67,22 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         } else {
             cfg.registry_for(name)
         };
-        let mut url = super::ping::endpoint(
-            registry,
-            spec.escaped_name.as_deref().ok_or("Invalid package name")?,
-        )?;
-        url.query_pairs_mut().append_pair("write", "true");
-        let bytes = modpkg_npm_registry_fetch::get_with_config(url.as_str(), &cfg)
-            .map_err(|e| e.to_string())?;
-        let document: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid registry response")?;
-        let versions = document["versions"].as_object();
-        let count = versions.map_or(0, |m| m.len());
-        if count == 0 && spec.kind == Kind::Version {
-            return Err(format!(
-                "EUSAGE: Refusing to delete {name}@{}: the registry returned no versions for {name}.",
-                spec.raw_spec
-            ));
-        }
-        if count == 1 && versions.is_some_and(|m| m.contains_key(&spec.raw_spec)) && !force {
-            return Err("EUSAGE: Refusing to delete the last version of the package. It will block from republishing a new version for 24 hours. Run with --force to do this.".into());
-        }
+        let registry = if dry {
+            registry
+        } else {
+            let raw = cfg.get("registry").ok_or("Missing registry")?;
+            if manifest["name"] == name
+                && let Some(other) = manifest["publishConfig"].get("registry")
+                && other.as_str().map(|s| s.trim_end_matches('/'))
+                    != Some(raw.trim_end_matches('/'))
+            {
+                return Err(
+                    "EREGISTRY: publishConfig registry does not match explicit registry".into(),
+                );
+            }
+            raw
+        };
+        let count = modpkg_libnpmpublish::unpublish(&spec, registry, &cfg, force, dry)?;
         if !silent {
             if count == 1 || spec.kind != Kind::Version {
                 println!("- {name}")

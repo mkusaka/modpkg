@@ -85,7 +85,9 @@ impl Tree {
             return Ok(());
         }
         let tmp = tempfile::tempdir().map_err(|e| Error::new("EIO", e.to_string()))?;
-        extract(node, tmp.path())?;
+        let mut source = node.clone();
+        source.registry_names = self.registry_package_names(node);
+        extract(&source, tmp.path())?;
         let mut pending = vec![(location.to_owned(), tmp.path().to_owned())];
         while let Some((parent, dir)) = pending.pop() {
             for name in children(&dir, &parent)? {

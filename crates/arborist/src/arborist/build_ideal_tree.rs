@@ -125,18 +125,33 @@ impl Arborist {
         };
         tree.resolve_edges();
         tree.apply_overrides()?;
-        tree.prune_extraneous();
+        tree.prune_for_install(true);
 
         let mut peers = super::load_peer_set::PeerSet::default();
         let mut requests = crate::place_dep::Requests::default();
         let mut pending = VecDeque::from([String::new()]);
+        // Place each new peer group before processing unrelated branches.
+        // Otherwise two competing consumers can both be hoisted while their
+        // incompatible providers are still waiting on the ordinary queue.
+        let mut peer_queue = VecDeque::new();
         let mut visited = HashSet::new();
-        while let Some(from) = pending.pop_front() {
-            let source = &tree.inventory.nodes[&from];
-            if !visited.insert((from.clone(), source.version.clone())) {
+        while let Some((from, peer_only)) = peer_queue
+            .pop_front()
+            .map(|loc| (loc, true))
+            .or_else(|| pending.pop_front().map(|loc| (loc, false)))
+        {
+            let Some(source) = tree.inventory.get(&from) else {
+                continue;
+            };
+            if !visited.insert((from.clone(), source.version.clone(), peer_only)) {
                 continue;
             }
-            let mut names: Vec<_> = source.edges_out.keys().cloned().collect();
+            let mut names: Vec<_> = source
+                .edges_out
+                .values()
+                .filter(|edge| !peer_only || edge.peer())
+                .map(|edge| edge.name.clone())
+                .collect();
             names.sort();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
@@ -206,10 +221,17 @@ impl Arborist {
                     tree.load_bundle(&placed, &mut extract)?;
                     requests = crate::place_dep::Requests::default();
                 }
+                if tree.inventory.nodes[&placed]
+                    .edges_out
+                    .values()
+                    .any(Edge::peer)
+                {
+                    peer_queue.push_back(placed.clone());
+                }
                 pending.push_back(placed);
             }
         }
-        tree.prune_extraneous();
+        tree.prune_for_install(true);
         for (loc, node) in tree.inventory.iter() {
             if !loc.starts_with("node_modules/")
                 && loc.contains("/node_modules/")
@@ -235,8 +257,11 @@ impl Arborist {
 
 impl Tree {
     pub(super) fn prune_extraneous(&mut self) {
+        self.prune_for_install(false);
+    }
+    fn prune_for_install(&mut self, keep_optional_peers: bool) {
         let stale: Vec<_> = self
-            .calc_dep_flags(Flags::default())
+            .flags_for_install(Flags::default(), keep_optional_peers)
             .into_iter()
             .filter(|(_, flags)| flags.extraneous)
             .map(|(loc, _)| loc.to_owned())

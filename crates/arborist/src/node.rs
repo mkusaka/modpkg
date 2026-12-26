@@ -12,6 +12,8 @@ pub struct Node {
     pub package: Value,
     pub target: Option<String>,
     pub edges_out: IndexMap<String, Edge>,
+    /// Registry identities derived from incoming requests before extraction.
+    pub registry_names: Vec<String>,
     pub edges_in: Vec<(String, String)>,
 }
 
@@ -40,6 +42,7 @@ impl Node {
             package,
             target: None,
             edges_out: IndexMap::new(),
+            registry_names: Vec::new(),
             edges_in: Vec::new(),
         };
         node.load_deps()?;

@@ -1,4 +1,4 @@
-//! Read-only bulk reporting from npm/cli lib/commands/audit.js.
+//! Bulk reporting and in-range repairs from npm/cli lib/commands/audit.js.
 use modpkg_arborist::{
     Arborist,
     audit_report::{AuditReport, threshold},
@@ -8,15 +8,22 @@ mod fix;
 
 pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let (cfg, rest) = super::config::parse_options(args)?;
-    let preview = rest == ["fix"] && cfg.get("dry-run") == Some("true");
-    if !rest.is_empty() && !preview {
-        return Err("EUSAGE: mod audit [fix --dry-run] [--json] [--audit-level level]".into());
+    let fixing = rest == ["fix"];
+    let preview = cfg.get("dry-run") == Some("true");
+    if !rest.is_empty() && !fixing {
+        return Err("EUSAGE: mod audit [fix] [--dry-run] [--json] [--audit-level level]".into());
     }
     if cfg.get("global") == Some("true") {
         return Err("EAUDITGLOBAL: audit does not support testing globals".into());
     }
     let level = threshold(cfg.get("audit-level").unwrap_or("info")).map_err(|e| e.to_string())?;
-    let mut tree = Arborist::new(".").load_virtual().map_err(|e| {
+    let arborist = Arborist::new(".");
+    let mut tree = if fixing && !preview {
+        arborist.load_virtual_for_install()
+    } else {
+        arborist.load_virtual()
+    }
+    .map_err(|e| {
         if e.code == "ENOLOCK" {
             "ENOLOCK: This command requires an existing lockfile.".into()
         } else {
@@ -26,8 +33,20 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let report = AuditReport::new(&tree, cfg.get_all("omit"));
     let bulk = query(&cfg, &report)?;
     let (result, fail) = report.report(&bulk, level).map_err(|e| e.to_string())?;
-    let (result, fail) = if preview {
-        let (summary, fail) = fix::plan(&cfg, &mut tree, &bulk, &result, level)?;
+    let (result, fail) = if fixing {
+        let (summary, fail) = fix::plan(&cfg, &mut tree, &bulk, &result, level, !preview)?;
+        if !preview && summary["changed"] != 0 {
+            let path = "package-lock.json";
+            let reference = std::fs::read(path).map_err(|e| e.to_string())?;
+            let lock = tree.lockfile().map_err(|e| e.to_string())?;
+            let output = modpkg_arborist::Shrinkwrap::render(&lock, &reference)
+                .map_err(|e| e.to_string())?;
+            let staged = super::install::stage(path, &output)?;
+            if cfg.get("package-lock-only") != Some("true") {
+                super::ci::reify_quiet(&cfg, Some(tree), false, true)?;
+            }
+            staged.persist(path).map_err(|e| e.to_string())?;
+        }
         if json {
             println!("{}", serde_json::to_string_pretty(&summary).unwrap());
             return Ok(i32::from(fail));
@@ -40,7 +59,11 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                 change["to"]["version"].as_str().unwrap().escape_default()
             );
         }
-        println!("Dry run, {} proposed changes", summary["changed"]);
+        if preview {
+            println!("Dry run, {} proposed changes", summary["changed"]);
+        } else {
+            println!("changed {} packages", summary["changed"]);
+        }
         (summary["audit"].clone(), fail)
     } else {
         (result, fail)

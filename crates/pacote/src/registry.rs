@@ -100,8 +100,18 @@ pub fn manifest(config: &Config, name: &str, spec: &str) -> Result<Value, String
     let url = modpkg_npm_registry_fetch::endpoint(config.registry_for(name), escaped)?;
     let opts = pick_options(config, name)?;
     let pack = packument(url.as_str(), config)?;
+    from_packument(&pack, name, spec, &opts)
+}
+
+/// Resolve a version using the same metadata snapshot that was audited.
+pub fn from_packument(
+    pack: &Value,
+    name: &str,
+    spec: &str,
+    opts: &Options,
+) -> Result<Value, String> {
     let mut selected =
-        pick_manifest(&pack, spec, &opts).map_err(|e| format!("{}: {}", e.code, e.message))?;
+        pick_manifest(pack, spec, opts).map_err(|e| format!("{}: {}", e.code, e.message))?;
     let v = selected["version"]
         .as_str()
         .ok_or("EMANIFESTMISMATCH: missing version")?;

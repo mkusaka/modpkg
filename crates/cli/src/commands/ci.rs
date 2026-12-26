@@ -74,6 +74,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             | "--include"
             | "--cache"
             | "--registry"
+            | "--replace-registry-host"
             | "--min-release-age"
             | "--before" => value
                 .or_else(|| iter.next().map(String::as_str))
@@ -181,17 +182,27 @@ pub(super) fn extract_node(
         }
         modpkg_pacote::file::tarball(Path::new("."), url, sri)
     } else {
-        let registry = url::Url::parse(cfg.registry_for(node.package_name()))
-            .map_err(|_| Error::new("EREGISTRY", "Invalid registry"))?;
-        let remote = url::Url::parse(url).map_err(|_| Error::new("ERESOLVED", &node.name))?;
-        if remote.origin() != registry.origin() {
-            if cfg.get("allow-remote") != Some("all") {
-                return Err(Error::new("EALLOWREMOTE", &node.name));
-            }
-            modpkg_pacote::remote::tarball(cfg, url, sri)
-        } else {
-            modpkg_pacote::tarball_with_config(url, sri, cfg)
+        let target = node
+            .registry_names
+            .first()
+            .ok_or_else(|| Error::new("EALLOWREMOTE", "No trusted registry identity"))?;
+        let registry = cfg.registry_for(target);
+        let base = super::ping::endpoint(registry, "").map_err(|e| Error::new("EREGISTRY", e))?;
+        if !node
+            .registry_names
+            .iter()
+            .all(|name| super::ping::endpoint(cfg.registry_for(name), "").is_ok_and(|v| v == base))
+        {
+            return Err(Error::new(
+                "EALLOWREMOTE",
+                "Conflicting registry identities",
+            ));
         }
+        let replacement = cfg.get("replace-registry-host").unwrap_or("npmjs");
+        let resolved =
+            modpkg_arborist::registry_resolved::registry_resolved(url, registry, replacement)
+                .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+        modpkg_pacote::remote::registry_tarball(cfg, registry, &resolved, sri)
     }
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
     modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
