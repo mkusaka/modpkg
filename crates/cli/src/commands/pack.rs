@@ -8,6 +8,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let config =
         modpkg_config::Config::load(Path::new(".")).map_err(|_| "Invalid pack configuration")?;
     let mut options = Options {
+        workspace_prefix: None,
         global_ignore_file: config
             .get("global-ignore-file")
             .filter(|v| !v.is_empty())
@@ -64,6 +65,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut workspace_paths = Vec::new();
     if selection.targets.iter().any(|(name, _)| name.is_some()) {
         if roots.contains(&".") {
+            options.workspace_prefix = selection.workspace_prefix;
             roots.retain(|p| *p != ".");
             for (_, path) in selection.targets {
                 let package = Package::load(&path).map_err(|e| e.to_string())?;

@@ -72,3 +72,7 @@ path = "../hosted-git-info"
 path = "../libnpmpublish"
 [dependencies.modpkg-libnpmdiff]
 path = "../libnpmdiff"
+[dependencies.modpkg-bin-links]
+path = "../bin-links"
+[dependencies.modpkg-validate-npm-package-name]
+path = "../validate-npm-package-name"

@@ -91,7 +91,7 @@ fn matches(path: &str, matcher: &GlobMatcher) -> bool {
         .any(|p| matcher.is_match(p))
 }
 
-fn ignore_for(dir: &Path) -> io::Result<Option<Gitignore>> {
+fn ignore_path(dir: &Path) -> io::Result<Option<PathBuf>> {
     for filename in [".npmignore", ".gitignore"] {
         let path = dir.join(filename);
         if path.is_symlink() {
@@ -100,6 +100,13 @@ fn ignore_for(dir: &Path) -> io::Result<Option<Gitignore>> {
         if !path.try_exists()? {
             continue;
         }
+        return Ok(Some(path));
+    }
+    Ok(None)
+}
+
+fn ignore_for(dir: &Path) -> io::Result<Option<Gitignore>> {
+    if let Some(path) = ignore_path(dir)? {
         let mut builder = GitignoreBuilder::new(dir);
         if let Some(err) = builder.add(path) {
             return Err(io::Error::other(err));
@@ -118,21 +125,46 @@ pub fn packlist_with_global(
     pkg: &Value,
     global_file: Option<&Path>,
 ) -> io::Result<Vec<String>> {
-    let global = if let Some(file) = global_file
+    packlist_for_workspace(root, pkg, global_file, None)
+}
+
+/// Apply the workspace ancestors' rules as defaults, before the global and
+/// package-specific rules. Resolve patterns relative to the workspace itself.
+pub fn packlist_for_workspace(
+    root: &Path,
+    pkg: &Value,
+    global_file: Option<&Path>,
+    workspace_prefix: Option<&Path>,
+) -> io::Result<Vec<String>> {
+    let mut builder = GitignoreBuilder::new(root);
+    if let Some(prefix) = workspace_prefix {
+        let prefix = prefix.canonicalize()?;
+        let absolute = root.canonicalize()?;
+        let rel = absolute
+            .strip_prefix(&prefix)
+            .map_err(|_| io::Error::other("workspace outside project"))?;
+        let mut ancestor = prefix;
+        for part in rel.components() {
+            if let Some(path) = ignore_path(&ancestor)?
+                && let Some(e) = builder.add(path)
+            {
+                return Err(io::Error::other(e));
+            }
+            ancestor.push(part);
+        }
+    }
+    if let Some(file) = global_file
         && file.try_exists()?
     {
         if !file.is_file() {
             return Err(io::Error::other("Invalid global-ignore-file"));
         }
-        let mut builder = GitignoreBuilder::new(root);
         if let Some(e) = builder.add(file) {
             return Err(io::Error::other(e));
         }
-        Some(builder.build().map_err(io::Error::other)?)
-    } else {
-        None
-    };
-    let mut result = walk(root, pkg, global.as_ref())?;
+    }
+    let global = builder.build().map_err(io::Error::other)?;
+    let mut result = walk(root, pkg, Some(&global))?;
     bundles::gather(root, pkg, &mut result)?;
     result.sort_by_cached_key(|key| {
         let path = Path::new(key);

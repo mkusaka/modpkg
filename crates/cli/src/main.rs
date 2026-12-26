@@ -21,6 +21,7 @@ mod commands {
     pub mod install;
     pub mod install_scripts;
     pub mod install_test;
+    pub mod link;
     pub mod login;
     pub mod logout;
     pub mod ls;
@@ -45,6 +46,7 @@ mod commands {
     pub mod team;
     pub mod token;
     pub mod trust;
+    pub mod unpublish;
     pub mod version;
     pub mod view;
     pub mod whoami;
@@ -139,6 +141,7 @@ fn run() -> Result<(), String> {
         }
         [a, rest @ ..] if a == "stage" => commands::stage::stage(rest, json)?,
         [a, rest @ ..] if a == "trust" => commands::trust::trust(rest, json)?,
+        [a, rest @ ..] if a == "unpublish" => commands::unpublish::unpublish(rest)?,
         [a, rest @ ..] if a == "publish" => commands::publish::publish(rest, json)?,
         [a, rest @ ..] if a == "fund" => commands::fund::fund(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs" | "homepage") => {
@@ -159,6 +162,7 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if a == "logout" => commands::logout::logout(rest)?,
         [a, rest @ ..] if a == "doctor" => commands::doctor::doctor(rest, json)?,
         [a, rest @ ..] if a == "edit" => commands::edit::edit(rest)?,
+        [a, rest @ ..] if a == "link" => commands::link::link(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "fix" => commands::pkg::fix(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {

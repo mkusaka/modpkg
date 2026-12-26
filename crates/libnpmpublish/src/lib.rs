@@ -19,6 +19,7 @@ pub struct Options {
     pub ignore_scripts: bool,
     pub foreground: bool,
     pub force: bool,
+    pub workspace_prefix: Option<PathBuf>,
     pub global_ignore_file: Option<PathBuf>,
 }
 
@@ -112,6 +113,7 @@ pub fn publish(
     let package = Package::load(root).map_err(|e| e.to_string())?;
     let options = PackOptions {
         destination: root.to_owned(),
+        workspace_prefix: opts.workspace_prefix.clone(),
         global_ignore_file: opts.global_ignore_file.clone(),
         dry_run: dry,
         ignore_scripts: opts.ignore_scripts,

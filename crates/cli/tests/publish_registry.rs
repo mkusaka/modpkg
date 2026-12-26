@@ -28,6 +28,7 @@ fn request(listener: TcpListener, status: &'static str) -> thread::JoinHandle<(S
         let deadline = Instant::now() + Duration::from_secs(8);
         let stream = loop {
             if let Ok((stream, _)) = listener.accept() {
+                stream.set_nonblocking(false).unwrap();
                 break stream;
             }
             assert!(

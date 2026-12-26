@@ -216,3 +216,35 @@ fn exec_runs_in_workspace() {
     assert!(!root.join("packages/a/marker").exists());
     assert!(!root.join("marker").exists());
 }
+
+// npm-packlist/test/workspace.js: inherit only the preferred ignore file at
+// each level between the project root and selected workspace.
+#[test]
+fn workspace_ancestor_ignore_rules_for_pack_and_publish() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::write(root.join(".gitignore"), "keep\n").unwrap();
+    fs::write(root.join(".npmignore"), "ignore-me\n").unwrap();
+    fs::write(root.join("packages/.gitignore"), "ignore-me-also\n").unwrap();
+    for path in ["keep", "ignore-me", "ignore-me-also"] {
+        fs::write(root.join("packages/b").join(path), "test").unwrap();
+    }
+    for command in ["pack", "publish"] {
+        let data: Value =
+            serde_json::from_str(&text(root, &[command, "-w", "b", "--dry-run", "--json"]))
+                .unwrap();
+        let files = data["b"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["path"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(files, ["keep", "package.json"]);
+    }
+    let data: Value = serde_json::from_str(&text(
+        root,
+        &["pack", "./packages/b", "--dry-run", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(data["b"]["entryCount"], 4);
+}

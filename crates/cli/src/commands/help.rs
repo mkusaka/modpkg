@@ -2,6 +2,21 @@
 //! No network access, external documentation readers or project scripts.
 pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
+        "link",
+        "[package-or-directory] [--prefix path]",
+        "Link a directory or an existing global package. No install scripts are run.",
+    ),
+    (
+        "login",
+        "[--registry url] [--scope name]",
+        "Start a registry web login.",
+    ),
+    (
+        "logout",
+        "[--registry url] [--scope name]",
+        "Revoke registry credentials and remove them from the user configuration.",
+    ),
+    (
         "doctor",
         "[versions|environment|registry|permissions|cache]",
         "Check local tool versions, directory readability and registry connectivity.",
@@ -135,6 +150,11 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
         "pkg",
         "get [field...] [--json]\n  mod pkg set <key=value...> [--json] [--force]\n  mod pkg delete <field...>\n  mod pkg fix",
         "Inspect, edit or normalize package.json.",
+    ),
+    (
+        "unpublish",
+        "[package-spec] --dry-run [--force]",
+        "Preview removing a version or a whole package. Only reads registry metadata.",
     ),
     (
         "stage",

@@ -18,6 +18,7 @@ fn local_archive_is_reproducible_and_portable() {
     let pkg = Package::load(&root).unwrap();
     let opts = Options {
         destination: root.clone(),
+        workspace_prefix: None,
         global_ignore_file: None,
         dry_run: false,
         ignore_scripts: true,
@@ -72,6 +73,7 @@ fn lifecycle_order_and_ignore_scripts() {
     let pkg = Package::load(&root).unwrap();
     let mut opts = Options {
         destination: root.clone(),
+        workspace_prefix: None,
         global_ignore_file: None,
         dry_run: true,
         ignore_scripts: true,

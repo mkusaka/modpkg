@@ -80,6 +80,7 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
     let use_workspaces =
         dir.is_none_or(|d| d == ".") && selection.targets.iter().any(|(name, _)| name.is_some());
     let targets = if use_workspaces {
+        opts.workspace_prefix = selection.workspace_prefix;
         selection.targets
     } else {
         vec![(None, PathBuf::from(dir.unwrap_or(".")))]

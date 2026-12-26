@@ -17,6 +17,7 @@ pub struct Options {
     pub destination: PathBuf,
     pub ignore_scripts: bool,
     pub foreground: bool,
+    pub workspace_prefix: Option<PathBuf>,
     pub global_ignore_file: Option<PathBuf>,
 }
 
@@ -133,10 +134,11 @@ impl Package {
             None,
         )?;
         let mut current = read_manifest(&self.root)?;
-        let list = modpkg_npm_packlist::packlist_with_global(
+        let list = modpkg_npm_packlist::packlist_for_workspace(
             &self.root,
             &current.content,
             options.global_ignore_file.as_deref(),
+            options.workspace_prefix.as_deref(),
         )?;
         let bins = modpkg_npm_packlist::bins(&current.content);
         let strip = current

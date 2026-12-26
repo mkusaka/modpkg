@@ -5,6 +5,7 @@ use modpkg_package_json::PackageJson;
 use std::path::PathBuf;
 
 pub struct Selection {
+    pub workspace_prefix: Option<PathBuf>,
     pub args: Vec<String>,
     pub targets: Vec<(Option<String>, PathBuf)>,
 }
@@ -43,6 +44,7 @@ pub fn select(args: &[String]) -> Result<Selection, String> {
     let prefix = super::prefix::local_prefix()?;
     if all != Some(true) && filters.is_empty() {
         return Ok(Selection {
+            workspace_prefix: None,
             args: rest,
             targets: vec![(None, prefix)],
         });
@@ -111,6 +113,7 @@ pub fn select(args: &[String]) -> Result<Selection, String> {
         return Err(format!("No workspaces found{msg}"));
     }
     Ok(Selection {
+        workspace_prefix: Some(root),
         args: rest,
         targets: selected
             .into_iter()
