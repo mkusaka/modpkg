@@ -60,6 +60,19 @@ pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<
         command.arg("-c").arg(sh_command(cmd, &opts.args));
         command
     };
+    // The launching directory can differ from the package directory.
+    command.env("INIT_CWD", std::env::current_dir()?);
+    if let Ok(exe) = std::env::current_exe() {
+        command.env("npm_execpath", exe);
+    }
+    let node = if cfg!(windows) { "node.exe" } else { "node" };
+    if let Some(path) = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(node))
+            .find(|path| path.is_absolute() && path.is_file())
+    }) {
+        command.env("NODE", &path).env("npm_node_execpath", path);
+    }
     command
         .current_dir(&cwd)
         .envs(&opts.env)

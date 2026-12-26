@@ -1,6 +1,6 @@
 //! Port of npm/cli lib/commands/config.js.
 use modpkg_config::{Config, Source, valid_option};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
 fn is_private(key: &str, value: &str) -> bool {
@@ -29,6 +29,7 @@ fn is_private(key: &str, value: &str) -> bool {
     }
     value.chars().any(char::is_control)
         || value.contains("PRIVATE KEY")
+        || value.contains("BEGIN CERTIFICATE")
         || value.contains("npm_")
         || value.contains("Bearer ")
         || value.contains("Basic ")
@@ -56,10 +57,13 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
         let value = match key {
-            "dry-run" | "no-browser" | "browser" | "long" | "offline" | "prefer-offline"
-            | "global" | "parseable" | "prefer-online" => value.unwrap_or("true"),
+            "json" | "dry-run" | "no-browser" | "browser" | "long" | "offline"
+            | "prefer-offline" | "global" | "parseable" | "prefer-online" => {
+                value.unwrap_or("true")
+            }
             "cache"
             | "registry"
+            | "prefix"
             | "scope"
             | "auth-type"
             | "audit-registry"
@@ -94,49 +98,76 @@ fn protected(cfg: &Config, key: &str) -> bool {
         || is_private(key, "")
         || cfg.get_all(key).iter().any(|v| is_private(key, v))
 }
+fn source_name(s: Source) -> &'static str {
+    match s {
+        Source::Default => "default",
+        Source::Builtin => "builtin",
+        Source::Global => "global",
+        Source::User => "user",
+        Source::Project => "project",
+        Source::Environment => "env",
+        Source::Cli => "cli",
+    }
+}
+fn source_description(cfg: &Config, source: Source) -> String {
+    match source {
+        Source::Default => "default values".into(),
+        Source::Environment => "environment".into(),
+        Source::Cli => "command line options".into(),
+        _ => cfg
+            .path(source)
+            .and_then(|p| p.to_str())
+            .filter(|p| {
+                !is_private("", p)
+                    && !cfg.interpolated("globalconfig")
+                    && !cfg.interpolated("userconfig")
+                    && !cfg.interpolated("prefix")
+            })
+            .unwrap_or("configuration file")
+            .into(),
+    }
+}
+fn private_value(key: &str, value: &Value) -> bool {
+    match value {
+        Value::String(v) => is_private(key, v),
+        Value::Array(a) => a.iter().any(|v| private_value(key, v)),
+        _ => is_private(key, ""),
+    }
+}
 fn list(cfg: &Config, json: bool) -> Result<(), String> {
     let mut public = serde_json::Map::new();
     let mut groups = BTreeMap::new();
-    for key in cfg.keys() {
-        if !valid_option(key) || cfg.interpolated(key) {
-            continue;
-        }
-        let source = cfg.source(key).unwrap();
+    for (source, layer) in cfg.display_layers() {
         if !json && source == Source::Default && cfg.get("long") != Some("true") {
             continue;
         }
-        let display = if protected(cfg, key) {
-            if json {
+        for (key, value) in layer {
+            if !valid_option(&key) || cfg.interpolated(&key) {
                 continue;
             }
-            "(protected)".to_owned()
-        } else {
-            let value = match cfg.get_all(key) {
-                [v] if v == "true" || v == "false" => Value::Bool(v == "true"),
-                [v] if v == "null" => Value::Null,
-                [v] if matches!(
-                    key,
-                    "fetch-retries"
-                        | "fetch-timeout"
-                        | "searchlimit"
-                        | "which"
-                        | "maxsockets"
-                        | "min-release-age"
-                ) =>
-                {
-                    v.parse::<u64>().map_or_else(|_| json!(v), |n| json!(n))
+            let effective = cfg.source(&key).unwrap_or(Source::Default);
+            let private = private_value(&key, &value);
+            if json {
+                if effective == source && !private {
+                    public.insert(key, value);
                 }
-                [v] => json!(v),
-                values => json!(values),
-            };
-            let display = value.to_string();
-            public.insert(key.into(), value);
-            display
-        };
-        groups
-            .entry(source)
-            .or_insert_with(Vec::new)
-            .push(format!("{key} = {display}"));
+            } else {
+                let display = if private {
+                    "(protected)".to_owned()
+                } else {
+                    value.to_string()
+                };
+                let line = if effective == source {
+                    format!("{key} = {display}")
+                } else {
+                    format!(
+                        "; {key} = {display} ; overridden by {}",
+                        source_name(effective)
+                    )
+                };
+                groups.entry(source).or_insert_with(Vec::new).push(line);
+            }
+        }
     }
     if json {
         println!(
@@ -146,13 +177,24 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
     } else {
         for (source, lines) in groups {
             println!(
-                "; \"{}\" config\n\n{}\n",
-                format!("{source:?}").to_lowercase(),
+                "; \"{}\" config from {}\n\n{}\n",
+                source_name(source),
+                source_description(cfg, source),
                 lines.join("\n")
             );
         }
+        if cfg.get("long") != Some("true") {
+            println!("; Run `mod config ls -l` to show all defaults.");
+        }
     }
     Ok(())
+}
+fn get_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items.iter().map(get_text).collect::<Vec<_>>().join(","),
+        value => value.to_string(),
+    }
 }
 fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     let source = if cfg.get("global") == Some("true") {
@@ -188,7 +230,7 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     cfg.save(source, &changes).map_err(|e| e.to_string())
 }
 pub fn config(args: &[String], json: bool) -> Result<(), String> {
-    let args = args
+    let mut args = args
         .iter()
         .map(|a| match a.as_str() {
             "-g" => "--global".into(),
@@ -196,7 +238,16 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
             _ => a.clone(),
         })
         .collect::<Vec<_>>();
+    if json {
+        args.push("--json".into());
+    }
     let (cfg, fields) = parse_options(&args)?;
+    if cfg
+        .get("location")
+        .is_some_and(|v| !matches!(v, "user" | "global" | "project"))
+    {
+        return Err("EUSAGE: invalid config location".into());
+    }
     let usage = "EUSAGE: mod config get | set | delete | list";
     let [command, keys @ ..] = fields.as_slice() else {
         return Err(usage.into());
@@ -209,17 +260,23 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
         _ => return Err(usage.into()),
     }
     let mut lines = Vec::new();
+    let layers = cfg.display_layers();
     for key in keys {
-        if key.chars().any(char::is_control) || protected(&cfg, key) {
+        let found = layers.values().rev().find_map(|layer| layer.get(key));
+        if key.chars().any(char::is_control)
+            || protected(&cfg, key)
+            || found.is_some_and(|v| private_value(key, v))
+        {
             return Err(
                 "The requested option is protected, and cannot be retrieved in this way".into(),
             );
         }
-        let values = cfg.get_all(key);
-        let value = if values.is_empty() {
-            "undefined".into()
-        } else {
-            values.join(",")
+        let value = match found {
+            Some(Value::Null) if key == "cache-max" && cfg.source(key).is_none() => {
+                "Infinity".into()
+            }
+            Some(v) => get_text(v),
+            None => "undefined".into(),
         };
         lines.push(if keys.len() > 1 {
             format!("{key}={value}")

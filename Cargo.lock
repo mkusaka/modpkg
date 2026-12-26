@@ -586,6 +586,7 @@ dependencies = [
  "modpkg-ssri",
  "modpkg-validate-npm-package-name",
  "serde_json",
+ "similar",
  "spdx",
  "tempfile",
  "url",

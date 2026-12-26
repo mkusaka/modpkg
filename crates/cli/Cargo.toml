@@ -10,6 +10,7 @@ name = "mod"
 path = "src/main.rs"
 
 [dependencies]
+similar = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [package.metadata.upstream]

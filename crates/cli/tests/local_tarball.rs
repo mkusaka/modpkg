@@ -157,3 +157,64 @@ fn first_add_creates_manifest_only_after_success() {
     );
     run(root, &["ci", "--offline"], true);
 }
+
+#[test]
+fn disabled_lock_ignores_invalid_existing_lock_and_describes_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    fs::write(root.join("package-lock.json"), "invalid").unwrap();
+    let file = "./vendor/test-foo-1.2.3.tgz";
+    let out = run(
+        root,
+        &["install", file, "--no-package-lock", "--offline", "--json"],
+        true,
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["add"][0]["name"], "@test/foo");
+    assert_eq!(report["added"], 1);
+    assert_eq!(report["change"], json!([]));
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        "invalid"
+    );
+    assert!(root.join("node_modules/@test/foo/test.js").exists());
+    let out = run(
+        root,
+        &[
+            "rm",
+            "@test/foo",
+            "--no-package-lock",
+            "--offline",
+            "--json",
+        ],
+        true,
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["remove"][0]["version"], "1.2.3");
+    assert_eq!(report["removed"], 1);
+}
+
+#[test]
+fn lock_only_skips_tree_and_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    let file = "./vendor/test-foo-1.2.3.tgz";
+    let out = run(
+        root,
+        &[
+            "install",
+            file,
+            "--package-lock-only",
+            "--offline",
+            "--json",
+        ],
+        true,
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["added"], 0);
+    assert!(!root.join("node_modules").exists());
+    assert!(root.join("package-lock.json").is_file());
+    run(root, &["ci", "--offline"], true);
+}

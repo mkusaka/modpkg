@@ -56,3 +56,86 @@ fn patch_lock_upgrade_and_frozen_validation() {
     assert_eq!(bytes, fs::read(&file).unwrap());
     assert!(!root.path().join("node_modules").exists());
 }
+
+// Ported add, commit, ls and rm cases from npm/cli test/lib/commands/patch.js.
+#[test]
+fn patch_local_cached_archive_and_revert() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let run = |args: &[&str], success: bool| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
+        String::from_utf8(if success { out.stdout } else { out.stderr }).unwrap()
+    };
+    let patch = |args: &[&str], success: bool| {
+        let mut all = vec!["patch", "--offline", "--ignore-scripts", "--cache", "cache"];
+        all.extend_from_slice(args);
+        run(&all, success)
+    };
+    fs::create_dir(dir.join("source")).unwrap();
+    fs::write(
+        dir.join("source/package.json"),
+        r#"{"name":"@demo/x","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("source/index.js"), "old\n").unwrap();
+    fs::write(dir.join("source/remove.js"), "gone\n").unwrap();
+    let pkg = json!({"name":"project","dependencies":{"@demo/x":"^1"}});
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    run(&["pack", "./source", "--ignore-scripts"], true);
+    let data = fs::read(dir.join("demo-x-1.0.0.tgz")).unwrap();
+    let sri = modpkg_ssri::from_data(&data, "sha512").unwrap();
+    let sri = modpkg_ssri::Integrity::parse(&sri.to_string()).unwrap();
+    modpkg_cacache::write(&dir.join("cache/_cacache"), &sri, &data).unwrap();
+    let lock = json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/@demo/x":{"version":"1.0.0","resolved":"https://registry.npmjs.org/@demo/x/-/x-1.0.0.tgz","integrity":sri.to_string()}}});
+    fs::write(dir.join("package-lock.json"), lock.to_string()).unwrap();
+    let ci = ["ci", "--offline", "--ignore-scripts", "--cache", "cache"];
+    run(&ci, true);
+    assert!(patch(&["add", "missing"], false).contains("EPATCHNOTINSTALLED"));
+    patch(&["@demo/x", "--edit-dir", "edit"], true);
+    assert!(patch(&["add", "@demo/x", "--edit-dir", "edit"], false).contains("EEXIST"));
+    fs::write(dir.join("edit/index.js"), "updated").unwrap();
+    fs::remove_file(dir.join("edit/remove.js")).unwrap();
+    fs::create_dir(dir.join("edit/lib")).unwrap();
+    fs::write(dir.join("edit/lib/add.js"), "added\n").unwrap();
+    assert!(
+        patch(&["commit", "edit", "--patches-dir", "../outside"], false).contains("EPATCHUNSAFE")
+    );
+    patch(&["commit", "edit", "--keep-edit-dir"], true);
+    let path = dir.join("patches/@demo/x@1.0.0.patch");
+    assert!(path.is_file());
+    assert!(run(&["patch", "ls"], true).contains("@demo/x@1.0.0"));
+    let installed = dir.join("node_modules/@demo/x");
+    for replay in [false, true] {
+        if replay {
+            run(&ci, true);
+        }
+        assert_eq!(
+            fs::read_to_string(installed.join("index.js")).unwrap(),
+            "updated"
+        );
+        assert_eq!(
+            fs::read_to_string(installed.join("lib/add.js")).unwrap(),
+            "added\n"
+        );
+        assert!(!installed.join("remove.js").exists());
+    }
+    patch(&["rm", "@demo/x"], true);
+    assert!(!path.exists());
+    assert!(dir.join("edit").exists());
+    assert_eq!(
+        fs::read_to_string(installed.join("index.js")).unwrap(),
+        "old\n"
+    );
+    assert!(installed.join("remove.js").is_file());
+    assert!(!installed.join("lib/add.js").exists());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(dir.join("package.json")).unwrap()).unwrap(),
+        pkg
+    );
+    assert!(patch(&["rm", "@demo/x"], false).contains("EPATCHNOTFOUND"));
+}

@@ -1,4 +1,5 @@
 //! Rust port of @npmcli/config. The caller provides a resolved project root.
+mod definitions;
 mod env_replace;
 mod save;
 pub use save::valid_option;
@@ -148,9 +149,16 @@ impl Config {
         config.layers.insert(Source::Default, defaults);
         let parse = |k: &str, v: &str| parse_field(k, v, env, &home, &cwd);
         if let Some(path) = builtin {
+            config.paths.insert(Source::Builtin, path.to_path_buf());
             config.load_file(Source::Builtin, path, env, parse)?;
         }
         for (source, values) in [(Source::Cli, cli), (Source::Environment, &load_env(env))] {
+            config.interpolated.extend(
+                values
+                    .iter()
+                    .filter(|(_, v)| v.contains("${"))
+                    .map(|(key, _)| key.clone()),
+            );
             let layer = values
                 .iter()
                 .map(|(k, v)| (k.clone(), v.split("\n\n").map(|f| parse(k, f)).collect()))
@@ -180,6 +188,11 @@ impl Config {
             .unwrap()
             .insert("globalconfig".into(), vec![global.display().to_string()]);
         config.load_file(Source::Global, &global, env, parse)?;
+        if config.interpolated.contains("prefix") {
+            config
+                .interpolated
+                .extend(["globalconfig".into(), "global-ignore-file".into()]);
+        }
         Ok(config)
     }
     fn load_file(

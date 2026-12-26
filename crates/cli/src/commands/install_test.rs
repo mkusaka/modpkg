@@ -9,5 +9,5 @@ pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
     if args.iter().any(|s| s == "--ignore-scripts") {
         test.push("--ignore-scripts".into());
     }
-    super::run_script::run(&test)
+    super::run_script::run(&test, "test")
 }

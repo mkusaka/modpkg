@@ -79,6 +79,11 @@ def exercise(root, command, url):
     result = [run("pkg", "get", *fields) for fields in
               [[], ["version"], ["--json", "dependencies.demo"], ["--json", "absent"]]]
     modules = root / "node_modules"
+    preview = json.loads(run("ci", "--offline", "--dry-run", "--json"))
+    assert not modules.exists()
+    for change in preview["add"]:
+        change["path"] = str(Path(change["path"]).relative_to(root))
+    result.append(preview)
     for args in [[], ["--offline"]]:
         modules.mkdir(exist_ok=True)
         (modules / "old").touch()

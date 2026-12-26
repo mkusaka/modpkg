@@ -8,10 +8,11 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
         let (key, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
-        if matches!(
-            arg.as_str(),
-            "--no-audit" | "--no-fund" | "--no-update-notifier"
-        ) {
+        if matches!(arg.as_str(), "--no-audit" | "--no-update-notifier") {
+            continue;
+        }
+        if arg == "--no-fund" {
+            cli.insert("fund".into(), "false".into());
             continue;
         }
         let value = match key {
@@ -195,39 +196,75 @@ pub fn reify_quiet(
     if quiet {
         return Ok(());
     }
+    let json = cfg.get("json") == Some("true");
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let describe = |n: &modpkg_arborist::Node| serde_json::json!({"name":n.name,"version":n.version,"path":cwd.join(&n.location)});
+    let (mut add, mut change, mut remove) = (Vec::new(), Vec::new(), Vec::new());
     let mut added = 0;
     let mut changed = 0;
     let mut removed = 0;
     if !unchanged {
+        let flags = dry.then(|| tree.calc_dep_flags(Default::default()));
+        let omitted = |loc: &str| {
+            flags
+                .as_ref()
+                .is_some_and(|map| map.get(loc).is_some_and(|f| f.should_omit(options.omit)))
+        };
         for (loc, n) in tree
             .inventory
             .iter()
             .filter(|(k, _)| k.starts_with("node_modules/"))
         {
+            if omitted(loc) {
+                continue;
+            }
             match actual.as_ref().and_then(|t| t.inventory.get(loc)) {
-                None => added += 1,
+                None => {
+                    added += 1;
+                    if json {
+                        add.push(describe(n));
+                    }
+                }
                 Some(old)
                     if old.version != n.version
                         || old.package_name() != n.package_name()
                         || old.target != n.target =>
                 {
-                    changed += 1
+                    changed += 1;
+                    if json {
+                        change.push(serde_json::json!({"from":describe(old),"to":describe(n)}));
+                    }
                 }
                 _ => {}
             }
         }
         if let Some(old) = actual {
-            removed = old
-                .inventory
-                .iter()
-                .filter(|(k, _)| k.starts_with("node_modules/") && tree.inventory.get(k).is_none())
-                .count();
+            for (loc, node) in old.inventory.iter() {
+                if loc.starts_with("node_modules/")
+                    && (tree.inventory.get(loc).is_none() || omitted(loc))
+                {
+                    removed += 1;
+                    if json {
+                        remove.push(describe(node));
+                    }
+                }
+            }
         }
     }
-    if cfg.get("json") == Some("true") {
+    if json {
+        let funding = if cfg.get("fund") == Some("false") {
+            0
+        } else {
+            modpkg_libnpmfund::read_tree(&tree)?["length"]
+                .as_u64()
+                .unwrap_or(0)
+        };
+        add.reverse();
+        change.reverse();
+        remove.reverse();
         println!(
             "{}",
-            serde_json::json!({"added":added,"removed":removed,"changed":changed,"audited":0,"funding":0})
+            serde_json::json!({"add":add,"added":added,"audited":0,"change":change,"changed":changed,"funding":funding,"remove":remove,"removed":removed})
         );
     } else {
         let parts: Vec<_> = [("added", added), ("removed", removed), ("changed", changed)]

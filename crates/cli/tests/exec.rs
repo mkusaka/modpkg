@@ -90,3 +90,55 @@ fn forwards_metacharacters_literally() {
     );
     assert!(!tmp.path().join("invoked").exists());
 }
+
+#[test]
+fn workspace_self_bin_and_forwarded_flags() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    let child = root.join("packages/demo");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"demo","bin":{"tool":"tool.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(child.join("tool.cjs"),r#"console.log(JSON.stringify([process.env.npm_command,process.env.npm_package_name,...process.argv.slice(2)]))"#).unwrap();
+    for args in [
+        vec!["-w", "demo", "--", "tool", "-w", "another", "--workspaces"],
+        vec!["--workspace=demo", "tool", "-w", "another", "--workspaces"],
+    ] {
+        let out = run(root, &args);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!(["exec", "demo", "-w", "another", "--workspaces"])
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn script_shell_precedence() {
+    let tmp = fixture();
+    fs::write(
+        tmp.path().join(".npmrc"),
+        "script-shell=/not/a/real/shell\n",
+    )
+    .unwrap();
+    assert!(!run(tmp.path(), &["-c", "echo ok"]).status.success());
+    let result = run(
+        tmp.path(),
+        &[
+            "--script-shell=/bin/sh",
+            "-c",
+            "echo $npm_command $npm_config_script_shell",
+        ],
+    );
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"exec /bin/sh\n");
+}

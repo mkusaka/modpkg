@@ -12,6 +12,7 @@ struct Flags {
     if_present: bool,
     silent: bool,
     shell: Option<PathBuf>,
+    env: std::collections::BTreeMap<String, String>,
 }
 
 fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>) {
@@ -71,28 +72,53 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>) {
     }
 }
 
-pub fn run(args: &[String]) -> Result<i32, String> {
+pub fn run(args: &[String], command: &str) -> Result<i32, String> {
     let selection = super::workspaces::select(args)?;
     let args = &selection.args;
-    let mut json = false;
-    let mut parseable = false;
-    let mut flags = Flags::default();
+    let prefix = selection
+        .workspace_prefix
+        .as_deref()
+        .unwrap_or(&selection.targets[0].1);
+    let mut cli = std::collections::BTreeMap::new();
     let mut pos = vec![];
     let mut it = args.iter();
     while let Some(s) = it.next() {
         match s.as_str() {
-            "--json" => json = true,
-            "--foreground-scripts" => (),
-            "--script-shell" => {
-                flags.shell = Some(it.next().ok_or("EUSAGE: missing script shell")?.into())
+            "--silent" | "-s" => {
+                cli.insert("loglevel".into(), "silent".into());
             }
-            s if s.starts_with("--script-shell=") => {
-                flags.shell = Some(s["--script-shell=".len()..].into())
+            "--script-shell" | "--loglevel" => {
+                cli.insert(
+                    s[2..].to_owned(),
+                    it.next()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("EUSAGE: missing run option value")?
+                        .clone(),
+                );
             }
-            "--parseable" => parseable = true,
-            "--ignore-scripts" => flags.ignore = true,
-            "--if-present" => flags.if_present = true,
-            "--silent" | "-s" => flags.silent = true,
+            s if s.starts_with("--script-shell=") || s.starts_with("--loglevel=") => {
+                let (key, value) = s[2..].split_once('=').unwrap();
+                cli.insert(key.into(), value.into());
+            }
+            s if s.starts_with("--") && s != "--" => {
+                let (key, value) = s[2..].split_once('=').unwrap_or((&s[2..], "true"));
+                let (key, value) = key
+                    .strip_prefix("no-")
+                    .map_or((key, value), |key| (key, "false"));
+                if !matches!(
+                    key,
+                    "ignore-scripts"
+                        | "foreground-scripts"
+                        | "if-present"
+                        | "json"
+                        | "parseable"
+                        | "offline"
+                ) || !matches!(value, "true" | "false")
+                {
+                    return Err(format!("EUSAGE: unsupported run option {s}"));
+                }
+                cli.insert(key.into(), value.into());
+            }
             "--" => {
                 pos.extend(it.cloned());
                 break;
@@ -101,6 +127,19 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             _ => pos.push(s.clone()),
         }
     }
+    let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    let json = cfg.get("json") == Some("true");
+    let parseable = cfg.get("parseable") == Some("true");
+    let flags = Flags {
+        if_present: cfg.get("if-present") == Some("true"),
+        ignore: cfg.get("ignore-scripts") == Some("true"),
+        silent: cfg.get("loglevel") == Some("silent"),
+        shell: cfg
+            .get("script-shell")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        env: super::script_env::script_env(&cfg, prefix, command),
+    };
     let mut aggregate = serde_json::json!({});
     let mut exit = 0;
     for (workspace, root) in selection.targets {
@@ -178,7 +217,11 @@ fn run_at(
             "env" => main.cmd = Some(if cfg!(windows) { "SET" } else { "env" }.into()),
             "start" if root.join("server.js").is_file() => main.cmd = Some("node server.js".into()),
             _ if flags.if_present => return Ok(0),
-            _ => return Err(format!("Missing script: \"{event}\"")),
+            _ => {
+                return Err(format!(
+                    "Missing script: \"{event}\"\n\nTo see a list of scripts, run:\n  mod run"
+                ));
+            }
         }
     }
     main.args = args.to_vec();
@@ -209,15 +252,7 @@ fn run_at(
         }
         opts.inherit = true;
         opts.script_shell.clone_from(&flags.shell);
-        if let Ok(cwd) = std::env::current_dir() {
-            opts.env
-                .insert("INIT_CWD".into(), cwd.to_string_lossy().into_owned());
-        }
-        if let Ok(exe) = std::env::current_exe() {
-            opts.env
-                .insert("npm_execpath".into(), exe.to_string_lossy().into_owned());
-        }
-        opts.env.insert("npm_command".into(), "run".into());
+        opts.env.clone_from(&flags.env);
         let Some(cmd) = script_command(&opts, pkg) else {
             continue;
         };

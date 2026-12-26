@@ -103,7 +103,44 @@ pub fn exec(
     call: Option<&str>,
     args: &[String],
 ) -> Result<i32, String> {
-    let mut opts = RunOptions::new(cwd, "npx");
+    exec_with_options(root, RunOptions::new(cwd, "npx"), packages, call, args)
+}
+
+fn self_bin(root: &Path, pkg: &Value, command: &str) -> Result<Option<String>, String> {
+    let Some((_, file)) = bins(pkg).into_iter().find(|(name, _)| name == command) else {
+        return Ok(None);
+    };
+    let file = root.join(file).canonicalize().map_err(|e| e.to_string())?;
+    if !file.starts_with(root.canonicalize().map_err(|e| e.to_string())?) || !file.is_file() {
+        return Err("Invalid project executable path".into());
+    }
+    let path = quoted(&file)?;
+    if matches!(
+        file.extension().and_then(|s| s.to_str()),
+        Some("js" | "cjs" | "mjs")
+    ) {
+        Ok(Some(format!("node {path}")))
+    } else {
+        Ok(Some(path))
+    }
+}
+
+pub fn exec_with_options(
+    root: &Path,
+    mut opts: RunOptions,
+    packages: &[String],
+    call: Option<&str>,
+    args: &[String],
+) -> Result<i32, String> {
+    let pkg = PackageJson::load(root)
+        .map(|mut p| {
+            let _ = p.normalize();
+            p.content
+        })
+        .unwrap_or_default();
+    opts.env
+        .entry("npm_command".into())
+        .or_insert_with(|| "exec".into());
     opts.inherit = true;
     for package in packages {
         installed(root, package)?;
@@ -111,9 +148,14 @@ pub fn exec(
     opts.cmd = Some(match (call, args) {
         (Some(command), []) if !command.is_empty() => command.to_owned(),
         (None, [command, tail @ ..]) => {
-            let path = resolve_bin(root, command, packages.is_empty())?;
             opts.args = tail.to_vec();
-            quoted(&path)?
+            if packages.is_empty()
+                && let Some(local) = self_bin(root, &pkg, command)?
+            {
+                local
+            } else {
+                quoted(&resolve_bin(root, command, packages.is_empty())?)?
+            }
         }
         _ => {
             return Err(
@@ -121,9 +163,6 @@ pub fn exec(
             );
         }
     });
-    let pkg = PackageJson::load(root)
-        .map(|p| p.content)
-        .unwrap_or_default();
     run_script_pkg(&opts, &pkg)
         .map(|result| result.code)
         .map_err(|e| e.to_string())

@@ -41,6 +41,7 @@ mod commands {
     pub mod repo;
     pub mod run_script;
     pub mod sbom;
+    pub mod script_env;
     pub mod search;
     pub mod stage;
     pub mod team;
@@ -121,7 +122,7 @@ fn run() -> Result<(), String> {
             _ => None,
         };
         if let Some(run_args) = run_args {
-            let code = commands::run_script::run(run_args)?;
+            let code = commands::run_script::run(run_args, cmd)?;
             if code != 0 {
                 std::process::exit(code)
             }

@@ -49,6 +49,7 @@ fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>)
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut flags = Vec::new();
     let mut specs = Vec::new();
+    let mut use_lock = None;
     let mut lock_only = false;
     let mut requested = None;
     let mut save = None;
@@ -57,6 +58,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut it = selection.args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--no-package-lock" | "--package-lock=false" => use_lock = Some(false),
+            "--package-lock" | "--package-lock=true" => use_lock = Some(true),
             "--package-lock-only" => lock_only = true,
             "-D" | "--save-dev" => requested = Some("devDependencies"),
             "-P" | "--save-prod" => requested = Some("dependencies"),
@@ -97,6 +100,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let persist = save.unwrap_or(cfg.get("save") != Some("false"));
     exact |= cfg.get("save-exact") == Some("true");
     lock_only |= cfg.get("package-lock-only") == Some("true");
+    let use_lock = lock_only || use_lock.unwrap_or(cfg.get("package-lock") != Some("false"));
     let run_root = cmd == "install" && specs.is_empty();
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
     let fresh = cmd == "install"
@@ -118,10 +122,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     };
     let mut arb =
         Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
-    let previous = match fs::read("package-lock.json") {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
+    let previous = if !use_lock {
+        None
+    } else {
+        match fs::read("package-lock.json") {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.to_string()),
+        }
     };
     let lock = if previous.is_some() {
         Some(arb.load_virtual_for_install().map_err(|e| e.to_string())?)
@@ -349,18 +357,22 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         return reify(&cfg, Some(ideal), run_root);
     }
-    let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
-    let reference = match previous.as_ref() {
-        Some(bytes) => bytes,
-        None if fresh => b"{}".as_slice(),
-        None => &fs::read("package.json").map_err(|e| e.to_string())?,
-    };
-    let serialized =
-        modpkg_arborist::Shrinkwrap::render(&resolved, reference).map_err(|e| e.to_string())?;
-    let lock_file = if previous.as_deref() == Some(serialized.as_bytes()) {
+    let lock_file = if !use_lock {
         None
     } else {
-        Some(stage("package-lock.json", &serialized)?)
+        let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
+        let reference = match previous.as_ref() {
+            Some(bytes) => bytes,
+            None if fresh => b"{}".as_slice(),
+            None => &fs::read("package.json").map_err(|e| e.to_string())?,
+        };
+        let serialized =
+            modpkg_arborist::Shrinkwrap::render(&resolved, reference).map_err(|e| e.to_string())?;
+        if previous.as_deref() == Some(serialized.as_bytes()) {
+            None
+        } else {
+            Some(stage("package-lock.json", &serialized)?)
+        }
     };
 
     let mut staged = Vec::new();
@@ -370,6 +382,11 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     if !lock_only {
         reify(&cfg, Some(ideal), run_root)?
+    } else if cfg.get("json") == Some("true") {
+        println!(
+            "{}",
+            serde_json::json!({"add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":0,"remove":[],"removed":0})
+        );
     }
     for (path, file) in staged {
         file.persist(path).map_err(|e| e.to_string())?;

@@ -65,7 +65,7 @@ fn set_and_delete() {
     );
     ok(d, &["delete", "access", "all"]);
     ok(d, &["rm", "save-prefix"]);
-    assert_eq!(ok(d, &["get", "save-prefix"]), "undefined\n");
+    assert_eq!(ok(d, &["get", "save-prefix"]), "^\n");
     let before = fs::read(&user).unwrap();
     for args in [
         &["delete"][..],
@@ -160,4 +160,125 @@ fn project_cannot_redirect_user_writes() {
         fs::read_to_string(d.join("untouched")).unwrap(),
         "untouched"
     );
+}
+
+#[test]
+fn npm_definition_defaults_and_list_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    assert_eq!(
+        ok(
+            d,
+            &[
+                "get",
+                "tag",
+                "save-prefix",
+                "fetch-timeout",
+                "fetch-retry-factor",
+                "audit",
+                "audit-level",
+                "allow-remote",
+                "install-strategy",
+                "fund",
+                "cache-max",
+                "workspace",
+                "unknown"
+            ]
+        ),
+        "tag=latest\nsave-prefix=^\nfetch-timeout=300000\nfetch-retry-factor=10\naudit=true\naudit-level=null\nallow-remote=none\ninstall-strategy=hoisted\nfund=true\ncache-max=Infinity\nworkspace=\nunknown=undefined\n"
+    );
+    let list: Value = serde_json::from_str(&ok(d, &["ls", "--json"])).unwrap();
+    assert_eq!(list["fetch-retry-mintimeout"], 10_000);
+    assert_eq!(list["json"], true);
+    assert_eq!(list["strict-ssl"], true);
+    assert_eq!(list["workspace"], serde_json::json!([]));
+    assert_eq!(list["cache-max"], Value::Null);
+    assert_eq!(
+        list["global-ignore-file"],
+        d.join("etc/npmignore").display().to_string()
+    );
+    assert!(list.get("_auth").is_none());
+    assert_eq!(list["provenance"], false);
+    assert_eq!(list["provenance-file"], Value::Null);
+    assert_eq!(list["location"], "user");
+    for key in [
+        "_auth",
+        "otp",
+        "password",
+        "username",
+        "//reg.invalid/:_authToken",
+    ] {
+        let out = invoke(d, &["get", "tag", key]);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn location_layers_and_redacted_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(d, &["set", "tag=from-global", "--location", "global"]);
+    ok(d, &["set", "tag=from-user", "--location=user"]);
+    ok(d, &["set", "tag=from-project", "--location=project"]);
+    fs::write(
+        d.join(".npmrc"),
+        "tag=from-user\nproxy=https://private:unprintable@example.invalid/\n",
+    )
+    .unwrap();
+    fs::write(
+        d.join("project/.npmrc"),
+        "tag=from-project\nproxy=false\nworkspace[]=pkg\n",
+    )
+    .unwrap();
+    let long = ok(d, &["ls", "-l"]);
+    assert!(long.contains("; \"default\" config from default values"));
+    assert!(long.contains("; tag = \"latest\" ; overridden by project"));
+    assert!(long.contains("; tag = \"from-global\" ; overridden by project"));
+    assert!(long.contains("; tag = \"from-user\" ; overridden by project"));
+    assert!(long.contains("\ntag = \"from-project\""));
+    assert!(long.contains("proxy = (protected) ; overridden by project"));
+    assert!(!long.contains("unprintable"));
+    assert_eq!(ok(d, &["get", "tag", "--location=global"]), "from-user\n");
+    assert_eq!(ok(d, &["get", "tag", "--location=user"]), "from-project\n");
+    let list: Value = serde_json::from_str(&ok(d, &["list", "--json"])).unwrap();
+    assert_eq!(list["workspace"], serde_json::json!(["pkg"]));
+    assert_eq!(list["proxy"], false);
+    assert!(
+        !invoke(d, &["get", "tag", "--location", "bad"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn suppress_interpolated_cli_and_derived_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    for mode in ["--long", "--json"] {
+        let result = ok(
+            d,
+            &[
+                "ls",
+                mode,
+                "--tag=${DEMO_SECRET}",
+                "--prefix=${DEMO_SECRET}",
+            ],
+        );
+        assert!(!result.contains("sensitive-value"));
+    }
+    for key in ["tag", "prefix", "globalconfig", "global-ignore-file"] {
+        let output = invoke(
+            d,
+            &[
+                "get",
+                key,
+                "--tag=${DEMO_SECRET}",
+                "--prefix=${DEMO_SECRET}",
+            ],
+        );
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("sensitive-value"));
+    }
 }

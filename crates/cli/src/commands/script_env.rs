@@ -1,0 +1,58 @@
+//! Child environment from @npmcli/config/lib/set-envs.js. Export script
+//! settings by name, never arbitrary project or credential configuration.
+use modpkg_config::{Config, Source};
+use std::{collections::BTreeMap, path::Path};
+
+pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::from([
+        ("npm_command".into(), command.into()),
+        (
+            "npm_config_local_prefix".into(),
+            prefix.to_string_lossy().into_owned(),
+        ),
+        (
+            "npm_config_npm_version".into(),
+            env!("CARGO_PKG_VERSION").into(),
+        ),
+    ]);
+    if let Some(p) = cfg.get("prefix") {
+        env.insert("npm_config_global_prefix".into(), p.into());
+    }
+    for key in [
+        "cache",
+        "userconfig",
+        "globalconfig",
+        "ignore-scripts",
+        "if-present",
+        "foreground-scripts",
+        "node-gyp",
+        "script-shell",
+        "offline",
+        "prefer-offline",
+        "omit",
+        "include",
+        "loglevel",
+        "json",
+        "parseable",
+        "dry-run",
+        "tag",
+        "save-exact",
+        "save-prefix",
+        "legacy-peer-deps",
+        "install-strategy",
+    ] {
+        if cfg.source(key) == Some(Source::Default) || cfg.interpolated(key) {
+            continue;
+        }
+        if cfg.get(key).is_some() {
+            let values = cfg
+                .get_all(key)
+                .iter()
+                .map(|s| if s == "false" { "" } else { s.as_str() })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            env.insert(format!("npm_config_{}", key.replace('-', "_")), values);
+        }
+    }
+    env
+}
