@@ -216,8 +216,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--no-fund"
             | "--workspaces"
             | "--include-workspace-root" => i += 1,
-            "--save-prefix" | "--tag" | "--loglevel" | "--node-gyp" | "--script-shell"
-            | "--registry" | "--cache" | "-w" | "--workspace" | "--omit" | "--include" => i += 2,
+            "--lockfile-version" | "--save-prefix" | "--tag" | "--loglevel" | "--node-gyp"
+            | "--script-shell" | "--registry" | "--cache" | "-w" | "--workspace" | "--omit"
+            | "--include" => i += 2,
             "--prefix" => {
                 let value = args
                     .get(i + 1)

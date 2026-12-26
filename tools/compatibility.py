@@ -143,6 +143,12 @@ def exercise(root, command, url):
         result.append(json.loads((root / "package.json").read_text()))
         result.append(json.loads((root / "package-lock.json").read_text()))
         result.append((modules / "demo/lib/index.js").exists())
+    for version in [2, 3, 1]:
+        run("install", "--package-lock-only", "--offline", f"--lockfile-version={version}",
+            "--cache", str(root / "cache"))
+        saved = json.loads((root / "package-lock.json").read_text())
+        assert saved["lockfileVersion"] == version
+        result.append(saved)
     return result
 
 
@@ -231,7 +237,8 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     url = f"http://127.0.0.1:{srv.server_port}/demo.tgz"
     expected = exercise(Path(d) / "npm", oracle, url)
     found = exercise(Path(d) / "mod", [binary], url)
-    assert found == expected, (found, expected)
+    for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
+        assert actual == wanted, (i, actual, wanted)
     expected = workspaces(Path(d) / "npm-workspaces", oracle)
     found = workspaces(Path(d) / "mod-workspaces", [binary])
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):

@@ -90,6 +90,16 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
 
 impl Tree {
     pub fn lockfile(&self) -> Result<Value, Error> {
+        self.lockfile_with_version(None)
+    }
+
+    pub fn lockfile_with_version(&self, requested: Option<u64>) -> Result<Value, Error> {
+        if requested.is_some_and(|v| !(1..=3).contains(&v)) {
+            return Err(Error::new(
+                "ELOCKFILEVERSION",
+                "Expected lockfile version 1, 2 or 3",
+            ));
+        }
         let mut lock = self.package_table()?;
         if self
             .inventory
@@ -99,12 +109,22 @@ impl Tree {
             lock["lockfileVersion"] = 4.into();
             return Ok(lock);
         }
-        if self.original.as_ref().is_some_and(|sw| sw.version == 2) {
-            lock["lockfileVersion"] = 2.into();
+        let version = requested.unwrap_or_else(|| {
+            if self.original.as_ref().is_some_and(|sw| sw.version == 2) {
+                2
+            } else {
+                3
+            }
+        });
+        if version < 3 {
+            lock["lockfileVersion"] = version.into();
             let deps = self.legacy_dependencies(&lock["packages"])?;
             if !deps.is_empty() {
                 lock["dependencies"] = Value::Object(deps);
             }
+        }
+        if version == 1 {
+            lock.as_object_mut().unwrap().shift_remove("packages");
         }
         Ok(lock)
     }

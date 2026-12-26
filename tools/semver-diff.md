@@ -1,0 +1,33 @@
+# node-semver differential test
+
+Run this from the modpkg repository root with Node.js, Git, tar and a Rust
+compiler supporting edition 2024. Use a dedicated checkout of npm/node-semver.
+The required commit comes from the upstream metadata in
+[Cargo.toml](../crates/node-semver/Cargo.toml).
+
+    git clone --no-checkout https://github.com/npm/node-semver.git ../node-semver
+    git -C ../node-semver checkout --detach 10745038c12c6f98e0079b3f28365f28bf74f8e2
+    node tools/semver-diff.cjs ../node-semver
+
+For an existing checkout at the pinned commit, run only the last command.
+The comparison runs offline and needs no npm install. It checks HEAD and
+extracts the committed Git tree to a temporary directory so local changes do
+not affect the reference results. The runner uses rustc directly to compile
+the dependency-free Rust crate and comparison program in that directory.
+It removes the temporary files on exit.
+
+The deterministic matrices include 28,800 subset checks with and without
+prereleases and 44,544 validRange checks across all four combinations of
+loose and includePrerelease. These cover wildcard order, prerelease suffixes,
+comparator prefixes, whitespace, conjunctions, disjunctions and hyphens.
+The comparison treats invalid ranges as a distinct outcome and checks the
+exact normalized strings for valid ranges.
+
+A successful run ends with the following output.
+
+    28800 subset cases, 44544 validRange cases, 0 mismatches
+
+A wrong revision, incomplete matrix, compilation error or comparison failure
+exits nonzero. On mismatch, the first ten differences include the input,
+options and both results. The Linux CI test job runs this comparison after the npm
+monorepo checks. Local builds do not run it automatically.

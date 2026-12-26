@@ -40,7 +40,7 @@ fn explain_node(
     if node.location.is_empty() {
         return Ok(json!({"location":root}));
     }
-    let mut result = json!({"name":node.name});
+    let mut result = json!({"name":if node.is_top() {node.package_name()} else {&node.name}});
     if let Some(version) = &node.version {
         result["version"] = json!(version);
     }
@@ -48,7 +48,20 @@ fn explain_node(
         return Ok(result);
     }
     result["location"] = json!(node.location);
-    result["isWorkspace"] = json!(node.is_top());
+    result["isWorkspace"] = match tree
+        .root()
+        .and_then(|root| root.edges_out.get(node.package_name()))
+    {
+        Some(edge) if edge.kind == EdgeType::Workspace => {
+            match edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) {
+                Some(link) => json!(
+                    link.location == node.location || link.target.as_ref() == Some(&node.location)
+                ),
+                None => Value::Null,
+            }
+        }
+        _ => json!(false),
+    };
     let mut dependents = Vec::new();
     for (source, key) in &node.edges_in {
         let Some(parent) = tree.inventory.get(source) else {
@@ -62,6 +75,13 @@ fn explain_node(
             continue;
         }
         let mut why = json!({"type":edge_type(edge.kind),"name":edge.name,"spec":edge.spec});
+        if parent.bundles(&edge.name) {
+            why["bundled"] = json!(true);
+        }
+        if edge.spec != edge.raw_spec {
+            why["rawSpec"] = json!(edge.raw_spec);
+            why["overridden"] = json!(true);
+        }
         if !valid {
             why["error"] = json!("INVALID");
         }
@@ -139,6 +159,7 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let allowed = scope.dependencies(&tree);
     let flags = tree.calc_dep_flags(Flags::default());
+    let bundled = tree.bundled_locations();
     let mut results = Vec::new();
     let mut selected = HashSet::new();
     let mut budget = 100_000;
@@ -178,7 +199,7 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
                 result["optional"] = json!(f.optional);
                 result["devOptional"] = json!(f.dev_optional);
                 result["peer"] = json!(f.peer);
-                result["bundled"] = json!(node.package["inBundle"] == true);
+                result["bundled"] = json!(bundled.contains(location));
                 result["overridden"] = json!(false);
             }
             results.push(result);

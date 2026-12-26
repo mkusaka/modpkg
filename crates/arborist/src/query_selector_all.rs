@@ -17,6 +17,7 @@ pub struct QueryItem<'a> {
     pub flags: Flags,
     pub missing: bool,
     pub overridden: bool,
+    pub bundled: bool,
 }
 
 struct Query<'a> {
@@ -37,6 +38,7 @@ impl Tree {
         if selector.trim().is_empty() {
             return Ok(vec![]);
         }
+        let bundled = self.bundled_locations();
         let flags = self.calc_dep_flags(Flags::default());
         let mut index = HashMap::new();
         let mut items = Vec::new();
@@ -46,6 +48,7 @@ impl Tree {
                 node: Cow::Borrowed(node),
                 flags: flags[loc],
                 missing: false,
+                bundled: bundled.contains(node.target.as_deref().unwrap_or(loc)),
                 overridden: false,
             });
         }
@@ -66,6 +69,7 @@ impl Tree {
                         node: Cow::Owned(missing),
                         flags: Flags::default(),
                         missing: true,
+                        bundled: false,
                         overridden: false,
                     });
                     parents.push(Set::new());
@@ -193,7 +197,7 @@ impl Query<'_> {
                                     .edge_valid(&self.tree.inventory.nodes[from].edges_out[name])
                             }),
                             ".workspace" => self.workspace.contains(&i),
-                            ".bundled" => n.package["inBundle"] == true,
+                            ".bundled" => item.bundled,
                             ".prod" => !item.flags.dev,
                             ".dev" | ".optional" | ".peer" => self.edge_type(i, key),
                             ":semver" => attribute::semver_test(&n.package, args)?,

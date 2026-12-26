@@ -57,7 +57,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             "--save-prefix" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
-            "--tag"
+            "--lockfile-version"
+            | "--tag"
             | "--install-strategy"
             | "--fetch-timeout"
             | "--fetch-retries"

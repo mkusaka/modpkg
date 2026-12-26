@@ -1,7 +1,41 @@
 //! QuerySelectorItem and query execution from npm/cli lib/commands/query.js.
-use modpkg_arborist::Arborist;
+use modpkg_arborist::{Arborist, Shrinkwrap, Tree};
+use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::HashSet;
+
+// load-virtual.js reads live package data for local links. Only enumerate
+// workspaces found on disk under the project. Lockfile keys never become paths.
+fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
+    if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink() {
+        return Err("EINVALIDLOCATION: symlinked project metadata".into());
+    }
+    let mut lock = Shrinkwrap::load(root).map_err(|e| e.to_string())?;
+    let manifest = PackageJson::load(root).ok().map(|pkg| pkg.content);
+    if let Some(pkg) = &manifest
+        && pkg.get("workspaces").is_some()
+    {
+        let members =
+            modpkg_map_workspaces::map_workspaces(pkg, root, &[]).map_err(|e| e.to_string())?;
+        for path in members.values() {
+            let loc = path
+                .strip_prefix(root)
+                .map_err(|_| "EINVALIDLOCATION: workspace outside project")?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if loc.is_empty()
+                || !lock.packages.contains_key(&loc)
+                || path.join("package.json").is_symlink()
+            {
+                continue;
+            }
+            let mut local = PackageJson::load(path)?;
+            local.normalize()?;
+            lock.packages.insert(loc, local.content);
+        }
+    }
+    Arborist::load_from_shrinkwrap(lock, manifest).map_err(|e| e.to_string())
+}
 
 pub fn query(args: &[String], _json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
@@ -41,14 +75,15 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
     } else {
         super::prefix::local_prefix()?
     };
-    let arb = Arborist::new(&root);
     let tree = if frozen {
-        arb.load_virtual()
+        virtual_tree(&root)?
     } else {
-        arb.load_actual()
-    }
-    .map_err(|e| e.to_string())?;
-    let mut items = BTreeMap::new();
+        Arborist::new(&root)
+            .load_actual()
+            .map_err(|e| e.to_string())?
+    };
+    let mut seen = HashSet::new();
+    let mut values = vec![];
     for (workspace, path) in &selection.targets {
         let scope = if workspace.is_none() {
             String::new()
@@ -76,7 +111,7 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
                 n.version.as_deref().unwrap_or_default()
             );
             item["_id"] = json!(id);
-            item["pkgid"] = if !real.is_empty() && !n.is_top() && n.name != n.package_name() {
+            item["pkgid"] = if !real.is_empty() && n.name != n.package_name() {
                 json!(format!("{}@npm:{id}", n.name))
             } else {
                 json!(id)
@@ -101,7 +136,7 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
                     .collect::<Vec<_>>()
             );
             item["dev"] = json!(result.missing || result.flags.dev);
-            item["inBundle"] = json!(n.package["inBundle"] == true);
+            item["inBundle"] = json!(result.bundled);
             item["deduped"] = json!(false);
             item["overridden"] = json!(result.overridden);
             item["queryContext"] = if result.missing {
@@ -114,10 +149,12 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
             } else {
                 real.clone()
             };
-            items.insert(key, item);
+            // Preserve the first logical position of each physical target.
+            if seen.insert(key) {
+                values.push(item);
+            }
         }
     }
-    let values: Vec<_> = items.into_values().collect();
     println!("{}", serde_json::to_string_pretty(&values).unwrap());
     if expected == Some(values.is_empty()) || count.is_some_and(|n| n != values.len()) {
         return Err(format!(

@@ -54,3 +54,71 @@ fn nested_relationships_and_expectations() {
     assert_eq!(items[0]["queryContext"], json!({"missing":true}));
     assert!(items[0]["path"].is_null());
 }
+
+fn workspace_query(root: &std::path::Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["query", ".workspace", "--package-lock-only"])
+        .output()
+        .unwrap()
+}
+
+fn workspace_project(root: &std::path::Path) {
+    let pkg = json!({"name":"app","workspaces":["packages/*"]});
+    fs::create_dir_all(root.join("packages")).unwrap();
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":{
+            "":pkg, "packages/workspace":{"name":"@org/demo","version":"1.2.3"},
+            "node_modules/@org/demo":{"link":true,"resolved":"packages/workspace"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn lock_query_reads_workspace_manifest_without_changing_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    workspace_project(root);
+    let before = fs::read(root.join("package-lock.json")).unwrap();
+    fs::create_dir(root.join("packages/workspace")).unwrap();
+    fs::write(root.join("packages/workspace/package.json"),r#"{"name":"@org/demo","version":"1.2.4","private":true,"scripts":{"test":"exit 1"},"funding":"https://example.invalid"}"#).unwrap();
+    let out = workspace_query(root);
+    assert!(out.status.success(), "{out:?}");
+    let items: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(items[0]["private"], true);
+    assert_eq!(items[0]["pkgid"], "workspace@npm:@org/demo@1.2.4");
+    assert_eq!(items[0]["scripts"]["test"], "exit 1");
+    assert_eq!(items[0]["funding"]["url"], "https://example.invalid");
+    assert_eq!(before, fs::read(root.join("package-lock.json")).unwrap());
+}
+
+#[test]
+#[cfg(unix)]
+fn virtual_workspace_paths_cannot_read_external_files() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    workspace_project(&root);
+    let outside = temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(
+        outside.join("package.json"),
+        r#"{"name":"@org/demo","description":"external-fixture"}"#,
+    )
+    .unwrap();
+    let path = root.join("packages/workspace");
+    symlink(&outside, &path).unwrap();
+    let out = workspace_query(&root);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("external-fixture"));
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    symlink(outside.join("package.json"), path.join("package.json")).unwrap();
+    let out = workspace_query(&root);
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("external-fixture"));
+}

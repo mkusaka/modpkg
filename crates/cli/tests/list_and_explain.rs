@@ -350,3 +350,34 @@ fn selected_workspace_link_dependencies_reset_depth() {
         "2.0.0"
     );
 }
+
+#[test]
+fn explicit_and_transitive_bundle_explanations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    manifest(
+        root,
+        "",
+        json!({"name":"project","dependencies":{"a":"1","plain":"1"},"bundledDependencies":["a"]}),
+    );
+    manifest(
+        root,
+        "node_modules/a",
+        json!({"name":"a","version":"1.0.0","dependencies":{"hoisted":"1","nested":"1"}}),
+    );
+    for (loc, name) in [
+        ("node_modules/hoisted", "hoisted"),
+        ("node_modules/a/node_modules/nested", "nested"),
+        ("node_modules/plain", "plain"),
+    ] {
+        manifest(root, loc, json!({"name":name,"version":"1.0.0"}));
+    }
+    let direct = read_json(root, &["explain", "a"], true);
+    assert_eq!(direct[0]["bundled"], true);
+    assert_eq!(direct[0]["dependents"][0]["bundled"], true);
+    for name in ["hoisted", "nested", "plain"] {
+        let result = read_json(root, &["explain", name], true);
+        assert_eq!(result[0]["bundled"], name != "plain");
+        assert!(result[0]["dependents"][0].get("bundled").is_none());
+    }
+}

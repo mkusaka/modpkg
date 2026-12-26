@@ -73,7 +73,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "--no-save" => save = Some(false),
             "-S" | "--save" => save = Some(true),
             "-E" | "--save-exact" => exact = true,
-            "--save-prefix"
+            "--lockfile-version"
+            | "--save-prefix"
             | "--tag"
             | "--install-strategy"
             | "--fetch-timeout"
@@ -106,6 +107,15 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let cfg = config(&flags)?;
+    let lock_version = cfg
+        .get("lockfile-version")
+        .map(|v| match v {
+            "1" => Ok(1),
+            "2" => Ok(2),
+            "3" => Ok(3),
+            _ => Err("ELOCKFILEVERSION: expected 1, 2 or 3"),
+        })
+        .transpose()?;
     let persist = save.unwrap_or(cfg.get("save") != Some("false"));
     exact |= cfg.get("save-exact") == Some("true");
     lock_only |= cfg.get("package-lock-only") == Some("true");
@@ -423,7 +433,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let lock_file = if !use_lock {
         None
     } else {
-        let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
+        let resolved = ideal
+            .lockfile_with_version(lock_version)
+            .map_err(|e| e.to_string())?;
         let reference = match previous.as_ref() {
             Some(bytes) => bytes,
             None if fresh => b"{}".as_slice(),

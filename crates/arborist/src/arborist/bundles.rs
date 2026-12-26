@@ -218,3 +218,67 @@ impl Tree {
         Ok(())
     }
 }
+
+// Edge.bundled only describes an explicit bundle declaration. Node.inBundle
+// also accounts for nested and hoisted dependencies of the bundled package.
+impl Node {
+    pub fn bundles(&self, name: &str) -> bool {
+        let fields = self
+            .package
+            .get("bundleDependencies")
+            .unwrap_or(&self.package["bundledDependencies"]);
+        match fields {
+            Value::Bool(true) => self.package["dependencies"].get(name).is_some(),
+            Value::Array(list) => list.iter().any(|item| item == name),
+            Value::Object(map) => map.contains_key(name),
+            _ => false,
+        }
+    }
+}
+
+impl Tree {
+    /// Read-only bundle membership for explain and query. Installation uses
+    /// is_archive_member because root bundles must still be installed.
+    pub fn bundled_locations(&self) -> HashSet<&str> {
+        let mut children = std::collections::HashMap::<&str, Vec<&str>>::new();
+        let mut pending = vec![];
+        for (loc, node) in self.inventory.iter() {
+            if node.is_top() {
+                continue;
+            }
+            let parent = loc.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+            children.entry(parent).or_default().push(loc);
+            if node.package["inBundle"] == true
+                || self
+                    .inventory
+                    .get(parent)
+                    .is_some_and(|p| p.bundles(&node.name))
+            {
+                pending.push((parent, loc));
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut bundled = HashSet::new();
+        while let Some((owner, location)) = pending.pop() {
+            if !seen.insert((owner, location)) {
+                continue;
+            }
+            bundled.insert(location);
+            if let Some(nested) = children.get(location) {
+                pending.extend(nested.iter().map(|&child| (owner, child)));
+            }
+            if let Some(node) = self.inventory.get(location) {
+                for to in node
+                    .edges_out
+                    .values()
+                    .filter_map(|edge| edge.to.as_deref())
+                {
+                    if to.rsplit_once("/node_modules/").map_or("", |(p, _)| p) == owner {
+                        pending.push((owner, to));
+                    }
+                }
+            }
+        }
+        bundled
+    }
+}

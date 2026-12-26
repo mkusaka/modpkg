@@ -151,17 +151,16 @@ impl Shrinkwrap {
                 format!("Unsupported lockfileVersion {version}"),
             ));
         }
-        let packages =
-            if version == 1 && data["dependencies"].is_object() && data["packages"].is_null() {
-                legacy::migrate(&data)?
-            } else if let Some(Value::Object(map)) = data
-                .as_object_mut()
-                .and_then(|o| o.shift_remove("packages"))
-            {
-                map
-            } else {
-                return Err(Error::new("EINVALIDLOCK", "expected a packages object"));
-            };
+        let packages = if version == 1 && data["packages"].is_null() {
+            legacy::migrate(&data)?
+        } else if let Some(Value::Object(map)) = data
+            .as_object_mut()
+            .and_then(|o| o.shift_remove("packages"))
+        {
+            map
+        } else {
+            return Err(Error::new("EINVALIDLOCK", "expected a packages object"));
+        };
         let mut extra = data.as_object().unwrap().clone();
         for field in [
             "name",

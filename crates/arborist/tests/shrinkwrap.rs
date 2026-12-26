@@ -74,6 +74,12 @@ fn v2_is_superset_of_v1_and_v3() {
         Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data.clone()).unwrap(), None).unwrap();
     let dual = tree.lockfile().unwrap();
     let modern = tree.lockfile_v3().unwrap();
+    let legacy = tree.lockfile_with_version(Some(1)).unwrap();
+    assert_eq!(legacy["lockfileVersion"], 1);
+    assert_eq!(legacy["dependencies"], dual["dependencies"]);
+    assert!(legacy.get("packages").is_none());
+    assert_eq!(tree.lockfile_with_version(Some(3)).unwrap(), modern);
+    assert!(tree.lockfile_with_version(Some(5)).is_err());
     assert_eq!(dual["lockfileVersion"], 2);
     assert_eq!(dual["packages"], modern["packages"]);
     assert_eq!(dual["packages"], data["packages"]);
@@ -97,7 +103,10 @@ fn render_preserves_bom_indentation_newlines_and_unchanged_bytes() {
         reference
     );
     let rendered=Shrinkwrap::render(&json!({"version":"1.0.1","name":"app","bin":{"app":"app.js"},"dev":true,"dependencies":{"other":"1"}}),reference.as_bytes()).unwrap();
-    assert_eq!(rendered,"\u{feff}{\r\n\t\"name\": \"app\",\r\n\t\"version\": \"1.0.1\",\r\n\t\"dev\": true,\r\n\t\"dependencies\": {\r\n\t\t\"other\": \"1\"\r\n\t},\r\n\t\"bin\": {\r\n\t\t\"app\": \"app.js\"\r\n\t}\r\n}\r\n");
+    assert_eq!(
+        rendered,
+        "\u{feff}{\r\n\t\"name\": \"app\",\r\n\t\"version\": \"1.0.1\",\r\n\t\"dev\": true,\r\n\t\"dependencies\": {\r\n\t\t\"other\": \"1\"\r\n\t},\r\n\t\"bin\": {\r\n\t\t\"app\": \"app.js\"\r\n\t}\r\n}\r\n"
+    );
 }
 
 #[test]
@@ -118,4 +127,12 @@ fn preserve_directory_name_on_unnamed_npm_project() {
         json!({"url":"https://example.invalid"})
     );
     assert_eq!(lock["packages"][""]["bin"], json!({"my-cli":"index.js"}));
+}
+
+#[test]
+fn empty_legacy_lock_has_no_dependency_table() {
+    let data = json!({"name":"app","version":"1.0.0","lockfileVersion":1,"requires":true});
+    let tree =
+        Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data.clone()).unwrap(), None).unwrap();
+    assert_eq!(tree.lockfile_with_version(Some(1)).unwrap(), data);
 }

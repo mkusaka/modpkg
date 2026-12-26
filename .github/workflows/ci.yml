@@ -39,6 +39,14 @@ jobs:
           git -C "$reference" fetch --depth=1 https://github.com/npm/cli.git 7acc37758c66bd6c7fb04d80e21b61c2e886a71a
           git -C "$reference" checkout -q --detach FETCH_HEAD
           python3 tools/npm-monorepo.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" "$reference"
+      - name: Compare 73,344 range and subset cases against node-semver
+        if: runner.os == 'Linux'
+        run: |
+          reference="$RUNNER_TEMP/node-semver-reference"
+          git init -q "$reference"
+          git -C "$reference" fetch --depth=1 https://github.com/npm/node-semver.git 10745038c12c6f98e0079b3f28365f28bf74f8e2
+          git -C "$reference" checkout -q --detach FETCH_HEAD
+          node tools/semver-diff.cjs "$reference"
       - name: Verify npm lock and cache interoperability with React, TypeScript, Express and Vite
         if: runner.os == 'Linux'
         run: node tools/interop.cjs target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
