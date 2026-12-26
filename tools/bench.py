@@ -58,12 +58,21 @@ def trial(command, base, warm):
     if modules.exists():
         shutil.rmtree(modules)
     args = command + ["ci", "--cache", str(cache), "--ignore-scripts"]
+    if base.name == "bun":
+        # Bun imports the npm lock in memory. Keep package-lock.json as
+        # the only input on each run, even when reusing the archive cache.
+        args = command + ["install", "--no-save", "--ignore-scripts",
+                          "--cache-dir", str(cache), "--registry", registry]
     if warm:
         args.append("--offline")
+    lock = (base / "package-lock.json").read_bytes()
     start = time.perf_counter_ns()
     subprocess.run(args, cwd=base, env=env, stdout=subprocess.DEVNULL,
                    stderr=subprocess.PIPE, check=True, timeout=180)
     elapsed = (time.perf_counter_ns() - start) / 1e6
+    if lock != (base / "package-lock.json").read_bytes() or any(
+            (base / name).exists() for name in ("bun.lock", "bun.lockb")):
+        raise RuntimeError("Benchmark input lock changed")
     for name in deps:
         if (modules / name / "index.js").read_bytes() != b"module.exports = 42\n":
             raise RuntimeError(name)
@@ -73,6 +82,7 @@ def trial(command, base, warm):
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=Path)
 parser.add_argument("oracle", type=Path)
+parser.add_argument("--bun", type=Path, help="Also compare Bun importing the npm lock")
 parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--count", type=int, default=50)
 parser.add_argument("--runs", type=int, default=5)
@@ -99,6 +109,8 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
                                                 integrity="sha512-" + integrity)
     binary = str(args.binary.resolve())
     cases = [("npm", ["node", str(args.oracle.resolve())]), ("mod", [binary])]
+    if args.bun:
+        cases.append(("bun", [str(args.bun.resolve())]))
     if args.compare_serial:
         cases.insert(1, ("mod-serial", [binary, "--maxsockets=1"]))
     samples = {(label, warm): [] for label, _ in cases for warm in (False, True)}
