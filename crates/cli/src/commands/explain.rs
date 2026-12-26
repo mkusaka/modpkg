@@ -75,6 +75,11 @@ fn explain_node(
             continue;
         }
         let mut why = json!({"type":edge_type(edge.kind),"name":edge.name,"spec":edge.spec});
+        if edge.kind == EdgeType::Workspace
+            && let Some(path) = edge.spec.strip_prefix("file:")
+        {
+            why["spec"] = json!(format!("file:{}", root.join(path).display()));
+        }
         if parent.bundles(&edge.name) {
             why["bundled"] = json!(true);
         }
@@ -144,7 +149,22 @@ fn human(node: &Value, depth: usize) -> String {
 pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
-    let args = &selection.args;
+    let mut args = Vec::new();
+    let mut strategy = None;
+    let mut iter = selection.args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--install-strategy" {
+            strategy = Some(
+                iter.next()
+                    .ok_or("EUSAGE: missing install strategy")?
+                    .as_str(),
+            );
+        } else if let Some(value) = arg.strip_prefix("--install-strategy=") {
+            strategy = Some(value);
+        } else {
+            args.push(arg.as_str());
+        }
+    }
     if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
         return Err("EUSAGE: explain <package-spec> ...".into());
     }
@@ -155,15 +175,18 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let mut tree = Arborist::new(&root)
         .load_actual()
         .map_err(|e| e.to_string())?;
-    tree.synthesize_workspace_links()
-        .map_err(|e| e.to_string())?;
+    let config = modpkg_config::Config::load(&root).map_err(|e| e.to_string())?;
+    if strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
+        tree.synthesize_workspace_links()
+            .map_err(|e| e.to_string())?;
+    }
     let allowed = scope.dependencies(&tree);
     let flags = tree.calc_dep_flags(Flags::default());
     let bundled = tree.bundled_locations();
     let mut results = Vec::new();
     let mut selected = HashSet::new();
     let mut budget = 100_000;
-    for arg in args {
+    for &arg in &args {
         let path = Path::new(arg);
         // macOS resolves /var to /private/var. Windows canonical paths may
         // acquire a verbatim prefix, so canonicalize both sides together.

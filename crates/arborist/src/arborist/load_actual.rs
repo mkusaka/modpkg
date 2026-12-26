@@ -40,6 +40,63 @@ fn load_fs_node(location: &str, dir: &Path) -> Result<Node, Error> {
     }
 }
 
+// Shrinkwrap.add in npm/cli decorates an existing filesystem node with
+// matching registry metadata. It never adds missing dependencies from disk.
+fn decorate_actual(root: &Path, tree: &mut Tree) {
+    if !root
+        .join("package-lock.json")
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file())
+    {
+        return;
+    }
+    let Ok(lock) = crate::Shrinkwrap::load(root) else {
+        return;
+    };
+    for (location, meta) in lock.packages {
+        let Some(node) = tree.inventory.nodes.get_mut(&location) else {
+            continue;
+        };
+        if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true
+        {
+            continue;
+        }
+        // Alias entries carry the underlying package name in the lock.
+        // Require a positive identity match before copying provenance.
+        let expected = meta
+            .get("name")
+            .map_or(Some(node.name.as_str()), Value::as_str);
+        if expected.is_none()
+            || node.package["name"].as_str() != expected
+            || node
+                .version
+                .as_deref()
+                .is_none_or(|v| v.is_empty() || meta["version"].as_str() != Some(v))
+        {
+            continue;
+        }
+        let mut resolved = meta["resolved"].as_str().map(str::to_owned);
+        if let Some(path) = resolved.as_deref().and_then(|s| s.strip_prefix("file:")) {
+            resolved = Some(format!("file:{}", root.join(path).display()));
+        }
+        let integrity = meta["integrity"].as_str();
+        let matches = |field: &str, expected: Option<&str>| {
+            let installed = node.package[field]
+                .as_str()
+                .or_else(|| node.package[format!("_{field}")].as_str());
+            installed.zip(expected).is_none_or(|(a, b)| a == b)
+        };
+        if !matches("resolved", resolved.as_deref()) || !matches("integrity", integrity) {
+            continue;
+        }
+        for (field, value) in [("resolved", resolved.as_deref()), ("integrity", integrity)] {
+            if let Some(value) = value {
+                node.package[field] = value.into();
+            }
+        }
+    }
+}
+
 fn children(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
     let path = match dir.canonicalize() {
         Ok(path) => path,
@@ -142,6 +199,8 @@ impl Arborist {
                 }
             }
             tree.original = Some(std::sync::Arc::new(lock));
+        } else {
+            decorate_actual(&root, &mut tree);
         }
         Ok(tree)
     }

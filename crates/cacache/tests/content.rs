@@ -93,3 +93,32 @@ fn verify_ignores_symlinks() {
     assert_eq!(verify(&cache).unwrap(), VerifyStats::default());
     assert_eq!(fs::read(file).unwrap(), b"other");
 }
+
+#[test]
+fn alternate_bytes_at_the_wrong_content_path_are_rejected() {
+    let d = tempfile::tempdir().unwrap();
+    let cache = d.path();
+    let first = sri(b"abc", "sha256");
+    let other = sri(b"def", "sha256");
+    let both = Integrity::parse(&format!("{first} {other}")).unwrap();
+    write(cache, &first, b"abc").unwrap();
+    write(cache, &other, b"def").unwrap();
+    let path = |sri: &Integrity| {
+        let hex = sri.preferred().hex_digest();
+        cache
+            .join("content-v2/sha256")
+            .join(&hex[..2])
+            .join(&hex[2..4])
+            .join(&hex[4..])
+    };
+    // Both entries contain bytes allowed by the SRI, but neither matches
+    // the digest under which the cache claims to store it.
+    fs::write(path(&first), b"def").unwrap();
+    fs::write(path(&other), b"abc").unwrap();
+    assert_eq!(
+        read(cache, &both).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    fs::write(path(&other), b"def").unwrap();
+    assert_eq!(read(cache, &both).unwrap(), b"def");
+}

@@ -31,17 +31,20 @@ fn digest_len(algorithm: &str) -> Result<usize> {
         _ => Err(invalid()),
     }
 }
-pub fn from_data(data: &[u8], algorithm: &str) -> Result<Hash> {
-    let digest = match algorithm {
-        "sha1" => Sha1::digest(data).to_vec(),
-        "sha256" => Sha256::digest(data).to_vec(),
-        "sha384" => Sha384::digest(data).to_vec(),
-        "sha512" => Sha512::digest(data).to_vec(),
+// Keep the digest on the stack when the caller only needs to compare it.
+fn with_digest<T>(data: &[u8], algorithm: &str, f: impl FnOnce(&[u8]) -> T) -> Result<T> {
+    Ok(match algorithm {
+        "sha1" => f(&Sha1::digest(data)),
+        "sha256" => f(&Sha256::digest(data)),
+        "sha384" => f(&Sha384::digest(data)),
+        "sha512" => f(&Sha512::digest(data)),
         _ => return Err(invalid()),
-    };
-    Ok(Hash {
+    })
+}
+pub fn from_data(data: &[u8], algorithm: &str) -> Result<Hash> {
+    with_digest(data, algorithm, |digest| Hash {
         algorithm: algorithm.into(),
-        digest,
+        digest: digest.to_vec(),
     })
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,7 +62,22 @@ impl std::fmt::Display for Integrity {
 }
 impl Hash {
     pub fn hex_digest(&self) -> String {
-        self.digest.iter().map(|b| format!("{b:02x}")).collect()
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut hex = String::with_capacity(self.digest.len() * 2);
+        for &byte in &self.digest {
+            hex.push(HEX[usize::from(byte >> 4)] as char);
+            hex.push(HEX[usize::from(byte & 15)] as char);
+        }
+        hex
+    }
+
+    /// Check this exact digest, including the algorithm selected by the caller.
+    pub fn check_data(&self, data: &[u8]) -> Result<()> {
+        if with_digest(data, &self.algorithm, |digest| digest == self.digest)? {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
     }
 }
 impl Integrity {
@@ -113,8 +131,13 @@ impl Integrity {
             .unwrap()
     }
     pub fn check_data(&self, data: &[u8]) -> Result<&Hash> {
-        let hash = from_data(data, &self.preferred().algorithm)?;
-        self.0.iter().find(|h| **h == hash).ok_or_else(invalid)
+        let algorithm = &self.preferred().algorithm;
+        with_digest(data, algorithm, |digest| {
+            self.0
+                .iter()
+                .find(|h| &h.algorithm == algorithm && h.digest == digest)
+        })?
+        .ok_or_else(invalid)
     }
 }
 #[cfg(test)]
@@ -149,6 +172,39 @@ mod tests {
             &alt
         );
     }
+    #[test]
+    fn exact_digest_verification() {
+        for algorithm in PRIORITY {
+            let hash = from_data(b"verified bytes", algorithm).unwrap();
+            hash.check_data(b"verified bytes").unwrap();
+            assert_eq!(
+                hash.check_data(b"altered bytes").unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+            assert_eq!(
+                Integrity::from_hex(&hash.hex_digest(), algorithm)
+                    .unwrap()
+                    .preferred(),
+                &hash
+            );
+        }
+        let hash = Hash {
+            algorithm: "unknown".into(),
+            digest: vec![0; 64],
+        };
+        assert!(hash.check_data(b"").is_err());
+    }
+
+    #[test]
+    fn hex_digest_preserves_every_nibble() {
+        let hash = Hash {
+            algorithm: "test".into(),
+            digest: (0..=255).collect(),
+        };
+        let expected: String = (0..=255).map(|n| format!("{n:02x}")).collect();
+        assert_eq!(hash.hex_digest(), expected);
+    }
+
     #[test]
     fn sha256_vector() {
         assert_eq!(

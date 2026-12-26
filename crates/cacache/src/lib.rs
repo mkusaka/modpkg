@@ -14,12 +14,16 @@ use std::{
 pub use verify::{VerifyStats, verify};
 fn content_path(cache: &Path, hash: &Hash) -> PathBuf {
     let hex = hash.hex_digest();
-    cache
-        .join("content-v2")
-        .join(&hash.algorithm)
-        .join(&hex[..2])
-        .join(&hex[2..4])
-        .join(&hex[4..])
+    let mut path = PathBuf::with_capacity(
+        cache.as_os_str().len() + "content-v2".len() + hash.algorithm.len() + hex.len() + 5,
+    );
+    path.push(cache);
+    path.push("content-v2");
+    path.push(&hash.algorithm);
+    path.push(&hex[..2]);
+    path.push(&hex[2..4]);
+    path.push(&hex[4..]);
+    path
 }
 pub fn write(cache: &Path, sri: &Integrity, data: &[u8]) -> Result<()> {
     let path = content_path(cache, sri.check_data(data)?);

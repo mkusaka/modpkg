@@ -3,7 +3,9 @@ pub mod file;
 pub mod git;
 pub mod registry;
 pub mod remote;
-use flate2::read::GzDecoder;
+// &[u8] already implements BufRead. Decode verified tarballs directly
+// without allocating another input buffer and copying the compressed bytes.
+use flate2::bufread::GzDecoder;
 use modpkg_ssri::Integrity;
 use std::{
     fs,

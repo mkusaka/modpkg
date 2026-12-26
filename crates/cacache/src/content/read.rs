@@ -1,6 +1,6 @@
 //! cacache/lib/content/read.js. Consider alternate digests only for the chosen algorithm.
 use crate::content_path;
-use modpkg_ssri::{Hash, Integrity, from_data};
+use modpkg_ssri::{Hash, Integrity};
 use std::{
     fs,
     io::{Error, ErrorKind, Result},
@@ -44,12 +44,9 @@ pub fn read_with_size(cache: &Path, sri: &Integrity, size: Option<u64>) -> Resul
                 format!("EBADSIZE: expected {expected} bytes, got {}", data.len()),
             ));
         }
-        if from_data(&data, &hash.algorithm)? != *hash {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "EINTEGRITY: invalid or mismatched digest",
-            ));
-        }
+        // Each filename pins a specific digest, including when the caller
+        // supplies multiple alternatives for the preferred algorithm.
+        hash.check_data(&data)?;
         Ok(data)
     })
 }

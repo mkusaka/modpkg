@@ -110,3 +110,79 @@ fn load_workspace_targets_even_if_links_not_present() {
         );
     }
 }
+
+// Shrinkwrap.add supplies missing metadata in npm's bootstrapped node_modules
+// even when the checkout does not include a hidden lockfile.
+#[test]
+fn actual_nodes_inherit_matching_public_lock_metadata_only() {
+    let dir = Project::new("public-lock");
+    dir.write("package.json", r#"{"dependencies":{"missing":"1"}}"#);
+    for (name, manifest) in [
+        ("abbrev", r#"{"version":"1.1.1"}"#),
+        ("stale", r#"{"version":"1.1.2"}"#),
+        (
+            "conflict",
+            r#"{"version":"1.1.1","_integrity":"sha512-other"}"#,
+        ),
+        (
+            "moved",
+            r#"{"version":"1.1.1","_resolved":"https://registry.example/old.tgz"}"#,
+        ),
+    ] {
+        dir.write(&format!("node_modules/{name}/package.json"), manifest);
+    }
+    let mut lock = serde_json::json!({"lockfileVersion":3,"packages":{"":{}}});
+    for name in ["abbrev", "stale", "conflict", "moved", "missing"] {
+        lock["packages"][format!("node_modules/{name}")] = serde_json::json!({
+            "version":"1.1.1","resolved":"https://registry.example/archive.tgz",
+            "integrity":"sha512-example","dependencies":{"extra":"*"}
+        });
+    }
+    dir.write("package-lock.json", &lock.to_string());
+    let tree = Arborist::new(&dir.0).load_actual().unwrap();
+    let abbrev = tree.inventory.get("node_modules/abbrev").unwrap();
+    assert_eq!(
+        abbrev.package["resolved"],
+        "https://registry.example/archive.tgz"
+    );
+    assert_eq!(abbrev.package["integrity"], "sha512-example");
+    assert!(abbrev.edges_out.is_empty());
+    assert!(tree.calc_dep_flags(Default::default())["node_modules/abbrev"].extraneous);
+    assert!(tree.inventory.get("node_modules/missing").is_none());
+    for name in ["stale", "conflict", "moved"] {
+        let node = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+        assert!(node.package["resolved"].is_null());
+        assert!(node.package["integrity"].is_null());
+    }
+}
+
+#[test]
+fn public_lock_requires_matching_name_alias_and_version() {
+    let dir = Project::new("public-lock-identity");
+    dir.write("package.json", "{}");
+    let mut lock = serde_json::json!({"lockfileVersion":3,"packages":{"":{}}});
+    for (folder, manifest) in [
+        ("alias", r#"{"name":"@org/real","version":"1.0.0"}"#),
+        ("wrong-alias", r#"{"name":"wrong-alias","version":"1.0.0"}"#),
+        ("wrong", r#"{"name":"other","version":"1.0.0"}"#),
+        ("unversioned", r#"{"name":"unversioned"}"#),
+        ("no-pin", r#"{"name":"no-pin","version":"1.0.0"}"#),
+    ] {
+        dir.write(&format!("node_modules/{folder}/package.json"), manifest);
+        let mut entry = serde_json::json!({"resolved":"https://registry.example/test.tgz","integrity":"sha512-example"});
+        if folder != "no-pin" {
+            entry["version"] = "1.0.0".into();
+        }
+        if folder.ends_with("alias") {
+            entry["name"] = "@org/real".into();
+        }
+        lock["packages"][format!("node_modules/{folder}")] = entry;
+    }
+    dir.write("package-lock.json", &lock.to_string());
+    let tree = Arborist::new(&dir.0).load_actual().unwrap();
+    for (loc, node) in tree.inventory.iter() {
+        let alias = loc == "node_modules/alias";
+        assert_eq!(node.package["integrity"].is_string(), alias, "{loc}");
+        assert_eq!(node.package["resolved"].is_string(), alias, "{loc}");
+    }
+}

@@ -247,6 +247,7 @@ fn workspace_selection_and_hoisted_dependencies() {
             json!({"name":name,"version":"1.0.0"}),
         );
     }
+    fs::write(root.join(".npmrc"), "install-strategy=linked\n").unwrap();
     let out = read_json(root, &["ls", "-w", "a"], true);
     assert_eq!(out["dependencies"].as_object().unwrap().len(), 1, "{out}");
     assert_eq!(
@@ -313,8 +314,14 @@ fn workspace_link_resolution_and_declared_missing_links() {
             .unwrap()
             .starts_with("file:")
     );
+    assert_eq!(actual["dependencies"]["b"]["missing"], true);
+    assert!(actual["dependencies"]["b"].get("required").is_none());
+    let scoped = read_json(root, &["ls", "-w", "b"], true);
+    assert!(scoped.get("dependencies").is_none());
+    let linked = read_json(root, &["ls", "--install-strategy=linked"], false);
+    assert_eq!(linked["dependencies"]["@org/a"]["missing"], true);
     assert_eq!(
-        actual["dependencies"]["b"]["resolved"],
+        linked["dependencies"]["b"]["resolved"],
         "file:../packages/b"
     );
 }
@@ -380,4 +387,58 @@ fn explicit_and_transitive_bundle_explanations() {
         assert_eq!(result[0]["bundled"], name != "plain");
         assert!(result[0]["dependents"][0].get("bundled").is_none());
     }
+}
+
+// npm 12.2.3 sorts complete package IDs before assigning the first expansion.
+#[test]
+fn lock_only_shared_dependencies_follow_package_id_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({"name":"root","dependencies":{"remark":"1","remark-gfm":"1","remarks":"1"}});
+    manifest(root, "", pkg.clone());
+    let parent = json!({"version":"1.0.0","dependencies":{"shared":"1"}});
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":pkg,"node_modules/remark":parent,"node_modules/remark-gfm":parent,"node_modules/remarks":parent,
+        "node_modules/shared":{"version":"1.2.3","resolved":"https://example.invalid/shared.tgz","dependencies":{"leaf":"1"}},
+        "node_modules/leaf":{"version":"1.1.0"}
+    }});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    for option in ["--depth=1", "--all"] {
+        let value = read_json(root, &["ls", "--package-lock-only", option], true);
+        let parents = &value["dependencies"];
+        assert_eq!(
+            parents
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["remark-gfm", "remark", "remarks"]
+        );
+        let first = &parents["remark-gfm"]["dependencies"]["shared"];
+        assert_eq!(first["overridden"], false);
+        assert_eq!(first["resolved"], "https://example.invalid/shared.tgz");
+        assert_eq!(first.get("dependencies").is_some(), option == "--all");
+        for repeated in ["remark", "remarks"] {
+            assert_eq!(
+                parents[repeated]["dependencies"]["shared"],
+                json!({"version":"1.2.3"})
+            );
+        }
+    }
+}
+
+#[test]
+fn explain_synthesizes_absent_workspace_links_only_with_linked_strategy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    manifest(root, "", json!({"name":"root","workspaces":["apps/*"]}));
+    manifest(root, "apps/api", json!({"name":"api","version":"1.0.0"}));
+    let plain = read_json(root, &["explain", "api"], true);
+    assert_eq!(plain[0]["extraneous"], true);
+    assert!(plain[0]["isWorkspace"].is_null());
+    assert!(plain[0].get("linksIn").is_none());
+    let linked = read_json(root, &["explain", "api", "--install-strategy=linked"], true);
+    assert_eq!(linked[0]["isWorkspace"], true);
+    assert_eq!(linked[0]["linksIn"][0]["location"], "node_modules/api");
 }

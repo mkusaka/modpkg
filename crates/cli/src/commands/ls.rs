@@ -14,6 +14,31 @@ fn id(node: &Node) -> String {
         .map_or_else(|| name.clone(), |v| format!("{name}@{v}"))
 }
 
+// npm sorts by pkgid using the English collator *before* claiming the
+// first occurrence of a shared dependency. The separator is significant:
+// "remark-gfm@1" precedes "remark@1", while "remarks@1" follows both.
+// Registry names use ASCII. Fold case at the primary level and compare
+// lowercase before uppercase when the primary keys are equal.
+fn package_order(name: &str) -> (Vec<u8>, Vec<bool>) {
+    let punctuation = br##" _-,;:!?.'"()[]{}@*/\&#%`^+<=>|~$"##;
+    let primary = name
+        .bytes()
+        .chain(std::iter::once(b'@'))
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                punctuation
+                    .iter()
+                    .position(|&p| p == c)
+                    .map_or(c, |i| i as u8)
+            }
+        })
+        .collect();
+    let secondary = name.bytes().map(|c| c.is_ascii_uppercase()).collect();
+    (primary, secondary)
+}
+
 struct Item<'a> {
     node: Option<&'a Node>,
     depth: usize,
@@ -108,6 +133,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     let mut parseable = false;
     let mut all = false;
     let mut lock_only = false;
+    let mut strategy = None;
     let mut depth = None;
     let mut filters = Vec::new();
     let mut iter = args.iter();
@@ -138,6 +164,16 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 include_types.insert(&s[10..]);
             }
             "--package-lock-only" => lock_only = true,
+            "--install-strategy" => {
+                strategy = Some(
+                    iter.next()
+                        .ok_or("EUSAGE: missing install strategy")?
+                        .as_str(),
+                )
+            }
+            s if s.starts_with("--install-strategy=") => {
+                strategy = s.split_once('=').map(|(_, value)| value)
+            }
             "--depth" => depth = Some(parse_depth(iter.next().ok_or("EUSAGE: missing depth")?)?),
             s if s.starts_with("--depth=") => depth = Some(parse_depth(&s[8..])?),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported ls option {s}")),
@@ -168,8 +204,11 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     }
     .map_err(|e| e.to_string())?;
     if !lock_only {
-        tree.synthesize_workspace_links()
-            .map_err(|e| e.to_string())?;
+        let config = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
+        if strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
+            tree.synthesize_workspace_links()
+                .map_err(|e| e.to_string())?;
+        }
     }
     let root = tree.root().ok_or("ENOENT: missing root")?;
     if root.errors.iter().any(|e| e.code == "EJSONPARSE") {
@@ -209,6 +248,9 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
         children: Vec::new(),
     }];
     let mut seen = HashSet::from([""]);
+    // Missing nodes share an undefined path in npm's seenNodes map.
+    // Only the first keeps the original required spec when serialized.
+    let mut seen_missing = false;
     let mut problems = Vec::new();
     let mut cursor = 0;
     while cursor < items.len() {
@@ -236,7 +278,10 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
             }
             let child = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc));
             if level == 0
-                && (edge.kind == EdgeType::Dev && omit.contains("dev")
+                && (parent.location.is_empty()
+                    && selection.workspace_prefix.is_some()
+                    && child.is_none()
+                    || edge.kind == EdgeType::Dev && omit.contains("dev")
                     || edge.optional() && omit.contains("optional")
                     || edge.peer() && omit.contains("peer")
                     || link_only
@@ -252,6 +297,8 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 children.entry(&node.name).or_insert((Some(node), None));
             }
         }
+        let mut children = children.into_iter().collect::<Vec<_>>();
+        children.sort_by_cached_key(|(name, _)| package_order(name));
         for (name, (node, edge)) in children {
             let include = filters.is_empty()
                 || node.is_some_and(|n| filters.iter().any(|f| super::explain::matches_spec(n, f)));
@@ -305,6 +352,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                     label.push_str(&format!(" -> ./{target}"));
                 }
             } else if let Some(e) = edge {
+                let first_missing = !std::mem::replace(&mut seen_missing, true);
                 let optional = if e.optional() { "OPTIONAL " } else { "" };
                 label = format!("UNMET {optional}DEPENDENCY {}@{}", name, e.spec);
                 if !e.optional() {
@@ -316,7 +364,9 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                     } else {
                         e.spec.clone()
                     };
-                    output["required"] = json!(required);
+                    if first_missing {
+                        output["required"] = json!(required);
+                    }
                     output["missing"] = json!(true);
                     issue = Some(format!(
                         "missing: {}@{}, required by {}",
