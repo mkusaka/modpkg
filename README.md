@@ -42,6 +42,15 @@ cargo test --workspace --locked --doc
 - Inspect dependency trees with `mod ls`, `mod explain` and a subset of
   `mod query` selectors. Registry lookup and local packing are partial.
 - Use `mod run <script> -- <args>` to run project scripts.
+- Select workspace manifests with repeated `-w <name>` during registry edits.
+  Installs requiring nested workspace dependencies are unsupported.
+- Preview with `mod install --dry-run --json` or
+  `mod publish --dry-run --ignore-scripts`. Publish previews without
+  `--ignore-scripts` may run lifecycle scripts.
+- `mod publish --registry <url>` and `mod dist-tag add` or `rm` can write to
+  a registry. Uploads require an explicit registry and support a single
+  directory. Tests use loopback servers. No production publish has been tested.
+- Run `mod help` for the current command list and `mod help <command>` for usage.
 - Options, diagnostics, output, edge cases and command coverage differ from npm.
   A successful local test suite does not certify npm compatibility.
 
@@ -62,10 +71,20 @@ python3 tools/bench.py target/debug/mod "$oracle" --runs 5 --count 50
 
 The differential test uses isolated projects and a loopback registry. It
 compares package queries, installed payload files, lock mismatch rejection,
-offline replay, addition and removal. The hidden lockfile is excluded from
+offline replay, addition, removal and multi-workspace edits. The hidden lockfile is excluded from
 the payload comparison. The benchmark uses small generated packages, disables
 scripts and npm audit, removes installed modules before each sample and reports
 wall-clock times. It does not measure real network latency or application builds.
+
+To exercise real registry interoperability, run the following in an environment
+with network access. The script creates and removes a temporary React and
+TypeScript project. It checks byte-for-byte manifest and lockfile stability
+through an offline install, clean installs, rendering, compilation, dependency
+addition and a final npm clean install.
+
+```sh
+node tools/interop.cjs target/debug/mod "$oracle"
+```
 
 ## Local distribution test
 

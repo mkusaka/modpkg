@@ -124,7 +124,10 @@ impl Arborist {
     }
 
     pub fn frozen_tree_with_options(&self, options: ReifyOptions) -> Result<Tree, Error> {
-        let lock = Shrinkwrap::load(&self.path)?;
+        let mut lock = Shrinkwrap::load(&self.path)?;
+        if lock.packages.is_empty() {
+            lock.packages.insert(String::new(), serde_json::json!({}));
+        }
         if lock.version > 3 {
             return Err(Error::new(
                 "ENOTSUP",
@@ -567,7 +570,10 @@ impl Arborist {
                 super::local::link_directory(location, target, &stage.0, false)?;
             }
         }
-        tree.write_hidden(&modules)?;
+        if tree.inventory.iter().len() > 1 {
+            let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
+            tree.write_hidden(&modules, &reference)?;
+        }
         let current = self.path.join("node_modules");
         let previous = self
             .path

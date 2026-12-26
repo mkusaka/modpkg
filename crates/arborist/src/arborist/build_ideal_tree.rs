@@ -39,6 +39,16 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
+        // npm uses the project folder name only in the outer lock header.
+        if root_node.name.is_empty() && lock.is_none_or(|tree| tree.original.is_none()) {
+            if let Ok(path) = self.path.canonicalize() {
+                root_node.name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .into();
+            }
+        }
         let locals = self.load_local_nodes(&mut root_node, &self.overlays)?;
         inventory.add(root_node);
         if let Some(locked) = lock {

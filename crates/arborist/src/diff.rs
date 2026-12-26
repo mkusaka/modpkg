@@ -16,6 +16,21 @@ impl Arborist {
             return None;
         }
         let hidden = modules.join(".package-lock.json");
+        // npm omits the hidden lock for empty trees. Preserve unrelated files
+        // only when the actual inventory is also empty and no bin links remain.
+        if ideal.inventory.iter().len() == 1
+            && hidden
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Some(
+                self.load_actual().ok()?.inventory.iter().len() == 1
+                    && modules
+                        .join(".bin")
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+            );
+        }
         let metadata = hidden.symlink_metadata().ok()?;
         if !metadata.is_file() {
             return None;

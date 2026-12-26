@@ -110,8 +110,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "publish",
-        "[directory] --dry-run [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
-        "Preview a local package. Runs lifecycle scripts unless disabled. Registry uploads are unavailable.",
+        "[directory] (--dry-run | --registry url) [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
+        "Preview a package or upload one local package to an explicit registry. Dry runs still run lifecycle scripts unless disabled. Workspace support is limited to dry runs.",
     ),
     (
         "pack",
@@ -135,8 +135,14 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "dist-tag",
-        "ls [package]",
-        "List registry distribution tags.",
+        "ls [package]\n  mod dist-tag add <package>@<version> [tag]\n  mod dist-tag rm <package> <tag>",
+        "List or change registry distribution tags.",
+    ),
+    ("owner", "ls [package] [--json]", "List package owners."),
+    (
+        "profile",
+        "get [key...] [--json]",
+        "Read registry account profile information.",
     ),
     (
         "whoami",

@@ -11,13 +11,11 @@ impl Tree {
         Ok(lock)
     }
 
-    pub(crate) fn write_hidden(&self, modules: &Path) -> Result<(), Error> {
-        let mut data = serde_json::to_vec_pretty(&self.hidden_lockfile()?)
-            .map_err(|e| Error::new("EJSON", e.to_string()))?;
-        data.push(b'\n');
+    pub(crate) fn write_hidden(&self, modules: &Path, reference: &[u8]) -> Result<(), Error> {
+        let data = Shrinkwrap::render(&self.hidden_lockfile()?, reference)?;
         let mut file = fs::File::create_new(modules.join(".package-lock.json"))
             .map_err(|e| Error::new("EIO", e.to_string()))?;
-        file.write_all(&data)
+        file.write_all(data.as_bytes())
             .map_err(|e| Error::new("EIO", e.to_string()))
     }
 }

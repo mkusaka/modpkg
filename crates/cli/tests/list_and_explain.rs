@@ -158,3 +158,26 @@ fn absolute_location_under_symlinked_root() {
     let out = read_json(&base, &["explain", path.to_str().unwrap()], true);
     assert_eq!(out[0]["location"], "node_modules/foo");
 }
+
+#[test]
+fn ll_and_parseable_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    manifest(
+        base,
+        "",
+        json!({"name":"app","version":"1.0.0","dependencies":{"dep":"1"}}),
+    );
+    manifest(
+        base,
+        "node_modules/dep",
+        json!({"name":"dep","version":"1.2.0","license":"MIT"}),
+    );
+    let long = read_json(base, &["ll"], true);
+    assert_eq!(long, read_json(base, &["ls", "-l"], true));
+    assert_eq!(long["_dependencies"]["dep"], "1");
+    assert_eq!(long["dependencies"]["dep"]["license"], "MIT");
+    let paths = run(base, &["la", "--parseable"], true);
+    assert!(paths.lines().next().unwrap().ends_with(":app@1.0.0"));
+    assert!(paths.lines().nth(1).unwrap().ends_with("dep:dep@1.2.0"));
+}

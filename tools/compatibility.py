@@ -102,11 +102,36 @@ def exercise(root, command, url):
     return result
 
 
+def workspaces(root, command):
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({
+        "name": "app", "version": "1.0.0", "workspaces": ["packages/*"]}))
+    for name in ("client", "server", "shared"):
+        member = root / "packages" / name
+        member.mkdir(parents=True)
+        (member / "package.json").write_text(json.dumps({"name": name, "version": "1.2.3"}))
+    results = []
+    for args in (["install", "shared", "-w", "client", "-w", "server"],
+                 ["clean-install"], ["remove", "shared", "--workspace=server"], ["ci"]):
+        subprocess.run(command + args + ["--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+                       cwd=root, check=True, timeout=30, stdout=subprocess.PIPE)
+        for name in ("client", "server", "shared"):
+            path = root / "packages" / name
+            assert (root / "node_modules" / name).resolve() == path.resolve()
+            results.append(json.loads((path / "package.json").read_text()))
+        results.append(json.loads((root / "package-lock.json").read_text()))
+    return results
+
+
 with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_port}/demo.tgz"
     expected = exercise(Path(d) / "npm", oracle, url)
     found = exercise(Path(d) / "mod", [binary], url)
     assert found == expected, (found, expected)
+    expected = workspaces(Path(d) / "npm-workspaces", oracle)
+    found = workspaces(Path(d) / "mod-workspaces", [binary])
+    for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
+        assert actual == wanted, (i, actual, wanted)
     srv.shutdown()
-    print("pkg get, clean install, offline replay and lock mismatch passed")
+    print("pkg get, clean install, offline replay, lock mismatch and workspace edits passed")

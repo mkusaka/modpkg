@@ -1,15 +1,11 @@
-//! Dry-run directory subset of npm/cli lib/commands/publish.js.
-use modpkg_libnpmpublish::{Options, dry_run};
+//! Local directory subset of npm/cli lib/commands/publish.js.
+use modpkg_libnpmpublish::Options;
 use serde_json::Map;
 use std::path::PathBuf;
 
 pub fn publish(args: &[String], json: bool) -> Result<(), String> {
-    if !args.iter().any(|arg| arg == "--dry-run") {
-        return Err(
-            "ENOTSUP: publishing is disabled. Use mod publish --dry-run for a local preview."
-                .into(),
-        );
-    }
+    let mut registry = None;
+    let mut offline = false;
     let selection = super::workspaces::select(args)?;
     let mut opts = Options {
         foreground: !json,
@@ -23,7 +19,7 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
         match arg.as_str() {
             "--dry-run" => preview = true,
             "--ignore-scripts" => opts.ignore_scripts = true,
-            "--offline" => (),
+            "--offline" => offline = true,
             "--force" => opts.force = true,
             "--silent" | "-s" => silent = true,
             "--tag" | "--access" | "--registry" => {
@@ -36,18 +32,35 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
                     opts.tag = Some(value)
                 } else if arg == "--access" {
                     opts.access = Some(value)
+                } else {
+                    registry = Some(value)
                 }
             }
             s if s.starts_with("--tag=") => opts.tag = Some(s["--tag=".len()..].into()),
             s if s.starts_with("--access=") => opts.access = Some(s["--access=".len()..].into()),
-            s if s.starts_with("--registry=") => (),
+            s if s.starts_with("--registry=") => {
+                registry = Some(s["--registry=".len()..].to_owned())
+            }
             s if !s.starts_with('-') && dir.is_none() => dir = Some(s),
-            _ => return Err("EUSAGE: mod publish [directory] --dry-run".into()),
+            _ => return Err("EUSAGE: mod publish [directory] (--dry-run | --registry url)".into()),
         }
     }
+    let config = modpkg_config::Config::load(std::path::Path::new("."))
+        .map_err(|_| "Invalid publish configuration")?;
+    opts.ignore_scripts |= config.get("ignore-scripts") == Some("true");
+    preview |= config.get("dry-run") == Some("true");
     if !preview {
-        return Err("ENOTSUP: publishing is disabled".into());
+        if registry.is_none() {
+            return Err("ENOTSUP: use --dry-run or specify --registry explicitly".into());
+        }
+        if offline || opts.force || selection.targets.iter().any(|(name, _)| name.is_some()) {
+            return Err("ENOTSUP: offline, forced and workspace uploads are unavailable".into());
+        }
     }
+    let upload = registry
+        .as_deref()
+        .filter(|_| !preview)
+        .map(|url| (url, &config));
     let use_workspaces =
         dir.is_none_or(|d| d == ".") && selection.targets.iter().any(|(name, _)| name.is_some());
     let targets = if use_workspaces {
@@ -61,7 +74,7 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut result = Map::new();
     for ((workspace, _), root) in targets.iter().zip(&paths) {
-        let data = match dry_run(root, &opts, &paths) {
+        let data = match modpkg_libnpmpublish::publish(root, &opts, &paths, upload) {
             Err(e) if workspace.is_some() && e.starts_with("EPRIVATE") => {
                 if !silent {
                     eprintln!(
@@ -73,7 +86,7 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
             }
             out => out?,
         };
-        if !silent {
+        if preview && !silent {
             eprintln!(
                 "mod notice Local preview with tag {} and {} access (dry-run)",
                 data.tag, data.access

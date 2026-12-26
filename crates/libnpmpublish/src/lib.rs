@@ -1,12 +1,16 @@
-//! Local publish preflight, adapted from npm/cli workspaces/libnpmpublish
-//! and lib/commands/publish.js. This crate does not send registry requests.
-use modpkg_libnpmpack::{Options as PackOptions, Package};
+//! Directory publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
+//! and lib/commands/publish.js.
+use base64::{Engine, engine::general_purpose::STANDARD};
+use modpkg_config::Config;
+use modpkg_libnpmpack::{Archive, Options as PackOptions, Package};
 use modpkg_node_semver::{SemVer, valid_range};
 use modpkg_npm_package_arg::{Kind, resolve};
+use modpkg_npm_registry_fetch::{public_metadata, put_json, validate_remote_url};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use url::Url;
 
 #[derive(Default)]
 pub struct Options {
@@ -17,7 +21,7 @@ pub struct Options {
     pub force: bool,
 }
 
-pub struct Preview {
+pub struct Report {
     pub tag: String,
     pub access: String,
     pub contents: Value,
@@ -71,13 +75,19 @@ fn check_manifest(root: &Path, opts: &Options) -> Result<(Value, String, String)
     Ok((manifest, tag, access))
 }
 
-fn lifecycle(root: &Path, pkg: &Value, event: &str, opts: &Options) -> Result<(), String> {
+fn lifecycle(
+    root: &Path,
+    pkg: &Value,
+    event: &str,
+    opts: &Options,
+    dry: bool,
+) -> Result<(), String> {
     if opts.ignore_scripts {
         return Ok(());
     }
     let mut run = RunOptions::new(root, event);
     run.inherit = opts.foreground;
-    run.env.insert("npm_config_dry_run".into(), "true".into());
+    run.env.insert("npm_config_dry_run".into(), dry.to_string());
     run.env.insert("npm_command".into(), "publish".into());
     let out = run_script_pkg(&run, pkg).map_err(|e| e.to_string())?;
     if out.code != 0 {
@@ -86,26 +96,136 @@ fn lifecycle(root: &Path, pkg: &Value, event: &str, opts: &Options) -> Result<()
     Ok(())
 }
 
-pub fn dry_run(root: &Path, opts: &Options, workspaces: &[PathBuf]) -> Result<Preview, String> {
+pub fn publish(
+    root: &Path,
+    opts: &Options,
+    workspaces: &[PathBuf],
+    registry: Option<(&str, &Config)>,
+) -> Result<Report, String> {
+    let dry = registry.is_none();
     let (manifest, _, _) = check_manifest(root, opts)?;
-    lifecycle(root, &manifest, "prepublishOnly", opts)?;
+    let endpoint = registry
+        .map(|(raw, config)| endpoint(raw, config, &manifest))
+        .transpose()?;
+    lifecycle(root, &manifest, "prepublishOnly", opts, dry)?;
     let package = Package::load(root).map_err(|e| e.to_string())?;
     let options = PackOptions {
         destination: root.to_owned(),
-        dry_run: true,
+        dry_run: dry,
         ignore_scripts: opts.ignore_scripts,
         foreground: opts.foreground,
     };
-    let contents = package
-        .pack_workspaces(&options, workspaces)
+    let archive = package
+        .archive(&options, workspaces)
         .map_err(|e| e.to_string())?;
     // Hooks can change publishConfig or introduce forbidden project policy.
     let (manifest, tag, access) = check_manifest(root, opts)?;
-    lifecycle(root, &manifest, "publish", opts)?;
-    lifecycle(root, &manifest, "postpublish", opts)?;
-    Ok(Preview {
+    if let (Some((_, config)), Some((base, target))) = (registry, endpoint) {
+        let mut final_manifest = manifest.clone();
+        final_manifest
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("patchedDependencies");
+        if final_manifest != archive.manifest
+            || manifest["name"] != archive.contents["name"]
+            || manifest["version"] != archive.contents["version"]
+        {
+            return Err("EMANIFESTMISMATCH: manifest changed during packing".into());
+        }
+        let (_, confirmed) = self::endpoint(base.as_str(), config, &manifest)?;
+        if confirmed != target {
+            return Err("EMANIFESTMISMATCH: package name changed during packing".into());
+        }
+        let payload = build_metadata(&base, &archive, &tag, &access)?;
+        put_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
+    }
+    lifecycle(root, &manifest, "publish", opts, dry)?;
+    lifecycle(root, &manifest, "postpublish", opts, dry)?;
+    Ok(Report {
         tag,
         access,
-        contents,
+        contents: archive.contents,
     })
+}
+
+/// Only the explicit command-line registry can receive bytes. Neither scoped
+/// defaults nor publishConfig may silently change the upload destination.
+fn endpoint(raw: &str, config: &Config, manifest: &Value) -> Result<(Url, Url), String> {
+    if config.offline() {
+        return Err("ENOTCACHED: publish requires network access".into());
+    }
+    if config.get("provenance") == Some("true")
+        || config
+            .get("provenance-file")
+            .is_some_and(|v| !matches!(v, "null" | ""))
+        || config.get("otp").is_some_and(|v| !matches!(v, "null" | ""))
+    {
+        return Err("ENOTSUP: provenance and OTP publishing are unavailable".into());
+    }
+    if manifest.get("private").is_some() && manifest["private"] != false {
+        return Err("EPRIVATE: refusing private package".into());
+    }
+    if let Some(settings) = manifest.get("publishConfig") {
+        let settings = settings.as_object().ok_or("Invalid publishConfig")?;
+        if settings
+            .keys()
+            .any(|k| !matches!(k.as_str(), "access" | "tag" | "registry"))
+        {
+            return Err("ENOTSUP: unsupported publishConfig setting".into());
+        }
+        if let Some(value) = settings.get("registry")
+            && value.as_str().map(|v| v.trim_end_matches('/')) != Some(raw.trim_end_matches('/'))
+        {
+            return Err(
+                "EREGISTRY: publishConfig registry does not match explicit registry".into(),
+            );
+        }
+    }
+    let invalid = "EREGISTRY: expected a credential-free HTTPS registry URL";
+    validate_remote_url(raw).map_err(|_| invalid)?;
+    let base = Url::parse(&format!("{}/", raw.trim_end_matches('/'))).map_err(|_| invalid)?;
+    let name = manifest["name"].as_str().ok_or("Missing package name")?;
+    let spec = resolve(Some(name), "*", Path::new(".")).map_err(|_| "Invalid package name")?;
+    let escaped = spec.escaped_name.ok_or("Invalid package name")?;
+    let target = base.join(&escaped).map_err(|_| invalid)?;
+    if target.origin() != base.origin() || !target.path().starts_with(base.path()) {
+        return Err(invalid.into());
+    }
+    let anonymous = public_metadata(target.as_str(), config)
+        .map_err(|_| "ENEEDAUTH: invalid registry credentials")?;
+    if anonymous && !matches!(target.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")) {
+        return Err("ENEEDAUTH: scoped credentials required for publishing".into());
+    }
+    Ok((base, target))
+}
+
+fn build_metadata(
+    base: &Url,
+    archive: &Archive,
+    tag: &str,
+    access: &str,
+) -> Result<Vec<u8>, String> {
+    let mut manifest = archive.manifest.clone();
+    let name = manifest["name"]
+        .as_str()
+        .ok_or("Missing package name")?
+        .to_owned();
+    let version = manifest["version"]
+        .as_str()
+        .and_then(modpkg_node_semver::clean)
+        .ok_or("EBADSEMVER")?;
+    let filename = format!("{name}-{version}.tgz");
+    let tarball = base
+        .join(&format!("{name}/-/{filename}"))
+        .map_err(|_| "Invalid tarball location")?;
+    manifest["version"] = version.clone().into();
+    manifest["_id"] = format!("{name}@{version}").into();
+    manifest["dist"] = json!({"integrity":archive.contents["integrity"],"shasum":archive.contents["shasum"],"tarball":tarball.as_str()});
+    let mut root = json!({"_id":name,"name":name,"dist-tags":{(tag):version},"versions":{(version):manifest},
+        "access":(access!="default").then_some(access),
+        "_attachments":{(filename):{"content_type":"application/octet-stream","data":STANDARD.encode(&archive.data),"length":archive.data.len()}}});
+    if let Some(description) = manifest.get("description") {
+        root["description"] = description.clone()
+    }
+    serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata".into())
 }

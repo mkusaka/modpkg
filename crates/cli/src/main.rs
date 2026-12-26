@@ -1,5 +1,6 @@
 // Modified Rust port of selected npm CLI commands. See LICENSE.
 mod commands {
+    pub mod access;
     pub mod audit;
     pub mod cache;
     pub mod ci;
@@ -15,6 +16,7 @@ mod commands {
     pub mod install;
     pub mod install_test;
     pub mod ls;
+    pub mod org;
     pub mod outdated;
     pub mod owner;
     pub mod pack;
@@ -30,6 +32,8 @@ mod commands {
     pub mod run_script;
     pub mod sbom;
     pub mod search;
+    pub mod team;
+    pub mod token;
     pub mod version;
     pub mod view;
     pub mod whoami;
@@ -116,6 +120,10 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs" | "homepage") => {
             commands::repo::repo(a, rest, json)?
         }
+        [a, rest @ ..] if a == "access" => commands::access::access(rest, json)?,
+        [a, rest @ ..] if a == "org" => commands::org::org(rest, json)?,
+        [a, rest @ ..] if a == "team" => commands::team::team(rest, json)?,
+        [a, rest @ ..] if a == "token" => commands::token::token(rest, json)?,
         [a, rest @ ..] if a == "owner" => commands::owner::owner(rest, json)?,
         [a, rest @ ..] if a == "profile" => commands::profile::profile(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
@@ -160,7 +168,9 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "explain" | "why") => {
             commands::explain::explain(rest, json)?
         }
-        [a, rest @ ..] if matches!(a.as_str(), "ls" | "list") => commands::ls::ls(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "ls" | "list" | "ll") => {
+            commands::ls::ls(rest, json, a == "ll")?
+        }
         [a, rest @ ..] if matches!(a.as_str(), "view" | "info" | "show" | "v") => {
             commands::view::view(rest, json)?
         }

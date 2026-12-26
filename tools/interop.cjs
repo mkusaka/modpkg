@@ -26,6 +26,8 @@ try {
   write('index.ts', 'const answer: number = 42; if (answer !== 42) throw Error();')
   oracle('install', '--ignore-scripts')
   const before = snapshot()
+  run(mod, 'install', '--ignore-scripts', '--offline')
+  assert.deepEqual(snapshot(), before)
   run(mod, 'ci', '--ignore-scripts', '--offline', '--omit=dev')
   assert(!existsSync(join(cwd, 'node_modules/typescript')))
   run(mod, 'test')

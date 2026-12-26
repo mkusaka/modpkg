@@ -17,6 +17,12 @@ pub struct Options {
     pub foreground: bool,
 }
 
+pub struct Archive {
+    pub contents: Value,
+    pub manifest: Value,
+    pub data: Vec<u8>,
+}
+
 pub struct Package {
     pub name: String,
     pub version: String,
@@ -109,6 +115,22 @@ impl Package {
     }
 
     pub fn pack_workspaces(&self, options: &Options, workspaces: &[PathBuf]) -> io::Result<Value> {
+        Ok(self
+            .build_archive(options, workspaces, !options.dry_run)?
+            .contents)
+    }
+
+    /// Return the exact bytes covered by the integrity metadata without writing a tarball.
+    pub fn archive(&self, options: &Options, workspaces: &[PathBuf]) -> io::Result<Archive> {
+        self.build_archive(options, workspaces, false)
+    }
+
+    fn build_archive(
+        &self,
+        options: &Options,
+        workspaces: &[PathBuf],
+        write: bool,
+    ) -> io::Result<Archive> {
         self.lifecycle("prepack", &self.manifest, options, None)?;
         self.lifecycle(
             "prepare",
@@ -177,7 +199,7 @@ impl Package {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        if !options.dry_run {
+        if write {
             let mut temp = tempfile::NamedTempFile::new_in(&options.destination)?;
             temp.write_all(&bytes)?;
             temp.persist(&dest)?;
@@ -187,10 +209,12 @@ impl Package {
             let path = v["path"].as_str().unwrap_or_default();
             (path.starts_with(char::is_lowercase), path.to_lowercase())
         });
-        Ok(
-            json!({"id":format!("{}@{}",self.name,self.version),"name":self.name,"version":self.version,
+        Ok(Archive {
+            manifest: current.content,
+            contents: json!({"id":format!("{}@{}",self.name,self.version),"name":self.name,"version":self.version,
             "size":bytes.len(),"unpackedSize":unpacked,"shasum":shasum,"integrity":integrity,
             "filename":filename,"files":files,"entryCount":files.len(),"bundled":[]}),
-        )
+            data: bytes,
+        })
     }
 }

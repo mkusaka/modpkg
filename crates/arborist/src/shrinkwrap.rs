@@ -1,4 +1,5 @@
 //! Package table reader for lib/shrinkwrap.js.
+mod format;
 mod hidden;
 mod legacy;
 use crate::Error;
@@ -74,6 +75,11 @@ impl Shrinkwrap {
         ] {
             extra.shift_remove(field);
         }
+        if let Some(name) = data.get("name").filter(|v| v.is_string()) {
+            if packages.get("").is_none_or(|pkg| pkg["name"].is_null()) {
+                extra.insert("name".into(), name.clone());
+            }
+        }
         Ok(Self {
             version,
             packages,
@@ -147,6 +153,26 @@ impl Shrinkwrap {
             } else {
                 &pkg[key]
             };
+            if key == "funding" && value.is_string() && meaningful(value) {
+                meta.insert("funding".into(), serde_json::json!({"url":value}));
+                continue;
+            }
+            if key == "bin" && value.is_string() {
+                let bins = modpkg_bin_links::bins(pkg);
+                if !bins.is_empty() {
+                    meta.insert(
+                        "bin".into(),
+                        Value::Object(
+                            bins.into_iter()
+                                .map(|(name, path)| {
+                                    (name, path.to_string_lossy().replace('\\', "/").into())
+                                })
+                                .collect(),
+                        ),
+                    );
+                }
+                continue;
+            }
             if meaningful(value) {
                 meta.insert(key.trim_start_matches('_').into(), value.clone());
             }
@@ -206,6 +232,9 @@ impl crate::Tree {
                 lock.insert(key.into(), root.package[key].clone());
             }
         }
+        if !lock.contains_key("name") && !root.name.is_empty() {
+            lock.insert("name".into(), root.name.clone().into());
+        }
         lock.insert("lockfileVersion".into(), 3.into());
         lock.insert("requires".into(), true.into());
         let flags = self.calc_dep_flags(crate::Flags::default());
@@ -218,7 +247,9 @@ impl crate::Tree {
         }
         if let Some(sw) = &self.original {
             for (key, value) in &sw.extra {
-                lock.insert(key.clone(), value.clone());
+                if !lock.contains_key(key) {
+                    lock.insert(key.clone(), value.clone());
+                }
             }
             for (loc, meta) in &mut packages {
                 let Some(old) = sw.packages.get(loc) else {
@@ -258,6 +289,13 @@ impl crate::Tree {
                     }
                 }
             }
+        }
+        if packages
+            .get("")
+            .and_then(Value::as_object)
+            .is_some_and(|root| root.is_empty())
+        {
+            packages.shift_remove("");
         }
         packages.sort_keys();
         lock.insert("packages".into(), Value::Object(packages));

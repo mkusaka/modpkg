@@ -38,8 +38,10 @@ pub fn profile(args: &[String], json: bool) -> Result<(), String> {
     map.retain(|k, v| {
         KEYS.contains(&k.as_str()) && v.is_string()
             || k == "email_verified" && v.is_boolean()
-            || k == "cidr_whitelist" && v.is_array()
-            || k == "tfa"
+            || k == "cidr_whitelist"
+                && v.as_array()
+                    .is_some_and(|values| values.iter().all(Value::is_string))
+            || k == "tfa" && (v.is_object() || v.is_null() || v.is_boolean())
     });
     if let Some(tfa) = map.get_mut("tfa").and_then(Value::as_object_mut) {
         tfa.retain(|k, v| k == "mode" && v.is_string() || k == "pending" && v.is_boolean());

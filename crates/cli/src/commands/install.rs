@@ -89,12 +89,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     };
     let mut arb =
         Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
-    let lock = if Path::new("package-lock.json")
-        .try_exists()
-        .map_err(|e| e.to_string())?
-    {
+    let previous = match fs::read("package-lock.json") {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let lock = if let Some(bytes) = &previous {
         let data: Value =
-            serde_json::from_slice(&fs::read("package-lock.json").map_err(|e| e.to_string())?)
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
                 .map_err(|e| e.to_string())?;
         if !matches!(data["lockfileVersion"].as_u64(), Some(1..=3))
             || data.get("patches").is_some()
@@ -325,13 +327,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         return reify(&cfg, Some(ideal), run_root);
     }
     let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
-    let serialized = serde_json::to_string_pretty(&resolved).map_err(|e| e.to_string())? + "\n";
-    let lock_file = if fs::read("package-lock.json")
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .as_ref()
-        == Some(&resolved)
-    {
+    let reference = match previous.as_ref() {
+        Some(bytes) => bytes,
+        None => &fs::read("package.json").map_err(|e| e.to_string())?,
+    };
+    let serialized =
+        modpkg_arborist::Shrinkwrap::render(&resolved, reference).map_err(|e| e.to_string())?;
+    let lock_file = if previous.as_deref() == Some(serialized.as_bytes()) {
         None
     } else {
         Some(stage("package-lock.json", &serialized)?)

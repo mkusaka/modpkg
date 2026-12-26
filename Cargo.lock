@@ -651,12 +651,16 @@ dependencies = [
 name = "modpkg-libnpmpublish"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "modpkg-config",
  "modpkg-libnpmpack",
  "modpkg-node-semver",
  "modpkg-npm-package-arg",
+ "modpkg-npm-registry-fetch",
  "modpkg-package-json",
  "modpkg-run-script",
  "serde_json",
+ "url",
 ]
 
 [[package]]

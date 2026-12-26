@@ -100,19 +100,55 @@ fn agent_for(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
 }
 /// Submit only a caller-prepared JSON payload. Do not replay it on redirects.
 pub fn post_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
+    submit(raw, c, Submission::Post(body))
+}
+pub fn put_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
+    submit(raw, c, Submission::Put(body))
+}
+pub fn delete(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
+    submit(raw, c, Submission::Delete)
+}
+enum Submission<'a> {
+    Post(&'a [u8]),
+    Put(&'a [u8]),
+    Delete,
+}
+fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
     let url = checked_url(raw)?;
     let agent = agent_for(&url, c)?;
-    let mut request = agent
-        .post(url.as_str())
-        .header("content-type", "application/json")
-        .header("accept", "application/json");
-    if let Some(auth) = auth::authorization(&url, c)? {
-        request = request.header("authorization", auth);
+    if !matches!(method, Submission::Post(_)) {
+        validate_remote_url(raw)?;
     }
-    let mut response = request.send(body).map_err(|e| match e {
+    let auth = auth::authorization(&url, c)?;
+    let mut response = match method {
+        Submission::Post(body) | Submission::Put(body) => {
+            let mut request = if matches!(method, Submission::Post(_)) {
+                agent.post(url.as_str())
+            } else {
+                agent.put(url.as_str())
+            };
+            request = request
+                .header("content-type", "application/json")
+                .header("accept", "application/json");
+            if let Some(auth) = auth {
+                request = request.header("authorization", auth);
+            }
+            request.send(body)
+        }
+        Submission::Delete => {
+            let mut request = agent
+                .delete(url.as_str())
+                .header("accept", "application/json");
+            if let Some(auth) = auth {
+                request = request.header("authorization", auth);
+            }
+            request.call()
+        }
+    }
+    .map_err(|e| match e {
         ureq::Error::StatusCode(code) => Error::other(format!("E{code}: registry request failed")),
         ureq::Error::Timeout(_) => {
             Error::new(ErrorKind::TimedOut, "ETIMEDOUT: registry request timed out")

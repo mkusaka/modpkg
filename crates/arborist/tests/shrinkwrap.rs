@@ -84,3 +84,38 @@ fn v2_is_superset_of_v1_and_v3() {
         json!({"a":{"version":"1.2.3","requires":{"b":"1"},"dependencies":{"b":{"version":"1.1.0"}}}})
     );
 }
+
+#[test]
+fn render_preserves_bom_indentation_newlines_and_unchanged_bytes() {
+    let reference = "\u{feff}{\r\n\t\"version\": \"1.0.0\",\r\n\t\"name\": \"app\"\r\n}";
+    assert_eq!(
+        Shrinkwrap::render(
+            &json!({"name":"app","version":"1.0.0"}),
+            reference.as_bytes()
+        )
+        .unwrap(),
+        reference
+    );
+    let rendered=Shrinkwrap::render(&json!({"version":"1.0.1","name":"app","bin":{"app":"app.js"},"dev":true,"dependencies":{"other":"1"}}),reference.as_bytes()).unwrap();
+    assert_eq!(rendered,"\u{feff}{\r\n\t\"name\": \"app\",\r\n\t\"version\": \"1.0.1\",\r\n\t\"dev\": true,\r\n\t\"dependencies\": {\r\n\t\t\"other\": \"1\"\r\n\t},\r\n\t\"bin\": {\r\n\t\t\"app\": \"app.js\"\r\n\t}\r\n}\r\n");
+}
+
+#[test]
+fn preserve_directory_name_on_unnamed_npm_project() {
+    let original = json!({"name":"folder","lockfileVersion":3,"requires":true,"packages":{}});
+    let tree = Arborist::load_from_shrinkwrap(
+        Shrinkwrap::from_json(original.clone()).unwrap(),
+        Some(json!({})),
+    )
+    .unwrap();
+    assert_eq!(tree.lockfile().unwrap(), original);
+    let root =
+        json!({"name":"@example/my-cli","funding":"https://example.invalid","bin":"./index.js"});
+    let tree = Arborist::build_ideal_tree(root, |_| panic!("no dependencies")).unwrap();
+    let lock = tree.lockfile().unwrap();
+    assert_eq!(
+        lock["packages"][""]["funding"],
+        json!({"url":"https://example.invalid"})
+    );
+    assert_eq!(lock["packages"][""]["bin"], json!({"my-cli":"index.js"}));
+}

@@ -18,3 +18,7 @@ modpkg-node-semver = { path = "../node-semver" }
 serde_json = { version = "1", features = ["preserve_order"] }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }
 modpkg-libnpmpack = { path = "../libnpmpack" }
+modpkg-config = { path = "../config" }
+modpkg-npm-registry-fetch = { path = "../npm-registry-fetch" }
+base64 = "0.22"
+url = "2"

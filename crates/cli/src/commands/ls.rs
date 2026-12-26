@@ -56,7 +56,35 @@ fn parse_depth(value: &str) -> Result<usize, String> {
     value.parse().map_err(|_| "EUSAGE: invalid depth".into())
 }
 
-pub fn ls(args: &[String], json: bool) -> Result<(), String> {
+fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
+    for (key, value) in node.package.as_object().into_iter().flatten() {
+        if key != "dependencies" {
+            output[key] = value.clone();
+        }
+    }
+    output["_id"] = json!(id(node));
+    output["extraneous"] = json!(false);
+    output["path"] = json!(if node.location.is_empty() {
+        cwd.to_path_buf()
+    } else {
+        cwd.join(&node.location)
+    });
+    let mut deps = json!({});
+    for field in ["dependencies", "optionalDependencies"] {
+        if let Some(map) = node.package[field].as_object() {
+            deps.as_object_mut().unwrap().extend(map.clone());
+        }
+    }
+    output["_dependencies"] = deps;
+    for field in ["peerDependencies", "devDependencies"] {
+        if output[field].is_null() {
+            output[field] = json!({});
+        }
+    }
+}
+
+pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
+    let mut parseable = false;
     let mut all = false;
     let mut lock_only = false;
     let mut depth = None;
@@ -64,6 +92,8 @@ pub fn ls(args: &[String], json: bool) -> Result<(), String> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--long" | "-l" => long = true,
+            "--parseable" | "-p" => parseable = true,
             "--all" | "-a" => all = true,
             "--package-lock-only" => lock_only = true,
             "--depth" => depth = Some(parse_depth(iter.next().ok_or("EUSAGE: missing depth")?)?),
@@ -103,6 +133,9 @@ pub fn ls(args: &[String], json: bool) -> Result<(), String> {
     }
     if !root.name.is_empty() {
         output["name"] = json!(root.name);
+    }
+    if long && json {
+        details(&mut output, root, &cwd);
     }
     let mut items = vec![Item {
         node: Some(root),
@@ -167,6 +200,9 @@ pub fn ls(args: &[String], json: bool) -> Result<(), String> {
                         output["resolved"] = json!(url);
                     }
                     output["overridden"] = json!(false);
+                }
+                if long && json {
+                    details(&mut output, n, &cwd);
                 }
                 let path = cwd.join(&n.location);
                 if let Some(e) = edge
@@ -250,9 +286,35 @@ pub fn ls(args: &[String], json: bool) -> Result<(), String> {
             "{}",
             serde_json::to_string_pretty(&items[0].output).map_err(|e| e.to_string())?
         );
+    } else if parseable {
+        for item in items.iter().filter(|i| i.include) {
+            let Some(n) = item.node else {
+                continue;
+            };
+            let mut line = if n.location.is_empty() {
+                cwd.display().to_string()
+            } else {
+                cwd.join(&n.location).display().to_string()
+            };
+            if long {
+                line.push_str(&format!(":{}", id(n)));
+                if let Some(target) = &n.target {
+                    line.push_str(&format!(":{}", cwd.join(target).display()));
+                }
+                if item.output["extraneous"] == true {
+                    line.push_str(":EXTRANEOUS");
+                }
+                if !item.output["invalid"].is_null() {
+                    line.push_str(":INVALID");
+                }
+            }
+            println!("{line}");
+        }
     } else {
         if root.name.is_empty() {
             println!("{}", cwd.display());
+        } else if long {
+            println!("{}\n│ {}", id(root), cwd.display());
         } else {
             println!("{} {}", id(root), cwd.display());
         }
