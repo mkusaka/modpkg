@@ -16,6 +16,7 @@ tar = "0.4"
 modpkg-config = { path = "../config" }
 modpkg-npm-pick-manifest = { path = "../npm-pick-manifest" }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }
+modpkg-package-json = { path = "../package-json" }
 serde_json = { version = "1", features = ["preserve_order"] }
 globset = "0.4"
 

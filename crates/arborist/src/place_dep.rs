@@ -1,15 +1,78 @@
 //! Ancestor search for hoisted ordinary dependencies in lib/place-dep.js.
 use crate::{can_place_dep::child_location, CanPlaceDep, Edge, Error, Node, Placement, Tree};
 
+use std::collections::HashMap;
+
+/// Index the pending and resolved requests by package name while constructing
+/// an ideal tree. Reusing a complete lock never needs to build this index.
+#[derive(Default)]
+pub(crate) struct Requests(Option<HashMap<String, Vec<String>>>);
+
+impl Requests {
+    fn add(&mut self, tree: &mut Tree, next: Node) {
+        let location = next.location.clone();
+        if tree.inventory.get(&location).is_some() {
+            // Replacement can remove outgoing edges and invalidate ordering.
+            self.0 = None;
+            tree.inventory.add(next);
+            tree.resolve_edges();
+            return;
+        }
+        let index = self.0.get_or_insert_with(|| {
+            let mut index = HashMap::<String, Vec<String>>::new();
+            for (key, node) in tree.inventory.iter() {
+                for name in node.edges_out.keys() {
+                    index.entry(name.clone()).or_default().push(key.to_owned());
+                }
+            }
+            index
+        });
+        let name = next.name.clone();
+        let outgoing: Vec<_> = next.edges_out.keys().cloned().collect();
+        tree.inventory.add(next);
+
+        // Only edges with the inserted name can start resolving to the new
+        // location. A nested placement can shadow an existing ancestor.
+        if let Some(sources) = index.get(&name) {
+            for from in sources {
+                if tree.resolve(from, &name).as_deref() != Some(&location) {
+                    continue;
+                }
+                let previous = tree.inventory.nodes[from].edges_out[&name]
+                    .to
+                    .replace(location.clone());
+                if let Some(old) = previous {
+                    tree.inventory.nodes[&old]
+                        .edges_in
+                        .retain(|(source, key)| source != from || key != &name);
+                }
+                tree.inventory.nodes[&location]
+                    .edges_in
+                    .push((from.clone(), name.clone()));
+            }
+        }
+        for key in outgoing {
+            index.entry(key.clone()).or_default().push(location.clone());
+            if let Some(to) = tree.resolve(&location, &key) {
+                tree.inventory.nodes[&location].edges_out[&key].to = Some(to.clone());
+                tree.inventory.nodes[&to]
+                    .edges_in
+                    .push((location.clone(), key));
+            }
+        }
+    }
+}
+
 impl Tree {
     pub fn place_dep(&mut self, edge: &Edge, dep: &Node) -> Result<String, Error> {
-        self.place_dep_request(edge, dep, false)
+        self.place_dep_request(edge, dep, false, &mut Requests::default())
     }
     pub(crate) fn place_dep_request(
         &mut self,
         edge: &Edge,
         dep: &Node,
         explicit_request: bool,
+        requests: &mut Requests,
     ) -> Result<String, Error> {
         if let Some(to) = edge
             .to
@@ -55,8 +118,7 @@ impl Tree {
         })?;
         if action != Placement::Keep {
             let next = Node::new(&location, dep.package.clone())?;
-            self.inventory.add(next);
-            self.resolve_edges();
+            requests.add(self, next);
             self.apply_overrides()?;
         }
         Ok(location)

@@ -718,3 +718,114 @@ fn remote_tarball_requires_direct_declaration() {
     .unwrap_err();
     assert_eq!(err.code, "EALLOWREMOTE");
 }
+
+// No-change branch of test/diff.js and test/arborist/reify.js.
+#[test]
+fn incremental_unchanged_tree_preserves_files_and_root_events_but_ci_is_clean() {
+    let p = Project::new("incremental");
+    let mut lock = lockfile();
+    lock["packages"]["node_modules/a"]["resolved"] =
+        json!("https://registry.example/a/-/a-1.0.0.tgz");
+    lock["packages"]["node_modules/a"]["hasInstallScript"] = json!(true);
+    p.write(&lock);
+    fs::write(p.0.path.join("package.json"),json!({
+        "dependencies":{"a":"^1"},"scripts":{"postinstall":"echo root >> events"},"allowScripts":{"a":true}
+    }).to_string()).unwrap();
+    let opts = modpkg_arborist::ReifyOptions {
+        run_root_scripts: true,
+        ..Default::default()
+    };
+    let extract = |_: &modpkg_arborist::Node, dest: &std::path::Path| {
+        fs::write(
+            dest.join("package.json"),
+            json!({"name":"a","version":"1.0.0","scripts":{"install":"echo dependency >> events"}})
+                .to_string(),
+        )
+        .unwrap();
+        Ok(())
+    };
+    let (_, reused) =
+        p.0.reify_incremental(p.0.load_virtual().unwrap(), opts, extract)
+            .unwrap();
+    assert!(!reused);
+    let marker = p.0.path.join("node_modules/a/manual.txt");
+    fs::write(&marker, "manual").unwrap();
+    let (_, reused) =
+        p.0.reify_incremental(p.0.load_virtual().unwrap(), opts, |_, _| {
+            panic!("unchanged")
+        })
+        .unwrap();
+    assert!(reused);
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "manual");
+    assert_eq!(
+        fs::read_to_string(p.0.path.join("events"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    assert_eq!(
+        fs::read_to_string(p.0.path.join("node_modules/a/events"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    p.0.reify_with_options(opts, extract).unwrap();
+    assert!(!marker.exists());
+    let pkg = p.0.path.join("node_modules/a/package.json");
+    fs::write(&pkg, r#"{"name":"a","version":"0.0.1"}"#).unwrap();
+    let (_, reused) =
+        p.0.reify_incremental(p.0.load_virtual().unwrap(), opts, extract)
+            .unwrap();
+    assert!(!reused);
+    let installed: Value = serde_json::from_slice(&fs::read(pkg).unwrap()).unwrap();
+    assert_eq!(installed["version"], "1.0.0");
+    lock["packages"]["node_modules/a"]["integrity"] = json!("sha512-changed");
+    p.write(&lock);
+    let (_, reused) =
+        p.0.reify_incremental(p.0.load_virtual().unwrap(), opts, extract)
+            .unwrap();
+    assert!(!reused);
+}
+
+#[cfg(unix)]
+#[test]
+fn incremental_repairs_missing_bins_and_rejects_unsafe_links() {
+    let p = Project::new("incremental-bins");
+    let mut lock = lockfile();
+    lock["packages"]["node_modules/a"]["bin"] = json!({"a":"a.js"});
+    p.write(&lock);
+    let extract = |_: &modpkg_arborist::Node, dest: &std::path::Path| {
+        fs::write(
+            dest.join("package.json"),
+            json!({"name":"a","version":"1.0.0","bin":{"a":"a.js"}}).to_string(),
+        )
+        .unwrap();
+        fs::write(dest.join("a.js"), "#!/usr/bin/env node\n").unwrap();
+        Ok(())
+    };
+    let run = || {
+        p.0.reify_incremental(p.0.load_virtual().unwrap(), Default::default(), extract)
+            .unwrap()
+            .1
+    };
+    assert!(!run());
+    assert!(run());
+    let modules = p.0.path.join("node_modules");
+    let bin = modules.join(".bin/a");
+    fs::remove_file(&bin).unwrap();
+    assert!(!run());
+    assert!(bin.is_file());
+    fs::remove_file(&bin).unwrap();
+    std::os::unix::fs::symlink("../../package.json", &bin).unwrap();
+    assert!(!run());
+    assert_eq!(
+        bin.canonicalize().unwrap(),
+        modules.join("a/a.js").canonicalize().unwrap()
+    );
+    fs::remove_dir_all(modules.join("a")).unwrap();
+    std::os::unix::fs::symlink("..", modules.join("a")).unwrap();
+    assert!(!run());
+    assert!(!modules.join("a").is_symlink());
+}

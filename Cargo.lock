@@ -556,6 +556,8 @@ dependencies = [
 name = "modpkg-cli"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "getrandom 0.4.4",
  "globset",
  "modpkg-arborist",
  "modpkg-cacache",
@@ -571,7 +573,9 @@ dependencies = [
  "modpkg-package-json",
  "modpkg-pacote",
  "modpkg-run-script",
+ "modpkg-ssri",
  "serde_json",
+ "spdx",
  "tempfile",
  "url",
 ]
@@ -736,6 +740,7 @@ dependencies = [
  "modpkg-npm-package-arg",
  "modpkg-npm-pick-manifest",
  "modpkg-npm-registry-fetch",
+ "modpkg-package-json",
  "modpkg-ssri",
  "serde_json",
  "tar",
@@ -996,6 +1001,15 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+
+[[package]]
+name = "spdx"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3e17e880bafaeb362a7b751ec46bdc5b61445a188f80e0606e68167cd540fa3"
+dependencies = [
+ "smallvec",
+]
 
 [[package]]
 name = "stable_deref_trait"

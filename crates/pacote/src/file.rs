@@ -73,9 +73,9 @@ pub(crate) fn manifest_from_bytes(
 ) -> Result<Value, String> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     super::extract(bytes, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
-    let contents = fs::read(temp.path().join("package.json")).map_err(|e| e.to_string())?;
-    let mut pkg: Value =
-        serde_json::from_slice(&contents).map_err(|e| format!("EJSONPARSE: {e}"))?;
+    let mut manifest = modpkg_package_json::PackageJson::load(temp.path())?;
+    manifest.normalize()?;
+    let mut pkg = manifest.content;
     let name = pkg["name"].as_str().ok_or("missing tarball package name")?;
     let version = pkg["version"]
         .as_str()

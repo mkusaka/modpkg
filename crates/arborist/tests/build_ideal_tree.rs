@@ -169,3 +169,37 @@ fn incompatible_direct_peer_is_a_conflict() {
     .unwrap_err();
     assert_eq!(err.code, "ERESOLVE");
 }
+
+#[test]
+fn fresh_placements_match_a_full_virtual_reload() {
+    let mut root = json!({"dependencies":{}});
+    for i in 0..256 {
+        root["dependencies"][format!("dep-{i}")] = json!("1");
+    }
+    let ideal = Arborist::build_ideal_tree(root, |edge| {
+        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+        if let Some(idx) = edge.name.strip_prefix("dep-") {
+            let i: usize = idx.parse().unwrap();
+            pkg["dependencies"] =
+                json!({"common":if i%2==0{"1"}else{"2"},format!("dep-{}",(i+1)%256):"1"});
+        } else if edge.spec == "2" {
+            pkg["version"] = json!("2.0.0");
+        }
+        Ok(pkg)
+    })
+    .unwrap();
+    let reload = Arborist::load_from_shrinkwrap(
+        Shrinkwrap::from_json(ideal.lockfile_v3().unwrap()).unwrap(),
+        None,
+    )
+    .unwrap();
+    for (loc, node) in ideal.inventory.iter() {
+        let other = reload.inventory.get(loc).unwrap();
+        assert_eq!(node.edges_out, other.edges_out);
+        let mut incoming = node.edges_in.clone();
+        let mut expected = other.edges_in.clone();
+        incoming.sort();
+        expected.sort();
+        assert_eq!(incoming, expected, "{loc}");
+    }
+}

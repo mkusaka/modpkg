@@ -8,6 +8,7 @@ mod commands {
     pub mod dist_tag;
     pub mod exec;
     pub mod explain;
+    pub mod help;
     pub mod init;
     pub mod install;
     pub mod install_test;
@@ -33,6 +34,27 @@ mod utils {
 
 fn run() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => return commands::help::help(&[]),
+        [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
+            return commands::help::help(rest);
+        }
+        [cmd, flag, ..] if matches!(flag.as_str(), "--help" | "-h") => {
+            return commands::help::help(std::slice::from_ref(cmd));
+        }
+        _ => {}
+    }
+    if matches!(
+        args[0].as_str(),
+        "install" | "i" | "add" | "update" | "up" | "uninstall" | "remove" | "rm" | "ci"
+    ) {
+        return match args[0].as_str() {
+            "ci" => commands::ci::ci(&args[1..]),
+            "uninstall" | "remove" | "rm" => commands::install::install("uninstall", &args[1..]),
+            "update" | "up" => commands::install::install("update", &args[1..]),
+            _ => commands::install::install("install", &args[1..]),
+        };
+    }
     if let Some((cmd, tail)) = args.split_first() {
         if matches!(
             cmd.as_str(),
@@ -104,7 +126,7 @@ fn run() -> Result<(), String> {
                 .display()
         ),
         [a, rest @ ..] if a == "init" => commands::init::init(rest, json)?,
-        [a, ..] if a == "get" => commands::config::config(&args, json)?,
+        [a, ..] if matches!(a.as_str(), "get" | "set") => commands::config::config(&args, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
             commands::outdated::outdated(rest, json)?
         }
@@ -118,30 +140,8 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "config") => commands::config::config(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "set" => commands::pkg::set(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "delete" => commands::pkg::delete(rest, json)?,
-        [a, rest @ ..]
-            if !json
-                && matches!(
-                    a.as_str(),
-                    "install" | "i" | "add" | "update" | "up" | "uninstall" | "remove" | "rm"
-                ) =>
-        {
-            commands::install::install(
-                match a.as_str() {
-                    "uninstall" | "remove" | "rm" => "uninstall",
-                    "update" | "up" => "update",
-                    _ => "install",
-                },
-                rest,
-            )?
-        }
-        [a, rest @ ..] if a == "ci" && !json => commands::ci::ci(rest)?,
         [a] if matches!(a.as_str(), "-v" | "--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"))
-        }
-        [a] if matches!(a.as_str(), "-h" | "--help") => {
-            println!(
-                "mod install [package...]\nmod uninstall <package...>\nmod update [package...]\nmod pkg set|delete [args...]\nmod run <script> [-- args...]\nmod ci [--offline] [--cache path]\nmod pkg get [field ...] [--json]"
-            )
         }
         [a, b, fields @ ..] if a == "pkg" && b == "get" => commands::pkg::get(fields, json)?,
         _ => return Err("EUSAGE: unsupported command or option. See mod --help".into()),

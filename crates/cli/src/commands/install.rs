@@ -241,9 +241,22 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 .map_err(|e| Error::new("EFETCH", e))
         })
         .map_err(|e| e.to_string())?;
+    if cfg.get("dry-run") == Some("true") {
+        return reify(&cfg, Some(ideal), false);
+    }
     let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
     let serialized = serde_json::to_string_pretty(&resolved).map_err(|e| e.to_string())? + "\n";
-    let lock_file = stage("package-lock.json", &serialized)?;
+    let lock_file = if fs::read("package-lock.json")
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .as_ref()
+        == Some(&resolved)
+    {
+        None
+    } else {
+        Some(stage("package-lock.json", &serialized)?)
+    };
+
     let pkg_file = if root != original {
         pkg.replace(root)?;
         Some(stage("package.json", &pkg.render()?)?)
@@ -256,8 +269,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     if let Some(f) = pkg_file {
         f.persist("package.json").map_err(|e| e.to_string())?;
     }
-    lock_file
-        .persist("package-lock.json")
-        .map_err(|e| e.to_string())?;
+    if let Some(f) = lock_file {
+        f.persist("package-lock.json").map_err(|e| e.to_string())?;
+    }
     Ok(())
 }

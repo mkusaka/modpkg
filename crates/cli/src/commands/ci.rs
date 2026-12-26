@@ -15,7 +15,12 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             continue;
         }
         let value = match key {
-            "--strict-allow-scripts" | "--no-bin-links" | "--ignore-scripts" | "--offline"
+            "--dry-run"
+            | "--json"
+            | "--strict-allow-scripts"
+            | "--no-bin-links"
+            | "--ignore-scripts"
+            | "--offline"
                 if value.is_none() =>
             {
                 "true"
@@ -133,18 +138,70 @@ pub fn reify_quiet(
         modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
     };
     let arb = Arborist::new(".");
-    let tree = match ideal {
-        Some(t) => arb.reify_tree(t, options, extract),
-        None => arb.reify_with_options(options, extract),
+    let dry = cfg.get("dry-run") == Some("true");
+    let actual = if ideal.is_some() {
+        arb.load_actual().ok()
+    } else {
+        None
+    };
+    let (tree, unchanged) = match (ideal, dry) {
+        (Some(t), true) => arb.validate_ideal(&t, options).map(|_| (t, false)),
+        (None, true) => arb.frozen_tree_with_options(options).map(|t| (t, false)),
+        (Some(t), false) => arb.reify_incremental(t, options, extract),
+        (None, false) => arb.reify_with_options(options, extract).map(|t| (t, false)),
     }
     .map_err(|e| e.to_string())?;
-    let count = tree
-        .inventory
-        .iter()
-        .filter(|(location, _)| location.starts_with("node_modules/"))
-        .count();
-    if !quiet {
-        println!("added {count} package{}", if count == 1 { "" } else { "s" });
+    if quiet {
+        return Ok(());
+    }
+    let mut added = 0;
+    let mut changed = 0;
+    let mut removed = 0;
+    if !unchanged {
+        for (loc, n) in tree
+            .inventory
+            .iter()
+            .filter(|(k, _)| k.starts_with("node_modules/"))
+        {
+            match actual.as_ref().and_then(|t| t.inventory.get(loc)) {
+                None => added += 1,
+                Some(old)
+                    if old.version != n.version
+                        || old.package_name() != n.package_name()
+                        || old.target != n.target =>
+                {
+                    changed += 1
+                }
+                _ => {}
+            }
+        }
+        if let Some(old) = actual {
+            removed = old
+                .inventory
+                .iter()
+                .filter(|(k, _)| k.starts_with("node_modules/") && tree.inventory.get(k).is_none())
+                .count();
+        }
+    }
+    if cfg.get("json") == Some("true") {
+        println!(
+            "{}",
+            serde_json::json!({"added":added,"removed":removed,"changed":changed,"audited":0,"funding":0})
+        );
+    } else {
+        let parts: Vec<_> = [("added", added), ("removed", removed), ("changed", changed)]
+            .into_iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(verb, n)| format!("{verb} {n} package{}", if n == 1 { "" } else { "s" }))
+            .collect();
+        println!(
+            "{}",
+            if parts.is_empty() {
+                "up to date".into()
+            } else {
+                parts.join(", ")
+            }
+        );
     }
     Ok(())
 }

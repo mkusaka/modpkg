@@ -102,6 +102,10 @@ impl Package {
     }
 
     pub fn pack(&self, options: &Options) -> io::Result<Value> {
+        self.pack_workspaces(options, &[])
+    }
+
+    pub fn pack_workspaces(&self, options: &Options, workspaces: &[PathBuf]) -> io::Result<Value> {
         self.lifecycle("prepack", &self.manifest, options, None)?;
         self.lifecycle(
             "prepare",
@@ -124,7 +128,11 @@ impl Package {
         let dest = options.destination.join(&filename);
         for path in list {
             let source = self.root.join(&path);
-            if source == dest {
+            if source == dest
+                || workspaces.iter().any(|ws| {
+                    ws != &self.root && ws.starts_with(&self.root) && source.starts_with(ws)
+                })
+            {
                 continue;
             }
             let meta = source.symlink_metadata()?;

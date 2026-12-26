@@ -167,3 +167,52 @@ fn pkg_writes_only_selected_packages() {
         assert!(read(path).get("private").is_none());
     }
 }
+
+#[test]
+fn pack_all_and_one_workspace() {
+    let tmp = fixture();
+    let root = tmp.path();
+    for args in [
+        vec!["pack", "--workspaces", "--dry-run"],
+        vec!["pack", ".", "--workspaces", "--dry-run"],
+    ] {
+        assert_eq!(
+            text(root, &args),
+            "tool-1.0.0.tgz\ntest-a-1.0.0.tgz\nb-1.0.0.tgz\n"
+        );
+    }
+    assert_eq!(
+        text(root, &["pack", "-w", "b", "--dry-run"]),
+        "b-1.0.0.tgz\n"
+    );
+    let data: Value = serde_json::from_str(&text(
+        root,
+        &[
+            "pack",
+            "--workspaces",
+            "--include-workspace-root",
+            "--json",
+            "--dry-run",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(data.as_object().unwrap().len(), 4);
+    assert!(
+        data["root"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| !entry["path"].as_str().unwrap().starts_with("packages/a/"))
+    );
+    assert!(!root.join("b-1.0.0.tgz").exists());
+}
+
+#[test]
+fn exec_runs_in_workspace() {
+    let tmp = fixture();
+    let root = tmp.path();
+    text(root, &["exec", "-w", "b", "-c", "echo fixture > marker"]);
+    assert!(root.join("packages/b/marker").is_file());
+    assert!(!root.join("packages/a/marker").exists());
+    assert!(!root.join("marker").exists());
+}

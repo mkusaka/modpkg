@@ -54,3 +54,13 @@ path = "../cacache"
 path = "../map-workspaces"
 [dependencies.globset]
 version = "0.4"
+[dependencies.modpkg-ssri]
+path = "../ssri"
+[dependencies.getrandom]
+version = "0.4"
+[dependencies.chrono]
+version = "0.4"
+default-features = false
+features = ["std"]
+[dependencies.spdx]
+version = "0.10"

@@ -1,5 +1,7 @@
-//! Read-side port of @npmcli/config. The caller provides a resolved project root.
+//! Rust port of @npmcli/config. The caller provides a resolved project root.
 mod env_replace;
+mod save;
+pub use save::valid_option;
 mod nerf_dart;
 mod parse_field;
 pub use env_replace::env_replace;
@@ -29,6 +31,8 @@ pub enum Source {
 #[derive(Clone, Default)]
 pub struct Config {
     layers: BTreeMap<Source, Layer>,
+    paths: BTreeMap<Source, PathBuf>,
+    interpolated: BTreeSet<String>,
 }
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -153,6 +157,7 @@ impl Config {
             config.layers.insert(source, layer);
         }
         let project = cwd.join(".npmrc");
+        config.paths.insert(Source::Project, project.clone());
         if config.get("global") != Some("true")
             && config.get("location") != Some("global")
             && config.get("userconfig").map(Path::new) != Some(&project)
@@ -160,12 +165,19 @@ impl Config {
             config.load_file(Source::Project, &project, env, parse)?;
         }
         let user = PathBuf::from(config.get("userconfig").unwrap());
+        config.paths.insert(Source::User, user.clone());
         config.load_file(Source::User, &user, env, parse)?;
         let global = if config.source("globalconfig") == Some(Source::Default) {
             PathBuf::from(config.get("prefix").unwrap()).join("etc/npmrc")
         } else {
             PathBuf::from(config.get("globalconfig").unwrap())
         };
+        config.paths.insert(Source::Global, global.clone());
+        config
+            .layers
+            .get_mut(&Source::Default)
+            .unwrap()
+            .insert("globalconfig".into(), vec![global.display().to_string()]);
         config.load_file(Source::Global, &global, env, parse)?;
         Ok(config)
     }
@@ -200,6 +212,18 @@ impl Config {
             };
             if key == "__proto__" || key.is_empty() {
                 continue;
+            }
+            // A checkout must not redirect writes to the user's configuration.
+            if source == Source::Project
+                && matches!(
+                    key.as_str(),
+                    "prefix" | "userconfig" | "globalconfig" | "location" | "global"
+                )
+            {
+                continue;
+            }
+            if raw_key.contains("${") || val.contains("${") {
+                self.interpolated.insert(key.clone());
             }
             let value = parse(&key, &unquote(val));
             if arrays.contains(&key) {

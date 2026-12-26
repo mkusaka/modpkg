@@ -95,6 +95,7 @@ impl Arborist {
         tree.apply_overrides()?;
         tree.prune_extraneous();
 
+        let mut requests = crate::place_dep::Requests::default();
         let mut pending = VecDeque::from([String::new()]);
         let mut visited = HashSet::new();
         while let Some(from) = pending.pop_front() {
@@ -151,7 +152,7 @@ impl Arborist {
                         format!("No matching version for {name}@{}", edge.spec),
                     ));
                 }
-                let placed = tree.place_dep_request(&edge, &dep, explicit)?;
+                let placed = tree.place_dep_request(&edge, &dep, explicit, &mut requests)?;
                 pending.push_back(placed);
             }
         }

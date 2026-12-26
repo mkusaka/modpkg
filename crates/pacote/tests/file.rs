@@ -20,7 +20,7 @@ fn file_manifest_and_integrity() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let bytes = archive(
-        json!({"name":"@example/foo","version":"1.2.3","integrity":"ignored","resolved":"ignored","link":true}),
+        json!({"name":"@example/foo","version":"1.2.3","integrity":"ignored","resolved":"ignored","link":true,"bin":"./cli.js","funding":"https://example.invalid"}),
     );
     fs::create_dir(root.join("vendor")).unwrap();
     fs::write(root.join("vendor/foo.tgz"), &bytes).unwrap();
@@ -28,6 +28,8 @@ fn file_manifest_and_integrity() {
     assert_eq!(pkg["resolved"], "file:vendor/foo.tgz");
     assert_eq!(pkg["name"], "@example/foo");
     assert!(pkg.get("link").is_none());
+    assert_eq!(pkg["bin"], json!({"foo":"cli.js"}));
+    assert_eq!(pkg["funding"], json!({"url":"https://example.invalid"}));
     let sri = pkg["integrity"].as_str().unwrap();
     assert!(sri.starts_with("sha512-"));
     assert_eq!(tarball(root, "file:vendor/foo.tgz", sri).unwrap(), bytes);

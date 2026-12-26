@@ -331,7 +331,8 @@ impl Arborist {
         extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
         let tree = self.frozen_tree_with_options(options)?;
-        self.install_tree(tree, options, extract)
+        self.install_tree(tree, options, false, extract)
+            .map(|(tree, _)| tree)
     }
 
     pub fn reify_tree(
@@ -340,6 +341,24 @@ impl Arborist {
         options: ReifyOptions,
         extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
+        self.validate_ideal(&tree, options)?;
+        self.install_tree(tree, options, false, extract)
+            .map(|(tree, _)| tree)
+    }
+
+    /// Install may reuse an unchanged tree. Frozen CI always takes the clean path.
+    /// The boolean reports whether all installed dependencies were reused.
+    pub fn reify_incremental(
+        &self,
+        tree: Tree,
+        options: ReifyOptions,
+        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+    ) -> Result<(Tree, bool), Error> {
+        self.validate_ideal(&tree, options)?;
+        self.install_tree(tree, options, true, extract)
+    }
+
+    pub fn validate_ideal(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
         let lock = Shrinkwrap {
             extra: Default::default(),
             version: 3,
@@ -358,8 +377,7 @@ impl Arborist {
                 .collect(),
         };
         self.validate_lock(&lock, options)?;
-        Self::validate_graph(&tree)?;
-        self.install_tree(tree, options, extract)
+        Self::validate_graph(tree)
     }
 
     fn root_script(&self, tree: &Tree, event: &str, options: ReifyOptions) -> Result<(), Error> {
@@ -390,8 +408,9 @@ impl Arborist {
         &self,
         mut tree: Tree,
         options: ReifyOptions,
+        incremental: bool,
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
-    ) -> Result<Tree, Error> {
+    ) -> Result<(Tree, bool), Error> {
         let environment = Environment::current();
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = IndexSet::new();
@@ -408,6 +427,10 @@ impl Arborist {
             }
         }
         self.root_script(&tree, "preinstall", options)?;
+        if incremental && inert.is_empty() && self.unchanged(&tree, options) {
+            self.finish_install(&tree, options)?;
+            return Ok((tree, true));
+        }
         let mut staged = Vec::new();
 
         let path = self
@@ -561,6 +584,11 @@ impl Arborist {
         if replace {
             fs::remove_dir_all(previous).map_err(io_error)?;
         }
+        self.finish_install(&tree, options)?;
+        Ok((tree, false))
+    }
+
+    fn finish_install(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
         for event in [
             "install",
             "postinstall",
@@ -569,8 +597,8 @@ impl Arborist {
             "prepare",
             "postprepare",
         ] {
-            self.root_script(&tree, event, options)?;
+            self.root_script(tree, event, options)?;
         }
-        Ok(tree)
+        Ok(())
     }
 }
