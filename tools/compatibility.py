@@ -129,6 +129,16 @@ def workspaces(root, command):
 
 
 with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
+    # Compare the public command vocabulary without invoking destructive
+    # commands. A successful help lookup does not imply behavior parity.
+    cmd_list = Path(oracle[1]).parents[1] / "lib" / "utils" / "cmd-list.js"
+    names = json.loads(subprocess.check_output(
+        ["node", "-p", "JSON.stringify(require(process.argv[1]).commands)", str(cmd_list)],
+        text=True))
+    for name in names:
+        help_text = subprocess.check_output([binary, "help", name], cwd=d, text=True, timeout=5)
+        assert f"mod {name}" in help_text, (name, help_text)
+    print(f"Resolved local help for {len(names)} npm commands")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_port}/demo.tgz"
     expected = exercise(Path(d) / "npm", oracle, url)

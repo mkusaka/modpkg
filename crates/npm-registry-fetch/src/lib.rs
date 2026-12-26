@@ -23,6 +23,34 @@ fn checked_url(raw: &str) -> io::Result<Url> {
     }
     Ok(url)
 }
+/// Append registry paths without losing the configured path prefix or
+/// interpreting an escaped scoped package name as a directory.
+pub fn endpoint(registry: &str, path: &str) -> Result<Url, String> {
+    let invalid = "Invalid registry URL";
+    let mut url = checked_url(registry).map_err(|_| invalid)?;
+    if url.query().is_some()
+        || url.fragment().is_some()
+        || registry.contains('\\')
+        || registry.chars().any(char::is_control)
+        || path.contains(['?', '#', '\\'])
+        || path.chars().any(char::is_control)
+        || path.starts_with('/')
+        || path.split('/').any(|part| {
+            matches!(
+                part.to_ascii_lowercase().replace("%2e", ".").as_str(),
+                "." | ".."
+            )
+        })
+    {
+        return Err(invalid.into());
+    }
+    let base = format!("{}/", url.path().trim_end_matches('/'));
+    url.set_path(&format!("{base}{path}"));
+    if !url.path().starts_with(&base) {
+        return Err(invalid.into());
+    }
+    Ok(url)
+}
 pub fn basic_username(raw: &str, c: &Config) -> io::Result<Option<String>> {
     auth::username(&checked_url(raw)?, c)
 }
@@ -303,6 +331,60 @@ mod tests {
     fn unsupported() {
         for url in ["file:///tmp/a", "https://user:password@example.org/", "bad"] {
             assert_eq!(get(url).unwrap_err().kind(), ErrorKind::InvalidInput);
+        }
+    }
+    #[test]
+    fn scoped_registry_prefixes_and_default_urls() {
+        let c = settings(&[
+            (
+                "@team:registry",
+                "https://private.example:7443/tenant/packages",
+            ),
+            ("//private.example:7443/tenant/packages/:_authToken", "team"),
+            ("//private.example:7443/other/:_authToken", "sibling"),
+            ("//registry.npmjs.org/:_authToken", "root"),
+        ]);
+        let default = endpoint(c.registry_for("demo"), "demo").unwrap();
+        assert_eq!(default.as_str(), "https://registry.npmjs.org/demo");
+        let path = "-/package/@team%2fdemo/dist-tags";
+        let scoped = endpoint(c.registry_for("@team/demo"), path).unwrap();
+        assert_eq!(
+            scoped.as_str(),
+            "https://private.example:7443/tenant/packages/-/package/@team%2fdemo/dist-tags"
+        );
+        assert_eq!(
+            auth::authorization(&scoped, &c).unwrap().unwrap(),
+            "Bearer team"
+        );
+        assert_eq!(
+            auth::authorization(&default, &c).unwrap().unwrap(),
+            "Bearer root"
+        );
+        for raw in [
+            "https://private.example:7443/tenant/packages-2/data",
+            "https://private.example:7443/tenant/package",
+            "https://private.example/tenant/packages/data",
+            "https://registry.npmjs.org.example/demo",
+        ] {
+            assert!(public_metadata(raw, &c).unwrap());
+        }
+        for bad in [
+            "../other",
+            "%2e%2e/other",
+            "foo/..",
+            "//other.invalid/data",
+            "data?view=1",
+            "bad#id",
+        ] {
+            assert!(endpoint(c.registry_for("@team/demo"), bad).is_err());
+        }
+        for bad in [
+            "https://alice:password@private.example/",
+            "file:///tmp/local",
+            "https://private.example/?token=demo",
+            "https://private.example/#fragment",
+        ] {
+            assert_eq!(endpoint(bad, path).unwrap_err(), "Invalid registry URL");
         }
     }
     #[test]

@@ -12,7 +12,7 @@ fn io_error(error: io::Error) -> Error {
     Error::new("EIO", error.to_string())
 }
 
-fn read_manifest(dir: &Path) -> Result<Value, Error> {
+pub(super) fn read_manifest(dir: &Path) -> Result<Value, Error> {
     let bytes = fs::read(dir.join("package.json")).map_err(io_error)?;
     serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
         .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
@@ -92,15 +92,16 @@ fn check_supported(pkg: &Value) -> Result<(), Error> {
         }
     }
 
+    super::bundles::names(pkg)?;
+    if !pkg["inBundle"].is_null() && !pkg["inBundle"].is_boolean() {
+        return Err(Error::new("EINVALIDBUNDLE", "Expected boolean inBundle"));
+    }
     for key in [
         "packageExtensionsApplied",
         "npmExtensionApplied",
         "packageExtensionsHash",
         "npmExtensionHash",
         "packageExtensions",
-        "bundleDependencies",
-        "bundledDependencies",
-        "inBundle",
         "hasShrinkwrap",
         "link",
     ] {
@@ -242,6 +243,9 @@ impl Arborist {
             {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
+            if meta["inBundle"] == true {
+                continue;
+            }
             if let Some(url) = meta["resolved"].as_str().filter(|s| s.starts_with("git+")) {
                 let local = url.starts_with("git+file:///");
                 if !(local || url.starts_with("git+https://"))
@@ -299,6 +303,7 @@ impl Arborist {
     }
 
     fn validate_graph(tree: &Tree) -> Result<(), Error> {
+        tree.validate_bundles()?;
         let flags = tree.calc_dep_flags(Flags::default());
         for (location, node) in tree.inventory.iter() {
             if node.package["resolved"]
@@ -512,7 +517,7 @@ impl Arborist {
             for batch in level.chunks(limit) {
                 let mut jobs = Vec::new();
                 for &(location, node) in batch {
-                    if inert.contains(location) {
+                    if inert.contains(location) || node.package["inBundle"] == true {
                         continue;
                     }
                     let dest = stage.0.join(location);
@@ -520,8 +525,16 @@ impl Arborist {
                     fs::create_dir(&dest).map_err(io_error)?;
                     jobs.push((node, dest));
                 }
-                let results = extract(&jobs);
-                for ((node, dest), result) in jobs.into_iter().zip(results) {
+                let results = if jobs.is_empty() {
+                    Vec::new()
+                } else {
+                    extract(&jobs)
+                };
+                let bundled = batch
+                    .iter()
+                    .filter(|(_, node)| node.package["inBundle"] == true)
+                    .map(|(loc, node)| ((*node, stage.0.join(loc)), Ok(())));
+                for ((node, dest), result) in jobs.into_iter().zip(results).chain(bundled) {
                     let location = node.location.as_str();
                     if inert.contains(location) {
                         continue;
@@ -556,7 +569,16 @@ impl Arborist {
                     {
                         return Err(Error::new("EINVALIDPACKAGEDATA", location));
                     }
-                    if dest.join("node_modules").symlink_metadata().is_ok() {
+                    let nested = super::bundles::children(&dest, location)?;
+                    if super::bundles::names(&pkg)? != super::bundles::names(&node.package)?
+                        || nested.iter().any(|name| {
+                            let key = format!("{location}/node_modules/{name}");
+                            !tree
+                                .inventory
+                                .get(&key)
+                                .is_some_and(|child| child.package["inBundle"] == true)
+                        })
+                    {
                         return Err(Error::new(
                             "ENOTSUP",
                             format!("Unexpected node_modules at {location}"),

@@ -14,6 +14,28 @@ impl Requests {
         if tree.inventory.get(&location).is_some() {
             // Replacement can remove outgoing edges and invalidate ordering.
             self.0 = None;
+            // An old bundle belongs to the previous tarball, even when the
+            // incoming version declares the same dependency range.
+            if tree.inventory.nodes[&location]
+                .package
+                .get("bundleDependencies")
+                .is_some()
+                || tree.inventory.nodes[&location]
+                    .package
+                    .get("bundledDependencies")
+                    .is_some()
+            {
+                let prefix = format!("{location}/node_modules/");
+                let stale: Vec<_> = tree
+                    .inventory
+                    .iter()
+                    .filter(|(loc, n)| loc.starts_with(&prefix) && n.package["inBundle"] == true)
+                    .map(|(loc, _)| loc.to_owned())
+                    .collect();
+                for old in stale {
+                    tree.inventory.delete(&old);
+                }
+            }
             tree.inventory.add(next);
             tree.resolve_edges();
             return;

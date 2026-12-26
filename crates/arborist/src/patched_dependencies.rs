@@ -65,9 +65,19 @@ use std::{
 };
 
 impl Arborist {
+    /// npm uninstall allows dropping an explicitly removed package's orphaned selectors.
+    pub fn with_removal(mut self, name: &str) -> Self {
+        self.removals.insert(name.to_owned());
+        self
+    }
+
     /// Resolve only the project root's selectors. Never use a dependency's
     /// package.json as instructions to read or apply a patch.
-    fn patches(&self, tree: &Tree) -> Result<HashMap<String, Value>, Error> {
+    fn patches(
+        &self,
+        tree: &Tree,
+        dropped: &mut Vec<String>,
+    ) -> Result<HashMap<String, Value>, Error> {
         let root = tree
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
@@ -124,7 +134,11 @@ impl Arborist {
             used.insert(key);
         }
         if let Some(map) = map {
-            if let Some(key) = map.keys().find(|key| !used.contains(key.as_str())) {
+            for key in map.keys().filter(|key| !used.contains(key.as_str())) {
+                if self.removals.contains(parse_selector(key).0) {
+                    dropped.push(key.clone());
+                    continue;
+                }
                 return Err(Error::new("EPATCHUNUSED", key));
             }
         }
@@ -132,7 +146,20 @@ impl Arborist {
     }
 
     pub(crate) fn resolve_patches(&self, tree: &mut Tree) -> Result<(), Error> {
-        let mut patches = self.patches(tree)?;
+        let mut dropped = Vec::new();
+        let mut patches = self.patches(tree, &mut dropped)?;
+        if !dropped.is_empty() {
+            let root = &mut tree.inventory.nodes.get_mut("").unwrap().package;
+            let map = root["patchedDependencies"].as_object_mut().unwrap();
+            for key in dropped {
+                map.shift_remove(&key);
+            }
+            if map.is_empty() {
+                root.as_object_mut()
+                    .unwrap()
+                    .shift_remove("patchedDependencies");
+            }
+        }
         for (loc, node) in &mut tree.inventory.nodes {
             let pkg = node.package.as_object_mut().unwrap();
             pkg.shift_remove("patched");
@@ -144,7 +171,7 @@ impl Arborist {
     }
 
     pub(crate) fn verify_patches(&self, tree: &Tree) -> Result<(), Error> {
-        let patches = self.patches(tree)?;
+        let patches = self.patches(tree, &mut Vec::new())?;
         for (loc, node) in tree.inventory.iter() {
             if node.package.get("patched") != patches.get(loc) {
                 return Err(Error::new(

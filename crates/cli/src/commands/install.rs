@@ -248,6 +248,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 return Err("ENOTSUP: only registry specs supported".into());
             }
             if cmd == "uninstall" {
+                arb = arb.with_removal(&name);
                 for section in sections {
                     if let Some(map) = root.get_mut(section).and_then(Value::as_object_mut) {
                         map.shift_remove(&name);
@@ -310,43 +311,53 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             edits.push((dir.join("package.json"), pkg.render()?));
         }
     }
+    let old_patches = project_manifest.get("patchedDependencies").cloned();
+    let bundle_root = project_manifest.clone();
     let ideal = arb
-        .build_ideal_tree_at(project_manifest, lock.as_ref(), &updates, |edge| {
-            if let Some(pkg) = selected.remove(&(edge.from.clone(), edge.name.clone())) {
-                return Ok(pkg);
-            }
-            if edge.from.is_empty()
-                && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"))
-            {
-                if cfg.get("allow-file") == Some("none") {
-                    return Err(Error::new("EALLOWFILE", &edge.name));
+        .build_ideal_tree_with_bundles(
+            project_manifest,
+            lock.as_ref(),
+            &updates,
+            |edge| {
+                if let Some(pkg) = selected.remove(&(edge.from.clone(), edge.name.clone())) {
+                    return Ok(pkg);
                 }
-                return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
-                    .map_err(|e| Error::new("EFETCH", e));
-            }
-            if let Ok(spec) =
-                modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
-                && spec.kind == Kind::Git
-            {
-                if !edge.from.is_empty() || !matches!(cfg.get("allow-git"), Some("root" | "all")) {
-                    return Err(Error::new("EALLOWGIT", &edge.name));
+                if edge.from.is_empty()
+                    && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"))
+                {
+                    if cfg.get("allow-file") == Some("none") {
+                        return Err(Error::new("EALLOWFILE", &edge.name));
+                    }
+                    return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
+                        .map_err(|e| Error::new("EFETCH", e));
                 }
-                return modpkg_pacote::git::manifest(&cfg, &spec)
-                    .map_err(|e| Error::new("EGITCHECKOUT", e));
-            }
-            if let Ok(spec) =
-                modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
-                && spec.kind == Kind::Remote
-            {
-                if !edge.from.is_empty() {
-                    return Err(Error::new("EALLOWREMOTE", &edge.name));
+                if let Ok(spec) =
+                    modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
+                    && spec.kind == Kind::Git
+                {
+                    if !edge.from.is_empty()
+                        || !matches!(cfg.get("allow-git"), Some("root" | "all"))
+                    {
+                        return Err(Error::new("EALLOWGIT", &edge.name));
+                    }
+                    return modpkg_pacote::git::manifest(&cfg, &spec)
+                        .map_err(|e| Error::new("EGITCHECKOUT", e));
                 }
-                return modpkg_pacote::remote::manifest(&cfg, &spec)
-                    .map_err(|e| Error::new("EFETCH", e));
-            }
-            modpkg_pacote::registry::manifest(&cfg, &edge.name, &edge.spec)
-                .map_err(|e| Error::new("EFETCH", e))
-        })
+                if let Ok(spec) =
+                    modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
+                    && spec.kind == Kind::Remote
+                {
+                    if !edge.from.is_empty() {
+                        return Err(Error::new("EALLOWREMOTE", &edge.name));
+                    }
+                    return modpkg_pacote::remote::manifest(&cfg, &spec)
+                        .map_err(|e| Error::new("EFETCH", e));
+                }
+                modpkg_pacote::registry::manifest(&cfg, &edge.name, &edge.spec)
+                    .map_err(|e| Error::new("EFETCH", e))
+            },
+            |node, dest| super::ci::extract_node(&cfg, &bundle_root, node, dest),
+        )
         .map_err(|e| e.to_string())?;
     if cfg.get("dry-run") == Some("true") {
         return reify(&cfg, Some(ideal), false);
@@ -356,6 +367,16 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             return Ok(());
         }
         return reify(&cfg, Some(ideal), run_root);
+    }
+    if cmd == "uninstall"
+        && let Some(root) = ideal.root()
+        && root.package.get("patchedDependencies") != old_patches.as_ref()
+    {
+        let mut pkg = modpkg_package_json::PackageJson::load(&project)?;
+        pkg.replace(root.package.clone())?;
+        let path = project.join("package.json");
+        edits.retain(|(file, _)| file != &path);
+        edits.push((path, pkg.render()?));
     }
     let lock_file = if !use_lock {
         None

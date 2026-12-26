@@ -142,3 +142,133 @@ fn script_shell_precedence() {
     assert!(result.status.success(), "{result:?}");
     assert_eq!(result.stdout, b"exec /bin/sh\n");
 }
+
+#[test]
+fn registry_requires_yes_and_uses_disposable_prefix() {
+    use serde_json::{Value, json};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("project");
+    let source = root.join("source");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&source).unwrap();
+    let original = r#"{"name":"app","version":"1.0.0"}"#;
+    fs::write(project.join("package.json"), original).unwrap();
+    fs::write(project.join(".npmrc"), "yes=true\n").unwrap();
+    let mut pkg = json!({"name":"demo","version":"1.0.0","bin":{"example":"tool.cjs"},"scripts":{"postinstall":"exit 9"}});
+    fs::write(source.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(source.join("tool.cjs"),"#!/usr/bin/env node\nconsole.log(JSON.stringify([process.env.npm_package_name,__dirname,process.cwd(),...process.argv.slice(2)]))\n").unwrap();
+    let archive = modpkg_libnpmpack::Package::load(&source)
+        .unwrap()
+        .archive(
+            &modpkg_libnpmpack::Options {
+                dry_run: true,
+                destination: source.clone(),
+                ignore_scripts: true,
+                foreground: false,
+                workspace_prefix: None,
+                global_ignore_file: None,
+            },
+            &[],
+        )
+        .unwrap();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    let call = |args: &[&str]| {
+        let mut flags = vec![
+            "--registry",
+            &base,
+            "--cache",
+            "../cache",
+            "--fetch-retries=0",
+            "--fetch-timeout=2000",
+        ];
+        flags.extend_from_slice(args);
+        run(&project, &flags)
+    };
+    for args in [
+        vec!["demo@1"],
+        vec!["--yes", "--no-install", "demo@1"],
+        vec!["--yes", "file:./dir"],
+        vec!["--yes", "--package=demo", "--call", "example", "extra"],
+    ] {
+        assert!(!call(&args).status.success());
+        assert_eq!(
+            server.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+    pkg["dist"] =
+        json!({"tarball":format!("{base}/pkg.tgz"),"integrity":archive.contents["integrity"]});
+    let meta = json!({"name":"demo","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":pkg}});
+    let worker = thread::spawn(move || {
+        for (path, body) in [
+            ("/demo", meta.to_string().into_bytes()),
+            ("/pkg.tgz", archive.data),
+        ] {
+            let deadline = Instant::now() + Duration::from_secs(6);
+            let stream = loop {
+                if let Ok((s, _)) = server.accept() {
+                    break s;
+                }
+                assert!(Instant::now() < deadline, "missing GET {path}");
+                thread::sleep(Duration::from_millis(5))
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut head).unwrap() > 0)
+            }
+            assert!(head.starts_with(&format!("GET {path} ")));
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            reader.get_mut().write_all(&body).unwrap();
+        }
+    });
+    for args in [
+        vec!["--yes", "--", "demo@1", "a b", "--json"],
+        vec![
+            "-y",
+            "--offline",
+            "--package=demo",
+            "--",
+            "example",
+            "a b",
+            "--json",
+        ],
+    ] {
+        let output = call(&args);
+        assert!(output.status.success(), "{output:?}");
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data[0], "app");
+        assert!(!Path::new(data[1].as_str().unwrap()).exists());
+        assert_eq!(
+            fs::canonicalize(data[2].as_str().unwrap()).unwrap(),
+            project.canonicalize().unwrap()
+        );
+        assert_eq!(data[3], "a b");
+        assert_eq!(data[4], "--json");
+        assert_eq!(
+            fs::read_to_string(project.join("package.json")).unwrap(),
+            original
+        );
+        assert!(!project.join("node_modules").exists());
+        assert!(!project.join("package-lock.json").exists());
+    }
+    worker.join().unwrap();
+}

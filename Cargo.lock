@@ -585,6 +585,7 @@ dependencies = [
  "modpkg-run-script",
  "modpkg-ssri",
  "modpkg-validate-npm-package-name",
+ "regex-automata",
  "serde_json",
  "similar",
  "spdx",

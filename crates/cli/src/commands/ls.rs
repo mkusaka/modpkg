@@ -84,6 +84,12 @@ fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
 }
 
 pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
+    let selection = super::workspaces::select(args)?;
+    let scope = selection.scope(args);
+    let args = &selection.args;
+    let mut omit = HashSet::new();
+    let mut include_types = HashSet::new();
+    let mut link_only = false;
     let mut parseable = false;
     let mut all = false;
     let mut lock_only = false;
@@ -95,6 +101,27 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
             "--long" | "-l" => long = true,
             "--parseable" | "-p" => parseable = true,
             "--all" | "-a" => all = true,
+            "--link" => link_only = true,
+            "--production" => {
+                omit.insert("dev");
+            }
+            "--omit" | "--include" => {
+                let value = iter
+                    .next()
+                    .ok_or("EUSAGE: expected dependency type")?
+                    .as_str();
+                if arg == "--omit" {
+                    omit.insert(value);
+                } else {
+                    include_types.insert(value);
+                }
+            }
+            s if s.starts_with("--omit=") => {
+                omit.insert(&s[7..]);
+            }
+            s if s.starts_with("--include=") => {
+                include_types.insert(&s[10..]);
+            }
             "--package-lock-only" => lock_only = true,
             "--depth" => depth = Some(parse_depth(iter.next().ok_or("EUSAGE: missing depth")?)?),
             s if s.starts_with("--depth=") => depth = Some(parse_depth(&s[8..])?),
@@ -107,14 +134,28 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     } else {
         0
     });
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    omit.retain(|key| !include_types.contains(key));
+    if omit
+        .iter()
+        .any(|key| !matches!(*key, "dev" | "peer" | "optional"))
+    {
+        return Err("EUSAGE: unsupported omit value".into());
+    }
+    let cwd = selection
+        .workspace_prefix
+        .clone()
+        .unwrap_or_else(|| selection.targets[0].1.clone());
     let arb = Arborist::new(&cwd);
-    let tree = if lock_only {
+    let mut tree = if lock_only {
         arb.load_virtual()
     } else {
         arb.load_actual()
     }
     .map_err(|e| e.to_string())?;
+    if !lock_only {
+        tree.synthesize_workspace_links()
+            .map_err(|e| e.to_string())?;
+    }
     let root = tree.root().ok_or("ENOENT: missing root")?;
     if root.errors.iter().any(|e| e.code == "EJSONPARSE") {
         return Err("EJSONPARSE: Failed to parse root package.json".into());
@@ -169,7 +210,20 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
         }
         let mut children = BTreeMap::new();
         for edge in parent.edges_out.values() {
+            if !scope.accepts(edge) {
+                continue;
+            }
             let child = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc));
+            if level == 0
+                && (edge.kind == EdgeType::Dev && omit.contains("dev")
+                    || edge.optional() && omit.contains("optional")
+                    || edge.peer() && omit.contains("peer")
+                    || link_only
+                        && edge.kind != EdgeType::Workspace
+                        && child.is_none_or(|c| c.target.is_none()))
+            {
+                continue;
+            }
             children.insert(&edge.name, (child, Some(edge)));
         }
         if let Some(nodes) = extras.get(parent.location.as_str()) {
@@ -199,7 +253,9 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                     {
                         output["resolved"] = json!(url);
                     }
-                    output["overridden"] = json!(false);
+                    output["overridden"] = json!(
+                        edge.is_some_and(|e| e.override_key.is_some() && e.spec != e.raw_spec)
+                    );
                 }
                 if long && json {
                     details(&mut output, n, &cwd);
@@ -217,7 +273,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                     label.push_str(&format!(" invalid: {invalid}"));
                     output["invalid"] = json!(invalid);
                     issue = Some(format!("invalid: {} {}", id(n), path.display()));
-                } else if flags[n.location.as_str()].extraneous && !deduped {
+                } else if flags[n.location.as_str()].extraneous && !deduped && !n.is_top() {
                     label.push_str(" extraneous");
                     output["extraneous"] = json!(true);
                     issue = Some(format!("extraneous: {} {}", id(n), path.display()));

@@ -1,5 +1,8 @@
 name: Rust
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -32,11 +35,21 @@ jobs:
         if: runner.os == 'Linux'
         run: node tools/interop.cjs target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Smoke-test locally packed @modpkg/cli
-        if: runner.os == 'Linux'
+        shell: bash
+        run: bash tools/smoke-npm.sh
+
+  benchmark:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+      - run: cargo build --release --locked --bin mod
+      - name: Compare serial and default installs against npm
         run: |
-          node tools/stage-npm.cjs target/debug/mod
-          mkdir -p target/npm/smoke
-          cd target/npm/smoke
-          npm pack ../cli ../native
-          npm install --offline --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
-          node_modules/.bin/mod --version
+          npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+          python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --count 100 --runs 9 --compare-serial

@@ -122,13 +122,22 @@ fn human(node: &Value, depth: usize) -> String {
 }
 
 pub fn explain(args: &[String], json: bool) -> Result<(), String> {
+    let selection = super::workspaces::select(args)?;
+    let scope = selection.scope(args);
+    let args = &selection.args;
     if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
         return Err("EUSAGE: explain <package-spec> ...".into());
     }
-    let root = std::env::current_dir().map_err(|e| e.to_string())?;
-    let tree = Arborist::new(&root)
+    let root = selection
+        .workspace_prefix
+        .clone()
+        .unwrap_or_else(|| selection.targets[0].1.clone());
+    let mut tree = Arborist::new(&root)
         .load_actual()
         .map_err(|e| e.to_string())?;
+    tree.synthesize_workspace_links()
+        .map_err(|e| e.to_string())?;
+    let allowed = scope.dependencies(&tree);
     let flags = tree.calc_dep_flags(Flags::default());
     let mut results = Vec::new();
     let mut selected = HashSet::new();
@@ -154,6 +163,9 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
             .replace('\\', "/");
         let loc = loc.trim_start_matches("./").trim_end_matches('/');
         for (location, node) in tree.inventory.iter() {
+            if allowed.as_ref().is_some_and(|set| !set.contains(location)) {
+                continue;
+            }
             if !(matches_spec(node, arg) || location == loc) || !selected.insert(location) {
                 continue;
             }

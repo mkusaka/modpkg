@@ -168,6 +168,75 @@ pub fn exec_with_options(
         .map_err(|e| e.to_string())
 }
 
+/// Resolve locally first. Once a local command is launched, never retry it
+/// against a remote package in response to a nonzero exit or shell error.
+pub fn needs_install(root: &Path, packages: &[String], args: &[String]) -> bool {
+    if !packages.is_empty() {
+        return packages.iter().any(|p| installed(root, p).is_err());
+    }
+    let Some(cmd) = args.first() else {
+        return false;
+    };
+    let project = PackageJson::load(root)
+        .is_ok_and(|pkg| bins(&pkg.content).iter().any(|(name, _)| name == cmd));
+    !project && resolve_bin(root, cmd, true).is_err()
+}
+
+/// Only a bin declared by a requested package can supply the implicit command.
+pub fn exec_installed(
+    root: &Path,
+    mut opts: RunOptions,
+    prefix: &Path,
+    names: &[String],
+    implicit: bool,
+    call: Option<&str>,
+    args: &[String],
+) -> Result<i32, String> {
+    let modules = prefix.join("node_modules");
+    opts.bin_paths.insert(0, modules.join(".bin"));
+    opts.cmd = Some(match (call, args) {
+        (Some(cmd), []) if !cmd.is_empty() => cmd.into(),
+        (None, [command, tail @ ..]) => {
+            let mut target = None;
+            for name in names {
+                let dir = modules.join(name);
+                let pkg = PackageJson::load(&dir)?.content;
+                if pkg["name"] != *name {
+                    return Err("EMANIFESTMISMATCH: unexpected installed package".into());
+                }
+                let bin = if implicit {
+                    get_bin_from_manifest(&pkg)?
+                } else {
+                    command.clone()
+                };
+                if bins(&pkg).iter().any(|(k, _)| k == &bin) {
+                    let shim = local_bin(&modules, &bin).ok_or("Missing installed executable")?;
+                    #[cfg(unix)]
+                    if !shim
+                        .canonicalize()
+                        .map_err(|e| e.to_string())?
+                        .starts_with(dir.canonicalize().map_err(|e| e.to_string())?)
+                    {
+                        return Err("EINVALIDCOMMAND: unexpected executable target".into());
+                    }
+                    target = Some(quoted(&shim)?);
+                    break;
+                }
+            }
+            opts.args = tail.to_vec();
+            target.ok_or("No requested package provides this executable")?
+        }
+        _ => return Err("EUSAGE: expected command or --call".into()),
+    });
+    opts.inherit = true;
+    let pkg = PackageJson::load(root)
+        .map(|p| p.content)
+        .unwrap_or_default();
+    run_script_pkg(&opts, &pkg)
+        .map(|s| s.code)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

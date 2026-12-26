@@ -205,3 +205,31 @@ fn local_initializer_only() {
     init(root, &["@demo/app@2"], false);
     assert!(!root.join("package.json").exists());
 }
+
+#[test]
+fn global_prefix_and_root_are_read_only() {
+    let d = tempfile::tempdir().unwrap();
+    let prefix = d.path().join("global");
+    for cmd in ["prefix", "root"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(d.path())
+            .args(["--prefix"])
+            .arg(&prefix)
+            .args(["-g", cmd])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let mut expected = prefix.clone();
+        if cmd == "root" {
+            if !cfg!(windows) {
+                expected.push("lib");
+            }
+            expected.push("node_modules");
+        }
+        assert_eq!(
+            std::path::Path::new(String::from_utf8(output.stdout).unwrap().trim()),
+            expected
+        );
+        assert!(!prefix.exists());
+    }
+}

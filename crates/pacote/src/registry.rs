@@ -181,14 +181,9 @@ pub fn manifest(config: &Config, name: &str, spec: &str) -> Result<Value, String
         .escaped_name
         .as_deref()
         .ok_or("invalid package name")?;
-    let url = format!(
-        "{}/{}",
-        config.registry_for(name).trim_end_matches('/'),
-        escaped
-    );
-
+    let url = modpkg_npm_registry_fetch::endpoint(config.registry_for(name), escaped)?;
     let opts = pick_options(config, name)?;
-    let pack = packument(&url, config)?;
+    let pack = packument(url.as_str(), config)?;
     let mut selected =
         pick_manifest(&pack, spec, &opts).map_err(|e| format!("{}: {}", e.code, e.message))?;
     let v = selected["version"]

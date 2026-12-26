@@ -347,3 +347,25 @@ fn deprecation_ranges_and_dry_run() {
         assert!(!invoke(args, vec![]).status.success());
     }
 }
+
+#[test]
+fn dry_run_dist_tag_does_not_submit_changes() {
+    assert_eq!(
+        success(
+            &["dist-tag", "add", "demo@1.2.3", "beta", "--dry-run"],
+            vec![LIST]
+        ),
+        "+beta: demo@1.2.3\n"
+    );
+    assert_eq!(
+        success(
+            &["dist-tag", "remove", "demo", "next", "--dry-run"],
+            vec![LIST]
+        ),
+        "-next: demo@2.0.0\n"
+    );
+    assert_eq!(
+        success(&["dist-tag", "ls", "."], vec![LIST]),
+        "latest: 1.0.0\nnext: 2.0.0\n"
+    );
+}

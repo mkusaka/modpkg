@@ -5,7 +5,8 @@ use modpkg_package_json::PackageJson;
 use serde_json::Value;
 use std::path::Path;
 pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
-    let (cfg, mut fields) = super::config::parse_options(args)?;
+    let selection = super::workspaces::select(args)?;
+    let (cfg, mut fields) = super::config::parse_options(&selection.args)?;
     let usage =
         "EUSAGE: mod dist-tag add <package>@<version> [tag] | rm <package> <tag> | ls [package]";
     let change = match fields.first().map(String::as_str) {
@@ -20,7 +21,35 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
     if change.is_some() {
         fields.remove(0);
     }
-    let pkg = match fields.as_slice() {
+    if change.is_none()
+        && selection.workspace_prefix.is_some()
+        && (fields.is_empty() || matches!(fields.as_slice(),[s] if s=="."||s.starts_with(".@")))
+    {
+        let mut result = Ok(());
+        for (name, _) in selection.targets {
+            let name = name.ok_or(usage)?;
+            println!("{}:", name.escape_default());
+            if let Err(e) = run(&cfg, &[name], None, usage) {
+                result = Err(e);
+            }
+        }
+        return result;
+    }
+    run(&cfg, &fields, change, usage)
+}
+fn run(
+    cfg: &modpkg_config::Config,
+    fields: &[String],
+    change: Option<bool>,
+    usage: &str,
+) -> Result<(), String> {
+    let dry_run = cfg.get("dry-run") == Some("true");
+    let fields = if change.is_none() && matches!(fields,[s] if s=="."||s.starts_with(".@")) {
+        &[]
+    } else {
+        fields
+    };
+    let pkg = match fields {
         [] if change.is_none() && cfg.get("global") != Some("true") => {
             PackageJson::load(Path::new("."))?.content["name"]
                 .as_str()
@@ -59,9 +88,11 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
         {
             return Err("EINVALIDTAGNAME: invalid distribution tag".into());
         }
-        super::deprecate::check_registry(&cfg, &url)?;
+        if !dry_run {
+            super::deprecate::check_registry(cfg, &url)?;
+        }
     }
-    let raw = get_with_config(url.as_str(), &cfg).map_err(|e| e.to_string())?;
+    let raw = get_with_config(url.as_str(), cfg).map_err(|e| e.to_string())?;
     let tags: Value = serde_json::from_slice(&raw).map_err(|_| "EJSONPARSE: invalid dist-tags")?;
     let mut lines = tags
         .as_object()
@@ -88,11 +119,15 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
                 return Ok(());
             }
             let body = serde_json::to_vec(version).unwrap();
-            put_json(url.as_str(), &cfg, &body).map_err(|e| e.to_string())?;
+            if !dry_run {
+                put_json(url.as_str(), cfg, &body).map_err(|e| e.to_string())?;
+            }
             println!("+{tag}: {name}@{version}");
         } else {
             let version = current.ok_or_else(|| format!("{tag} is not a dist-tag on {name}"))?;
-            delete(url.as_str(), &cfg).map_err(|e| e.to_string())?;
+            if !dry_run {
+                delete(url.as_str(), cfg).map_err(|e| e.to_string())?;
+            }
             println!("-{tag}: {name}@{version}");
         }
     } else {

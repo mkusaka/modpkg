@@ -138,4 +138,25 @@ fn patch_local_cached_archive_and_revert() {
         pkg
     );
     assert!(patch(&["rm", "@demo/x"], false).contains("EPATCHNOTFOUND"));
+    patch(&["commit", "edit", "--keep-edit-dir"], true);
+    run(
+        &[
+            "uninstall",
+            "@demo/x",
+            "--offline",
+            "--cache",
+            "cache",
+            "--ignore-scripts",
+        ],
+        true,
+    );
+    assert!(
+        path.exists(),
+        "npm uninstall leaves the patch file in place"
+    );
+    assert!(!installed.exists());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(dir.join("package.json")).unwrap()).unwrap(),
+        json!({"name":"project"})
+    );
 }

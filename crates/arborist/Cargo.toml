@@ -6,6 +6,7 @@ license = "ISC"
 publish = false
 
 [dependencies]
+tempfile = "3"
 modpkg-ssri = { path = "../ssri" }
 globset = "0.4"
 modpkg-hosted-git-info = { path = "../hosted-git-info" }
@@ -23,6 +24,3 @@ name = "@npmcli/arborist"
 repository = "https://github.com/npm/cli"
 path = "workspaces/arborist"
 revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
-
-[dev-dependencies]
-tempfile = "3"

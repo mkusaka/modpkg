@@ -1,0 +1,178 @@
+//! Bundled archives from build-ideal-tree.js and reify.js. The parent tarball
+//! provides the bytes for every inBundle node, including nested dependencies.
+use crate::{Error, Node, Tree};
+use serde_json::Value;
+use std::{collections::HashSet, fs, path::Path};
+
+fn invalid(location: impl Into<String>) -> Error {
+    Error::new("EINVALIDBUNDLE", location)
+}
+pub(super) fn names(pkg: &Value) -> Result<Vec<String>, Error> {
+    let declared = pkg
+        .get("bundleDependencies")
+        .unwrap_or(&pkg["bundledDependencies"]);
+    match declared {
+        Value::Array(items) => items
+            .iter()
+            .map(|s| {
+                s.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| invalid("Invalid bundled dependency name"))
+            })
+            .collect(),
+        Value::Bool(true) => Ok(pkg["dependencies"]
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default()),
+        Value::Null | Value::Bool(false) => Ok(vec![]),
+        _ => Err(invalid("Invalid bundleDependencies")),
+    }
+}
+
+fn directory(path: &Path) -> Result<Vec<String>, Error> {
+    let error = || invalid(path.display().to_string());
+    if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(error());
+    }
+    let mut entries = Vec::new();
+    for item in fs::read_dir(path).map_err(|_| error())? {
+        let entry = item.map_err(|_| error())?;
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            return Err(error());
+        }
+        entries.push(entry.file_name().into_string().map_err(|_| error())?);
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+pub(super) fn children(path: &Path, parent: &str) -> Result<Vec<String>, Error> {
+    let modules = path.join("node_modules");
+    if modules
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(vec![]);
+    }
+    let mut out = vec![];
+    for name in directory(&modules)? {
+        if name.starts_with('@') {
+            let entries = directory(&modules.join(&name))?;
+            if entries.is_empty() {
+                return Err(invalid(parent));
+            }
+            for leaf in entries {
+                out.push(format!("{name}/{leaf}"));
+            }
+        } else {
+            out.push(name);
+        }
+    }
+    for name in &out {
+        super::reify::validate_parents(&format!("node_modules/{name}"), |_| true)?;
+    }
+    Ok(out)
+}
+
+impl Tree {
+    pub(super) fn load_bundle(
+        &mut self,
+        location: &str,
+        extract: &mut impl FnMut(&Node, &Path) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let node = &self.inventory.nodes[location];
+        if names(&node.package)?.is_empty() {
+            return Ok(());
+        }
+        let tmp = tempfile::tempdir().map_err(|e| Error::new("EIO", e.to_string()))?;
+        extract(node, tmp.path())?;
+        let mut pending = vec![(location.to_owned(), tmp.path().to_owned())];
+        while let Some((parent, dir)) = pending.pop() {
+            for name in children(&dir, &parent)? {
+                let child = dir.join("node_modules").join(&name);
+                let loc = format!("{parent}/node_modules/{name}");
+                let mut pkg = super::reify::read_manifest(&child)?;
+                let fields = pkg.as_object_mut().ok_or_else(|| invalid(&loc))?;
+                for field in [
+                    "resolved",
+                    "integrity",
+                    "_integrity",
+                    "_resolved",
+                    "patched",
+                    "link",
+                ] {
+                    fields.shift_remove(field);
+                }
+                fields.insert("inBundle".into(), true.into());
+                let child_node = Node::new(&loc, pkg)?;
+                if child_node.version.is_none() {
+                    return Err(invalid(loc));
+                }
+                self.inventory.add(child_node);
+                pending.push((loc, child));
+            }
+        }
+        self.resolve_edges();
+        self.validate_bundles()
+    }
+
+    // A lockfile cannot make an arbitrary package a bundle member by setting
+    // inBundle. It must be reachable from one of the archive's selected roots.
+    pub(super) fn validate_bundles(&self) -> Result<(), Error> {
+        let mut reached = HashSet::new();
+        for (loc, node) in self.inventory.iter() {
+            if node.is_top() || node.target.is_some() || node.package["inBundle"] == true {
+                continue;
+            }
+            let bundled = names(&node.package)?;
+            if bundled.is_empty() {
+                continue;
+            }
+            let prefix = format!("{loc}/node_modules/");
+            let mut queue = Vec::new();
+            for name in bundled {
+                let child = format!("{prefix}{name}");
+                if self.inventory.get(&child).is_none()
+                    && node
+                        .edges_out
+                        .get(&name)
+                        .is_some_and(|edge| edge.optional())
+                {
+                    continue;
+                }
+                if !node.edges_out.contains_key(&name) {
+                    return Err(invalid(&child));
+                }
+                queue.push(child);
+            }
+            while let Some(key) = queue.pop() {
+                if !reached.insert(key.clone()) {
+                    continue;
+                }
+                let child = self.inventory.get(&key).ok_or_else(|| invalid(&key))?;
+                if child.package["inBundle"] != true
+                    || child.target.is_some()
+                    || child.version.is_none()
+                    || ["integrity", "resolved", "patched"]
+                        .iter()
+                        .any(|field| !child.package[field].is_null())
+                {
+                    return Err(invalid(key));
+                }
+                for next in child.edges_out.values().filter_map(|e| e.to.as_ref()) {
+                    if next.starts_with(&prefix)
+                        && self.inventory.nodes[next].package["inBundle"] == true
+                    {
+                        queue.push(next.clone());
+                    }
+                }
+            }
+        }
+        for (loc, node) in self.inventory.iter() {
+            if node.package["inBundle"] == true && !reached.contains(loc) {
+                return Err(invalid(loc));
+            }
+        }
+        Ok(())
+    }
+}

@@ -181,3 +181,87 @@ fn ll_and_parseable_paths() {
     assert!(paths.lines().next().unwrap().ends_with(":app@1.0.0"));
     assert!(paths.lines().nth(1).unwrap().ends_with("dep:dep@1.2.0"));
 }
+
+#[test]
+fn omit_only_filters_direct_edges() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    manifest(
+        root,
+        "",
+        json!({"name":"root","dependencies":{"a":"*"},"devDependencies":{"d":"*"},"optionalDependencies":{"opt":"*"},"peerDependencies":{"p":"*"}}),
+    );
+    manifest(
+        root,
+        "node_modules/a",
+        json!({"name":"a","version":"1.0.0","optionalDependencies":{"opt":"*"}}),
+    );
+    for name in ["d", "opt", "p"] {
+        manifest(
+            root,
+            &format!("node_modules/{name}"),
+            json!({"name":name,"version":"1.0.0"}),
+        );
+    }
+    let out = read_json(
+        root,
+        &[
+            "ls",
+            "--all",
+            "--omit=dev",
+            "--omit",
+            "optional",
+            "--omit=peer",
+        ],
+        true,
+    );
+    assert_eq!(out["dependencies"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        out["dependencies"]["a"]["dependencies"]["opt"]["version"],
+        "1.0.0"
+    );
+    let out = read_json(root, &["ls", "--omit=dev", "--include=dev"], true);
+    assert_eq!(out["dependencies"]["d"]["version"], "1.0.0");
+}
+
+#[test]
+fn workspace_selection_and_hoisted_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    manifest(
+        root,
+        "",
+        json!({"name":"root","workspaces":["packages/*"],"dependencies":{"shared":"1"}}),
+    );
+    for (name, dep) in [("a", "first"), ("b", "second")] {
+        manifest(
+            root,
+            &format!("packages/{name}"),
+            json!({"name":name,"version":"1.0.0","dependencies":{(dep):"1","shared":"1"}}),
+        );
+    }
+    for name in ["first", "second", "shared"] {
+        manifest(
+            root,
+            &format!("node_modules/{name}"),
+            json!({"name":name,"version":"1.0.0"}),
+        );
+    }
+    let out = read_json(root, &["ls", "-w", "a"], true);
+    assert_eq!(out["dependencies"].as_object().unwrap().len(), 1, "{out}");
+    assert_eq!(
+        out["dependencies"]["a"]["dependencies"]["first"]["version"],
+        "1.0.0"
+    );
+    let out = read_json(root, &["ls", "-w", "b", "--include-workspace-root"], true);
+    assert_eq!(out["dependencies"].as_object().unwrap().len(), 2, "{out}");
+    assert_eq!(out["dependencies"]["shared"]["version"], "1.0.0");
+    let out = read_json(root, &["ls", "--no-workspaces"], true);
+    assert_eq!(out["dependencies"].as_object().unwrap().len(), 1);
+    assert_eq!(out["dependencies"]["shared"]["version"], "1.0.0");
+    let out = read_json(root, &["explain", "first", "-w", "a"], true);
+    assert_eq!(out[0]["dependents"][0]["from"]["name"], "a");
+    run(root, &["explain", "first", "-w", "b"], false);
+    run(root, &["explain", "first", "--no-workspaces"], false);
+    run(root, &["explain", "shared", "--no-workspaces"], true);
+}

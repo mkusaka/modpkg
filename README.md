@@ -66,21 +66,28 @@ are not a coverage percentage.
 npm install --prefix target/oracle --ignore-scripts --no-audit --no-fund npm@12.2.3
 oracle=target/oracle/node_modules/npm/bin/npm-cli.js
 python3 tools/compatibility.py target/debug/mod "$oracle"
-python3 tools/bench.py target/debug/mod "$oracle" --runs 5 --count 50 --compare-serial
+cargo +ohm build --release --locked --bin mod
+python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compare-serial
 ```
 
-The differential test uses isolated projects and a loopback registry. It
+The differential test checks local help against the command list in the pinned npm release. It uses isolated projects and a loopback registry and
 compares package queries, installed payload files, lock mismatch rejection,
 offline replay, addition, removal and multi-workspace edits. The hidden lockfile is excluded from
 the payload comparison. The benchmark uses small generated packages, disables
 scripts and npm audit, removes installed modules before each sample and reports
-wall-clock times. It does not measure real network latency or application builds.
+wall-clock times. Tool order rotates on every round. The default extraction
+limit is eight online and one offline. Use `--maxsockets=1` for the serial
+baseline. The benchmark does not measure real network latency or application
+builds. Run the Rust workflow manually for a stable Cargo release benchmark
+after the OS matrix passes.
 
 To exercise real registry interoperability, run the following in an environment
 with network access. The script creates and removes a temporary React, Express, Vite and
 TypeScript project. It checks byte-for-byte manifest and lockfile stability
 through an offline install, clean installs, rendering, compilation, dependency
-addition and a final npm clean install.
+addition and a final npm clean install. It also resolves Express from two
+empty directories and compares the manifest, visible lock and hidden lock
+byte for byte.
 
 ```sh
 node tools/interop.cjs target/debug/mod "$oracle"
@@ -89,12 +96,7 @@ node tools/interop.cjs target/debug/mod "$oracle"
 ## Local distribution test
 
 ```sh
-node tools/stage-npm.cjs target/debug/mod
-mkdir -p target/npm/smoke
-cd target/npm/smoke
-npm pack ../cli ../native
-npm install --offline --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
-node_modules/.bin/mod --version
+bash tools/smoke-npm.sh
 ```
 
 This stages a local host binary and launcher. It does not publish any packages.

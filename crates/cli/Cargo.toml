@@ -79,3 +79,5 @@ path = "../bin-links"
 path = "../validate-npm-package-name"
 [dependencies.modpkg-init-package-json]
 path = "../init-package-json"
+[dependencies.regex-automata]
+version = "0.4"

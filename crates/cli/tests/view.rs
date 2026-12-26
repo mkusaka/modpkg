@@ -289,3 +289,97 @@ fn search() {
         json!([{"name":"b","version":"1.2.3"}])
     );
 }
+
+#[test]
+fn workspace_dist_tags_and_view_honor_scoped_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::create_dir_all(d.join("packages/demo")).unwrap();
+    fs::write(
+        d.join("package.json"),
+        r#"{"name":"app","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        d.join("packages/demo/package.json"),
+        r#"{"name":"@team/demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let configure = || {
+        let raw = fs::read_to_string(d.join(".npmrc")).unwrap();
+        let registry = raw
+            .trim()
+            .strip_prefix("registry=")
+            .unwrap()
+            .replace("/prefix/", "/private/team");
+        fs::write(d.join(".npmrc"),format!("registry=http://127.0.0.1:1/\n@team:registry={registry}\n//elsewhere.example/:_authToken=fake\nfetch-retries=0\nfetch-timeout=2000")).unwrap();
+    };
+    let tags = json!({"latest":"1.0.0","beta":"2.0.0-beta","_etag":"private"});
+    let server = local_registry(
+        d,
+        "GET /private/team/-/package/@team%2fdemo/dist-tags ",
+        tags.clone(),
+    );
+    configure();
+    let out = invoke(d, &["dist-tag", "ls", "-w", "@team/demo"]);
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    assert_eq!(
+        out.stdout,
+        b"@team/demo:\nbeta: 2.0.0-beta\nlatest: 1.0.0\n"
+    );
+    let pack = json!({"name":"@team/demo","dist-tags":{"beta":"2.0.0-beta","latest":"1.0.0"},"maintainers":[{"name":"Bob","email":"bob@example.invalid"}],"versions":{"1.0.0":{"version":"1.0.0","name":"@team/demo","dependencies":{"other":"^3"},"keywords":["team","demo"],"bin":{"demo":"./run.js"},"dist":{"unpackedSize":4200}}}});
+    let server = local_registry(d, "GET /private/team/@team%2fdemo ", pack);
+    configure();
+    let out = invoke(d, &["view", ".", "version", "--workspaces", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!({"@team/demo":["1.0.0"]})
+    );
+    let out = invoke(d, &["view", "@team/demo", "--offline"]);
+    assert!(out.status.success(), "{out:?}");
+    let display = String::from_utf8(out.stdout).unwrap();
+    for expected in [
+        "keywords: team, demo",
+        "bin: demo",
+        ".unpackedSize: 4.2 kB",
+        "dependencies:\nother: ^3",
+        "maintainers:\n- Bob <bob@example.invalid>",
+        "dist-tags:\nlatest: 1.0.0\nbeta: 2.0.0-beta",
+    ] {
+        assert!(display.contains(expected), "{expected}: {display}");
+    }
+}
+
+#[test]
+fn regex_search_exclusions_and_parseable_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let server = local_registry(
+        d,
+        "GET /prefix/-/v1/search?text=query&size=20&from=0&quality=0.65&popularity=0.98&maintenance=0.5 ",
+        json!({"objects":[
+            {"package":{"name":"blocked-2","version":"1.0.0"}},
+            {"package":{"name":"foo","keywords":["skip"]}},
+            {"package":{"name":"demo","version":"1.0.0","description":"a\tb","date":"2022-01-01T01:23:00.000Z","keywords":"one, two"}}
+        ]}),
+    );
+    let out = invoke(
+        d,
+        &[
+            "search",
+            "-p",
+            "Query",
+            "--searchexclude",
+            "/^BLOCKED-[0-9]/ SKIP",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    assert_eq!(out.stdout, b"demo\ta b\t2022-01-01\t1.0.0\tone,two\n");
+    let out = invoke(d, &["search", "query", "--searchexclude=/[/", "--offline"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("invalid searchexclude"));
+}

@@ -35,7 +35,23 @@ impl Arborist {
         root: Value,
         lock: Option<&Tree>,
         update_names: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        self.build_ideal_tree_with_bundles(root, lock, update_names, fetch, |node, _| {
+            Err(Error::new(
+                "ENOTSUP",
+                format!("Bundle extraction required for {}", node.location),
+            ))
+        })
+    }
+
+    pub fn build_ideal_tree_with_bundles(
+        &self,
+        root: Value,
+        lock: Option<&Tree>,
+        update_names: &[String],
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        mut extract: impl FnMut(&Node, &std::path::Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
@@ -176,6 +192,10 @@ impl Arborist {
                 let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
                 let placed =
                     tree.place_dep_request(&edge, &dep, explicit, &mut requests, &constraints)?;
+                if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
+                    tree.load_bundle(&placed, &mut extract)?;
+                    requests = crate::place_dep::Requests::default();
+                }
                 pending.push_back(placed);
             }
         }
@@ -198,6 +218,7 @@ impl Arborist {
             }
         }
         self.resolve_patches(&mut tree)?;
+        tree.validate_bundles()?;
         Ok(tree)
     }
 }

@@ -1,21 +1,7 @@
 //! npm/cli lib/commands/ping.js and lib/utils/ping.js.
+pub(super) use modpkg_npm_registry_fetch::endpoint;
 use serde_json::{Value, json};
 use std::time::Instant;
-use url::Url;
-
-pub(super) fn endpoint(registry: &str, path: &str) -> Result<Url, String> {
-    let mut url = Url::parse(registry).map_err(|_| "Invalid registry URL")?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("Invalid registry URL".into());
-    }
-    url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), path));
-    Ok(url)
-}
 pub fn ping(args: &[String], json: bool) -> Result<(), String> {
     let (cfg, rest) = super::config::parse_options(args)?;
     if !rest.is_empty() {

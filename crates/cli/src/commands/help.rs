@@ -28,8 +28,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "patch",
-        "ls",
-        "Count installed packages matching each patch selector. Patches are not applied.",
+        "add <package> | commit <directory> | ls | rm <selector>",
+        "Edit or inspect registry text patches. Commit and removal update the installation.",
     ),
     ("ll", "[package...]", "Show the detailed dependency tree."),
     (
@@ -86,12 +86,12 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "ls",
-        "[package...] [--all] [--depth n] [--package-lock-only] [--json]",
+        "[package...] [--all] [--depth n] [--package-lock-only] [--omit type] [--link] [-w name] [--json]",
         "Inspect the local dependency tree.",
     ),
     (
         "explain",
-        "<package-or-path> [--json]",
+        "<package-or-path> [-w name] [--json]",
         "Show why a package is installed.",
     ),
     (
@@ -106,8 +106,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "audit",
-        "[--audit-level level] [--json]",
-        "Send package names and versions to the audit registry for advisory reporting. Automatic fixes are unavailable.",
+        "[fix --dry-run] [--audit-level level] [--json]",
+        "Send package names and versions to the audit registry for advisory reporting. Fix previews do not modify the project.",
     ),
     (
         "run",
@@ -138,8 +138,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "exec",
-        "[--package=name] -- <command> [args...]\n  mod exec -c <script>",
-        "Run an installed local executable or a shell command. No automatic package downloads.",
+        "[--yes] [--package=name] -- <command> [args...]\n  mod exec -c <script>",
+        "Run a local executable or shell command. No automatic package downloads by default. Explicit --yes allows missing registry packages in a temporary project with install scripts disabled.",
     ),
     (
         "init",
@@ -286,11 +286,15 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "cache",
-        "verify [--cache path] [--json]",
-        "Verify cached content and remove corrupted data.",
+        "verify | ls [spec...] | add <spec...> [--cache path] [--json]",
+        "List or add registry entries, or verify cached content and remove corrupt data.",
     ),
-    ("prefix", "", "Print the local project prefix."),
-    ("root", "", "Print the local node_modules path."),
+    ("prefix", "[-g]", "Print the local or global prefix."),
+    (
+        "root",
+        "[-g]",
+        "Print the local or global node_modules path.",
+    ),
     (
         "sbom",
         "--sbom-format <cyclonedx|spdx> [--package-lock-only] [--omit type] [--sbom-type type]",

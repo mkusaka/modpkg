@@ -1,3 +1,4 @@
+mod bundles;
 mod load_peer_set;
 mod rebuild;
 pub use rebuild::RebuildReport;
@@ -17,6 +18,7 @@ type Overlays = std::collections::BTreeMap<String, (serde_json::Value, serde_jso
 #[derive(Debug)]
 pub struct Arborist {
     pub path: PathBuf,
+    pub(crate) removals: std::collections::HashSet<String>,
     legacy_peer_deps: bool,
     overlays: Overlays,
 }
@@ -31,6 +33,7 @@ impl Arborist {
     pub fn new(path: impl AsRef<Path>) -> Self {
         Self {
             path: path.as_ref().to_owned(),
+            removals: Default::default(),
             legacy_peer_deps: false,
             overlays: Overlays::new(),
         }

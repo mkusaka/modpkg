@@ -122,6 +122,24 @@ fn json_result(rows: Vec<(String, Value)>) -> Value {
         Value::Array(result)
     }
 }
+fn printable(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+fn format_bytes(n: u64) -> String {
+    if n < 1000 {
+        return format!("{n} B");
+    }
+    let (divisor, unit) = if n < 999_950 {
+        (1_000., "kB")
+    } else if n < 999_950_000 {
+        (1_000_000., "MB")
+    } else {
+        (1_000_000_000., "GB")
+    };
+    format!("{:.1} {unit}", n as f64 / divisor)
+}
 fn summary(name: &str, version: &str, row: &Value) {
     let deps = row["dependencies"].as_object().map(Map::len).unwrap_or(0);
     let count = row["versions"].as_array().map(Vec::len).unwrap_or(0);
@@ -134,26 +152,104 @@ fn summary(name: &str, version: &str, row: &Value) {
     } else {
         deps.to_string()
     };
-    println!("\n{name}@{version} | {license} | deps: {dep_count} | versions: {count}");
+    println!(
+        "\n{name}@{version} | {} | deps: {dep_count} | versions: {count}",
+        printable(license)
+    );
     for key in ["description", "homepage"] {
-        if let Some(s) = row[key].as_str() {
-            println!("{s}");
+        if let Some(s) = row[key].as_str().or_else(|| row[key]["url"].as_str()) {
+            println!("{}", printable(s));
         }
     }
     if let Some(s) = row["deprecated"].as_str() {
-        println!("\nDEPRECATED!! - {s}");
+        println!("\nDEPRECATED!! - {}", printable(s));
+    }
+    if let Some(keywords) = row["keywords"].as_array().filter(|a| !a.is_empty()) {
+        println!(
+            "\nkeywords: {}",
+            keywords
+                .iter()
+                .filter_map(Value::as_str)
+                .map(printable)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if let Some(bin) = row["bin"].as_object().filter(|m| !m.is_empty()) {
+        println!(
+            "\nbin: {}",
+            bin.keys()
+                .map(|s| printable(s))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     if let Some(dist) = row["dist"].as_object() {
         println!("\ndist");
         for key in ["tarball", "shasum", "integrity"] {
             if let Some(s) = dist.get(key).and_then(Value::as_str) {
-                println!(".{key}: {s}");
+                println!(".{key}: {}", printable(s));
             }
         }
+        if let Some(size) = dist
+            .get("unpackedSize")
+            .and_then(Value::as_u64)
+            .filter(|s| *s > 0)
+        {
+            println!(".unpackedSize: {}", format_bytes(size));
+        }
+    }
+    if let Some(deps) = row["dependencies"].as_object().filter(|m| !m.is_empty()) {
+        println!("\ndependencies:");
+        let lines = deps
+            .iter()
+            .take(24)
+            .filter_map(|(k, v)| Some(printable(&format!("{k}: {}", v.as_str()?))))
+            .collect::<Vec<_>>();
+        println!("{}", lines.join(", "));
+        if deps.len() > 24 {
+            println!("(...and {} more.)", deps.len() - 24);
+        }
+    }
+    if let Some(maintainers) = row["maintainers"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    {
+        println!("\nmaintainers:");
+        for person in maintainers.iter().filter_map(Value::as_str) {
+            println!("- {}", printable(person));
+        }
+    }
+    if let Some(tags) = row["dist-tags"].as_object().filter(|m| !m.is_empty()) {
+        let mut entries = tags
+            .iter()
+            .filter_map(|(tag, v)| Some((tag, v.as_str()?)))
+            .collect::<Vec<_>>();
+        entries.sort_by_key(|(tag, v)| {
+            std::cmp::Reverse((
+                tag.as_str() == "latest",
+                row["time"][*v]
+                    .as_str()
+                    .and_then(modpkg_npm_pick_manifest::timestamp)
+                    .unwrap_or(0),
+                tag.to_string(),
+            ))
+        });
+        println!("\ndist-tags:");
+        for (tag, v) in entries.iter().take(5) {
+            println!("{}: {}", printable(tag), printable(v));
+        }
+        if entries.len() > 5 {
+            println!("(...and {} more.)", entries.len() - 5);
+        }
+    }
+    if let Some(publisher) = row["_npmUser"].as_str() {
+        println!("\npublished by {}", printable(publisher));
     }
 }
 pub fn view(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, mut fields) = super::config::parse_options(args)?;
+    let selection = super::workspaces::select(args)?;
+    let (cfg, mut fields) = super::config::parse_options(&selection.args)?;
     let mut pkg = if fields.is_empty() {
         ".".to_owned()
     } else {
@@ -163,25 +259,56 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
         if cfg.get("global") == Some("true") {
             return Err("Cannot use view command in global mode.".into());
         }
-        let data = PackageJson::load(Path::new("."))?;
+        if selection.workspace_prefix.is_some() {
+            let mut values = Map::new();
+            let mut failure = None;
+            for (name, _) in selection.targets {
+                let label = format!("{}{}", name.ok_or("Missing workspace name")?, &pkg[1..]);
+                if !json && !fields.is_empty() {
+                    println!("{}:", label.escape_default());
+                }
+                match render(&cfg, &label, &fields, json) {
+                    Ok(Some(result)) => {
+                        values.insert(label, result);
+                    }
+                    Ok(None) => {}
+                    Err(e) => failure = Some(e),
+                }
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&values).unwrap());
+            }
+            return failure.map_or(Ok(()), Err);
+        }
+        let data = PackageJson::load(&super::prefix::local_prefix()?)?;
         let name = data.content["name"]
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("Invalid package.json, no \"name\" field")?;
         pkg = format!("{name}{}", &pkg[1..]);
     }
-    let n = npa(&pkg, Path::new(".")).map_err(|e| e.to_string())?;
+    if let Some(result) = render(&cfg, &pkg, &fields, json)? {
+        println!("{}", serde_json::to_string_pretty(&result).unwrap());
+    }
+    Ok(())
+}
+fn render(
+    cfg: &modpkg_config::Config,
+    pkg: &str,
+    fields: &[String],
+    json: bool,
+) -> Result<Option<Value>, String> {
+    let n = npa(pkg, Path::new(".")).map_err(|e| e.to_string())?;
     let n = n.sub_spec.as_deref().unwrap_or(&n);
     if !matches!(n.kind, Kind::Version | Kind::Range | Kind::Tag) {
         return Err("ENOTSUP: expected a registry package".into());
     }
     let name = n.name.as_deref().ok_or("EUSAGE: expected package name")?;
-    let url = format!(
-        "{}/{}",
-        cfg.registry_for(name).trim_end_matches('/'),
-        n.escaped_name.as_deref().ok_or("invalid registry name")?
-    );
-    let pack = modpkg_pacote::registry::packument(&url, &cfg)?;
+    let url = super::ping::endpoint(
+        cfg.registry_for(name),
+        n.escaped_name.as_deref().ok_or("invalid registry name")?,
+    )?;
+    let pack = modpkg_pacote::registry::packument(url.as_str(), cfg)?;
     if !pack.is_object() {
         return Err("EJSONPARSE: expected registry metadata".into());
     }
@@ -190,16 +317,12 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
     } else {
         &n.raw_spec
     };
-    let rows = select(pack, wanted, &fields)?;
+    let rows = select(pack, wanted, fields)?;
     if rows.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json_result(rows)).unwrap()
-        );
-        return Ok(());
+        return Ok(Some(json_result(rows)));
     }
     for (v, row) in &rows {
         if fields.is_empty() {
@@ -227,9 +350,9 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
                 } else {
                     val.to_string()
                 };
-                println!("{version}{field}{value}");
+                println!("{}", printable(&format!("{version}{field}{value}")));
             }
         }
     }
-    Ok(())
+    Ok(None)
 }

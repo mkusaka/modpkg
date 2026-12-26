@@ -121,3 +121,101 @@ pub fn select(args: &[String]) -> Result<Selection, String> {
             .collect(),
     })
 }
+
+/// npm/cli ls filters only edges originating at the project root. Explain
+/// uses the same selection as seeds for a transitive dependency walk.
+pub struct Scope {
+    names: std::collections::HashSet<String>,
+    include_root: bool,
+    enabled: bool,
+}
+
+impl Selection {
+    pub fn scope(&self, args: &[String]) -> Scope {
+        let names = self
+            .targets
+            .iter()
+            .filter(|(_, path)| Some(path) != self.workspace_prefix.as_ref())
+            .filter_map(|(name, _)| name.clone())
+            .collect();
+        let include_root = self
+            .workspace_prefix
+            .as_ref()
+            .is_none_or(|root| self.targets.iter().any(|(_, path)| path == root));
+        let enabled = args
+            .iter()
+            .rev()
+            .find_map(|arg| match arg.as_str() {
+                "--no-workspaces" | "--workspaces=false" => Some(false),
+                "--workspaces" | "--workspaces=true" | "-ws" => Some(true),
+                _ => None,
+            })
+            .unwrap_or(true);
+        Scope {
+            names,
+            include_root,
+            enabled,
+        }
+    }
+}
+
+impl Scope {
+    pub fn accepts(&self, edge: &modpkg_arborist::Edge) -> bool {
+        if !edge.from.is_empty() {
+            return true;
+        }
+        if edge.kind == modpkg_arborist::EdgeType::Workspace {
+            self.enabled && (self.names.is_empty() || self.names.contains(&edge.name))
+        } else {
+            self.include_root
+        }
+    }
+
+    pub fn dependencies<'a>(
+        &self,
+        tree: &'a modpkg_arborist::Tree,
+    ) -> Option<std::collections::HashSet<&'a str>> {
+        use modpkg_arborist::EdgeType;
+        if self.enabled && self.names.is_empty() {
+            return None;
+        }
+        let root = tree.root()?;
+        let workspaces: std::collections::HashSet<_> = root
+            .edges_out
+            .values()
+            .filter(|edge| edge.kind == EdgeType::Workspace)
+            .filter_map(|edge| edge.spec.strip_prefix("file:"))
+            .collect();
+        let mut selected = std::collections::HashSet::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            for edge in node.edges_out.values().filter(|edge| self.accepts(edge)) {
+                let loc = if edge.kind == EdgeType::Workspace {
+                    edge.spec.strip_prefix("file:")
+                } else {
+                    edge.to.as_deref()
+                };
+                let Some(dep) = loc.and_then(|loc| tree.inventory.get(loc)) else {
+                    continue;
+                };
+                if !self.enabled
+                    && workspaces.contains(dep.target.as_deref().unwrap_or(&dep.location))
+                {
+                    continue;
+                }
+                if selected.insert(dep.location.as_str()) {
+                    pending.push(dep)
+                }
+                if let Some(target) = dep
+                    .target
+                    .as_deref()
+                    .and_then(|loc| tree.inventory.get(loc))
+                    && selected.insert(target.location.as_str())
+                {
+                    pending.push(target)
+                }
+            }
+        }
+        Some(selected)
+    }
+}

@@ -96,13 +96,20 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
     cases = [("npm", ["node", str(args.oracle.resolve())]), ("mod", [binary])]
     if args.compare_serial:
         cases.insert(1, ("mod-serial", [binary, "--maxsockets=1"]))
-    for label, cmd in cases:
+    samples = {(label, warm): [] for label, _ in cases for warm in (False, True)}
+    for label, _ in cases:
         base = Path(tmp) / label
         base.mkdir()
         (base / "package.json").write_text(json.dumps(manifest))
         (base / "package-lock.json").write_text(json.dumps(dict(lockfileVersion=3, packages=packages)))
-        for warm in (False, True):
-            times = [trial(cmd, base, warm) for _ in range(args.runs)]
-            print(json.dumps(dict(cli=label, packages=args.count, warm=warm,
-                                  median_ms=statistics.median(times), samples_ms=times)))
+    # Rotate tool order between rounds so a change in host load does not
+    # systematically favour the last executable. Each tool owns its cache.
+    for run in range(args.runs):
+        start = run % len(cases)
+        for label, cmd in cases[start:] + cases[:start]:
+            for warm in (False, True):
+                samples[label, warm].append(trial(cmd, Path(tmp) / label, warm))
+    for (label, warm), times in samples.items():
+        print(json.dumps(dict(cli=label, packages=args.count, warm=warm,
+                              median_ms=statistics.median(times), samples_ms=times)))
     server.shutdown()

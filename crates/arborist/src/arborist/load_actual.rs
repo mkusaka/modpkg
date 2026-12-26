@@ -146,3 +146,39 @@ impl Arborist {
         Ok(tree)
     }
 }
+
+impl Tree {
+    /// Inspection commands treat workspace directories as root links before
+    /// installation. Keep these synthetic nodes out of filesystem diffs.
+    pub fn synthesize_workspace_links(&mut self) -> Result<(), Error> {
+        let Some(root) = self.root() else {
+            return Ok(());
+        };
+        let mut links = vec![];
+        for edge in root
+            .edges_out
+            .values()
+            .filter(|edge| edge.kind == crate::EdgeType::Workspace && edge.to.is_none())
+        {
+            let Some(target) = edge
+                .spec
+                .strip_prefix("file:")
+                .and_then(|loc| self.inventory.get(loc))
+            else {
+                continue;
+            };
+            let path = format!("node_modules/{}", edge.name);
+            let mut link = Node::new(&path, target.package.clone())?;
+            link.target = Some(target.location.clone());
+            link.edges_out.clear();
+            links.push(link);
+        }
+        if !links.is_empty() {
+            for link in links {
+                self.inventory.add(link)
+            }
+            self.resolve_edges();
+        }
+        Ok(())
+    }
+}

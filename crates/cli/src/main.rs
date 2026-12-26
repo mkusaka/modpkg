@@ -191,13 +191,9 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "whoami") => commands::whoami::whoami(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "query") => commands::query::query(rest, json)?,
-        [a] if a == "prefix" => println!("{}", commands::prefix::local_prefix()?.display()),
-        [a] if a == "root" => println!(
-            "{}",
-            commands::prefix::local_prefix()?
-                .join("node_modules")
-                .display()
-        ),
+        [a, rest @ ..] if matches!(a.as_str(), "prefix" | "root") => {
+            commands::prefix::display(rest, a == "root")?
+        }
         [a, rest @ ..] if a == "init" => commands::init::init(rest, json)?,
         [a, ..] if matches!(a.as_str(), "get" | "set") => commands::config::config(&args, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "outdated") => {

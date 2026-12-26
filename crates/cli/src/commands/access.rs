@@ -69,10 +69,12 @@ fn package_info(cfg: &Config, arg: Option<&str>, status: bool) -> Result<Value, 
     } else {
         "collaborators"
     };
-    let value = read(
-        cfg,
-        &endpoint(cfg, &format!("-/package/{escaped}/{operation}"))?,
+    let url = super::ping::endpoint(
+        cfg.registry_for(name),
+        &format!("-/package/{escaped}/{operation}"),
     )?;
+    modpkg_npm_registry_fetch::validate_remote_url(url.as_str()).map_err(|e| e.to_string())?;
+    let value = read(cfg, &url)?;
     if status {
         let public = value["public"]
             .as_bool()

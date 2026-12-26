@@ -1,7 +1,23 @@
 //! Search requests from libnpmsearch, text and JSON projections from format-search-stream.
+use regex_automata::meta::Regex;
 use serde_json::Value;
 fn plain(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
+    let mut out = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.next_if_eq(&'[').is_some() {
+            for code in chars.by_ref() {
+                if ('@'..='~').contains(&code) {
+                    break;
+                }
+            }
+        } else if c == '\t' {
+            out.push(' ');
+        } else if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out
 }
 fn words(pkg: &Value) -> (String, Vec<String>) {
     let maintainers = pkg["maintainers"]
@@ -27,7 +43,15 @@ fn words(pkg: &Value) -> (String, Vec<String>) {
     (maintainers, keywords)
 }
 pub fn search(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, terms) = super::config::parse_options(args)?;
+    let args = args
+        .iter()
+        .map(|s| match s.as_str() {
+            "-p" => "--parseable".into(),
+            "-l" => "--long".into(),
+            _ => s.clone(),
+        })
+        .collect::<Vec<_>>();
+    let (cfg, terms) = super::config::parse_options(&args)?;
     let text = terms
         .iter()
         .filter(|s| !s.is_empty())
@@ -39,13 +63,17 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
     }
     let limit = cfg.get("searchlimit").unwrap_or("20");
     let _: usize = limit.parse().map_err(|_| "EUSAGE: invalid searchlimit")?;
-    let exclude = cfg
-        .get("searchexclude")
-        .unwrap_or("")
-        .split_whitespace()
-        .collect::<Vec<_>>();
-    if exclude.iter().any(|s| s.starts_with('/')) {
-        return Err("ENOTSUP: regex searchexclude".into());
+    let exclude = cfg.get("searchexclude").unwrap_or("").to_lowercase();
+    let mut literals = vec![];
+    let mut expressions = vec![];
+    for pattern in exclude.split_whitespace() {
+        if let Some(raw) = pattern.strip_prefix('/') {
+            let pattern = raw.strip_suffix('/').unwrap_or(raw);
+            let re = Regex::new(pattern).map_err(|_| "EUSAGE: invalid searchexclude expression")?;
+            expressions.push(re);
+        } else {
+            literals.push(pattern);
+        }
     }
     let mut url = super::ping::endpoint(
         cfg.get("registry").ok_or("Invalid registry")?,
@@ -70,7 +98,9 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
         let name = plain(p["name"].as_str().ok_or("missing search package name")?);
         let (maintainers, keywords) = words(p);
         let haystack = format!("{name} {maintainers} {}", keywords.join(" ")).to_lowercase();
-        if exclude.iter().any(|s| haystack.contains(s)) {
+        if literals.iter().any(|s| haystack.contains(s))
+            || expressions.iter().any(|re| re.is_match(&haystack))
+        {
             continue;
         }
         packages.push(p);

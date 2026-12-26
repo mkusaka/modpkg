@@ -97,6 +97,72 @@ pub fn reify(
 ) -> Result<(), String> {
     reify_quiet(cfg, ideal, run_root_scripts, false)
 }
+pub(super) fn extract_node(
+    cfg: &modpkg_config::Config,
+    root: &serde_json::Value,
+    node: &modpkg_arborist::Node,
+    dest: &Path,
+) -> Result<(), Error> {
+    let url = node.package["resolved"]
+        .as_str()
+        .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+    if url.starts_with("git+") {
+        if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
+            return Err(Error::new("EALLOWGIT", &node.name));
+        }
+        let declared = ["dependencies", "devDependencies", "optionalDependencies"]
+            .iter()
+            .filter_map(|k| root[*k][&node.name].as_str())
+            .any(|s| {
+                modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new("."))
+                    .is_ok_and(|spec| modpkg_pacote::git::matches_origin(&spec, url))
+            });
+        if !declared || node.location != format!("node_modules/{}", node.name) {
+            return Err(Error::new(
+                "EALLOWGIT",
+                "Only directly declared Git sources are supported",
+            ));
+        }
+        let data = modpkg_pacote::git::tarball(cfg, url)
+            .map_err(|e| Error::new("EGITCHECKOUT", e.to_string()))?;
+        return modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()));
+    }
+    let sri = node.package["integrity"]
+        .as_str()
+        .ok_or_else(|| Error::new("EINTEGRITY", &node.name))?;
+    let remote = ["dependencies", "devDependencies", "optionalDependencies"]
+        .iter()
+        .filter_map(|k| root[*k][&node.name].as_str())
+        .filter_map(|s| modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new(".")).ok())
+        .find(|spec| spec.kind == modpkg_npm_package_arg::Kind::Remote);
+    let data = if let Some(spec) =
+        remote.filter(|_| node.location == format!("node_modules/{}", node.name))
+    {
+        if !modpkg_pacote::remote::matches_origin(&spec, url) {
+            return Err(Error::new("EALLOWREMOTE", "Remote source mismatch"));
+        }
+        modpkg_pacote::remote::tarball(cfg, url, sri)
+    } else if url.starts_with("file:") {
+        if cfg.get("allow-file") == Some("none") {
+            return Err(Error::new("EALLOWFILE", &node.name));
+        }
+        modpkg_pacote::file::tarball(Path::new("."), url, sri)
+    } else {
+        let registry = url::Url::parse(cfg.registry_for(node.package_name()))
+            .map_err(|_| Error::new("EREGISTRY", "Invalid registry"))?;
+        let remote = url::Url::parse(url).map_err(|_| Error::new("ERESOLVED", &node.name))?;
+        if remote.origin() != registry.origin() {
+            if cfg.get("allow-remote") != Some("all") {
+                return Err(Error::new("EALLOWREMOTE", &node.name));
+            }
+            modpkg_pacote::remote::tarball(cfg, url, sri)
+        } else {
+            modpkg_pacote::tarball_with_config(url, sri, cfg)
+        }
+    }
+    .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
+    modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
+}
 pub fn reify_quiet(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
@@ -109,70 +175,7 @@ pub fn reify_quiet(
     } else {
         modpkg_package_json::PackageJson::load(Path::new("."))?.content
     };
-    let extract = |node: &modpkg_arborist::Node, dest: &Path| {
-        let url = node.package["resolved"]
-            .as_str()
-            .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
-        if url.starts_with("git+") {
-            if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
-                return Err(Error::new("EALLOWGIT", &node.name));
-            }
-            let declared = ["dependencies", "devDependencies", "optionalDependencies"]
-                .iter()
-                .filter_map(|k| root[*k][&node.name].as_str())
-                .any(|s| {
-                    modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new("."))
-                        .is_ok_and(|spec| modpkg_pacote::git::matches_origin(&spec, url))
-                });
-            if !declared || node.location != format!("node_modules/{}", node.name) {
-                return Err(Error::new(
-                    "EALLOWGIT",
-                    "Only directly declared Git sources are supported",
-                ));
-            }
-            let data = modpkg_pacote::git::tarball(cfg, url)
-                .map_err(|e| Error::new("EGITCHECKOUT", e.to_string()))?;
-            return modpkg_pacote::extract(&data, dest)
-                .map_err(|e| Error::new("ETAR", e.to_string()));
-        }
-        let sri = node.package["integrity"]
-            .as_str()
-            .ok_or_else(|| Error::new("EINTEGRITY", &node.name))?;
-        let remote = ["dependencies", "devDependencies", "optionalDependencies"]
-            .iter()
-            .filter_map(|k| root[*k][&node.name].as_str())
-            .filter_map(|s| {
-                modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new(".")).ok()
-            })
-            .find(|spec| spec.kind == modpkg_npm_package_arg::Kind::Remote);
-        let data = if let Some(spec) =
-            remote.filter(|_| node.location == format!("node_modules/{}", node.name))
-        {
-            if !modpkg_pacote::remote::matches_origin(&spec, url) {
-                return Err(Error::new("EALLOWREMOTE", "Remote source mismatch"));
-            }
-            modpkg_pacote::remote::tarball(cfg, url, sri)
-        } else if url.starts_with("file:") {
-            if cfg.get("allow-file") == Some("none") {
-                return Err(Error::new("EALLOWFILE", &node.name));
-            }
-            modpkg_pacote::file::tarball(Path::new("."), url, sri)
-        } else {
-            let registry = url::Url::parse(cfg.registry_for(node.package_name()))
-                .map_err(|_| Error::new("EREGISTRY", "Invalid registry"))?;
-            let remote = url::Url::parse(url).map_err(|_| Error::new("ERESOLVED", &node.name))?;
-            if remote.origin() != registry.origin() {
-                if cfg.get("allow-remote") != Some("all") {
-                    return Err(Error::new("EALLOWREMOTE", &node.name));
-                }
-                modpkg_pacote::remote::tarball(cfg, url, sri)
-            } else {
-                modpkg_pacote::tarball_with_config(url, sri, cfg)
-            }
-        }
-        .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
-        modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
-    };
+    let extract = |node: &modpkg_arborist::Node, dest: &Path| extract_node(cfg, &root, node, dest);
     let arb = Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let dry = cfg.get("dry-run") == Some("true");
     let actual = if ideal.is_some() {
@@ -186,7 +189,7 @@ pub fn reify_quiet(
         (tree, false) => {
             let limit = cfg
                 .get("maxsockets")
-                .unwrap_or("8")
+                .unwrap_or(if cfg.offline() { "1" } else { "8" })
                 .parse::<usize>()
                 .map_err(|_| "Invalid maxsockets")?;
             arb.reify_parallel(tree, options, limit, extract)
@@ -215,7 +218,7 @@ pub fn reify_quiet(
             .iter()
             .filter(|(k, _)| k.starts_with("node_modules/"))
         {
-            if omitted(loc) {
+            if omitted(loc) || n.package["inBundle"] == true {
                 continue;
             }
             match actual.as_ref().and_then(|t| t.inventory.get(loc)) {
