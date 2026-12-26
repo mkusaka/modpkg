@@ -17,7 +17,7 @@ fn init_prefix_root() {
     let pkg: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(pkg["name"], "example");
     assert_eq!(pkg["type"], "commonjs");
-    assert!(!run(&["init", "-y"]).status.success());
+    assert!(run(&["init", "-y"]).status.success());
     assert_eq!(fs::read(root.join("package.json")).unwrap(), bytes);
     for (cmd, path) in [
         ("prefix", root.clone()),

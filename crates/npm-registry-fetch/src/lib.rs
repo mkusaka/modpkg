@@ -1,5 +1,7 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
+mod pool;
+use pool::agent_for;
 pub mod web_login;
 use modpkg_config::Config;
 use std::{
@@ -42,9 +44,12 @@ fn setting(c: &Config, key: &str, default: u64) -> io::Result<u64> {
             .map_err(|_| Error::new(ErrorKind::InvalidInput, format!("invalid {key}")))
     })
 }
-fn agent_for(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
+fn new_agent(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
     let timeout = setting(c, "fetch-timeout", 300_000)?;
+    let idle = setting(c, "maxsockets", 15)?.clamp(1, 128) as usize;
     let mut cfg = ureq::Agent::config_builder()
+        .max_idle_connections(idle)
+        .max_idle_connections_per_host(idle)
         .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
         .max_redirects(0);
     if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
@@ -258,12 +263,16 @@ fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<Vec<u8>> {
                 current = checked_url(next.as_str())?;
                 continue;
             }
-            return response
+            match response
                 .body_mut()
                 .with_config()
                 .limit(256 * 1024 * 1024)
                 .read_to_vec()
-                .map_err(|_| Error::other("failed to read registry response"));
+            {
+                Ok(bytes) => return Ok(bytes),
+                Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) if attempt < retries => break,
+                Err(_) => return Err(Error::other("failed to read registry response")),
+            }
         }
         std::thread::sleep(Duration::from_millis(delay));
         delay = delay.saturating_mul(factor).min(cap);
@@ -325,6 +334,43 @@ mod tests {
         assert!(header("http://reg.example/team/pkg").is_err());
         assert!(!public_metadata("https://reg.example/team/pkg", &c).unwrap());
         assert!(!public_metadata("https://other.example/pkg?token=secret", &c).unwrap());
+    }
+    #[test]
+    fn tls_settings_do_not_cross_configurations() {
+        let url = Url::parse("https://registry.example/a").unwrap();
+        let first = settings(&[]);
+        agent_for(&url, &first).unwrap();
+        let other = settings(&[("cafile", "missing.pem")]);
+        assert!(agent_for(&url, &other).is_err());
+        agent_for(&url, &first.clone()).unwrap();
+    }
+    #[test]
+    fn retry_truncated_idempotent_response() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/pkg", server.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            for body in ["part", "complete"] {
+                let (mut conn, _) = server.accept().unwrap();
+                let mut buf = Vec::new();
+                while !buf.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    conn.read_exact(&mut byte).unwrap();
+                    buf.push(byte[0]);
+                }
+                write!(
+                    conn,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let c = settings(&[
+            ("fetch-retries", "1"),
+            ("fetch-retry-mintimeout", "0"),
+            ("fetch-timeout", "2000"),
+        ]);
+        assert_eq!(get_with_config(&url, &c).unwrap(), b"complete");
+        worker.join().unwrap();
     }
     #[test]
     fn retries_and_redirects() {

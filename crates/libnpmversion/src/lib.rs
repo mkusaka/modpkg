@@ -10,6 +10,9 @@ pub struct Options {
     pub allow_same_version: bool,
     pub git_tag_version: bool,
     pub commit_hooks: bool,
+    pub force: bool,
+    pub sign_git_tag: bool,
+    pub sign_git_commit: bool,
     pub tag_version_prefix: String,
     pub message: String,
 }
@@ -22,6 +25,9 @@ impl Default for Options {
             allow_same_version: false,
             git_tag_version: false,
             commit_hooks: true,
+            force: false,
+            sign_git_tag: false,
+            sign_git_commit: false,
             tag_version_prefix: "v".into(),
             message: "v%s".into(),
         }
@@ -89,6 +95,9 @@ fn commit(root: &Path, new: &str, opts: &Options, lock: bool) -> Result<(), Stri
     }
     git(root, &["add", "--", "package.json"])?;
     let mut args = vec!["commit", "-m", &message];
+    if opts.sign_git_commit {
+        args.push("-S");
+    }
     if !opts.commit_hooks {
         args.push("--no-verify");
     }
@@ -99,11 +108,22 @@ fn commit(root: &Path, new: &str, opts: &Options, lock: bool) -> Result<(), Stri
     args.extend(files);
     git(root, &args)?;
     let tag = format!("{}{new}", opts.tag_version_prefix);
-    git(root, &["tag", "-m", &message, "--", &tag])?;
+    let mut args = vec!["tag"];
+    if opts.sign_git_tag {
+        args.push("-s");
+    }
+    if opts.allow_same_version {
+        args.push("-f");
+    }
+    args.extend(["-m", &message, "--", &tag]);
+    git(root, &args)?;
     Ok(())
 }
 
 pub fn version(root: &Path, requested: &str, opts: &Options) -> Result<String, String> {
+    if root.join("package.json").is_symlink() {
+        return Err("Refusing to update a symlinked manifest".into());
+    }
     let mut pkg = PackageJson::load(root)?;
     let old = pkg.content["version"]
         .as_str()
@@ -115,12 +135,17 @@ pub fn version(root: &Path, requested: &str, opts: &Options) -> Result<String, S
         && git(root, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s == "true");
     if do_git {
         if !git(root, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
-            return Err("Git working directory not clean.".into());
+            if !opts.force {
+                return Err("Git working directory not clean.".into());
+            }
+            eprintln!("mod warn version Git working directory not clean, proceeding forcefully.");
         }
         let tag = format!("{}{new}", opts.tag_version_prefix);
         let reference = format!("refs/tags/{tag}");
         git(root, &["check-ref-format", &reference])?;
-        if git(root, &["show-ref", "--verify", "--quiet", &reference]).is_ok() {
+        if !opts.allow_same_version
+            && git(root, &["show-ref", "--verify", "--quiet", &reference]).is_ok()
+        {
             return Err(format!("Tag already exists: {tag}"));
         }
     }
@@ -130,6 +155,7 @@ pub fn version(root: &Path, requested: &str, opts: &Options) -> Result<String, S
         }
         let mut options = RunOptions::new(root, event);
         options.inherit = true;
+        options.env.insert("npm_command".into(), "version".into());
         options.env.insert("npm_old_version".into(), old.clone());
         options.env.insert("npm_new_version".into(), new.clone());
         let out = run_script_pkg(&options, &pkg.content).map_err(|e| e.to_string())?;

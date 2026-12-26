@@ -1,0 +1,19 @@
+[package]
+name = "modpkg-init-package-json"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "init-package-json"
+repository = "https://github.com/npm/init-package-json"
+revision = "v9.0.0"
+
+[dependencies]
+modpkg-config = { path = "../config" }
+modpkg-node-semver = { path = "../node-semver" }
+modpkg-package-json = { path = "../package-json" }
+modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
+serde_json = { version = "1", features = ["preserve_order"] }
+spdx = "0.10"

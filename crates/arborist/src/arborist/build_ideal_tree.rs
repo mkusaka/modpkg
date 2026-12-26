@@ -197,6 +197,7 @@ impl Arborist {
                 ));
             }
         }
+        self.resolve_patches(&mut tree)?;
         Ok(tree)
     }
 }

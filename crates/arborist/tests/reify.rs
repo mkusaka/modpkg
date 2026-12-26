@@ -1026,3 +1026,119 @@ fn bounded_extraction_joins_workers_before_rollback() {
         .join(format!(".modpkg-stage-{}", std::process::id()))
         .exists());
 }
+
+// Local translations of test/patch.js and reify patch integrity cases.
+#[test]
+fn patched_registry_install_frozen_replay_and_failure_atomicity() {
+    let p = Project::new("patched");
+    let root = json!({"dependencies":{"a":"^1"},"patchedDependencies":{"a@1.0.0":"patch.diff"}});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let patch = p.0.path.join("patch.diff");
+    let changes="--- a/index.js\n+++ b/index.js\n@@ -1,2 +1,2 @@\n first\n-before\n+after\n--- /dev/null\n+++ b/new/added.js\n@@ -0,0 +1 @@\n+created\n--- a/gone.js\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n";
+    fs::write(&patch, changes).unwrap();
+    let build = || {
+        p.0.build_ideal_tree_at(root.clone(), None, &[], |_| {
+            Ok(lockfile()["packages"]["node_modules/a"].clone())
+        })
+        .unwrap()
+    };
+    let tree = build();
+    let lock = tree.lockfile().unwrap();
+    assert_eq!(lock["lockfileVersion"], 4);
+    assert_eq!(
+        lock["packages"]["node_modules/a"]["patched"]["path"],
+        "patch.diff"
+    );
+    assert!(lock["packages"]["node_modules/a"]["patched"]["integrity"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha512-"));
+    assert_eq!(tree.lockfile_v3().unwrap_err().code, "ELOCKFILEVERSION");
+    p.write(&lock);
+    let extract = |_: &modpkg_arborist::Node, path: &std::path::Path| {
+        fs::write(
+            path.join("package.json"),
+            r#"{"name":"a","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(path.join("index.js"), "first\nbefore\n").unwrap();
+        fs::write(path.join("gone.js"), "gone\n").unwrap();
+        Ok(())
+    };
+    p.0.reify_tree(tree, Default::default(), extract).unwrap();
+    let frozen = p.0.reify(extract).unwrap();
+    assert_eq!(frozen.hidden_lockfile().unwrap()["lockfileVersion"], 3);
+    let dir = p.0.path.join("node_modules/a");
+    assert_eq!(
+        fs::read_to_string(dir.join("index.js")).unwrap(),
+        "first\nafter\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("new/added.js")).unwrap(),
+        "created\n"
+    );
+    assert!(!dir.join("gone.js").exists());
+    fs::write(&patch, changes.replace("-before", "-invalid")).unwrap();
+    assert_eq!(p.0.frozen_tree().unwrap_err().code, "EPATCHINTEGRITY");
+    assert_eq!(
+        p.0.reify_tree(build(), Default::default(), extract)
+            .unwrap_err()
+            .code,
+        "EPATCHFAILED"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("index.js")).unwrap(),
+        "first\nafter\n"
+    );
+    fs::write(&patch, changes.replace("b/new/added.js", "b/../../outside")).unwrap();
+    assert_eq!(
+        p.0.reify_tree(build(), Default::default(), extract)
+            .unwrap_err()
+            .code,
+        "EPATCHUNSAFE"
+    );
+    assert!(!p.0.path.join("outside").exists());
+    let prior = p.0.load_virtual().unwrap();
+    let clean =
+        p.0.build_ideal_tree_at(
+            json!({"dependencies":{"a":"^1"}}),
+            Some(&prior),
+            &[],
+            |_| panic!("pinned"),
+        )
+        .unwrap();
+    assert!(clean.lockfile().unwrap()["packages"]["node_modules/a"]["patched"].is_null());
+}
+
+#[test]
+fn patch_selector_and_source_errors() {
+    let p = Project::new("patch-errors");
+    for (settings, code) in [
+        (json!({"b":"unused.patch"}), "EPATCHUNUSED"),
+        (json!({"a":"file.patch"}), "EPATCHNOTFOUND"),
+        (json!({"a":"../other.patch"}), "EPATCHUNSAFE"),
+        (
+            json!({"a@>=1":"one.patch","a@<2":"two.patch"}),
+            "EPATCHAMBIGUOUS",
+        ),
+    ] {
+        let root = json!({"dependencies":{"a":"^1"},"patchedDependencies":settings});
+        let err =
+            p.0.build_ideal_tree_at(root, None, &[], |_| {
+                Ok(lockfile()["packages"]["node_modules/a"].clone())
+            })
+            .unwrap_err();
+        assert_eq!(err.code, code);
+        p.assert_preserved();
+    }
+}
+
+#[test]
+fn npm_omits_empty_dependency_maps_from_the_lock() {
+    let project = Project::new("empty-declarations");
+    project.write(&lockfile());
+    project.0.reify(|_,dest|{
+        fs::write(dest.join("package.json"),r#"{"name":"a","version":"1.0.0","peerDependencies":{},"dependencies":{},"optionalDependencies":{},"peerDependenciesMeta":{}}"#).unwrap();
+        Ok(())
+    }).unwrap();
+}

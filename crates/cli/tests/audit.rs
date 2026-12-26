@@ -161,3 +161,113 @@ fn malformed_response_is_not_a_clean_report() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("EAUDIT"));
     }
 }
+
+#[test]
+fn audit_fix_dry_run_plans_only_verified_compatible_versions() {
+    use std::io::{BufRead, BufReader};
+    for rejected in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let root = json!({"name":"app","version":"1.0.0","dependencies":{"alias":"npm:example@~1.0.0","pinned":"1.0.0"}});
+        let lock = json!({"lockfileVersion":3,"packages":{"":root,"node_modules/alias":{"name":"example","version":"1.0.0"},"node_modules/pinned":{"version":"1.0.0"}}});
+        fs::write(d.join("package-lock.json"), lock.to_string()).unwrap();
+        fs::write(d.join("package.json"), root.to_string()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        fs::write(
+            d.join(".npmrc"),
+            format!(
+                "registry=http://{}/\nfetch-timeout=3000\nfetch-retries=0",
+                listener.local_addr().unwrap()
+            ),
+        )
+        .unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut versions = json!({});
+            for v in ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.1.0", "2.0.0"] {
+                versions[v] = json!({"name":"example","version":v});
+            }
+            versions["1.0.3"]["dependencies"] = json!({"other":"1.0.0"});
+            let pack = json!({"name":"example","versions":versions,"dist-tags":{"latest":"2.0.0"}});
+            let advisory = json!({"id":13,"title":"Synthetic","severity":"high","vulnerable_versions":"<=1.0.1"});
+            let initial = json!({"example":[advisory],"pinned":[advisory]});
+            let mut checked = json!({"pinned":[advisory]});
+            if rejected {
+                checked["example"] = json!([{"id":14,"title":"Another advisory","severity":"low","vulnerable_versions":"1.0.2"}]);
+            }
+            for (version, response) in [
+                (Some("1.0.0"), initial),
+                (None, pack),
+                (Some("1.0.2"), checked),
+            ] {
+                let (stream, _) = listener.accept().unwrap();
+                let mut input = BufReader::new(stream);
+                let mut line = String::new();
+                input.read_line(&mut line).unwrap();
+                let request = if version.is_some() {
+                    "POST /-/npm/v1/security/advisories/bulk "
+                } else {
+                    "GET /example "
+                };
+                assert!(line.starts_with(request), "{line}");
+                let mut size = 0;
+                loop {
+                    line.clear();
+                    assert_ne!(input.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(len) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
+                        size = len.trim().parse::<usize>().unwrap();
+                    }
+                }
+                if let Some(version) = version {
+                    let mut bytes = vec![0; size];
+                    input.read_exact(&mut bytes).unwrap();
+                    let body: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(body, json!({"example":[version],"pinned":["1.0.0"]}));
+                }
+                let body = response.to_string();
+                write!(
+                    input.get_mut(),
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let out = invoke(d, &["audit", "fix", "--dry-run", "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(!out.stdout.is_empty(), "{out:?}");
+        let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            summary["changed"],
+            if rejected { 0 } else { 1 },
+            "{summary}"
+        );
+        assert_eq!(summary["audit"]["auditReportVersion"], 2);
+        assert_eq!(
+            summary["audit"]["metadata"]["vulnerabilities"]["total"],
+            if rejected { 2 } else { 1 }
+        );
+        assert_eq!(
+            summary["audit"]["vulnerabilities"]["pinned"]["fixAvailable"],
+            false
+        );
+        if !rejected {
+            let change = &summary["change"][0];
+            assert_eq!(change["from"]["name"], "alias");
+            assert_eq!(change["from"]["version"], "1.0.0");
+            assert_eq!(change["to"]["version"], "1.0.2");
+        }
+        assert!(!d.join("node_modules").exists());
+        assert_eq!(
+            fs::read_to_string(d.join("package.json")).unwrap(),
+            root.to_string()
+        );
+        assert_eq!(
+            fs::read_to_string(d.join("package-lock.json")).unwrap(),
+            lock.to_string()
+        );
+        worker.join().unwrap();
+    }
+}

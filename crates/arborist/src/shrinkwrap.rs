@@ -14,6 +14,32 @@ pub struct Shrinkwrap {
 }
 
 impl Shrinkwrap {
+    pub(crate) fn validate_install_format(&self) -> Result<(), Error> {
+        if self.version == 4
+            && !self
+                .packages
+                .values()
+                .any(|meta| meta["patched"].is_object())
+            || self.version < 4
+                && self
+                    .packages
+                    .values()
+                    .any(|meta| meta.get("patched").is_some())
+            || [
+                "patches",
+                "packageExtensionsHash",
+                "npmExtensionHash",
+                "packageExtensionsApplied",
+                "npmExtensionApplied",
+            ]
+            .iter()
+            .any(|k| self.extra.contains_key(*k))
+        {
+            return Err(Error::new("ENOTSUP", "Unsupported lockfile metadata"));
+        }
+        Ok(())
+    }
+
     pub fn load(root: &Path) -> Result<Self, Error> {
         let bytes = fs::read(root.join("package-lock.json")).map_err(|err| match err.kind() {
             ErrorKind::NotFound => Error::new(
@@ -128,10 +154,10 @@ impl Shrinkwrap {
         }
         let pkg = &node.package;
         for key in [
-            "patched",
+            "packageExtensionsHash",
+            "npmExtensionHash",
             "packageExtensionsApplied",
             "npmExtensionApplied",
-            "patchedDependencies",
             "packageExtensions",
         ] {
             if meaningful(&pkg[key]) {
@@ -180,7 +206,7 @@ impl Shrinkwrap {
         if node.is_top() && pkg["devDependencies"].is_object() {
             meta.insert("devDependencies".into(), pkg["devDependencies"].clone());
         }
-        for key in ["integrity", "inBundle", "resolved"] {
+        for key in ["integrity", "inBundle", "resolved", "patched"] {
             if meaningful(&pkg[key]) {
                 meta.insert(key.into(), pkg[key].clone());
             }
@@ -223,6 +249,20 @@ impl Shrinkwrap {
 impl crate::Tree {
     /// Produce a new v3 package table. Does not rewrite an existing lockfile.
     pub fn lockfile_v3(&self) -> Result<Value, Error> {
+        if self
+            .inventory
+            .iter()
+            .any(|(_, n)| n.package.get("patched").is_some())
+        {
+            return Err(Error::new(
+                "ELOCKFILEVERSION",
+                "Patched dependency requires lockfile v4",
+            ));
+        }
+        self.package_table()
+    }
+
+    fn package_table(&self) -> Result<Value, Error> {
         let root = self
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing root"))?;
@@ -270,6 +310,7 @@ impl crate::Tree {
                         && !matches!(
                             key.as_str(),
                             "name"
+                                | "patched"
                                 | "integrity"
                                 | "resolved"
                                 | "devDependencies"

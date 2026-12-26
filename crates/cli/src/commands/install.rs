@@ -65,8 +65,27 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "--no-save" => save = Some(false),
             "-S" | "--save" => save = Some(true),
             "-E" | "--save-exact" => exact = true,
-            "--maxsockets" | "--allow-remote" | "--allow-git" | "--allow-file" | "--omit"
-            | "--include" | "--registry" | "--cache" | "--min-release-age" | "--before" => {
+            "--fetch-timeout"
+            | "--fetch-retries"
+            | "--fetch-retry-factor"
+            | "--fetch-retry-mintimeout"
+            | "--fetch-retry-maxtimeout"
+            | "--cafile"
+            | "--proxy"
+            | "--https-proxy"
+            | "--noproxy"
+            | "--cache-min"
+            | "--cache-max"
+            | "--maxsockets"
+            | "--allow-remote"
+            | "--allow-git"
+            | "--allow-file"
+            | "--omit"
+            | "--include"
+            | "--registry"
+            | "--cache"
+            | "--min-release-age"
+            | "--before" => {
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
             }
@@ -94,18 +113,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
     };
-    let lock = if let Some(bytes) = &previous {
-        let data: Value =
-            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                .map_err(|e| e.to_string())?;
-        if !matches!(data["lockfileVersion"].as_u64(), Some(1..=3))
-            || data.get("patches").is_some()
-            || data.get("packageExtensionsHash").is_some()
-            || data.get("npmExtensionHash").is_some()
-        {
-            return Err("ENOTSUP: changing this lockfile format is unsupported".into());
-        }
-        Some(arb.load_virtual().map_err(|e| e.to_string())?)
+    let lock = if previous.is_some() {
+        Some(arb.load_virtual_for_install().map_err(|e| e.to_string())?)
     } else {
         None
     };

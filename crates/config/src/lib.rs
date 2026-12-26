@@ -30,6 +30,7 @@ pub enum Source {
 
 #[derive(Clone, Default)]
 pub struct Config {
+    session: std::sync::Arc<()>,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
     interpolated: BTreeSet<String>,
@@ -265,6 +266,29 @@ impl Config {
     }
     pub fn cache(&self) -> PathBuf {
         Path::new(self.get("cache").unwrap_or(".npm")).join("_cacache")
+    }
+    /// Identity shared by clones of this immutable configuration. A weak
+    /// reference lets a transport drop idle connections after an install.
+    pub fn session(&self) -> std::sync::Weak<()> {
+        std::sync::Arc::downgrade(&self.session)
+    }
+    pub fn prefer_offline(&self) -> bool {
+        for values in self.layers.values().rev() {
+            let value = |key: &str| values.get(key).and_then(|v| v.last()).map(String::as_str);
+            if value("prefer-online") == Some("true") || value("cache-max") == Some("0") {
+                return false;
+            }
+            if let Some(flag) = value("prefer-offline") {
+                return flag == "true";
+            }
+            if value("cache-min")
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|n| n >= 9999)
+            {
+                return true;
+            }
+        }
+        false
     }
     pub fn offline(&self) -> bool {
         self.get("offline") == Some("true")

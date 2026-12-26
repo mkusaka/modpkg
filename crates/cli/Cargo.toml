@@ -76,3 +76,5 @@ path = "../libnpmdiff"
 path = "../bin-links"
 [dependencies.modpkg-validate-npm-package-name]
 path = "../validate-npm-package-name"
+[dependencies.modpkg-init-package-json]
+path = "../init-package-json"

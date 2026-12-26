@@ -130,7 +130,7 @@ pub fn index_packument(url: &str, c: &Config) -> std::io::Result<()> {
 pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
     let shared = modpkg_npm_registry_fetch::public_metadata(url, c).map_err(|e| e.to_string())?;
     let path = index_path(url, c).map_err(|e| e.to_string())?;
-    if shared && (c.offline() || c.get("prefer-offline") == Some("true")) {
+    if shared && (c.offline() || c.prefer_offline()) {
         match read_packument(&path, url, c) {
             Ok(pack) => return Ok(pack),
             Err(e) if c.offline() && e.kind() != std::io::ErrorKind::NotFound => {

@@ -6,6 +6,16 @@ use std::fs;
 impl Arborist {
     pub fn load_virtual(&self) -> Result<Tree, Error> {
         let lock = Shrinkwrap::load(&self.path)?;
+        self.virtual_with_manifest(lock)
+    }
+
+    pub fn load_virtual_for_install(&self) -> Result<Tree, Error> {
+        let lock = Shrinkwrap::load(&self.path)?;
+        lock.validate_install_format()?;
+        self.virtual_with_manifest(lock)
+    }
+
+    fn virtual_with_manifest(&self, lock: Shrinkwrap) -> Result<Tree, Error> {
         let manifest = fs::read(self.path.join("package.json"))
             .ok()
             .and_then(|data| serde_json::from_slice(&data).ok());

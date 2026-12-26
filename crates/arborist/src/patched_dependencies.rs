@@ -55,3 +55,118 @@ fn exact_then_subset_then_name() {
     }
     assert!(match_selector(["x@>=1", "x@<3"].into_iter(), "x", "2.1.0").is_err());
 }
+
+use crate::{patch, Arborist, Error, Node, Tree};
+use modpkg_npm_package_arg::{resolve, Kind};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
+
+impl Arborist {
+    /// Resolve only the project root's selectors. Never use a dependency's
+    /// package.json as instructions to read or apply a patch.
+    fn patches(&self, tree: &Tree) -> Result<HashMap<String, Value>, Error> {
+        let root = tree
+            .root()
+            .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
+        let mut result = HashMap::new();
+        let mut used = HashSet::new();
+        let settings = &root.package["patchedDependencies"];
+        let map =
+            if settings.is_null() {
+                None
+            } else {
+                Some(settings.as_object().ok_or_else(|| {
+                    Error::new("EPATCHFAILED", "Expected patchedDependencies object")
+                })?)
+            };
+        for (loc, node) in tree.inventory.iter() {
+            if loc.is_empty() {
+                continue;
+            }
+            if (node.target.is_some() || node.is_top())
+                && !node.package["patchedDependencies"].is_null()
+            {
+                return Err(Error::new("EPATCHWORKSPACE", loc));
+            }
+            let Some(map) = map else { continue };
+            let Some(key) = match_selector(
+                map.keys().map(String::as_str),
+                &node.name,
+                node.version.as_deref().unwrap_or_default(),
+            )
+            .map_err(|keys| Error::new("EPATCHAMBIGUOUS", keys.join(", ")))?
+            else {
+                continue;
+            };
+            if node.target.is_some()
+                || node.is_top()
+                || node.edges_in.is_empty()
+                || node.edges_in.iter().any(|(from, name)| {
+                    let edge = &tree.inventory.nodes[from].edges_out[name];
+                    !resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(|arg| {
+                        matches!(
+                            arg.kind,
+                            Kind::Tag | Kind::Version | Kind::Range | Kind::Alias
+                        )
+                    })
+                })
+            {
+                return Err(Error::new("EPATCHNONREGISTRY", loc));
+            }
+            let file = map[key]
+                .as_str()
+                .ok_or_else(|| Error::new("EPATCHUNSAFE", key))?;
+            let (_, integrity) = patch::read(&self.path, file)?;
+            result.insert(loc.to_owned(), json!({"path":file,"integrity":integrity}));
+            used.insert(key);
+        }
+        if let Some(map) = map {
+            if let Some(key) = map.keys().find(|key| !used.contains(key.as_str())) {
+                return Err(Error::new("EPATCHUNUSED", key));
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn resolve_patches(&self, tree: &mut Tree) -> Result<(), Error> {
+        let mut patches = self.patches(tree)?;
+        for (loc, node) in &mut tree.inventory.nodes {
+            let pkg = node.package.as_object_mut().unwrap();
+            pkg.shift_remove("patched");
+            if let Some(meta) = patches.remove(loc) {
+                pkg.insert("patched".into(), meta);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_patches(&self, tree: &Tree) -> Result<(), Error> {
+        let patches = self.patches(tree)?;
+        for (loc, node) in tree.inventory.iter() {
+            if node.package.get("patched") != patches.get(loc) {
+                return Err(Error::new(
+                    "EPATCHINTEGRITY",
+                    format!("Lockfile patch does not match project at {loc}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_patch(&self, node: &Node, dest: &Path) -> Result<(), Error> {
+        let Some(meta) = node.package.get("patched") else {
+            return Ok(());
+        };
+        let file = meta["path"]
+            .as_str()
+            .ok_or_else(|| Error::new("EPATCHUNSAFE", &node.location))?;
+        let (text, integrity) = patch::read(&self.path, file)?;
+        if meta["integrity"] != integrity {
+            return Err(Error::new("EPATCHINTEGRITY", file));
+        }
+        patch::apply(dest, &text)
+    }
+}

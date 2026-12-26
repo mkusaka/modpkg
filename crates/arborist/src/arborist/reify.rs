@@ -93,7 +93,10 @@ fn check_supported(pkg: &Value) -> Result<(), Error> {
     }
 
     for key in [
-        "patchedDependencies",
+        "packageExtensionsApplied",
+        "npmExtensionApplied",
+        "packageExtensionsHash",
+        "npmExtensionHash",
         "packageExtensions",
         "bundleDependencies",
         "bundledDependencies",
@@ -128,12 +131,7 @@ impl Arborist {
         if lock.packages.is_empty() {
             lock.packages.insert(String::new(), serde_json::json!({}));
         }
-        if lock.version > 3 {
-            return Err(Error::new(
-                "ENOTSUP",
-                "Installation of lockfile v4 is unsupported",
-            ));
-        }
+        lock.validate_install_format()?;
         let pkg = read_manifest(&self.path)?;
         check_supported(&pkg)?;
         let root = lock
@@ -157,6 +155,7 @@ impl Arborist {
         if self.legacy_peer_deps {
             tree.prune_extraneous();
         }
+        self.verify_patches(&tree)?;
         Self::validate_graph(&tree)?;
         Ok(tree)
     }
@@ -438,6 +437,7 @@ impl Arborist {
                 .collect(),
         };
         self.validate_lock(&lock, options, &tree.overlays)?;
+        self.verify_patches(tree)?;
         Self::validate_graph(tree)
     }
 
@@ -535,32 +535,21 @@ impl Arborist {
                         }
                         return Err(error);
                     }
+                    self.apply_patch(node, &dest)?;
                     let pkg = read_manifest(&dest)?;
                     check_supported(&pkg)?;
-                    if pkg["optionalDependencies"] != node.package["optionalDependencies"] {
-                        return Err(Error::new(
-                            "EINVALIDPACKAGEDATA",
-                            format!("Unexpected optional dependencies at {location}"),
-                        ));
-                    }
-                    if pkg["peerDependencies"] != node.package["peerDependencies"]
-                        || pkg["peerDependenciesMeta"] != node.package["peerDependenciesMeta"]
-                    {
-                        return Err(Error::new(
-                            "EINVALIDPACKAGEDATA",
-                            format!("Unexpected peer declarations at {location}"),
-                        ));
-                    }
-                    if pkg["dependencies"] != node.package["dependencies"]
-                        && !(pkg["dependencies"].as_object().is_none_or(|o| o.is_empty())
-                            && node.package["dependencies"]
-                                .as_object()
-                                .is_none_or(|o| o.is_empty()))
-                    {
-                        return Err(Error::new(
-                            "EINVALIDPACKAGEDATA",
-                            format!("Unexpected dependency declarations at {location}"),
-                        ));
+                    for (field, description) in [
+                        ("optionalDependencies", "optional dependencies"),
+                        ("peerDependencies", "peer declarations"),
+                        ("peerDependenciesMeta", "peer declarations"),
+                        ("dependencies", "dependency declarations"),
+                    ] {
+                        if !crate::diff::same_declarations(&pkg[field], &node.package[field]) {
+                            return Err(Error::new(
+                                "EINVALIDPACKAGEDATA",
+                                format!("Unexpected {description} at {location}"),
+                            ));
+                        }
                     }
                     if pkg["name"] != node.package_name()
                         || pkg["version"] != node.package["version"]

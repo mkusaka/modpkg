@@ -41,6 +41,20 @@ try {
   oracle('ci', '--ignore-scripts', '--offline')
   assert.deepEqual(snapshot(), after)
   oracle('test')
+
+  // Exercise empty peer maps, optional native dependencies and nested bins.
+  write('package.json', JSON.stringify({name: 'server', version: '1.0.0',
+    dependencies: {express: '5.1.0'}, devDependencies: {vite: '6.3.5'}}))
+  write('index.html', '<script type="module" src="/entry.js"></script>')
+  write('entry.js', 'document.title = "fixture"')
+  oracle('install', '--ignore-scripts')
+  const server = snapshot()
+  run(mod, 'ci', '--offline', '--ignore-scripts')
+  run(process.execPath, '-e', 'require("express")()')
+  run(mod, 'install', '--offline', '--ignore-scripts')
+  run(mod, 'exec', '--', 'vite', 'build')
+  assert(existsSync(join(cwd, 'dist/index.html')))
+  assert.deepEqual(snapshot(), server)
 } finally {
   rmSync(cwd, { recursive: true, force: true })
 }

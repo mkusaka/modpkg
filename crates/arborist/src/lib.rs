@@ -50,4 +50,5 @@ pub use can_place_dep::{CanPlaceDep, Placement};
 pub mod audit_report;
 mod deepest_nesting_target;
 pub mod override_set;
+mod patch;
 pub mod patched_dependencies;

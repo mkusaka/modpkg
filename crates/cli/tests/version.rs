@@ -147,4 +147,91 @@ fn only_tag_when_explicit_and_clean() {
     run(root, &["patch", "--no-git-tag-version"], true);
     assert_eq!(run(root, &["from-git"], true), "v1.1.0");
     assert_eq!(git(&["status", "--porcelain"]), "");
+    let first = git(&["rev-parse", "v1.1.0^{}"]);
+    run(
+        root,
+        &[
+            "1.1.0",
+            "--allow-same-version",
+            "--git-tag-version",
+            "-m",
+            "same %s %s",
+        ],
+        true,
+    );
+    assert_ne!(git(&["rev-parse", "v1.1.0^{}"]), first);
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "same 1.1.0 1.1.0");
+    fs::write(root.join("unrelated"), "work in progress").unwrap();
+    git(&["add", "unrelated"]);
+    run(
+        root,
+        &[
+            "patch",
+            "--git-tag-version",
+            "--force",
+            "--tag-version-prefix=rel-",
+        ],
+        true,
+    );
+    assert_eq!(git(&["status", "--porcelain"]), "A  unrelated");
+    assert_eq!(git(&["cat-file", "-t", "rel-1.1.1"]), "tag");
+}
+
+#[test]
+fn workspace_version_and_explicit_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"root","version":"1.0.0","workspaces":["packages/*"]}).to_string(),
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        let path = root.join("packages").join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            json!({"name":name,"version":"2.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    let lock = json!({"name":"root","version":"1.0.0","lockfileVersion":3,"packages":{"":{"version":"1.0.0"},"packages/a":{"version":"2.0.0"},"packages/b":{"version":"2.0.0"}}});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let list: Value = serde_json::from_str(&run(root, &["--workspaces", "--json"], true)).unwrap();
+    assert_eq!(list["root"], "1.0.0");
+    assert_eq!(list["a"], "2.0.0");
+    assert_eq!(list["b"], "2.0.0");
+    assert_eq!(
+        run(root, &["patch", "-w", "b"], true).replace("\r\n", "\n"),
+        "b\nv2.0.1"
+    );
+    assert_eq!(read(root, "package-lock.json"), lock);
+    assert_eq!(
+        run(root, &["minor", "-w", "a", "--save"], true).replace("\r\n", "\n"),
+        "a\nv2.1.0"
+    );
+    let after = read(root, "package-lock.json");
+    assert_eq!(after["packages"]["packages/a"]["version"], "2.1.0");
+    assert_eq!(after["packages"]["packages/b"]["version"], "2.0.0");
+    assert_eq!(read(root, "package.json")["version"], "1.0.0");
+    assert_eq!(read(root, "packages/b/package.json")["version"], "2.0.1");
+}
+
+#[test]
+fn version_config_and_lifecycle_failures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "ignore-scripts=true\npreid=beta\ntag-version-prefix=release-\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"local","version":"1.2.3","scripts":{"version":"exit 1"}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(run(root, &["preminor"], true), "release-1.3.0-beta.0");
+    run(root, &["minor", "--no-ignore-scripts"], false);
+    assert_eq!(read(root, "package.json")["version"], "1.3.0");
 }

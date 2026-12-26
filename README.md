@@ -77,7 +77,7 @@ scripts and npm audit, removes installed modules before each sample and reports
 wall-clock times. It does not measure real network latency or application builds.
 
 To exercise real registry interoperability, run the following in an environment
-with network access. The script creates and removes a temporary React and
+with network access. The script creates and removes a temporary React, Express, Vite and
 TypeScript project. It checks byte-for-byte manifest and lockfile stability
 through an offline install, clean installs, rendering, compilation, dependency
 addition and a final npm clean install.

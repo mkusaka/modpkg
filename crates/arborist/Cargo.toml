@@ -6,6 +6,7 @@ license = "ISC"
 publish = false
 
 [dependencies]
+modpkg-ssri = { path = "../ssri" }
 globset = "0.4"
 modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-npm-install-checks = {path="../npm-install-checks"}

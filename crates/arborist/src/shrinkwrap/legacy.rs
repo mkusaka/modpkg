@@ -90,7 +90,15 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
 
 impl Tree {
     pub fn lockfile(&self) -> Result<Value, Error> {
-        let mut lock = self.lockfile_v3()?;
+        let mut lock = self.package_table()?;
+        if self
+            .inventory
+            .iter()
+            .any(|(_, node)| node.package.get("patched").is_some())
+        {
+            lock["lockfileVersion"] = 4.into();
+            return Ok(lock);
+        }
         if self.original.as_ref().is_some_and(|sw| sw.version == 2) {
             lock["lockfileVersion"] = 2.into();
             let deps = self.legacy_dependencies(&lock["packages"])?;

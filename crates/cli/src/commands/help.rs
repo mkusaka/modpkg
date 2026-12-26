@@ -143,8 +143,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "init",
-        "--yes",
-        "Create a local package manifest using defaults.",
+        "[initializer] [--yes] [--scope name] [--init-private] [-w path] [--include-workspace-root]",
+        "Initialize package manifests or invoke an installed create-* package. Workspace initialization registers paths without installing dependencies.",
     ),
     (
         "pkg",
@@ -178,8 +178,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "version",
-        "[version|major|minor|patch|premajor|preminor|prepatch|prerelease|from-git] [--preid id] [--ignore-scripts] [--git-tag-version]",
-        "Show versions or update the local package and lockfile. Git commits and tags require an explicit --git-tag-version.",
+        "[version|major|minor|patch|premajor|preminor|prepatch|prerelease|from-git] [--preid id] [--ignore-scripts] [--git-tag-version] [-w name] [--save]",
+        "Show versions or update the local package and lockfile. Git commits and tags require an explicit --git-tag-version outside workspace mode. Use --save for existing workspace lock entries.",
     ),
     (
         "view",

@@ -534,6 +534,7 @@ dependencies = [
  "modpkg-npm-install-checks",
  "modpkg-npm-package-arg",
  "modpkg-run-script",
+ "modpkg-ssri",
  "serde_json",
 ]
 
@@ -566,6 +567,7 @@ dependencies = [
  "modpkg-cacache",
  "modpkg-config",
  "modpkg-hosted-git-info",
+ "modpkg-init-package-json",
  "modpkg-libnpmdiff",
  "modpkg-libnpmexec",
  "modpkg-libnpmfund",
@@ -613,6 +615,18 @@ version = "0.1.0"
 dependencies = [
  "percent-encoding",
  "url",
+]
+
+[[package]]
+name = "modpkg-init-package-json"
+version = "0.1.0"
+dependencies = [
+ "modpkg-config",
+ "modpkg-node-semver",
+ "modpkg-package-json",
+ "modpkg-validate-npm-package-name",
+ "serde_json",
+ "spdx",
 ]
 
 [[package]]

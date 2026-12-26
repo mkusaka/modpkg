@@ -22,12 +22,42 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             | "--no-bin-links"
             | "--ignore-scripts"
             | "--offline"
+            | "--prefer-offline"
+            | "--prefer-online"
                 if value.is_none() =>
             {
                 "true"
             }
-            "--maxsockets" | "--allow-remote" | "--allow-git" | "--allow-file" | "--omit"
-            | "--include" | "--cache" | "--registry" | "--min-release-age" | "--before" => value
+            "--offline" | "--prefer-offline" | "--prefer-online"
+                if matches!(value, Some("true" | "false")) =>
+            {
+                value.unwrap()
+            }
+            "--no-offline" | "--no-prefer-offline" | "--no-prefer-online" if value.is_none() => {
+                cli.insert(key[5..].into(), "false".into());
+                continue;
+            }
+            "--fetch-timeout"
+            | "--fetch-retries"
+            | "--fetch-retry-factor"
+            | "--fetch-retry-mintimeout"
+            | "--fetch-retry-maxtimeout"
+            | "--cafile"
+            | "--proxy"
+            | "--https-proxy"
+            | "--noproxy"
+            | "--cache-min"
+            | "--cache-max"
+            | "--maxsockets"
+            | "--allow-remote"
+            | "--allow-git"
+            | "--allow-file"
+            | "--omit"
+            | "--include"
+            | "--cache"
+            | "--registry"
+            | "--min-release-age"
+            | "--before" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|v| !v.is_empty())
                 .ok_or("EUSAGE: missing value")?,
@@ -130,10 +160,14 @@ pub fn reify_quiet(
             let registry = url::Url::parse(cfg.registry_for(node.package_name()))
                 .map_err(|_| Error::new("EREGISTRY", "Invalid registry"))?;
             let remote = url::Url::parse(url).map_err(|_| Error::new("ERESOLVED", &node.name))?;
-            if remote.origin() != registry.origin() && cfg.get("allow-remote") != Some("all") {
-                return Err(Error::new("EALLOWREMOTE", &node.name));
+            if remote.origin() != registry.origin() {
+                if cfg.get("allow-remote") != Some("all") {
+                    return Err(Error::new("EALLOWREMOTE", &node.name));
+                }
+                modpkg_pacote::remote::tarball(cfg, url, sri)
+            } else {
+                modpkg_pacote::tarball_with_config(url, sri, cfg)
             }
-            modpkg_pacote::tarball_with_config(url, sri, cfg)
         }
         .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
         modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))

@@ -4,6 +4,15 @@ use modpkg_bin_links::{bin_target, bins};
 use serde_json::Value;
 use std::{collections::HashSet, fs, path::Path};
 
+/// npm drops empty dependency maps from the lock, even if the archive
+/// contains them. Other types and nonempty maps must still compare exactly.
+pub(crate) fn same_declarations(a: &Value, b: &Value) -> bool {
+    fn empty(v: &Value) -> bool {
+        v.is_null() || v.as_object().is_some_and(|m| m.is_empty())
+    }
+    a == b || (empty(a) && empty(b))
+}
+
 impl Arborist {
     pub(crate) fn unchanged(&self, ideal: &Tree, options: ReifyOptions) -> bool {
         self.is_current(ideal, options) == Some(true)
@@ -78,7 +87,7 @@ impl Arborist {
                 "peerDependencies",
                 "peerDependenciesMeta",
             ] {
-                if installed.package[key] != node.package[key] {
+                if !same_declarations(&installed.package[key], &node.package[key]) {
                     return None;
                 }
             }

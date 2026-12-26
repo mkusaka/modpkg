@@ -6,7 +6,7 @@ use std::{collections::HashSet, fs, io::Write, path::Path};
 
 impl Tree {
     pub fn hidden_lockfile(&self) -> Result<Value, Error> {
-        let mut lock = self.lockfile_v3()?;
+        let mut lock = self.package_table()?;
         lock["packages"].as_object_mut().unwrap().shift_remove("");
         Ok(lock)
     }
