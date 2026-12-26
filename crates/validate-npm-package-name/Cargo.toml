@@ -1,0 +1,10 @@
+[package]
+name = "modpkg-validate-npm-package-name"
+version = "0.1.0"
+edition = "2021"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+repository = "https://github.com/npm/validate-npm-package-name"
+revision = "833468a110b77156648b78e2bcfd456b6d393289"

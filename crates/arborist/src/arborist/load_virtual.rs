@@ -1,0 +1,95 @@
+//! Read the root, load ordinary nodes, then resolve links as in load-virtual.js.
+use crate::{Arborist, Error, Inventory, Node, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+use std::fs;
+
+impl Arborist {
+    pub fn load_virtual(&self) -> Result<Tree, Error> {
+        let lock = Shrinkwrap::load(&self.path)?;
+        let manifest = fs::read(self.path.join("package.json"))
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok());
+        Self::load_from_shrinkwrap(lock, manifest)
+    }
+
+    pub fn load_from_shrinkwrap(
+        mut lock: Shrinkwrap,
+        manifest: Option<Value>,
+    ) -> Result<Tree, Error> {
+        let root = manifest
+            .or_else(|| lock.packages.remove(""))
+            .unwrap_or_else(|| json!({}));
+        let mut inventory = Inventory::default();
+        inventory.add(Node::new("", root)?);
+        let mut links = Vec::new();
+        for (location, meta) in lock.packages {
+            if location.is_empty() {
+                continue;
+            }
+            if meta["link"] == true {
+                links.push((location, meta));
+            } else {
+                inventory.add(Node::new(&location, meta)?);
+            }
+        }
+        for (location, meta) in links {
+            let target = meta["resolved"]
+                .as_str()
+                .ok_or_else(|| Error::new("EMISSINGTARGET", &location))?;
+            let target = target.strip_prefix("./").unwrap_or(target);
+            let target_node = inventory.get(target).ok_or_else(|| Error::new("EMISSINGTARGET",
+                format!("Missing target in lock file: \"{target}\" is referenced by \"{location}\" but does not exist.\nTo fix:\n1. rm package-lock.json\n2. npm install")))?;
+            let mut link = Node::new(&location, target_node.package.clone())?;
+            link.target = Some(target.to_owned());
+            link.edges_out.clear();
+            inventory.add(link);
+        }
+        let mut tree = Tree { inventory };
+        tree.resolve_edges();
+        Ok(tree)
+    }
+}
+
+impl Tree {
+    fn resolve_edges(&mut self) {
+        let requests: Vec<_> = self
+            .inventory
+            .iter()
+            .flat_map(|(location, node)| {
+                node.edges_out
+                    .keys()
+                    .map(move |name| (location.to_owned(), name.clone()))
+            })
+            .collect();
+        for (from, name) in requests {
+            if let Some(to) = self.resolve(&from, &name) {
+                self.inventory.nodes[&from]
+                    .edges_out
+                    .get_mut(&name)
+                    .unwrap()
+                    .to = Some(to.clone());
+                self.inventory.nodes[&to].edges_in.push((from, name));
+            }
+        }
+    }
+
+    fn resolve(&self, from: &str, name: &str) -> Option<String> {
+        let mut parent = from;
+        loop {
+            let candidate = if parent.is_empty() {
+                format!("node_modules/{name}")
+            } else {
+                format!("{parent}/node_modules/{name}")
+            };
+            if self.inventory.get(&candidate).is_some() {
+                return Some(candidate);
+            }
+            if parent.is_empty() {
+                return None;
+            }
+            parent = parent
+                .rsplit_once("/node_modules/")
+                .map_or("", |(path, _)| path);
+        }
+    }
+}

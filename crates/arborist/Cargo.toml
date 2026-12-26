@@ -1,0 +1,16 @@
+[package]
+name = "modpkg-arborist"
+version = "0.1.0"
+edition = "2021"
+license = "ISC"
+publish = false
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = "2"
+
+[package.metadata.upstream]
+name = "@npmcli/arborist"
+repository = "https://github.com/npm/cli"
+path = "workspaces/arborist"
+revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"

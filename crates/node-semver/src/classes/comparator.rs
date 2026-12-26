@@ -1,0 +1,77 @@
+use crate::{Error, Options, SemVer};
+use std::fmt;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparator {
+    pub operator: &'static str,
+    pub semver: Option<SemVer>,
+}
+
+pub(crate) fn split_operator(s: &str) -> (&'static str, &str) {
+    for op in ["<=", ">=", "<", ">", "="] {
+        if let Some(tail) = s.strip_prefix(op) {
+            return (if op == "=" { "" } else { op }, tail);
+        }
+    }
+    ("", s)
+}
+impl Comparator {
+    pub fn parse_with(s: &str, o: Options) -> Result<Self, Error> {
+        let s = s.trim();
+        let (operator, v) = split_operator(s);
+        let semver = if s.is_empty() {
+            None
+        } else {
+            Some(SemVer::parse_with(v, o)?)
+        };
+        Ok(Self { operator, semver })
+    }
+    pub fn test(&self, v: &SemVer) -> bool {
+        let Some(target) = &self.semver else {
+            return true;
+        };
+        match self.operator {
+            "<" => v < target,
+            ">" => v > target,
+            "<=" => v <= target,
+            ">=" => v >= target,
+            _ => v == target,
+        }
+    }
+    pub fn intersects(&self, other: &Self, o: Options) -> bool {
+        let (Some(a), Some(b)) = (&self.semver, &other.semver) else {
+            return true;
+        };
+        for (lhs, rhs, v) in [(self, other, a), (other, self, b)] {
+            if lhs.operator.is_empty() {
+                return rhs.test(v)
+                    && (o.include_prerelease
+                        || v.prerelease.is_empty()
+                        || rhs
+                            .semver
+                            .as_ref()
+                            .is_some_and(|r| !r.prerelease.is_empty() && r.core() == v.core()));
+            }
+        }
+        if [self, other].iter().any(|c| {
+            if o.include_prerelease {
+                c.to_string() == "<0.0.0-0"
+            } else {
+                c.to_string().starts_with("<0.0.0")
+            }
+        }) {
+            return false;
+        }
+        let increasing = self.operator.starts_with('>');
+        increasing == other.operator.starts_with('>')
+            || (a == b && self.operator.ends_with('=') && other.operator.ends_with('='))
+            || (if increasing { a < b } else { a > b })
+    }
+}
+impl fmt::Display for Comparator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(v) = &self.semver {
+            write!(f, "{}{v}", self.operator)?;
+        }
+        Ok(())
+    }
+}

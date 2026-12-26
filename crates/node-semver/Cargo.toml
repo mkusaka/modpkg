@@ -1,0 +1,11 @@
+[package]
+name = "modpkg-node-semver"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "semver"
+repository = "https://github.com/npm/node-semver"
+revision = "10745038c12c6f98e0079b3f28365f28bf74f8e2"

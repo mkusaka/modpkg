@@ -1,0 +1,292 @@
+use crate::{
+    Comparator,
+    Error::{self, InvalidRange},
+    Options, SemVer,
+    classes::{comparator::split_operator, semver::number},
+};
+use std::fmt;
+
+#[derive(Debug, Clone)]
+pub struct Range {
+    pub set: Vec<Vec<Comparator>>,
+    pub options: Options,
+}
+
+impl Range {
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::parse_with(s, Options::default())
+    }
+    pub fn parse_with(s: &str, options: Options) -> Result<Self, Error> {
+        let mut set = Vec::new();
+        for group in s.split("||") {
+            let group = parse_range(group, options)?;
+            if !group.is_empty() {
+                set.push(group);
+            }
+        }
+        if set.is_empty() {
+            return Err(InvalidRange);
+        }
+        if set.len() > 1 {
+            if let Some(any) = set.iter().find(|g| g[0].semver.is_none()) {
+                set = vec![any.clone()];
+            } else if set.iter().any(|g| g[0].to_string() != "<0.0.0-0") {
+                set.retain(|g| g[0].to_string() != "<0.0.0-0");
+            } else {
+                set.truncate(1);
+            }
+        }
+        Ok(Self { set, options })
+    }
+    pub fn test(&self, v: &SemVer) -> bool {
+        self.set.iter().any(|g| {
+            g.iter().all(|c| c.test(v))
+                && (self.options.include_prerelease
+                    || v.prerelease.is_empty()
+                    || g.iter()
+                        .filter_map(|c| c.semver.as_ref())
+                        .any(|target| !target.prerelease.is_empty() && target.core() == v.core()))
+        })
+    }
+    pub fn intersects(&self, other: &Self) -> bool {
+        let compatible = |a: &[Comparator], b: &[Comparator]| {
+            a.iter()
+                .all(|x| b.iter().all(|y| x.intersects(y, self.options)))
+        };
+        let satisfiable = |a: &[Comparator]| {
+            a.iter()
+                .enumerate()
+                .all(|(i, x)| a[..i].iter().all(|y| x.intersects(y, self.options)))
+        };
+        self.set
+            .iter()
+            .any(|a| satisfiable(a) && other.set.iter().any(|b| satisfiable(b) && compatible(a, b)))
+    }
+}
+impl fmt::Display for Range {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, g) in self.set.iter().enumerate() {
+            if i > 0 {
+                f.write_str("||")?;
+            }
+            for (j, c) in g.iter().enumerate() {
+                if j > 0 {
+                    f.write_str(" ")?;
+                }
+                write!(f, "{c}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// Number of concrete components before the first wildcard.
+struct Partial {
+    version: SemVer,
+    precision: usize,
+}
+impl Partial {
+    fn parse(s: &str, o: Options) -> Result<Self, Error> {
+        if let Ok(version) = SemVer::parse_with(s, o) {
+            return Ok(Self {
+                version,
+                precision: 3,
+            });
+        }
+        let s = s.trim_start_matches('v');
+        let mut digits = [0; 3];
+        let mut precision = 0;
+        let mut parts = s.splitn(3, '.');
+        for (idx, part) in parts.by_ref().enumerate() {
+            let part = if idx == 2 {
+                part.split_once('-').map_or(part, |(v, _)| v)
+            } else {
+                part
+            };
+            if matches!(part, "x" | "X" | "*") {
+                continue;
+            }
+            if idx != precision || idx >= 2 {
+                return Err(InvalidRange);
+            }
+            digits[idx] = number(part, o.loose)?;
+            precision += 1;
+        }
+        Ok(Self {
+            version: SemVer {
+                major: digits[0],
+                minor: digits[1],
+                patch: 0,
+                prerelease: vec![],
+                build: vec![],
+            },
+            precision,
+        })
+    }
+    fn next(&self, precision: usize) -> String {
+        let [a, b, c] = self.version.core();
+        match precision {
+            1 => format!("{}.0.0", a + 1),
+            2 => format!("{a}.{}.0", b + 1),
+            _ => format!("{a}.{b}.{}", c + 1),
+        }
+    }
+    fn lower(&self, o: Options) -> String {
+        format!(
+            ">={}{}",
+            self.version,
+            if o.include_prerelease && self.version.prerelease.is_empty() {
+                "-0"
+            } else {
+                ""
+            }
+        )
+    }
+}
+fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
+    let lo = Partial::parse(a, o)?;
+    let hi = Partial::parse(b, o)?;
+    let mut out = vec![];
+    if lo.precision > 0 {
+        out.push(lo.lower(o));
+    }
+    if hi.precision > 0 {
+        if hi.precision < 3 || (o.include_prerelease && hi.version.prerelease.is_empty()) {
+            out.push(format!("<{}-0", hi.next(hi.precision)));
+        } else {
+            out.push(format!("<={}", hi.version));
+        }
+    }
+    Ok(out)
+}
+fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
+    let (op, s) = if let Some(rest) = token.strip_prefix('^') {
+        ("^", rest)
+    } else if let Some(rest) = token.strip_prefix('~') {
+        ("~", rest.strip_prefix('>').unwrap_or(rest))
+    } else {
+        split_operator(token)
+    };
+    let p = Partial::parse(s, o)?;
+    let v = &p.version;
+    if p.precision == 0 {
+        return Ok(if matches!(op, ">" | "<") {
+            vec!["<0.0.0-0".to_owned()]
+        } else {
+            vec![]
+        });
+    }
+    if matches!(op, "^" | "~") || (op.is_empty() && p.precision < 3) {
+        let idx = match op {
+            "^" => {
+                if v.major > 0 {
+                    1
+                } else if v.minor > 0 {
+                    2
+                } else {
+                    3
+                }
+            }
+            "~" => 2,
+            _ => p.precision,
+        }
+        .min(p.precision);
+        let lo = if p.precision < 3 {
+            p.lower(o)
+        } else {
+            format!(">={v}")
+        };
+        return Ok(vec![lo, format!("<{}-0", p.next(idx))]);
+    }
+    if p.precision == 3 {
+        return Ok(vec![format!("{op}{v}")]);
+    }
+    let z = if o.include_prerelease { "-0" } else { "" };
+    Ok(vec![match op {
+        ">" => format!(">={}{z}", p.next(p.precision)),
+        "<=" => format!("<{}-0", p.next(p.precision)),
+        "<" => format!("<{v}-0"),
+        _ => p.lower(o),
+    }])
+}
+fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
+    let normalized = s
+        .replace('\u{feff}', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words: Vec<_> = normalized
+        .split(' ')
+        .map(|w| {
+            w.split_once('+').map_or(w, |(v, b)| {
+                if b.split('.').any(|part| {
+                    part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                }) {
+                    w
+                } else {
+                    v
+                }
+            })
+        })
+        .collect();
+    let mut list = vec![];
+    let mut valid = normalized.is_empty();
+    if let [from, "-", to] = words.as_slice() {
+        list = hyphen_replace(from, to, o)?;
+        valid = true;
+    } else {
+        let mut iter = words.iter().copied().peekable();
+        while let Some(word) = iter.next() {
+            if word.is_empty() {
+                if !o.loose && iter.peek() == Some(&"=") {
+                    return Err(InvalidRange);
+                }
+                continue;
+            }
+            let mut token = word.to_string();
+            if (word.ends_with('=')
+                && !word.ends_with("==")
+                && word.bytes().any(|b| b.is_ascii_digit()))
+                || matches!(word, "~" | "~>" | "^" | "<" | "<=" | ">" | ">=" | "=")
+            {
+                if word.starts_with(['~', '^']) {
+                    while iter.peek() == Some(&"") {
+                        iter.next();
+                    }
+                }
+                if let Some(next) = iter.next() {
+                    token.push_str(next);
+                }
+            }
+            match expand(&token, o) {
+                Ok(group) => {
+                    valid = true;
+                    list.extend(group);
+                }
+                Err(_) if o.loose => continue,
+                Err(_) => return Err(InvalidRange),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for s in list {
+        if s == if o.include_prerelease {
+            ">=0.0.0-0"
+        } else {
+            ">=0.0.0"
+        } {
+            continue;
+        }
+        let c = Comparator::parse_with(&s, o)?;
+        if s == "<0.0.0-0" {
+            return Ok(vec![c]);
+        }
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    if out.is_empty() && valid {
+        out.push(Comparator::parse_with("", o)?);
+    }
+    Ok(out)
+}
