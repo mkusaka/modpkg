@@ -42,6 +42,18 @@ impl CanPlaceDep {
                 return Conflict;
             }
         }
+        // A peer must resolve alongside its consumer. When an incompatible
+        // provider is fixed at this level, the consumer has to stay deeper.
+        for peer in dep.edges_out.values().filter(|e| e.peer()) {
+            if let Some(provider) = tree
+                .inventory
+                .get(&child_location(&target.location, &peer.name))
+            {
+                if !provider.dep_valid(&peer.spec) {
+                    return Conflict;
+                }
+            }
+        }
         if let Some(current) = current {
             self.check_current(tree, target, edge, dep, current)
         } else {

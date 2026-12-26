@@ -515,6 +515,8 @@ version = "0.1.0"
 dependencies = [
  "modpkg-arborist",
  "modpkg-config",
+ "modpkg-npm-package-arg",
+ "modpkg-package-json",
  "modpkg-pacote",
  "modpkg-run-script",
  "serde_json",
@@ -581,8 +583,20 @@ dependencies = [
 name = "modpkg-npm-registry-fetch"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "modpkg-config",
+ "tempfile",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "modpkg-package-json"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -590,10 +604,16 @@ name = "modpkg-pacote"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "globset",
  "modpkg-cacache",
+ "modpkg-config",
+ "modpkg-npm-package-arg",
+ "modpkg-npm-pick-manifest",
  "modpkg-npm-registry-fetch",
  "modpkg-ssri",
+ "serde_json",
  "tar",
+ "tempfile",
 ]
 
 [[package]]

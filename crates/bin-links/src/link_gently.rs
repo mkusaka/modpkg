@@ -1,5 +1,7 @@
+#[cfg(unix)]
+use std::fs;
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 

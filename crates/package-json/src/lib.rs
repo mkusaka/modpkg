@@ -1,0 +1,160 @@
+//! Manifest load, update and save from @npmcli/package-json (ISC, see LICENSE).
+use serde::Serialize;
+use serde_json::{
+    Map, Value,
+    ser::{PrettyFormatter, Serializer},
+};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+mod update_dependencies;
+pub use update_dependencies::update_dependencies;
+
+#[derive(Debug)]
+pub struct PackageJson {
+    pub content: Value,
+    pub filename: PathBuf,
+    original: Option<String>,
+}
+
+pub fn parse(input: &str) -> Result<Value, String> {
+    let value: Value = serde_json::from_str(input.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("EJSONPARSE: Invalid package.json: {e}"))?;
+    if !value.is_object() {
+        return Err("EJSONPARSE: expected a package object".into());
+    }
+    Ok(value)
+}
+
+fn format(input: &str) -> (&str, &str) {
+    let source = input.trim_start_matches('\u{feff}');
+    let tail = source.trim_start().strip_prefix('{').unwrap_or_default();
+    let line = tail.trim_start_matches(['\r', '\n']);
+    let nl = &tail[..tail.len() - line.len()];
+    if source.is_empty() || source.trim() == "{}" {
+        return (
+            "  ",
+            if source.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            },
+        );
+    }
+    if nl.is_empty() {
+        return ("", "");
+    }
+    let length = line.len() - line.trim_start_matches([' ', '\t']).len();
+    (&line[..length.min(10)], nl)
+}
+
+impl PackageJson {
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        let filename = dir.join("package.json");
+        let data = fs::read_to_string(&filename)
+            .map_err(|e| format!("Could not read package.json: {e}"))?;
+        let content = parse(&data)?;
+        Ok(Self {
+            filename,
+            content,
+            original: Some(data),
+        })
+    }
+
+    pub fn create(dir: &Path) -> Self {
+        Self {
+            filename: dir.join("package.json"),
+            content: Value::Object(Map::new()),
+            original: None,
+        }
+    }
+
+    pub fn update(&mut self, changes: &Value) -> Result<(), String> {
+        let mut next = self.content.clone();
+        let fields = changes
+            .as_object()
+            .ok_or("Content data must be an object")?;
+        for (k, v) in fields {
+            next[k] = v.clone();
+        }
+        update_dependencies(&mut next, &self.content, changes);
+        if let Some(s) = changes.get("scripts")
+            && !s.is_null()
+            && !s
+                .as_object()
+                .is_some_and(|m| m.values().all(Value::is_string))
+        {
+            return Err(
+                "ESCRIPTSINVALID: package.json scripts should be a key-value pair of strings."
+                    .into(),
+            );
+        }
+        if let Some(w) = changes.get("workspaces")
+            && !w.is_null()
+            && !w
+                .as_array()
+                .is_some_and(|a| !a.is_empty() && a.iter().all(Value::is_string))
+        {
+            return Err("EWORKSPACESINVALID: workspaces should be an array of strings.".into());
+        }
+        self.content = next;
+        Ok(())
+    }
+
+    /// Queryable edits the full object before passing it back through update().
+    pub fn replace(&mut self, content: Value) -> Result<(), String> {
+        let previous = std::mem::replace(&mut self.content, content);
+        if let Err(err) = self.update(&self.content.clone()) {
+            self.content = previous;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    pub fn render(&self) -> Result<String, String> {
+        let (indent, newline) = format(self.original.as_deref().unwrap_or_default());
+        let data = if indent.is_empty() {
+            self.content.to_string()
+        } else {
+            let mut buffer = Vec::new();
+            self.content
+                .serialize(&mut Serializer::with_formatter(
+                    &mut buffer,
+                    PrettyFormatter::with_indent(indent.as_bytes()),
+                ))
+                .map_err(|e| e.to_string())?;
+            String::from_utf8(buffer).map_err(|e| e.to_string())?
+        };
+        Ok(format!("{data}\n").replace('\n', newline))
+    }
+
+    pub fn save(&mut self) -> io::Result<()> {
+        let text = self.render().map_err(io::Error::other)?;
+        let parent = self.filename.parent().unwrap_or(Path::new("."));
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        temp.write_all(text.as_bytes())?;
+        if let Some(original) = &self.original {
+            if original.trim() == text.trim() {
+                return Ok(());
+            }
+            let meta = fs::symlink_metadata(&self.filename)?;
+            if !meta.is_file()
+                || meta.permissions().readonly()
+                || fs::read_to_string(&self.filename)? != *original
+            {
+                return Err(io::Error::other(
+                    "package.json was modified or is not a writable regular file",
+                ));
+            }
+            temp.as_file().set_permissions(meta.permissions())?;
+            temp.persist(&self.filename)?;
+        } else {
+            temp.persist_noclobber(&self.filename)?;
+        }
+        self.original = Some(text);
+        Ok(())
+    }
+}

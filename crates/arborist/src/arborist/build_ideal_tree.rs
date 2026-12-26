@@ -1,30 +1,59 @@
 //! Queue of pending dependency requests from lib/arborist/build-ideal-tree.js.
-//! The caller supplies registry manifests. Only ordinary package placement
+//! The caller supplies registry manifests. Ordinary dependency and simple peer placement
 //! is supported; reject unimplemented policies before returning a tree.
-use crate::{Arborist, Edge, Error, Inventory, Node, Tree};
+use crate::{Arborist, Edge, Error, Flags, Inventory, Node, Tree};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 
 impl Arborist {
     pub fn build_ideal_tree(
         root: Value,
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        Self::build_ideal_tree_with_lock(root, None, fetch)
+    }
+
+    pub fn build_ideal_tree_with_lock(
+        root: Value,
+        lock: Option<&Tree>,
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        Self::build_ideal_tree_with_updates(root, lock, &[], fetch)
+    }
+
+    pub fn build_ideal_tree_with_updates(
+        root: Value,
+        lock: Option<&Tree>,
+        update_names: &[String],
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         inventory.add(Node::new("", root)?);
+        if let Some(locked) = lock {
+            for (loc, node) in locked.inventory.iter() {
+                if loc.is_empty() {
+                    continue;
+                }
+                if node.target.is_some() {
+                    return Err(Error::new(
+                        "ENOTSUP",
+                        "Cannot update trees containing links",
+                    ));
+                }
+                inventory.add(node.clone());
+            }
+        }
         let mut tree = Tree { inventory };
+        tree.resolve_edges();
+        tree.prune_extraneous();
+
         let mut pending = VecDeque::from([String::new()]);
         let mut visited = HashSet::new();
         while let Some(from) = pending.pop_front() {
             let source = &tree.inventory.nodes[&from];
-            if [
-                "overrides",
-                "workspaces",
-                "peerDependencies",
-                "optionalDependencies",
-            ]
-            .iter()
-            .any(|field| !source.package[*field].is_null())
+            if ["overrides", "workspaces", "optionalDependencies"]
+                .iter()
+                .any(|field| !source.package[*field].is_null())
             {
                 return Err(Error::new(
                     "ENOTSUP",
@@ -38,7 +67,11 @@ impl Arborist {
             names.sort();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
-                if tree.edge_valid(&edge) {
+                let explicit = from.is_empty() && update_names.contains(&name);
+                if !explicit && tree.edge_valid(&edge) {
+                    if let Some(to) = edge.to {
+                        pending.push_back(to);
+                    }
                     continue;
                 }
                 let dep = Node::new(&format!("node_modules/{name}"), fetch(&edge)?)?;
@@ -48,10 +81,11 @@ impl Arborist {
                         format!("No matching version for {name}@{}", edge.spec),
                     ));
                 }
-                let placed = tree.place_dep(&edge, &dep)?;
+                let placed = tree.place_dep_request(&edge, &dep, explicit)?;
                 pending.push_back(placed);
             }
         }
+        tree.prune_extraneous();
         for (_, node) in tree.inventory.iter() {
             if let Some(edge) = node.edges_out.values().find(|edge| !tree.edge_valid(edge)) {
                 return Err(Error::new(
@@ -61,5 +95,22 @@ impl Arborist {
             }
         }
         Ok(tree)
+    }
+}
+
+impl Tree {
+    fn prune_extraneous(&mut self) {
+        let stale: Vec<_> = self
+            .calc_dep_flags(Flags::default())
+            .into_iter()
+            .filter(|(_, flags)| flags.extraneous)
+            .map(|(loc, _)| loc.to_owned())
+            .collect();
+        if !stale.is_empty() {
+            for loc in stale {
+                self.inventory.delete(&loc);
+            }
+            self.resolve_edges();
+        }
     }
 }

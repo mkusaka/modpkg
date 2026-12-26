@@ -1,7 +1,7 @@
-// Port of the getter from npm/cli lib/utils/queryable.js.
+// Port of the getter and setter from npm/cli lib/utils/queryable.js.
 use serde_json::{Map, Value};
 
-fn parse_keys(mut key: &str) -> Result<Vec<&str>, String> {
+fn parse_keys(mut key: &str, append: bool) -> Result<Vec<&str>, String> {
     let mut parts = Vec::new();
     key = key.trim();
     while !key.is_empty() {
@@ -9,7 +9,7 @@ fn parse_keys(mut key: &str) -> Result<Vec<&str>, String> {
             let (k, tail) = rest
                 .split_once(']')
                 .ok_or("EINVALIDSYNTAX: unmatched bracket")?;
-            if k.is_empty() {
+            if k.is_empty() && !append {
                 return Err(
                     "EINVALIDSYNTAX: Empty brackets are not valid syntax for retrieving values."
                         .into(),
@@ -35,7 +35,7 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
     'query: for field in fields {
         let mut cur = data;
         let mut label = String::new();
-        for k in parse_keys(field)? {
+        for k in parse_keys(field, false)? {
             let next = if let Some(items) = cur.as_array() {
                 if let Ok(index) = k.parse::<usize>() {
                     items.get(index)
@@ -57,4 +57,87 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
         result.insert(field.clone(), cur.clone());
     }
     Ok(Value::Object(result))
+}
+
+/// A missing value represents the upstream delete symbol.
+pub fn setter(
+    data: &mut Value,
+    key: &str,
+    value: Option<Value>,
+    force: bool,
+) -> Result<(), String> {
+    let keys = parse_keys(key, true)?;
+    if keys.is_empty() || keys.len() > 120 {
+        return Err("EINVALIDSYNTAX: invalid property depth".into());
+    }
+    let mut current = data;
+    for (position, k) in keys.iter().copied().enumerate() {
+        if matches!(k, "__proto__" | "prototype" | "constructor") {
+            return Err(format!("EFORBIDDENKEY: Forbidden key: \"{k}\""));
+        }
+        let last = position + 1 == keys.len();
+        let index = k.parse::<usize>().ok();
+        let array_key = index.is_some() || k.is_empty();
+        if position > 0 && current.as_object().is_some_and(Map::is_empty) && array_key {
+            *current = Value::Array(Vec::new());
+        }
+        if force && current.is_array() && !array_key {
+            let array = current.take();
+            *current = Value::Object(
+                array
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (i.to_string(), item.clone()))
+                    .collect(),
+            );
+        }
+        if current.is_array() {
+            let items = current.as_array_mut().unwrap();
+            let index = if k.is_empty() {
+                items.len()
+            } else {
+                index.ok_or_else(|| format!("ENOADDPROP: Can't add property {key} to an Array."))?
+            };
+            if last && value.is_none() {
+                if index < items.len() {
+                    items.remove(index);
+                }
+                return Ok(());
+            }
+            if index >= items.len() {
+                if index - items.len() > 100_000 {
+                    return Err("EINVALIDSYNTAX: sparse array is too large".into());
+                }
+                items.resize(index + 1, Value::Null);
+            }
+            current = &mut items[index];
+        } else {
+            if k.is_empty() {
+                return Err("ENOAPPEND: Can't use append syntax in non-Array element".into());
+            }
+            let map = current
+                .as_object_mut()
+                .ok_or("EINVALIDSYNTAX: expected object")?;
+            if last && value.is_none() {
+                map.shift_remove(k);
+                return Ok(());
+            }
+            current = map.entry(k).or_insert(Value::Null);
+        }
+        if last {
+            *current = value.unwrap_or(Value::Null);
+            return Ok(());
+        }
+        if !current.is_object() && !current.is_array() {
+            if !current.is_null() && !force && value.is_some() {
+                return Err(format!(
+                    "EOVERRIDEVALUE: Property {k} already exists and is not an Array or Object."
+                ));
+            }
+            *current = Value::Object(Map::new());
+        }
+    }
+    Ok(())
 }

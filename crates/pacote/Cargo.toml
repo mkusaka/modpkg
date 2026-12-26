@@ -11,3 +11,10 @@ modpkg-npm-registry-fetch = { path = "../npm-registry-fetch" }
 modpkg-ssri = { path = "../ssri" }
 flate2 = "1"
 tar = "0.4"
+modpkg-config = { path = "../config" }
+modpkg-npm-pick-manifest = { path = "../npm-pick-manifest" }
+modpkg-npm-package-arg = { path = "../npm-package-arg" }
+serde_json = { version = "1", features = ["preserve_order"] }
+globset = "0.4"
+
+tempfile = "3"

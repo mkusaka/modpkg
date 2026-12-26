@@ -36,6 +36,17 @@ data = archive()
 
 class Registry(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/demo":
+            payload = json.dumps({"name": "demo", "dist-tags": {"latest": "1.0.0"},
+                "versions": {"1.0.0": {"name": "demo", "version": "1.0.0",
+                    "dist": {"tarball": url, "integrity": "sha512-" +
+                        base64.b64encode(hashlib.sha512(data).digest()).decode()}}}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path != "/demo.tgz":
             self.send_error(404)
             return
@@ -80,6 +91,14 @@ def exercise(root, command, url):
     (root / "package.json").write_text(json.dumps(manifest))
     run("ci", "--offline", ok=False)
     assert (modules / "demo/lib/index.js").exists()
+    (root / "package-lock.json").unlink()
+    del manifest["dependencies"]
+    (root / "package.json").write_text(json.dumps(manifest))
+    for args in [("install", "demo@1.0.0"), ("install", "--offline"), ("uninstall", "demo")]:
+        run(*args, "--cache", str(root / "cache"))
+        result.append(json.loads((root / "package.json").read_text()))
+        result.append(json.loads((root / "package-lock.json").read_text()))
+        result.append((modules / "demo/lib/index.js").exists())
     return result
 
 

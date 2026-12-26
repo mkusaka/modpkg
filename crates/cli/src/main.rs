@@ -1,6 +1,7 @@
 // Modified Rust port of selected npm CLI commands. See LICENSE.
 mod commands {
     pub mod ci;
+    pub mod install;
     pub mod pkg;
     pub mod run_script;
 }
@@ -27,13 +28,31 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, b, rest @ ..] if a == "pkg" && b == "set" => commands::pkg::set(rest, json)?,
+        [a, b, rest @ ..] if a == "pkg" && b == "delete" => commands::pkg::delete(rest, json)?,
+        [a, rest @ ..]
+            if !json
+                && matches!(
+                    a.as_str(),
+                    "install" | "i" | "add" | "update" | "up" | "uninstall" | "remove" | "rm"
+                ) =>
+        {
+            commands::install::install(
+                match a.as_str() {
+                    "uninstall" | "remove" | "rm" => "uninstall",
+                    "update" | "up" => "update",
+                    _ => "install",
+                },
+                rest,
+            )?
+        }
         [a, rest @ ..] if a == "ci" && !json => commands::ci::ci(rest)?,
         [a] if matches!(a.as_str(), "-v" | "--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"))
         }
         [a] if matches!(a.as_str(), "-h" | "--help") => {
             println!(
-                "mod run <script> [-- args...]\nmod ci [--offline] [--cache path]\nmod pkg get [field ...] [--json]"
+                "mod install [package...]\nmod uninstall <package...>\nmod update [package...]\nmod pkg set|delete [args...]\nmod run <script> [-- args...]\nmod ci [--offline] [--cache path]\nmod pkg get [field ...] [--json]"
             )
         }
         [a, b, fields @ ..]

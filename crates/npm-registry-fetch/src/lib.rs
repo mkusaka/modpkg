@@ -1,11 +1,14 @@
-//! Public registry GET subset of npm-registry-fetch.
+//! Registry GET transport with scoped credentials and idempotent retries.
+mod auth;
+use modpkg_config::Config;
 use std::{
     io::{self, Error, ErrorKind},
     time::Duration,
 };
-pub fn get(raw: &str) -> io::Result<Vec<u8>> {
-    let url = url::Url::parse(raw)
-        .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid registry URL"))?;
+use url::Url;
+fn checked_url(raw: &str) -> io::Result<Url> {
+    let url =
+        Url::parse(raw).map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid registry URL"))?;
     if !matches!(url.scheme(), "https" | "http")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -15,33 +18,199 @@ pub fn get(raw: &str) -> io::Result<Vec<u8>> {
             "unsupported registry URL",
         ));
     }
+    Ok(url)
+}
+pub fn public_metadata(raw: &str, c: &Config) -> io::Result<bool> {
+    let url = checked_url(raw)?;
+    Ok(
+        auth::authorization(&url, c)?.is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+    )
+}
+pub fn get(raw: &str) -> io::Result<Vec<u8>> {
+    get_with_config(raw, &Config::default())
+}
+pub fn get_with_config(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
+    if c.offline() {
+        return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
+    }
+    let url = checked_url(raw)?;
+    let auth = auth::authorization(&url, c)?;
+    let read = |key: &str, default: u64| {
+        c.get(key).map_or(Ok(default), |s| {
+            s.parse::<u64>()
+                .map_err(|_| Error::new(ErrorKind::InvalidInput, format!("invalid {key}")))
+        })
+    };
+    let timeout = read("fetch-timeout", 300_000)?;
+    let retries = read("fetch-retries", 2)?;
+    let factor = read("fetch-retry-factor", 10)?;
+    let cap = read("fetch-retry-maxtimeout", 60_000)?;
+    let mut delay = read("fetch-retry-mintimeout", 10_000)?.min(cap);
     let mut cfg = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(60)))
-        .max_redirects(5);
+        .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
+        .max_redirects(0);
     if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
         cfg = cfg.proxy(None);
     }
     let agent: ureq::Agent = cfg.build().into();
-    let mut response = agent.get(url.as_str()).call().map_err(|e| match e {
-        ureq::Error::StatusCode(code) => Error::other(format!("E{code}: registry request failed")),
-        _ => Error::other("registry request failed"),
-    })?;
-    response
-        .body_mut()
-        .with_config()
-        .limit(256 * 1024 * 1024)
-        .read_to_vec()
-        .map_err(Error::other)
+    for attempt in 0..=retries {
+        let mut current = url.clone();
+        for hop in 0..=5 {
+            let mut request = agent.get(current.as_str());
+            // Never inherit authorization across a redirect, even on the same host.
+            if hop == 0
+                && let Some(header) = &auth
+            {
+                request = request.header("authorization", header.clone());
+            }
+            let mut response = match request.call() {
+                Ok(response) => response,
+                Err(e) => {
+                    let transient = matches!(
+                        e,
+                        ureq::Error::StatusCode(408 | 420 | 429 | 500..=599)
+                            | ureq::Error::Timeout(_)
+                            | ureq::Error::ConnectionFailed
+                            | ureq::Error::Io(_)
+                    );
+                    if transient && attempt < retries {
+                        break;
+                    }
+                    return Err(match e {
+                        ureq::Error::StatusCode(code) => {
+                            Error::other(format!("E{code}: registry request failed"))
+                        }
+                        ureq::Error::Timeout(_) => {
+                            Error::new(ErrorKind::TimedOut, "ETIMEDOUT: registry request timed out")
+                        }
+                        _ => Error::other("registry request failed"),
+                    });
+                }
+            };
+            if response.status().is_redirection() {
+                let location = response
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| Error::other("invalid registry redirect"))?;
+                let next = current
+                    .join(location)
+                    .map_err(|_| Error::other("invalid registry redirect"))?;
+                if hop == 5 || url.origin() != next.origin() {
+                    return Err(Error::new(
+                        ErrorKind::PermissionDenied,
+                        "denied registry redirect",
+                    ));
+                }
+                current = checked_url(next.as_str())?;
+                continue;
+            }
+            return response
+                .body_mut()
+                .with_config()
+                .limit(256 * 1024 * 1024)
+                .read_to_vec()
+                .map_err(|_| Error::other("failed to read registry response"));
+        }
+        std::thread::sleep(Duration::from_millis(delay));
+        delay = delay.saturating_mul(factor).min(cap);
+    }
+    Err(Error::other("registry request failed"))
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::{
+        collections::BTreeMap,
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    fn settings(pairs: &[(&str, &str)]) -> Config {
+        let d = tempfile::tempdir().unwrap();
+        let env = BTreeMap::from([
+            ("HOME".into(), d.path().display().to_string()),
+            ("PREFIX".into(), d.path().display().to_string()),
+        ]);
+        let cli = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Config::load_from(d.path(), &env, &cli, None).unwrap()
+    }
     #[test]
     fn unsupported() {
         for url in ["file:///tmp/a", "https://user:password@example.org/", "bad"] {
-            assert_eq!(
-                super::get(url).unwrap_err().kind(),
-                std::io::ErrorKind::InvalidInput
-            )
+            assert_eq!(get(url).unwrap_err().kind(), ErrorKind::InvalidInput);
         }
+    }
+    #[test]
+    fn scoped_auth() {
+        let c = settings(&[
+            ("//reg.example/:_authToken", "root-token"),
+            ("//reg.example/team/:_authToken", "team-token"),
+            ("//reg.example/basic:username", "alice"),
+            ("//reg.example/basic:_password", "cHc="),
+        ]);
+        let header = |s: &str| auth::authorization(&Url::parse(s).unwrap(), &c);
+        let token = header("https://reg.example/team/pkg").unwrap().unwrap();
+        assert!(token.is_sensitive());
+        assert_eq!(token, "Bearer team-token");
+        assert_eq!(
+            header("https://reg.example/teammate").unwrap().unwrap(),
+            "Bearer root-token"
+        );
+        assert_eq!(
+            header("https://reg.example/basic/pkg").unwrap().unwrap(),
+            "Basic YWxpY2U6cHc="
+        );
+        assert!(header("https://reg.example.evil.test/").unwrap().is_none());
+        assert!(
+            header("https://reg.example:4443/team/pkg")
+                .unwrap()
+                .is_none()
+        );
+        assert!(header("http://reg.example/team/pkg").is_err());
+        assert!(!public_metadata("https://reg.example/team/pkg", &c).unwrap());
+        assert!(!public_metadata("https://other.example/pkg?token=secret", &c).unwrap());
+    }
+    #[test]
+    fn retries_and_redirects() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/pkg", server.local_addr().unwrap());
+        let thread = std::thread::spawn(move || {
+            for status in [
+                "503 Unavailable",
+                "302 Found\r\nLocation: /v2",
+                "200 OK",
+                "302 Found\r\nLocation: https://other.example/",
+            ] {
+                let (mut conn, _) = server.accept().unwrap();
+                let mut buf = [0; 2048];
+                let mut n = 0;
+                while !buf[..n].ends_with(b"\r\n\r\n") {
+                    let count = conn.read(&mut buf[n..]).unwrap();
+                    assert!(count > 0);
+                    n += count;
+                }
+                write!(
+                    conn,
+                    "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                )
+                .unwrap();
+            }
+        });
+        let c = settings(&[
+            ("fetch-retry-mintimeout", "1"),
+            ("fetch-retries", "1"),
+            ("fetch-timeout", "2000"),
+        ]);
+        assert_eq!(get_with_config(&url, &c).unwrap(), b"ok");
+        assert_eq!(
+            get_with_config(&url, &c).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        thread.join().unwrap();
     }
 }

@@ -1,0 +1,171 @@
+// Lock reuse and update regressions for the registry-only ideal tree.
+use modpkg_arborist::{Arborist, Shrinkwrap, Tree};
+use serde_json::json;
+
+fn existing() -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"a":"1","b":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"shared":"1","child":"1"}},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"shared":"1"}},
+        "node_modules/shared":{"version":"1.2.0"},
+        "node_modules/child":{"version":"1.1.0"}
+    }}))
+    .unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn unchanged_dependencies_reuse_lock_without_network() {
+    let tree = existing();
+    let root = tree.root().unwrap().package.clone();
+    let ideal = Arborist::build_ideal_tree_with_lock(root, Some(&tree), |_| {
+        panic!("unexpected registry call")
+    })
+    .unwrap();
+    assert_eq!(ideal.lockfile_v3().unwrap(), tree.lockfile_v3().unwrap());
+}
+
+#[test]
+fn removed_dependencies_prune_only_unreachable_nodes() {
+    let tree = existing();
+    let root = json!({"dependencies":{"b":"1"}});
+    let ideal = Arborist::build_ideal_tree_with_lock(root, Some(&tree), |_| {
+        panic!("unexpected registry call")
+    })
+    .unwrap();
+    assert_eq!(ideal.inventory.iter().len(), 3);
+    assert!(ideal.inventory.get("node_modules/b").is_some());
+    assert_eq!(
+        ideal
+            .inventory
+            .get("node_modules/shared")
+            .unwrap()
+            .edges_in
+            .len(),
+        1
+    );
+    assert_eq!(tree.inventory.iter().len(), 5);
+}
+
+#[test]
+fn change_one_range_keeps_the_rest_locked() {
+    let tree = existing();
+    let root = json!({"dependencies":{"a":"2","b":"1"}});
+    let ideal = Arborist::build_ideal_tree_with_lock(root, Some(&tree), |edge| {
+        assert_eq!(edge.name, "a");
+        Ok(json!({"name":"a","version":"2.0.0"}))
+    })
+    .unwrap();
+    assert_eq!(
+        ideal
+            .inventory
+            .get("node_modules/a")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("2.0.0")
+    );
+    assert!(ideal.inventory.get("node_modules/child").is_none());
+    assert!(ideal.inventory.get("node_modules/shared").is_some());
+}
+
+#[test]
+fn explicit_update_refreshes_matching_versions() {
+    let tree = existing();
+    let root = tree.root().unwrap().package.clone();
+    let ideal =
+        Arborist::build_ideal_tree_with_updates(root, Some(&tree), &["a".to_owned()], |edge| {
+            assert_eq!(edge.name, "a");
+            Ok(json!({"name":"a","version":"1.3.0"}))
+        })
+        .unwrap();
+    assert_eq!(
+        ideal
+            .inventory
+            .get("node_modules/a")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.3.0")
+    );
+    assert_eq!(
+        ideal
+            .inventory
+            .get("node_modules/b")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.0.0")
+    );
+    assert!(ideal.inventory.get("node_modules/child").is_none());
+}
+
+#[test]
+fn peer_group_cycle_and_missing_optional_peer() {
+    let root = json!({"dependencies":{"plugin":"1"}});
+    let tree=Arborist::build_ideal_tree(root,|edge|{
+        Ok(match edge.name.as_str(){
+            "plugin"=>json!({"name":"plugin","version":"1.0.0","peerDependencies":{"host":"2","extra":"1"},"peerDependenciesMeta":{"extra":{"optional":true}}}),
+            "host"=>json!({"name":"host","version":"2.0.0","peerDependencies":{"plugin":"1"}}),
+            _=>panic!("optional peer should not be installed"),
+        })
+    }).unwrap();
+    assert_eq!(tree.inventory.iter().len(), 3);
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(lock["packages"]["node_modules/host"]["peer"], true);
+    assert_eq!(
+        tree.inventory.get("node_modules/plugin").unwrap().edges_out["host"]
+            .to
+            .as_deref(),
+        Some("node_modules/host")
+    );
+}
+
+#[test]
+fn nested_peer_group_does_not_override_the_root_provider() {
+    let root = json!({"dependencies":{"host":"1","branch":"1"}});
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        Ok(match (edge.name.as_str(), edge.spec.as_str()) {
+            ("branch", _) => {
+                json!({"name":"branch","version":"1.0.0","dependencies":{"plugin":"1"}})
+            }
+            ("plugin", _) => {
+                json!({"name":"plugin","version":"1.0.0","peerDependencies":{"host":"2"}})
+            }
+            ("host", "1") => json!({"name":"host","version":"1.0.0"}),
+            ("host", "2") => json!({"name":"host","version":"2.0.0"}),
+            _ => panic!("unexpected request"),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        tree.inventory
+            .get("node_modules/host")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.0.0")
+    );
+    let plugin = tree
+        .inventory
+        .get("node_modules/branch/node_modules/plugin")
+        .unwrap();
+    assert_eq!(
+        plugin.edges_out["host"].to.as_deref(),
+        Some("node_modules/branch/node_modules/host")
+    );
+}
+
+#[test]
+fn incompatible_direct_peer_is_a_conflict() {
+    let root = json!({"dependencies":{"host":"1","plugin":"1"}});
+    let err = Arborist::build_ideal_tree(root, |edge| {
+        Ok(match edge.name.as_str() {
+            "plugin" => json!({"name":"plugin","version":"1.0.0","peerDependencies":{"host":"2"}}),
+            "host" => json!({"name":"host","version":"1.0.0"}),
+            _ => panic!("unexpected request"),
+        })
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "ERESOLVE");
+}

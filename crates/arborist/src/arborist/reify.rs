@@ -68,7 +68,13 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
             "Expected a package object",
         ));
     }
-    for key in ["dependencies", "devDependencies", "scripts"] {
+    for key in [
+        "dependencies",
+        "devDependencies",
+        "scripts",
+        "peerDependencies",
+        "peerDependenciesMeta",
+    ] {
         if !pkg[key].is_null() && !pkg[key].is_object() {
             return Err(Error::new("EINVALIDPACKAGEDATA", format!("Invalid {key}")));
         }
@@ -79,7 +85,6 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
         "overrides",
         "patchedDependencies",
         "packageExtensions",
-        "peerDependencies",
         "optionalDependencies",
         "bundleDependencies",
         "bundledDependencies",
@@ -154,7 +159,12 @@ impl Arborist {
             .packages
             .get("")
             .ok_or_else(|| Error::new("EUSAGE", "Lockfile has no root"))?;
-        for key in ["dependencies", "devDependencies"] {
+        for key in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "peerDependenciesMeta",
+        ] {
             if root[key] != pkg[key] {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }
@@ -302,6 +312,14 @@ impl Arborist {
             extract(node, &dest)?;
             let pkg = read_manifest(&dest)?;
             check_supported(&pkg, false, options)?;
+            if pkg["peerDependencies"] != node.package["peerDependencies"]
+                || pkg["peerDependenciesMeta"] != node.package["peerDependenciesMeta"]
+            {
+                return Err(Error::new(
+                    "EINVALIDPACKAGEDATA",
+                    format!("Unexpected peer declarations at {location}"),
+                ));
+            }
             if pkg["dependencies"] != node.package["dependencies"]
                 && !(pkg["dependencies"].as_object().is_none_or(|o| o.is_empty())
                     && node.package["dependencies"]

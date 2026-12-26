@@ -1,0 +1,16 @@
+[package]
+name = "modpkg-package-json"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "@npmcli/package-json"
+repository = "https://github.com/npm/package-json"
+revision = "v8.0.0"
+
+[dependencies]
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"

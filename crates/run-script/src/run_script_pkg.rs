@@ -42,10 +42,14 @@ pub fn run_script_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptResult
     };
     #[cfg(not(unix))]
     let signal: Option<i32> = None;
+    #[cfg(unix)]
+    let code = status
+        .code()
+        .unwrap_or_else(|| 128 + signal.unwrap_or_default());
+    #[cfg(not(unix))]
+    let code = status.code().unwrap_or(1);
     Ok(ScriptResult {
-        code: status
-            .code()
-            .unwrap_or_else(|| 128 + signal.unwrap_or_default()),
+        code,
         stdout,
         stderr,
         signal,

@@ -133,3 +133,94 @@ fn invalid_entries_rejected_before_extract() {
     );
     p.assert_preserved();
 }
+
+#[test]
+fn ignore_scripts_still_links_bins() {
+    let p = Project::new("rebuild");
+    let mut lock = lockfile();
+    lock["packages"]["node_modules/a"]["hasInstallScript"] = json!(true);
+    lock["packages"]["node_modules/a"]["bin"] = json!({"a":"a.js"});
+    p.write(&lock);
+    let options = modpkg_arborist::ReifyOptions {
+        ignore_scripts: true,
+        ..Default::default()
+    };
+    p.0.reify_with_options(options, |_, dest| {
+        fs::write(
+            dest.join("package.json"),
+            r#"{"name":"a","version":"1.0.0","bin":{"a":"a.js"},"scripts":{"install":"exit 1"}}"#,
+        )
+        .unwrap();
+        fs::write(dest.join("a.js"), "#!/usr/bin/env node\n").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert!(p.0.path.join("node_modules/.bin/a").is_file());
+}
+
+#[test]
+fn root_lifecycle_order() {
+    let p = Project::new("root-events");
+    p.write(&lockfile());
+    fs::write(
+        p.0.path.join("package.json"),
+        r#"{"dependencies":{"a":"^1"},"scripts":{
+        "preinstall":"echo preinstall >> log",
+        "install":"echo install >> log",
+        "postinstall":"echo postinstall >> log",
+        "prepublish":"echo prepublish >> log",
+        "preprepare":"echo preprepare >> log",
+        "prepare":"echo prepare >> log",
+        "postprepare":"echo postprepare >> log"
+    }}"#,
+    )
+    .unwrap();
+    let options = modpkg_arborist::ReifyOptions {
+        run_root_scripts: true,
+        ..Default::default()
+    };
+    p.0.reify_with_options(options, |_, dest| {
+        assert_eq!(
+            fs::read_to_string(p.0.path.join("log")).unwrap().trim(),
+            "preinstall"
+        );
+        fs::write(
+            dest.join("package.json"),
+            r#"{"name":"a","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let order = fs::read_to_string(p.0.path.join("log")).unwrap();
+    assert_eq!(
+        order.split_whitespace().collect::<Vec<_>>(),
+        [
+            "preinstall",
+            "install",
+            "postinstall",
+            "prepublish",
+            "preprepare",
+            "prepare",
+            "postprepare"
+        ]
+    );
+}
+
+#[test]
+fn unexpected_dependencies_fail_before_replacement() {
+    let p = Project::new("manifests");
+    p.write(&lockfile());
+    let err =
+        p.0.reify(|_, dest| {
+            fs::write(
+                dest.join("package.json"),
+                r#"{"name":"a","version":"1.0.0","dependencies":{"b":"1"}}"#,
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(err.code, "EINVALIDPACKAGEDATA");
+    p.assert_preserved();
+}

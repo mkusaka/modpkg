@@ -1,6 +1,8 @@
 // Partial Rust port of npm/cli lib/commands/pkg.js.
 use crate::utils::queryable;
+use modpkg_package_json::PackageJson;
 use serde_json::Value;
+use std::path::Path;
 fn inspect(v: &Value) -> String {
     match v {
         Value::String(s) => format!(
@@ -35,12 +37,7 @@ fn inspect(v: &Value) -> String {
     }
 }
 pub fn get(fields: &[String], json: bool) -> Result<(), String> {
-    let data = std::fs::read_to_string("package.json").map_err(|e| format!("package.json: {e}"))?;
-    let pkg: Value = serde_json::from_str(data.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("EJSONPARSE: {e}"))?;
-    if !pkg.is_object() {
-        return Err("EJSONPARSE: expected a package object".into());
-    }
+    let pkg = PackageJson::load(Path::new("."))?.content;
     let result = queryable::query(&pkg, fields)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&result).unwrap())
@@ -57,4 +54,45 @@ pub fn get(fields: &[String], json: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn set(args: &[String], json: bool) -> Result<(), String> {
+    let usage = "EUSAGE: npm pkg set expects a key=value pair of args.";
+    let force = args.iter().any(|arg| arg == "--force");
+    if args.iter().all(|arg| arg == "--force") {
+        return Err(usage.into());
+    }
+    let mut pkg = PackageJson::load(Path::new("."))?;
+    let mut content = pkg.content.clone();
+    for arg in args.iter().filter(|arg| arg.as_str() != "--force") {
+        let (key, raw) = arg
+            .split_once('=')
+            .filter(|(key, value)| !key.is_empty() && !value.is_empty() && !key.starts_with('-'))
+            .ok_or(usage)?;
+        let value = if json {
+            serde_json::from_str(raw).map_err(|e| format!("EJSONPARSE: {e}"))?
+        } else {
+            Value::String(raw.into())
+        };
+        queryable::setter(&mut content, key, Some(value), force)?;
+    }
+    pkg.replace(content)?;
+    pkg.save().map_err(|e| format!("package.json: {e}"))
+}
+
+pub fn delete(args: &[String], _json: bool) -> Result<(), String> {
+    if args.is_empty()
+        || args
+            .iter()
+            .any(|key| key.is_empty() || key.starts_with('-'))
+    {
+        return Err("EUSAGE: npm pkg delete expects key args.".into());
+    }
+    let mut pkg = PackageJson::load(Path::new("."))?;
+    let mut content = pkg.content.clone();
+    for key in args {
+        queryable::setter(&mut content, key, None, false)?;
+    }
+    pkg.replace(content)?;
+    pkg.save().map_err(|e| format!("package.json: {e}"))
 }

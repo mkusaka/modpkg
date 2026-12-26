@@ -1,4 +1,5 @@
 //! Frozen tarball fetch and extraction subset of pacote/lib/fetcher.js.
+pub mod registry;
 use flate2::read::GzDecoder;
 use modpkg_ssri::Integrity;
 use std::{
@@ -8,6 +9,19 @@ use std::{
 };
 
 pub fn tarball(url: &str, sri: &str, cache: &Path, offline: bool) -> io::Result<Vec<u8>> {
+    cached_tarball(sri, cache, offline, || modpkg_npm_registry_fetch::get(url))
+}
+pub fn tarball_with_config(url: &str, sri: &str, c: &modpkg_config::Config) -> io::Result<Vec<u8>> {
+    cached_tarball(sri, &c.cache(), c.offline(), || {
+        modpkg_npm_registry_fetch::get_with_config(url, c)
+    })
+}
+fn cached_tarball(
+    sri: &str,
+    cache: &Path,
+    offline: bool,
+    fetch: impl FnOnce() -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<u8>> {
     let key = Integrity::parse(sri)?;
     match modpkg_cacache::read(cache, &key) {
         Ok(data) => return Ok(data),
@@ -17,7 +31,7 @@ pub fn tarball(url: &str, sri: &str, cache: &Path, offline: bool) -> io::Result<
         Err(e) if !offline && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
         Err(e) => return Err(e),
     }
-    let data = modpkg_npm_registry_fetch::get(url)?;
+    let data = fetch()?;
     modpkg_cacache::write(cache, &key, &data)?;
     Ok(data)
 }
