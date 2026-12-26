@@ -1,7 +1,7 @@
 //! Package nodes and dependency loading, corresponding to lib/node.js.
 use crate::{Edge, EdgeType, Error};
+use indexmap::IndexMap;
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
 pub struct Node {
@@ -10,7 +10,7 @@ pub struct Node {
     pub version: Option<String>,
     pub package: Value,
     pub target: Option<String>,
-    pub edges_out: BTreeMap<String, Edge>,
+    pub edges_out: IndexMap<String, Edge>,
     pub edges_in: Vec<(String, String)>,
 }
 
@@ -37,7 +37,7 @@ impl Node {
             location: location.into(),
             package,
             target: None,
-            edges_out: BTreeMap::new(),
+            edges_out: IndexMap::new(),
             edges_in: Vec::new(),
         };
         node.load_deps()?;

@@ -6,6 +6,7 @@ license = "ISC"
 publish = false
 
 [dependencies]
+modpkg-node-semver = { path = "../node-semver" }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = "2"
 

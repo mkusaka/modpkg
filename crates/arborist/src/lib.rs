@@ -33,3 +33,10 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+pub mod calc_dep_flags;
+mod gather_dep_set;
+mod optional_set;
+pub use calc_dep_flags::Flags;
+mod dep_valid;
+mod peer_entry_sets;

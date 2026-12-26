@@ -1,0 +1,34 @@
+use crate::{Error, Range, SemVer};
+pub fn min_version(s: &str) -> Result<Option<SemVer>, Error> {
+    let r = Range::parse(s)?;
+    for start in ["0.0.0", "0.0.0-0"] {
+        let v = SemVer::parse(start)?;
+        if r.test(&v) {
+            return Ok(Some(v));
+        }
+    }
+    let min = r
+        .set
+        .iter()
+        .filter_map(|set| {
+            set.iter()
+                .filter_map(|c| {
+                    let mut v = c.semver.clone()?;
+                    match c.operator {
+                        ">" => {
+                            if v.prerelease.is_empty() {
+                                v.patch += 1;
+                            } else {
+                                v.prerelease.push("0".into());
+                            }
+                        }
+                        "<" | "<=" => return None,
+                        _ => {}
+                    }
+                    Some(v)
+                })
+                .max()
+        })
+        .min();
+    Ok(min.filter(|v| r.test(v)))
+}

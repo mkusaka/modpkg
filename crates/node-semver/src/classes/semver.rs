@@ -142,3 +142,85 @@ impl Ord for SemVer {
             .then_with(|| cmp_ids(a, b))
     }
 }
+
+impl SemVer {
+    pub fn inc(
+        &mut self,
+        release: &str,
+        id: &str,
+        base: Option<bool>,
+        options: Options,
+    ) -> Result<(), Error> {
+        if release.starts_with("pre") {
+            if id.is_empty() && base.is_none() {
+                return Err(InvalidVersion);
+            }
+            if !id.is_empty() {
+                identifiers(id, true, options.loose)?;
+            }
+        }
+        match release {
+            "premajor" | "preminor" | "prepatch" => {
+                self.prerelease.clear();
+                self.inc(&release[3..], id, base, options)?;
+                self.inc("pre", id, base, options)?;
+            }
+            "prerelease" => {
+                if self.prerelease.is_empty() {
+                    self.inc("patch", id, base, options)?;
+                }
+                self.inc("pre", id, base, options)?;
+            }
+            "release" if !self.prerelease.is_empty() => self.prerelease.clear(),
+            "major" | "minor" | "patch" => {
+                if release == "major" {
+                    if self.minor != 0 || self.patch != 0 || self.prerelease.is_empty() {
+                        self.major = self.major.checked_add(1).ok_or(InvalidVersion)?;
+                    }
+                    self.minor = 0;
+                    self.patch = 0;
+                } else if release == "minor" {
+                    if self.patch != 0 || self.prerelease.is_empty() {
+                        self.minor = self.minor.checked_add(1).ok_or(InvalidVersion)?;
+                    }
+                    self.patch = 0;
+                } else if self.prerelease.is_empty() {
+                    self.patch = self.patch.checked_add(1).ok_or(InvalidVersion)?;
+                }
+                self.prerelease.clear();
+            }
+            "pre" => {
+                let start = if base == Some(true) { "1" } else { "0" };
+                let pre = &mut self.prerelease;
+                if let Some((item, value)) = pre.iter_mut().rev().find_map(|s| {
+                    number(s, true)
+                        .ok()
+                        .filter(|n| *n < MAX_SAFE_INTEGER)
+                        .map(|v| (s, v))
+                }) {
+                    *item = (value + 1).to_string();
+                } else {
+                    if base.is_none() && pre.join(".") == id {
+                        return Err(InvalidVersion);
+                    }
+                    pre.push(start.into());
+                }
+                if !id.is_empty() {
+                    let parts: Vec<String> = id.split('.').map(String::from).collect();
+                    if !pre.starts_with(&parts)
+                        || pre
+                            .get(parts.len())
+                            .is_none_or(|s| s.parse::<u64>().is_err())
+                    {
+                        *pre = parts;
+                        if base.is_some() {
+                            pre.push(start.into());
+                        }
+                    }
+                }
+            }
+            _ => return Err(InvalidVersion),
+        }
+        Ok(())
+    }
+}

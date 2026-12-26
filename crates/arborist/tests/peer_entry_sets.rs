@@ -1,0 +1,48 @@
+// Translation of test/peer-entry-sets.js and its seven snapshots.
+use modpkg_arborist::{Arborist, EdgeType, Shrinkwrap};
+use serde_json::json;
+
+#[test]
+fn basic_test() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"a","version":"1.0.0","dependencies":{"b":"","c":"","d":""}},
+        "node_modules/b":{"version":"1.0.0","peerDependencies":{"d":""}},
+        "node_modules/c":{"version":"1.0.0","peerDependencies":{"f":"","h":""}},
+        "node_modules/d":{"version":"1.0.0","peerDependencies":{"e":""}},
+        "node_modules/e":{"version":"1.0.0","peerDependencies":{"f":""}},
+        "node_modules/f":{"version":"1.0.0","peerDependencies":{"g":""}},
+        "node_modules/g":{"version":"1.0.0","dependencies":{"c":"2"},"peerDependencies":{"f":""}},
+        "node_modules/h":{"version":"1.0.0","peerDependencies":{"g":"","d":"2"}}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let b = "bdefg";
+    let c = "cfhg";
+    let d = "defg";
+    for (name, expected) in [
+        ("b", vec![b]),
+        ("c", vec![c]),
+        ("d", vec![d, b]),
+        ("e", vec![d, b]),
+        ("f", vec![c, d, b]),
+        ("g", vec![c, d, b]),
+        ("h", vec![c]),
+    ] {
+        let sets = tree.peer_entry_sets(&format!("node_modules/{name}"));
+        assert_eq!(sets.len(), expected.len());
+        for ((edge, nodes), sequence) in sets.into_iter().zip(expected) {
+            assert_eq!(edge.from, "");
+            assert_eq!(edge.kind, EdgeType::Prod);
+            assert_eq!(edge.name, &sequence[..1]);
+            assert_eq!(edge.spec, "");
+            assert_eq!(nodes.len(), sequence.len());
+            for (loc, letter) in nodes.into_iter().zip(sequence.chars()) {
+                assert_eq!(loc, format!("node_modules/{letter}"));
+                assert_eq!(
+                    tree.inventory.get(loc).unwrap().version.as_deref(),
+                    Some("1.0.0")
+                );
+            }
+        }
+    }
+}

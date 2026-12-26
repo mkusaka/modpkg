@@ -11,3 +11,10 @@ pub fn satisfies(s: &str, r: &str) -> bool {
         _ => false,
     }
 }
+
+mod diff;
+mod inc;
+mod truncate;
+pub use diff::diff;
+pub use inc::{inc, inc_with};
+pub use truncate::truncate;

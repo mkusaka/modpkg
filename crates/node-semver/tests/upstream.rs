@@ -75,3 +75,79 @@ fn selection() {
     assert_eq!(max_satisfying(&versions, "^1.2"), Some("1.4.0"));
     assert_eq!(min_satisfying(&versions, "^1.2"), Some("1.2.0"));
 }
+#[test]
+fn increments() {
+    for (s, r, expected, loose, id, base) in include!("fixtures/increments.in") {
+        assert_eq!(
+            inc_with(
+                s,
+                r,
+                Options {
+                    loose,
+                    ..Options::default()
+                },
+                id,
+                base
+            )
+            .as_deref(),
+            expected,
+            "{s} {r} {id}"
+        );
+    }
+}
+#[test]
+fn truncations() {
+    for (s, r, expected) in include!("fixtures/truncations.in") {
+        assert_eq!(truncate(s, r).as_deref(), expected, "{s} {r}");
+    }
+}
+#[test]
+fn valid_versions() {
+    for (s, core, pre, build) in include!("fixtures/valid-versions.in") {
+        let v = SemVer::parse(s).unwrap();
+        assert_eq!(v.core(), core);
+        assert_eq!(v.prerelease.join("."), pre);
+        assert_eq!(v.build.join("."), build);
+    }
+}
+#[test]
+fn invalid_versions() {
+    for (s, reason, o) in include!("fixtures/invalid-versions.in") {
+        assert!(SemVer::parse_with(s, options(o)).is_err(), "{reason}");
+    }
+}
+#[test]
+fn outside_ranges() {
+    for (cases, direction, expected) in [
+        (&include!("fixtures/version-gt-range.in")[..], ">", true),
+        (&include!("fixtures/version-lt-range.in")[..], "<", true),
+        (
+            &include!("fixtures/version-not-gt-range.in")[..],
+            ">",
+            false,
+        ),
+        (
+            &include!("fixtures/version-not-lt-range.in")[..],
+            "<",
+            false,
+        ),
+    ] {
+        for &(r, v, o) in cases {
+            assert_eq!(
+                outside(v, r, direction, options(o)),
+                Ok(expected),
+                "{v} {direction} {r}"
+            );
+        }
+    }
+}
+#[test]
+fn minimum_and_diff() {
+    assert_eq!(
+        min_version(">1.2.3-alpha.1").unwrap().unwrap().to_string(),
+        "1.2.3-alpha.1.0"
+    );
+    assert_eq!(min_version(">1.2.3 <1.2.4"), Ok(None));
+    assert_eq!(diff("1.0.0-1", "1.1.1"), Ok(Some("major")));
+    assert_eq!(diff("1.2.3", "1.2.4-beta"), Ok(Some("prepatch")));
+}

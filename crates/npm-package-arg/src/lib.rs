@@ -1,0 +1,338 @@
+//! Rust port of npm-package-arg/lib/npa.js. See LICENSE and Cargo.toml.
+
+use modpkg_node_semver::{Options, Range, SemVer};
+use modpkg_validate_npm_package_name::validate;
+use serde::Serialize;
+use std::{
+    fmt,
+    path::{Component, Path, PathBuf},
+};
+
+mod git;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Version,
+    Range,
+    Tag,
+    Alias,
+    Remote,
+    Directory,
+    File,
+    Git,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageSpec {
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    pub registry: Option<bool>,
+    #[serde(rename = "where")]
+    pub base: Option<PathBuf>,
+    pub name: Option<String>,
+    pub scope: Option<String>,
+    pub escaped_name: Option<String>,
+    pub raw: String,
+    pub raw_spec: String,
+    pub save_spec: Option<String>,
+    pub fetch_spec: Option<String>,
+    pub git_range: Option<String>,
+    pub git_committish: Option<String>,
+    pub git_subdir: Option<String>,
+    pub sub_spec: Option<Box<PackageSpec>>,
+    #[serde(skip)]
+    pub hosted: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::error::Error for Error {}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl fmt::Display for PackageSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let spec = self
+            .save_spec
+            .as_deref()
+            .or(self.fetch_spec.as_deref())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.raw_spec);
+        match (&self.name, spec.is_empty()) {
+            (Some(name), false) => write!(f, "{name}@{spec}"),
+            (Some(name), true) => f.write_str(name),
+            (None, true) => f.write_str(&self.raw),
+            (None, false) => f.write_str(spec),
+        }
+    }
+}
+
+fn error(code: &'static str, message: impl Into<String>) -> Error {
+    Error {
+        code,
+        message: message.into(),
+    }
+}
+
+fn file_type(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    [".tar", ".tar.gz", ".tgz", ".tar.zst", ".tzst"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+fn protocol(s: &str) -> Option<&str> {
+    let (prefix, _) = s.split_once(':')?;
+    let scheme = prefix.strip_prefix("git+").unwrap_or(prefix);
+    (!scheme.is_empty() && scheme.bytes().all(|c| c.is_ascii_alphabetic())).then_some(prefix)
+}
+
+fn slash(s: &str) -> bool {
+    s.contains('/') || (cfg!(windows) && s.contains('\\'))
+}
+
+fn scp(s: &str) -> bool {
+    s.split_once('@').is_some_and(|(user, location)| {
+        !user.is_empty()
+            && location.split_once(':').is_some_and(|(host, path)| {
+                !path.is_empty()
+                    && host
+                        .split_once('.')
+                        .is_some_and(|(first, rest)| !first.is_empty() && !rest.is_empty())
+            })
+    })
+}
+
+pub fn npa(arg: &str, base: &Path) -> Result<PackageSpec, Error> {
+    parse(arg, base, false)
+}
+
+fn parse(arg: &str, base: &Path, in_alias: bool) -> Result<PackageSpec, Error> {
+    let split = arg
+        .match_indices('@')
+        .find(|(index, _)| *index > 0)
+        .map(|(index, _)| arg.split_at(index));
+    let name_part = split.map_or(arg, |(name, _)| name);
+    let ssh;
+    let (name, spec) = if protocol(arg).is_some() {
+        (None, arg)
+    } else if scp(arg) {
+        ssh = format!("git+ssh://{arg}");
+        (None, ssh.as_str())
+    } else if !name_part.starts_with('@') && (slash(name_part) || file_type(name_part)) {
+        (None, arg)
+    } else if let Some((name, tail)) = split {
+        (Some(name), if tail.len() == 1 { "*" } else { &tail[1..] })
+    } else if validate(arg).valid_for_old_packages {
+        (Some(arg), "*")
+    } else {
+        (None, arg)
+    };
+    resolve_inner(name, spec, base, arg, in_alias)
+}
+
+pub fn resolve(name: Option<&str>, spec: &str, base: &Path) -> Result<PackageSpec, Error> {
+    let raw = name.map_or_else(|| spec.to_owned(), |n| format!("{n}@{spec}"));
+    resolve_inner(name, spec, base, &raw, false)
+}
+
+fn resolve_inner(
+    name: Option<&str>,
+    spec: &str,
+    base: &Path,
+    raw: &str,
+    in_alias: bool,
+) -> Result<PackageSpec, Error> {
+    if let Some(n) = name {
+        let valid = validate(n);
+        if !valid.valid_for_old_packages {
+            return Err(error(
+                "EINVALIDPACKAGENAME",
+                format!(
+                    "Invalid package name \"{n}\" of package \"{raw}\": {}.",
+                    valid.errors.join("; ")
+                ),
+            ));
+        }
+    }
+    let mut res = PackageSpec {
+        kind: Kind::Tag,
+        registry: None,
+        base: None,
+        name: name.map(str::to_owned),
+        scope: name
+            .and_then(|n| n.split_once('/'))
+            .map(|(s, _)| s.to_owned()),
+        escaped_name: name.map(|n| n.replace('/', "%2f")),
+        raw: raw.into(),
+        raw_spec: spec.into(),
+        save_spec: None,
+        fetch_spec: None,
+        git_range: None,
+        git_committish: None,
+        git_subdir: None,
+        sub_spec: None,
+        hosted: None,
+    };
+    let scheme = protocol(spec).unwrap_or_default().to_ascii_lowercase();
+    if scheme == "file"
+        || scheme.len() == 1
+        || spec.starts_with(['.', '/'])
+        || spec.starts_with("~/")
+        || (cfg!(windows) && spec.starts_with('\\'))
+    {
+        from_file(&mut res, base)?;
+    } else if scheme == "npm" {
+        if in_alias {
+            return Err(error("EINVALIDALIAS", "nested aliases not supported"));
+        }
+        let sub = parse(&spec[4..], base, true)?;
+        if sub.registry != Some(true) {
+            return Err(error(
+                "EINVALIDALIAS",
+                "aliases only work for registry deps",
+            ));
+        }
+        if sub.name.is_none() {
+            return Err(error("EINVALIDALIAS", "aliases must have a name"));
+        }
+        res.kind = Kind::Alias;
+        res.registry = Some(true);
+        res.sub_spec = Some(Box::new(sub));
+    } else if !git::from_hosted_git(&mut res, spec)? {
+        if !scheme.is_empty() {
+            git::from_url(&mut res, spec, &scheme)?;
+        } else if slash(spec) || file_type(spec) {
+            from_file(&mut res, base)?;
+        } else {
+            from_registry(&mut res, spec.trim())?;
+        }
+    }
+    Ok(res)
+}
+
+fn from_registry(res: &mut PackageSpec, spec: &str) -> Result<(), Error> {
+    res.registry = Some(true);
+    res.fetch_spec = Some(spec.to_owned());
+    let options = Options {
+        loose: true,
+        include_prerelease: false,
+    };
+    res.kind = if SemVer::parse_with(spec, options).is_ok() {
+        Kind::Version
+    } else if Range::parse_with(spec, options).is_ok() {
+        Kind::Range
+    } else if spec
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b))
+    {
+        Kind::Tag
+    } else {
+        return Err(error(
+            "EINVALIDTAGNAME",
+            format!(
+                "Invalid tag name \"{spec}\" of package \"{}\": Tags may not have any characters that encodeURIComponent encodes.",
+                res.raw
+            ),
+        ));
+    };
+    Ok(())
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => (),
+            Component::ParentDir => {
+                result.pop();
+            }
+            _ => result.push(part),
+        }
+    }
+    result
+}
+
+fn relative(base: &Path, path: &Path) -> PathBuf {
+    let common = base
+        .components()
+        .zip(path.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut rel = PathBuf::new();
+    for _ in base.components().skip(common) {
+        rel.push("..");
+    }
+    rel.extend(path.components().skip(common));
+    rel
+}
+
+fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
+    res.kind = if file_type(&res.raw_spec) {
+        Kind::File
+    } else {
+        Kind::Directory
+    };
+    res.base = Some(base.to_owned());
+    let base =
+        normalize(&std::path::absolute(base).map_err(|e| error("EINVALIDFILE", e.to_string()))?);
+    let source = res.raw_spec.strip_prefix("file:").unwrap_or(&res.raw_spec);
+    let trimmed = source.trim_start_matches('/');
+    let source = if matches!(trimmed.split('/').next(), Some("." | ".." | "~"))
+        || (cfg!(windows) && trimmed.as_bytes().get(1) == Some(&b':'))
+    {
+        trimmed
+    } else {
+        source
+    };
+    let path = Path::new(source);
+    let (fetch, save) = if let Ok(tail) = path.strip_prefix("~") {
+        let home =
+            std::env::home_dir().ok_or_else(|| error("EINVALIDFILE", "Missing home directory"))?;
+        (normalize(&home.join(tail)), path.to_owned())
+    } else {
+        let resolved = normalize(&base.join(path));
+        let save = if path.has_root() {
+            resolved.clone()
+        } else {
+            relative(&base, &resolved)
+        };
+        (resolved, save)
+    };
+    res.fetch_spec = Some(fetch.to_string_lossy().into_owned());
+    res.save_spec = Some(format!(
+        "file:{}",
+        save.to_string_lossy().replace('\\', "/")
+    ));
+    Ok(())
+}
+
+const REGISTRY: &str = "https://registry.npmjs.org";
+
+pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Error> {
+    let Some(name) = spec.name.as_deref().filter(|_| spec.kind == Kind::Version) else {
+        return Err(error(
+            "EINVALIDPURLTYPE",
+            format!(
+                "Invalid type \"{}\" of package \"{}\": Purl can only be generated for \"version\" types.",
+                format!("{:?}", spec.kind).to_lowercase(),
+                spec.raw
+            ),
+        ));
+    };
+    let mut result = format!("pkg:npm/{}@{}", name.replace('@', "%40"), spec.raw_spec);
+    if let Some(url) = registry.filter(|r| *r != REGISTRY) {
+        result.push_str("?repository_url=");
+        result.push_str(url);
+    }
+    Ok(result)
+}

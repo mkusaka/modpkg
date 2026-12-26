@@ -1,0 +1,13 @@
+// npm/node-semver test/fixtures/invalid-versions.js (ISC)
+[
+    ("111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111.0.0", "too long", 0),
+    ("90071992547409910.0.0", "too big", 0),
+    ("0.90071992547409910.0", "too big", 0),
+    ("0.0.90071992547409910", "too big", 0),
+    ("hello, world", "not a version", 0),
+    ("hello, world", "even loose, its still junk", 1),
+    ("xyz", "even loose as an opt, same", 1),
+    // Non-string input is excluded by Rust types: regexp is not a string
+    // Non-string input is excluded by Rust types: semver-ish regexp is not a string
+    // Non-string input is excluded by Rust types: obj with a tostring is not a string
+]

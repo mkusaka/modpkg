@@ -28,3 +28,7 @@ pub fn max_satisfying<'a>(versions: &[&'a str], r: &str) -> Option<&'a str> {
 pub fn min_satisfying<'a>(versions: &[&'a str], r: &str) -> Option<&'a str> {
     select(versions, r, false)
 }
+mod min_version;
+mod outside;
+pub use min_version::min_version;
+pub use outside::{gtr, ltr, outside};

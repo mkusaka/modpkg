@@ -1,0 +1,21 @@
+[package]
+name = "modpkg-npm-package-arg"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "npm-package-arg"
+repository = "https://github.com/npm/npm-package-arg"
+revision = "e63b9418223a4aa7e5716e993369f2c15db74fee"
+
+[dependencies]
+modpkg-node-semver = { path = "../node-semver" }
+modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
+url = "2"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
