@@ -26,8 +26,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             {
                 "true"
             }
-            "--allow-remote" | "--allow-git" | "--allow-file" | "--omit" | "--include"
-            | "--cache" | "--registry" | "--min-release-age" | "--before" => value
+            "--maxsockets" | "--allow-remote" | "--allow-git" | "--allow-file" | "--omit"
+            | "--include" | "--cache" | "--registry" | "--min-release-age" | "--before" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|v| !v.is_empty())
                 .ok_or("EUSAGE: missing value")?,
@@ -148,8 +148,14 @@ pub fn reify_quiet(
     let (tree, unchanged) = match (ideal, dry) {
         (Some(t), true) => arb.validate_ideal(&t, options).map(|_| (t, false)),
         (None, true) => arb.frozen_tree_with_options(options).map(|t| (t, false)),
-        (Some(t), false) => arb.reify_incremental(t, options, extract),
-        (None, false) => arb.reify_with_options(options, extract).map(|t| (t, false)),
+        (tree, false) => {
+            let limit = cfg
+                .get("maxsockets")
+                .unwrap_or("8")
+                .parse::<usize>()
+                .map_err(|_| "Invalid maxsockets")?;
+            arb.reify_parallel(tree, options, limit, extract)
+        }
     }
     .map_err(|e| e.to_string())?;
     if quiet {

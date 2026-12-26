@@ -344,22 +344,26 @@ impl Arborist {
     pub fn reify_with_options(
         &self,
         options: ReifyOptions,
-        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
         let tree = self.frozen_tree_with_options(options)?;
-        self.install_tree(tree, options, false, extract)
-            .map(|(tree, _)| tree)
+        self.install_tree(tree, options, false, 1, |jobs| {
+            jobs.iter().map(|(n, d)| extract(n, d)).collect()
+        })
+        .map(|(tree, _)| tree)
     }
 
     pub fn reify_tree(
         &self,
         tree: Tree,
         options: ReifyOptions,
-        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
         self.validate_ideal(&tree, options)?;
-        self.install_tree(tree, options, false, extract)
-            .map(|(tree, _)| tree)
+        self.install_tree(tree, options, false, 1, |jobs| {
+            jobs.iter().map(|(n, d)| extract(n, d)).collect()
+        })
+        .map(|(tree, _)| tree)
     }
 
     /// Install may reuse an unchanged tree. Frozen CI always takes the clean path.
@@ -368,10 +372,51 @@ impl Arborist {
         &self,
         tree: Tree,
         options: ReifyOptions,
-        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<(Tree, bool), Error> {
         self.validate_ideal(&tree, options)?;
-        self.install_tree(tree, options, true, extract)
+        self.install_tree(tree, options, true, 1, |jobs| {
+            jobs.iter().map(|(n, d)| extract(n, d)).collect()
+        })
+    }
+
+    /// Independent sibling directories can be populated concurrently. Keep
+    /// validation, optional-set handling, and lifecycle events deterministic.
+    pub fn reify_parallel(
+        &self,
+        ideal: Option<Tree>,
+        options: ReifyOptions,
+        limit: usize,
+        extract: impl Fn(&Node, &Path) -> Result<(), Error> + Sync,
+    ) -> Result<(Tree, bool), Error> {
+        let incremental = ideal.is_some();
+        let tree = match ideal {
+            Some(t) => {
+                self.validate_ideal(&t, options)?;
+                t
+            }
+            None => self.frozen_tree_with_options(options)?,
+        };
+        self.install_tree(tree, options, incremental, limit.clamp(1, 16), |jobs| {
+            if jobs.len() == 1 {
+                return vec![extract(jobs[0].0, &jobs[0].1)];
+            }
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = jobs
+                    .iter()
+                    .map(|(n, d)| std::thread::Builder::new().spawn_scoped(scope, || extract(n, d)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle
+                            .map_err(io_error)?
+                            .join()
+                            .map_err(|_| Error::new("EIO", "Extraction worker failed"))?
+                    })
+                    .collect()
+            })
+        })
     }
 
     pub fn validate_ideal(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
@@ -425,7 +470,8 @@ impl Arborist {
         mut tree: Tree,
         options: ReifyOptions,
         incremental: bool,
-        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        limit: usize,
+        mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
         let environment = Environment::current();
         let flags = tree.calc_dep_flags(Flags::default());
@@ -462,66 +508,81 @@ impl Arborist {
             .filter(|(loc, node)| loc.starts_with("node_modules/") && node.target.is_none())
             .collect();
         nodes.sort_by_key(|(loc, _)| loc.matches('/').count());
-        for (location, node) in nodes {
-            if inert.contains(location) {
-                continue;
-            }
-            let dest = stage.0.join(location);
-            fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
-            fs::create_dir(&dest).map_err(io_error)?;
-            if let Err(error) = extract(node, &dest) {
-                if flags[location].optional
-                    && matches!(error.code, "EFETCH" | "E404" | "ETAR" | "ENOTCACHED")
-                {
-                    inert.extend(tree.optional_set(location, &inert).unwrap());
-                    continue;
+        for level in nodes.chunk_by(|a, b| a.0.matches('/').count() == b.0.matches('/').count()) {
+            for batch in level.chunks(limit) {
+                let mut jobs = Vec::new();
+                for &(location, node) in batch {
+                    if inert.contains(location) {
+                        continue;
+                    }
+                    let dest = stage.0.join(location);
+                    fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
+                    fs::create_dir(&dest).map_err(io_error)?;
+                    jobs.push((node, dest));
                 }
-                return Err(error);
+                let results = extract(&jobs);
+                for ((node, dest), result) in jobs.into_iter().zip(results) {
+                    let location = node.location.as_str();
+                    if inert.contains(location) {
+                        continue;
+                    }
+                    if let Err(error) = result {
+                        if flags[location].optional
+                            && matches!(error.code, "EFETCH" | "E404" | "ETAR" | "ENOTCACHED")
+                        {
+                            inert.extend(tree.optional_set(location, &inert).unwrap());
+                            continue;
+                        }
+                        return Err(error);
+                    }
+                    let pkg = read_manifest(&dest)?;
+                    check_supported(&pkg)?;
+                    if pkg["optionalDependencies"] != node.package["optionalDependencies"] {
+                        return Err(Error::new(
+                            "EINVALIDPACKAGEDATA",
+                            format!("Unexpected optional dependencies at {location}"),
+                        ));
+                    }
+                    if pkg["peerDependencies"] != node.package["peerDependencies"]
+                        || pkg["peerDependenciesMeta"] != node.package["peerDependenciesMeta"]
+                    {
+                        return Err(Error::new(
+                            "EINVALIDPACKAGEDATA",
+                            format!("Unexpected peer declarations at {location}"),
+                        ));
+                    }
+                    if pkg["dependencies"] != node.package["dependencies"]
+                        && !(pkg["dependencies"].as_object().is_none_or(|o| o.is_empty())
+                            && node.package["dependencies"]
+                                .as_object()
+                                .is_none_or(|o| o.is_empty()))
+                    {
+                        return Err(Error::new(
+                            "EINVALIDPACKAGEDATA",
+                            format!("Unexpected dependency declarations at {location}"),
+                        ));
+                    }
+                    if pkg["name"] != node.package_name()
+                        || pkg["version"] != node.package["version"]
+                    {
+                        return Err(Error::new("EINVALIDPACKAGEDATA", location));
+                    }
+                    if dest.join("node_modules").symlink_metadata().is_ok() {
+                        return Err(Error::new(
+                            "ENOTSUP",
+                            format!("Unexpected node_modules at {location}"),
+                        ));
+                    }
+                    staged.push(super::rebuild::Task {
+                        location: location.to_owned(),
+                        path: dest,
+                        manifest: pkg,
+                        metadata: node.package.clone(),
+                        flags: flags[location],
+                        link: false,
+                    });
+                }
             }
-            let pkg = read_manifest(&dest)?;
-            check_supported(&pkg)?;
-            if pkg["optionalDependencies"] != node.package["optionalDependencies"] {
-                return Err(Error::new(
-                    "EINVALIDPACKAGEDATA",
-                    format!("Unexpected optional dependencies at {location}"),
-                ));
-            }
-            if pkg["peerDependencies"] != node.package["peerDependencies"]
-                || pkg["peerDependenciesMeta"] != node.package["peerDependenciesMeta"]
-            {
-                return Err(Error::new(
-                    "EINVALIDPACKAGEDATA",
-                    format!("Unexpected peer declarations at {location}"),
-                ));
-            }
-            if pkg["dependencies"] != node.package["dependencies"]
-                && !(pkg["dependencies"].as_object().is_none_or(|o| o.is_empty())
-                    && node.package["dependencies"]
-                        .as_object()
-                        .is_none_or(|o| o.is_empty()))
-            {
-                return Err(Error::new(
-                    "EINVALIDPACKAGEDATA",
-                    format!("Unexpected dependency declarations at {location}"),
-                ));
-            }
-            if pkg["name"] != node.package_name() || pkg["version"] != node.package["version"] {
-                return Err(Error::new("EINVALIDPACKAGEDATA", location));
-            }
-            if dest.join("node_modules").symlink_metadata().is_ok() {
-                return Err(Error::new(
-                    "ENOTSUP",
-                    format!("Unexpected node_modules at {location}"),
-                ));
-            }
-            staged.push(super::rebuild::Task {
-                location: location.to_owned(),
-                path: dest,
-                manifest: pkg,
-                metadata: node.package.clone(),
-                flags: flags[location],
-                link: false,
-            });
         }
         staged.retain(|task| !inert.contains(&task.location));
         for (location, node) in tree.inventory.iter() {

@@ -2,6 +2,7 @@
 pub mod arborist;
 mod diff;
 pub mod edge;
+pub mod install_scripts;
 pub mod inventory;
 pub mod node;
 pub mod script_allowed;

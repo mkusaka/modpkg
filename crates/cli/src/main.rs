@@ -6,6 +6,8 @@ mod commands {
     pub mod ci;
     pub mod config;
     pub mod dedupe;
+    pub mod deprecate;
+    pub mod diff;
     pub mod dist_tag;
     pub mod exec;
     pub mod explain;
@@ -14,6 +16,7 @@ mod commands {
     pub mod help;
     pub mod init;
     pub mod install;
+    pub mod install_scripts;
     pub mod install_test;
     pub mod ls;
     pub mod org;
@@ -115,6 +118,14 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, rest @ ..]
+            if matches!(
+                a.as_str(),
+                "install-scripts" | "approve-scripts" | "deny-scripts"
+            ) =>
+        {
+            commands::install_scripts::run(a, rest, json)?
+        }
         [a, rest @ ..] if a == "publish" => commands::publish::publish(rest, json)?,
         [a, rest @ ..] if a == "fund" => commands::fund::fund(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs" | "homepage") => {
@@ -126,6 +137,10 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if a == "token" => commands::token::token(rest, json)?,
         [a, rest @ ..] if a == "owner" => commands::owner::owner(rest, json)?,
         [a, rest @ ..] if a == "profile" => commands::profile::profile(rest, json)?,
+        [a, rest @ ..] if a == "diff" => commands::diff::diff(rest)?,
+        [a, rest @ ..] if matches!(a.as_str(), "deprecate" | "undeprecate") => {
+            commands::deprecate::deprecate(a, rest)?
+        }
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "fix" => commands::pkg::fix(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {

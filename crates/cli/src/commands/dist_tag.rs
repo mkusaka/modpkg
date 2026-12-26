@@ -1,6 +1,6 @@
 //! Distribution tag commands from npm/cli lib/commands/dist-tag.js.
 use modpkg_npm_package_arg::{Kind, npa, resolve};
-use modpkg_npm_registry_fetch::{delete, get_with_config, put_json, validate_remote_url};
+use modpkg_npm_registry_fetch::{delete, get_with_config, put_json};
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
 use std::path::Path;
@@ -59,7 +59,7 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
         {
             return Err("EINVALIDTAGNAME: invalid distribution tag".into());
         }
-        validate_remote_url(url.as_str()).map_err(|e| e.to_string())?;
+        super::deprecate::check_registry(&cfg, &url)?;
     }
     let raw = get_with_config(url.as_str(), &cfg).map_err(|e| e.to_string())?;
     let tags: Value = serde_json::from_slice(&raw).map_err(|_| "EJSONPARSE: invalid dist-tags")?;

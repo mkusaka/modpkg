@@ -66,7 +66,7 @@ are not a coverage percentage.
 npm install --prefix target/oracle --ignore-scripts --no-audit --no-fund npm@12.2.3
 oracle=target/oracle/node_modules/npm/bin/npm-cli.js
 python3 tools/compatibility.py target/debug/mod "$oracle"
-python3 tools/bench.py target/debug/mod "$oracle" --runs 5 --count 50
+python3 tools/bench.py target/debug/mod "$oracle" --runs 5 --count 50 --compare-serial
 ```
 
 The differential test uses isolated projects and a loopback registry. It

@@ -75,8 +75,28 @@ fn index_path(url: &str, c: &Config) -> std::io::Result<std::path::PathBuf> {
         .collect::<String>();
     Ok(c.cache().join("mod-packuments-v1").join(key))
 }
-fn read_packument(path: &Path, c: &Config) -> std::io::Result<Value> {
-    let hash = std::fs::read_to_string(path)?;
+fn read_packument(path: &Path, url: &str, c: &Config) -> std::io::Result<Value> {
+    let hash = match std::fs::read_to_string(path) {
+        Ok(hash) => hash,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            use modpkg_cacache::entry_index::{HTTP_KEY, find, read_entry};
+            let item = find(&c.cache(), &format!("{HTTP_KEY}{url}"))?
+                .filter(|item| {
+                    let metadata = &item["metadata"];
+                    metadata["url"] == url
+                        && metadata["status"].as_u64().unwrap_or(200) == 200
+                        && metadata["reqHeaders"].as_object().is_none_or(|headers| {
+                            !headers.keys().any(|k| {
+                                k.eq_ignore_ascii_case("authorization")
+                                    || k.eq_ignore_ascii_case("cookie")
+                            })
+                        })
+                })
+                .ok_or(e)?;
+            return Ok(serde_json::from_slice(&read_entry(&c.cache(), &item)?)?);
+        }
+        Err(e) => return Err(e),
+    };
     let key = Integrity::parse(&hash)?;
     let bytes = modpkg_cacache::read(&c.cache(), &key)?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -92,11 +112,26 @@ fn cache_packument(path: &Path, bytes: &[u8], c: &Config) -> std::io::Result<()>
     tmp.persist(path)?;
     Ok(())
 }
+/// Make an explicitly requested public package visible to cache listing.
+pub fn index_packument(url: &str, c: &Config) -> std::io::Result<()> {
+    if !modpkg_npm_registry_fetch::public_metadata(url, c)? {
+        return Ok(());
+    }
+    let path = index_path(url, c)?;
+    if !path.is_file() {
+        return Ok(());
+    }
+    let key = Integrity::parse(&std::fs::read_to_string(path)?)?;
+    if let Some((_, size)) = modpkg_cacache::has_content(&c.cache(), &key)? {
+        modpkg_cacache::entry_index::record(&c.cache(), url, &key, size as usize)?;
+    }
+    Ok(())
+}
 pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
     let shared = modpkg_npm_registry_fetch::public_metadata(url, c).map_err(|e| e.to_string())?;
     let path = index_path(url, c).map_err(|e| e.to_string())?;
     if shared && (c.offline() || c.get("prefer-offline") == Some("true")) {
-        match read_packument(&path, c) {
+        match read_packument(&path, url, c) {
             Ok(pack) => return Ok(pack),
             Err(e) if c.offline() && e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(e.to_string());

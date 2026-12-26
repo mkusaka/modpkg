@@ -2,6 +2,7 @@
 mod content {
     pub mod read;
 }
+pub mod entry_index;
 mod verify;
 pub use content::read::{has_content, read, read_with_size};
 use modpkg_ssri::{Hash, Integrity};

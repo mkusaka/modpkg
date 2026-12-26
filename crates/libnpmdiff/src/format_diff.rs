@@ -1,0 +1,117 @@
+//! Port of lib/format-diff.js and should-print-patch.js.
+use super::{Options, untar::Source};
+use similar::{Algorithm, DiffTag, capture_diff_slices, group_diff_ops};
+use std::{fmt::Write, path::Path, sync::OnceLock};
+
+fn binary(name: &str) -> bool {
+    // sindresorhus/binary-extensions v3.1.0. See LICENSE.binary-extensions.
+    static EXTENSIONS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let list = EXTENSIONS.get_or_init(|| {
+        serde_json::from_str(include_str!("binary-extensions.json")).expect("binary extension list")
+    });
+    let path = Path::new(name);
+    let extension = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix('.'))
+        .or_else(|| path.extension().and_then(|s| s.to_str()))
+        .unwrap_or_default();
+    list.contains(&extension)
+}
+
+fn line(out: &mut String, marker: char, text: &str) {
+    out.push(marker);
+    out.push_str(text);
+    if !text.ends_with('\n') {
+        out.push_str("\n\\ No newline at end of file\n")
+    }
+}
+
+fn patch(out: &mut String, left: &[u8], right: &[u8], opts: &Options) {
+    let a = String::from_utf8_lossy(left);
+    let b = String::from_utf8_lossy(right);
+    let old: Vec<_> = a.split_inclusive('\n').collect();
+    let new: Vec<_> = b.split_inclusive('\n').collect();
+    let ops = if opts.ignore_space {
+        let old: Vec<_> = old.iter().map(|s| s.trim()).collect();
+        let new: Vec<_> = new.iter().map(|s| s.trim()).collect();
+        capture_diff_slices(Algorithm::Myers, &old, &new)
+    } else {
+        capture_diff_slices(Algorithm::Myers, &old, &new)
+    };
+    for group in group_diff_ops(ops, opts.unified.min(old.len().max(new.len()))) {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            continue;
+        };
+        let a = first.old_range().start..last.old_range().end;
+        let b = first.new_range().start..last.new_range().end;
+        writeln!(
+            out,
+            "@@ -{},{} +{},{} @@",
+            a.start + usize::from(!a.is_empty()),
+            a.len(),
+            b.start + usize::from(!b.is_empty()),
+            b.len()
+        )
+        .unwrap();
+        for op in group {
+            let (tag, a, b) = op.as_tag_tuple();
+            if tag == DiffTag::Equal {
+                for text in &new[b] {
+                    line(out, ' ', text)
+                }
+            } else {
+                for text in &old[a] {
+                    line(out, '-', text)
+                }
+                for text in &new[b] {
+                    line(out, '+', text)
+                }
+            }
+        }
+    }
+}
+
+pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
+    let mut out = String::new();
+    let added = after
+        .files
+        .iter()
+        .filter(|name| !before.refs.contains_key(*name));
+    for name in before.files.iter().chain(added) {
+        let left = before.refs.get(name);
+        let right = after.refs.get(name);
+        if left == right {
+            continue;
+        }
+        if opts.name_only {
+            writeln!(out, "{name}").unwrap();
+            continue;
+        }
+        let a = format!("{}{name}", opts.src_prefix);
+        let b = format!("{}{name}", opts.dst_prefix);
+        writeln!(out, "diff --git {a} {b}").unwrap();
+        let mut mode = "";
+        match (left, right) {
+            (Some(l), Some(r)) if l.mode == r.mode => mode = l.mode,
+            (Some(l), Some(r)) => {
+                writeln!(out, "old mode {}\nnew mode {}", l.mode, r.mode).unwrap()
+            }
+            (Some(l), None) => writeln!(out, "deleted file mode {}", l.mode).unwrap(),
+            (None, Some(r)) => writeln!(out, "new file mode {}", r.mode).unwrap(),
+            _ => unreachable!(),
+        }
+        writeln!(
+            out,
+            "index {}{}..{}{} {mode}\n--- {a}\n+++ {b}",
+            opts.tag_prefix, before.version, opts.tag_prefix, after.version
+        )
+        .unwrap();
+        let old = left.map_or(&[][..], |f| f.data.as_slice());
+        let new = right.map_or(&[][..], |f| f.data.as_slice());
+        if opts.text || !binary(name) && !old.contains(&0) && !new.contains(&0) {
+            patch(&mut out, old, new, opts);
+        }
+    }
+    out.trim_end().into()
+}

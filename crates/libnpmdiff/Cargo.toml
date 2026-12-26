@@ -1,0 +1,22 @@
+[package]
+name = "modpkg-libnpmdiff"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "libnpmdiff"
+repository = "https://github.com/npm/cli"
+path = "workspaces/libnpmdiff"
+revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
+
+[dependencies]
+modpkg-package-json = { path = "../package-json" }
+serde_json = { version = "1", features = ["preserve_order"] }
+modpkg-npm-package-arg = { path = "../npm-package-arg" }
+modpkg-npm-packlist = { path = "../npm-packlist" }
+modpkg-pacote = { path = "../pacote" }
+tempfile = "3"
+globset = "0.4"
+similar = "2"

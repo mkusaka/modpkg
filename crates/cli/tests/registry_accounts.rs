@@ -300,3 +300,50 @@ fn token_list_redacted_and_paginated() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("pagination"));
 }
+
+#[test]
+fn deprecation_ranges_and_dry_run() {
+    let get = (
+        "GET /foo?write=true",
+        "",
+        r#"{"name":"foo","versions":{"1.0.0":{},"1.0.1":{},"1.0.1-pre":{}}}"#,
+    );
+    let one = (
+        "PUT /foo",
+        r#"{"name":"foo","versions":{"1.0.0":{"deprecated":"test"},"1.0.1":{},"1.0.1-pre":{}}}"#,
+        "{}",
+    );
+    let all = (
+        "PUT /foo",
+        r#"{"name":"foo","versions":{"1.0.0":{"deprecated":"test"},"1.0.1":{"deprecated":"test"},"1.0.1-pre":{"deprecated":"test"}}}"#,
+        "{}",
+    );
+    let clear = (
+        "PUT /foo",
+        r#"{"name":"foo","versions":{"1.0.0":{"deprecated":""},"1.0.1":{"deprecated":""},"1.0.1-pre":{"deprecated":""}}}"#,
+        "{}",
+    );
+    assert_eq!(
+        success(&["deprecate", "foo@1.0.0", "test"], vec![get, one]),
+        ""
+    );
+    assert_eq!(success(&["deprecate", "foo", "test"], vec![get, all]), "");
+    assert_eq!(success(&["undeprecate", "foo"], vec![get, clear]), "");
+    assert_eq!(success(&["deprecate", "foo", ""], vec![get, clear]), "");
+    let preview = invoke(&["deprecate", "foo", "test", "--dry-run"], vec![get]);
+    assert!(preview.status.success());
+    let logs = String::from_utf8(preview.stderr).unwrap();
+    for v in ["1.0.0", "1.0.1", "1.0.1-pre"] {
+        assert!(logs.contains(&format!("deprecating foo@{v} with message \"test\"")));
+    }
+    let none = invoke(&["deprecate", "foo@1.0.99", "ignored"], vec![get]);
+    assert!(none.status.success());
+    assert!(String::from_utf8_lossy(&none.stderr).contains("No version found"));
+    for args in [
+        &["deprecate"][..],
+        &["deprecate", "foo"],
+        &["deprecate", "foo@notaversion", "test"],
+    ] {
+        assert!(!invoke(args, vec![]).status.success());
+    }
+}

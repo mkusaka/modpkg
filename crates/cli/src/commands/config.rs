@@ -56,8 +56,8 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
         let value = match key {
-            "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"
-            | "parseable" | "prefer-online" => value.unwrap_or("true"),
+            "dry-run" | "no-browser" | "browser" | "long" | "offline" | "prefer-offline"
+            | "global" | "parseable" | "prefer-online" => value.unwrap_or("true"),
             "cache"
             | "registry"
             | "audit-registry"

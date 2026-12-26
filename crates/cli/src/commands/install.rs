@@ -65,8 +65,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "--no-save" => save = Some(false),
             "-S" | "--save" => save = Some(true),
             "-E" | "--save-exact" => exact = true,
-            "--allow-remote" | "--allow-git" | "--allow-file" | "--omit" | "--include"
-            | "--registry" | "--cache" | "--min-release-age" | "--before" => {
+            "--maxsockets" | "--allow-remote" | "--allow-git" | "--allow-file" | "--omit"
+            | "--include" | "--registry" | "--cache" | "--min-release-age" | "--before" => {
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
             }

@@ -35,3 +35,62 @@ fn cache_verify() {
     assert_eq!(data["reclaimedSize"], 3);
     assert!(!path.exists());
 }
+
+#[test]
+fn npm_index_replay_and_explicit_add() {
+    use modpkg_cacache::{
+        entry_index::{HTTP_KEY, bucket_path},
+        write,
+    };
+    use modpkg_ssri::{Integrity, from_data};
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let cache = d.join("cache/_cacache");
+    let base = "https://registry.example.invalid";
+    let url = format!("{base}/example");
+    let key = format!("{HTTP_KEY}{url}");
+    let tarball = format!("{base}/example/-/example-1.0.0.tgz");
+    let tar_integrity = from_data(b"abc", "sha512").unwrap().to_string();
+    let data=json!({"name":"example","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":"example","version":"1.0.0","dist":{"tarball":tarball,"integrity":tar_integrity}}}}).to_string();
+    let sri = from_data(data.as_bytes(), "sha512").unwrap().to_string();
+    let entry=json!({"key":key,"size":data.len(),"integrity":sri,"metadata":{"url":url,"reqHeaders":{},"resHeaders":{}}}).to_string();
+    let hash = from_data(entry.as_bytes(), "sha1").unwrap().hex_digest();
+    let path = bucket_path(&cache, &key).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let raw = format!("\n{hash}\t{entry}");
+    fs::write(&path, &raw).unwrap();
+    write(&cache, &Integrity::parse(&sri).unwrap(), data.as_bytes()).unwrap();
+    write(&cache, &Integrity::parse(&tar_integrity).unwrap(), b"abc").unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy()
+                .to_ascii_lowercase()
+                .starts_with("npm_config_")
+            {
+                cmd.env_remove(k);
+            }
+        }
+        let out = cmd
+            .current_dir(d)
+            .env("HOME", d)
+            .env("PREFIX", d)
+            .args(args)
+            .args(["--offline", "--registry", base, "--cache"])
+            .arg(d.join("cache"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run(&["view", "example", "version"]), "1.0.0\n");
+    assert_eq!(run(&["cache", "add", "example"]), "");
+    assert_eq!(
+        run(&["cache", "ls", "example@^1"]),
+        format!("{key}\n{HTTP_KEY}{tarball}\n")
+    );
+    assert_eq!(run(&["cache", "ls", "example@^2"]), format!("{key}\n"));
+    assert_eq!(run(&["cache", "ls", "other"]), "");
+    assert_eq!(fs::read_to_string(path).unwrap(), raw);
+}

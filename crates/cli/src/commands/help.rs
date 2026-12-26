@@ -134,6 +134,37 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Search the configured registry.",
     ),
     (
+        "diff",
+        "--diff <directory-or-tarball> [--diff <directory-or-tarball>] [--diff-name-only] [--diff-unified n] [paths...]",
+        "Compare the packable contents of local packages. One --diff option compares against this project.",
+    ),
+    (
+        "access",
+        "list packages [user-or-team] | list collaborators [package] | get status [package]",
+        "Inspect package access.",
+    ),
+    (
+        "org",
+        "ls <organization> [user]",
+        "List organization members.",
+    ),
+    (
+        "team",
+        "ls <organization>[:team]",
+        "List teams or team members.",
+    ),
+    ("token", "list", "List registry token metadata."),
+    (
+        "deprecate",
+        "<package-spec> <message>",
+        "Set a package deprecation notice in the registry.",
+    ),
+    (
+        "undeprecate",
+        "<package-spec>",
+        "Remove a package deprecation notice from the registry.",
+    ),
+    (
         "dist-tag",
         "ls [package]\n  mod dist-tag add <package>@<version> [tag]\n  mod dist-tag rm <package> <tag>",
         "List or change registry distribution tags.",
@@ -257,6 +288,7 @@ pub fn help(args: &[String]) -> Result<(), String> {
                     | "exec"
                     | "pack"
                     | "publish"
+                    | "diff"
                     | "sbom"
             ) {
                 println!(

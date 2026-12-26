@@ -70,3 +70,5 @@ path = "../libnpmfund"
 path = "../hosted-git-info"
 [dependencies.modpkg-libnpmpublish]
 path = "../libnpmpublish"
+[dependencies.modpkg-libnpmdiff]
+path = "../libnpmdiff"

@@ -978,3 +978,51 @@ fn workspace_bins_link_after_explicit_prepare_and_stay_in_package() {
     symlink("../../package.json", dir.join("app.js")).unwrap();
     assert_eq!(p.0.frozen_tree().unwrap_err().code, "EINVALIDLOCATION");
 }
+
+#[test]
+fn bounded_extraction_joins_workers_before_rollback() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let project = Project::new("parallel");
+    let mut lock = lockfile();
+    for name in ["b", "c", "d"] {
+        lock["packages"][""]["dependencies"][name] = json!("^1");
+        lock["packages"][format!("node_modules/{name}")] =
+            lock["packages"]["node_modules/a"].clone();
+    }
+    fs::write(
+        project.0.path.join("package.json"),
+        lock["packages"][""].to_string(),
+    )
+    .unwrap();
+    project.write(&lock);
+    let live = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let completed = AtomicUsize::new(0);
+    let result = project
+        .0
+        .reify_parallel(None, Default::default(), 2, |node, path| {
+            peak.fetch_max(live.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            fs::write(
+                path.join("package.json"),
+                json!({"name":node.name,"version":"1.0.0"}).to_string(),
+            )
+            .unwrap();
+            live.fetch_sub(1, SeqCst);
+            completed.fetch_add(1, SeqCst);
+            if node.name == "c" {
+                return Err(Error::new("EFETCH", "simulated"));
+            }
+            Ok(())
+        });
+    assert_eq!(result.unwrap_err().code, "EFETCH");
+    assert_eq!(live.load(SeqCst), 0);
+    assert!(peak.load(SeqCst) <= 2);
+    assert_eq!(completed.load(SeqCst), 4);
+    project.assert_preserved();
+    assert!(!project
+        .0
+        .path
+        .join(format!(".modpkg-stage-{}", std::process::id()))
+        .exists());
+}

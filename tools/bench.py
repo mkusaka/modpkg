@@ -29,6 +29,10 @@ def archive(name):
     return buffer.getvalue()
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 class Registry(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -67,6 +71,7 @@ def trial(command, base, warm):
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=Path)
 parser.add_argument("oracle", type=Path)
+parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--count", type=int, default=50)
 parser.add_argument("--runs", type=int, default=5)
 args = parser.parse_args()
@@ -74,7 +79,7 @@ if min(args.count, args.runs) < 1:
     parser.error("counts must be positive")
 deps = {f"fixture-{i}": "1.0.0" for i in range(args.count)}
 payload = {f"/{name}.tgz": archive(name) for name in deps}
-with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     registry = f"http://127.0.0.1:{server.server_port}"
     env = dict(os.environ, npm_config_registry=registry + "/", npm_config_audit="false",
@@ -87,7 +92,11 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         integrity = base64.b64encode(hashlib.sha512(payload[path]).digest()).decode()
         packages["node_modules/" + name] = dict(version="1.0.0", resolved=registry + path,
                                                 integrity="sha512-" + integrity)
-    for label, cmd in [("npm", ["node", str(args.oracle.resolve())]), ("mod", [str(args.binary.resolve())])]:
+    binary = str(args.binary.resolve())
+    cases = [("npm", ["node", str(args.oracle.resolve())]), ("mod", [binary])]
+    if args.compare_serial:
+        cases.insert(1, ("mod-serial", [binary, "--maxsockets=1"]))
+    for label, cmd in cases:
         base = Path(tmp) / label
         base.mkdir()
         (base / "package.json").write_text(json.dumps(manifest))

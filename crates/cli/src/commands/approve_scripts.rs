@@ -1,0 +1,47 @@
+//! Pinned allow entries from lib/utils/allow-scripts-writer.js.
+use super::*;
+pub(super) fn approve(
+    policy: &mut Value,
+    name: &str,
+    nodes: &[&InstallScripts],
+    pin: bool,
+) -> Vec<Value> {
+    let mut changes = Vec::new();
+    if nodes
+        .iter()
+        .any(|node| node.decision(policy) == Some(false))
+    {
+        eprintln!("mod warn {name} is denied. Remove the deny entry before approving it.");
+        return changes;
+    }
+    let pin = pin && nodes.iter().all(|n| n.version.is_some());
+    let keys: BTreeSet<_> = nodes
+        .iter()
+        .map(|n| if pin { n.pin() } else { name.to_owned() })
+        .collect();
+    let map = policy.as_object_mut().unwrap();
+    map.retain(|key, value| {
+        if value == true
+            && !keys.contains(key)
+            && npa(key, Path::new("."))
+                .is_ok_and(|p| p.name.as_deref() == Some(name) && p.kind == Kind::Version)
+        {
+            if pin {
+                changes.push(json!({"key":key,"change":"removed-stale"}));
+            }
+            return false;
+        }
+        true
+    });
+    for key in &keys {
+        if map.get(key) != Some(&Value::Bool(true)) {
+            map.insert(key.clone(), true.into());
+            changes.push(json!({"key":key,"change":"added"}));
+        }
+    }
+    if pin && map.get(name) == Some(&Value::Bool(true)) {
+        map.shift_remove(name);
+        changes.push(json!({"key":name,"change":"replaced-by-pin"}));
+    }
+    changes
+}

@@ -1,0 +1,108 @@
+//! Local comparison cases from npm/cli test/lib/commands/diff.js.
+use std::{fs, path::Path, process::Command};
+
+fn run(root: &Path, args: &[&str], success: bool) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn local_sources_and_ignored_secrets() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for name in ["before", "after"] {
+        let path = root.join(name);
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(
+            path.join("package.json"),
+            r#"{"name":"demo","version":"1.0.0","scripts":{"prepare":"exit 9"}}"#,
+        )
+        .unwrap();
+        fs::write(path.join("src/demo.js"), format!("{name}\n")).unwrap();
+        fs::write(
+            path.join(".npmrc"),
+            format!("_authToken=fixture-secret-{name}"),
+        )
+        .unwrap();
+        fs::write(path.join(".npmignore"), ".env\nsrc/secret\n").unwrap();
+        for file in [".env", "src/secret"] {
+            fs::write(path.join(file), format!("fixture-secret-{name}")).unwrap()
+        }
+    }
+    let patch = run(
+        root,
+        &[
+            "diff",
+            "--diff=./before",
+            "--diff",
+            "./after",
+            "--diff-no-prefix",
+        ],
+        true,
+    );
+    assert!(patch.contains("diff --git src/demo.js src/demo.js"));
+    assert!(patch.contains("-before\n+after"));
+    assert!(!patch.contains("secret"));
+    assert!(!patch.contains(".npmrc"));
+    let result = run(
+        root,
+        &[
+            "diff",
+            "--diff=./before",
+            "--diff=./after",
+            "--diff-name-only",
+            "*.js",
+        ],
+        true,
+    );
+    assert_eq!(result.trim(), "src/demo.js");
+    run(root, &["pack", "./before", "--ignore-scripts"], true);
+    let patch2 = run(
+        root,
+        &[
+            "diff",
+            "--diff=demo-1.0.0.tgz",
+            "--diff=./after",
+            "--diff-no-prefix",
+        ],
+        true,
+    );
+    assert_eq!(patch, patch2);
+    run(
+        root,
+        &["diff", "--diff=./before", "--diff=./after", "--diff=."],
+        false,
+    );
+}
+
+#[test]
+fn single_spec_compares_to_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("old")).unwrap();
+    for dir in [root.to_owned(), root.join("old")] {
+        fs::write(
+            dir.join("package.json"),
+            r#"{"name":"example","version":"1.0.0","files":["index.js"]}"#,
+        )
+        .unwrap();
+    }
+    fs::write(root.join("index.js"), "added\n").unwrap();
+    let out = run(
+        root,
+        &[
+            "diff",
+            "--diff=./old",
+            "--diff-src-prefix=before/",
+            "--diff-dst-prefix=after/",
+        ],
+        true,
+    );
+    assert!(out.contains("diff --git before/index.js after/index.js"));
+    assert!(out.contains("new file mode 100644"));
+}
