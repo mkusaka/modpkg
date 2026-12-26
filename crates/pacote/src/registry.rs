@@ -92,7 +92,7 @@ fn cache_packument(path: &Path, bytes: &[u8], c: &Config) -> std::io::Result<()>
     tmp.persist(path)?;
     Ok(())
 }
-fn packument(url: &str, c: &Config) -> Result<Value, String> {
+pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
     let shared = modpkg_npm_registry_fetch::public_metadata(url, c).map_err(|e| e.to_string())?;
     let path = index_path(url, c).map_err(|e| e.to_string())?;
     if shared && (c.offline() || c.get("prefer-offline") == Some("true")) {

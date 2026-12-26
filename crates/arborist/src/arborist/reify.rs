@@ -1,5 +1,7 @@
 //! Frozen registry subset of reify. Stage a clean tree before replacing the old one.
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
+use indexmap::IndexSet;
+use modpkg_npm_install_checks::{check_platform, Environment};
 use serde_json::Value;
 use std::{
     fs, io,
@@ -71,6 +73,7 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
     for key in [
         "dependencies",
         "devDependencies",
+        "optionalDependencies",
         "scripts",
         "peerDependencies",
         "peerDependenciesMeta",
@@ -85,15 +88,11 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
         "overrides",
         "patchedDependencies",
         "packageExtensions",
-        "optionalDependencies",
         "bundleDependencies",
         "bundledDependencies",
         "inBundle",
         "hasShrinkwrap",
         "link",
-        "os",
-        "cpu",
-        "libc",
     ] {
         if !pkg[key].is_null() && pkg[key] != false {
             return Err(Error::new(
@@ -102,7 +101,7 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
             ));
         }
     }
-    if options.ignore_scripts || root && options.run_root_scripts {
+    if options.ignore_scripts || root {
         return Ok(());
     }
     if pkg["hasInstallScript"] == true || pkg["gypfile"] == true {
@@ -111,18 +110,7 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
             "Unsupported dependency lifecycle policy",
         ));
     }
-    for key in [
-        "preinstall",
-        "install",
-        "postinstall",
-        "prepublish",
-        "preprepare",
-        "prepare",
-        "postprepare",
-    ] {
-        if !root && key == "prepublish" {
-            break;
-        }
+    for key in ["preinstall", "install", "postinstall"] {
         if !pkg["scripts"][key].is_null() {
             return Err(Error::new(
                 "ENOTSUP",
@@ -162,6 +150,7 @@ impl Arborist {
         for key in [
             "dependencies",
             "devDependencies",
+            "optionalDependencies",
             "peerDependencies",
             "peerDependenciesMeta",
         ] {
@@ -286,11 +275,23 @@ impl Arborist {
     /// reject symlinks and verify integrity before returning success.
     fn install_tree(
         &self,
-        tree: Tree,
+        mut tree: Tree,
         options: ReifyOptions,
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
+        let environment = Environment::current();
+        let flags = tree.calc_dep_flags(Flags::default());
+        let mut inert = IndexSet::new();
+        for (location, node) in tree.inventory.iter() {
+            if let Err(err) = check_platform(&node.package, false, environment) {
+                if !flags[location].optional {
+                    return Err(Error::new(err.code, format!("{}: {location}", err.message)));
+                }
+                inert.extend(tree.optional_set(location, &inert).unwrap());
+            }
+        }
         self.root_script(&tree, "preinstall", options)?;
+        let mut staged = Vec::new();
         let mut bins = modpkg_bin_links::BinLinks::default();
         let path = self
             .path
@@ -306,12 +307,29 @@ impl Arborist {
             .collect();
         nodes.sort_by_key(|(loc, _)| loc.matches('/').count());
         for (location, node) in nodes {
+            if inert.contains(location) {
+                continue;
+            }
             let dest = stage.0.join(location);
             fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
             fs::create_dir(&dest).map_err(io_error)?;
-            extract(node, &dest)?;
+            if let Err(error) = extract(node, &dest) {
+                if flags[location].optional
+                    && matches!(error.code, "EFETCH" | "E404" | "ETAR" | "ENOTCACHED")
+                {
+                    inert.extend(tree.optional_set(location, &inert).unwrap());
+                    continue;
+                }
+                return Err(error);
+            }
             let pkg = read_manifest(&dest)?;
             check_supported(&pkg, false, options)?;
+            if pkg["optionalDependencies"] != node.package["optionalDependencies"] {
+                return Err(Error::new(
+                    "EINVALIDPACKAGEDATA",
+                    format!("Unexpected optional dependencies at {location}"),
+                ));
+            }
             if pkg["peerDependencies"] != node.package["peerDependencies"]
                 || pkg["peerDependenciesMeta"] != node.package["peerDependenciesMeta"]
             {
@@ -345,9 +363,24 @@ impl Arborist {
                     ));
                 }
             }
-            if !options.no_bin_links {
-                bins.link(&dest, &pkg, false, false, false)
-                    .map_err(io_error)?;
+            staged.push((location.to_owned(), dest, pkg));
+        }
+        for location in &inert {
+            match fs::remove_dir_all(stage.0.join(location)) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(io_error(err)),
+                _ => {}
+            }
+            tree.inventory.delete(location);
+        }
+        if !inert.is_empty() {
+            tree.resolve_edges();
+        }
+        if !options.no_bin_links {
+            for (location, dest, pkg) in staged {
+                if !inert.contains(&location) {
+                    bins.link(&dest, &pkg, false, false, false)
+                        .map_err(io_error)?;
+                }
             }
         }
         let current = self.path.join("node_modules");

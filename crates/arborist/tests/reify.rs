@@ -224,3 +224,54 @@ fn unexpected_dependencies_fail_before_replacement() {
     assert_eq!(err.code, "EINVALIDPACKAGEDATA");
     p.assert_preserved();
 }
+
+#[test]
+fn omit_unsupported_optional_platform_and_keep_lock_unchanged() {
+    let p = Project::new("platform");
+    let mut lock = lockfile();
+    lock["packages"]["node_modules/a"]["os"] = json!(["impossible"]);
+    p.write(&lock);
+    let err =
+        p.0.reify(|_, _| panic!("unexpected extraction"))
+            .unwrap_err();
+    assert_eq!(err.code, "EBADPLATFORM");
+    p.assert_preserved();
+    let root = json!({"optionalDependencies":{"a":"^1"}});
+    lock["packages"][""] = root.clone();
+    lock["packages"]["node_modules/a"]["optional"] = json!(true);
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    p.write(&lock);
+    let installed = p.0.reify(|_, _| panic!("unexpected extraction")).unwrap();
+    assert_eq!(installed.inventory.iter().len(), 1);
+    assert!(!p.0.path.join("node_modules/a").exists());
+    assert_eq!(
+        fs::read_to_string(p.0.path.join("package-lock.json")).unwrap(),
+        lock.to_string()
+    );
+}
+
+#[test]
+fn failing_optional_descendant_removes_its_branch() {
+    let p = Project::new("failed-branch");
+    let root = json!({"optionalDependencies":{"a":"^1"}});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let tree=Arborist::build_ideal_tree(root,|edge|{
+        let mut manifest=json!({"name":edge.name,"version":"1.0.0","resolved":"https://registry.example/fixture","integrity":"sha512-fixture"});
+        if edge.name=="a"{manifest["dependencies"]=json!({"b":"*"});}
+        Ok(manifest)
+    }).unwrap();
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(lock["packages"]["node_modules/b"]["optional"], true);
+    let installed =
+        p.0.reify_tree(tree, Default::default(), |node, dest| {
+            if node.name == "b" {
+                return Err(Error::new("EFETCH", "offline"));
+            }
+            fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(installed.inventory.iter().len(), 1);
+    assert!(!p.0.path.join("node_modules/a").exists());
+    assert!(!p.0.path.join("node_modules/b").exists());
+}

@@ -1,0 +1,269 @@
+//! Breadth-first listing from npm/cli lib/commands/ls.js.
+use modpkg_arborist::{Arborist, EdgeType, Flags, Node};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+
+fn id(node: &Node) -> String {
+    let name = if node.package_name() != node.name {
+        format!("{}@npm:{}", node.name, node.package_name())
+    } else {
+        node.name.clone()
+    };
+    node.version
+        .as_ref()
+        .map_or_else(|| name.clone(), |v| format!("{name}@{v}"))
+}
+
+struct Item<'a> {
+    node: Option<&'a Node>,
+    depth: usize,
+    name: String,
+    label: String,
+    output: Value,
+    include: bool,
+    children: Vec<usize>,
+}
+
+fn human(items: &[Item<'_>], index: usize, prefix: &str) {
+    let kids: Vec<_> = items[index]
+        .children
+        .iter()
+        .copied()
+        .filter(|&i| items[i].include)
+        .collect();
+    if index == 0 && kids.is_empty() {
+        println!("└── (empty)");
+    }
+    for (i, &child) in kids.iter().enumerate() {
+        let last = i + 1 == kids.len();
+        let item = &items[child];
+        let branch = if last { "└" } else { "├" };
+        let joint = if item.children.iter().any(|&i| items[i].include) {
+            "┬"
+        } else {
+            "─"
+        };
+        println!("{prefix}{branch}─{joint} {}", item.label);
+        human(
+            items,
+            child,
+            &format!("{prefix}{} ", if last { " " } else { "│" }),
+        );
+    }
+}
+
+fn parse_depth(value: &str) -> Result<usize, String> {
+    value.parse().map_err(|_| "EUSAGE: invalid depth".into())
+}
+
+pub fn ls(args: &[String], json: bool) -> Result<(), String> {
+    let mut all = false;
+    let mut lock_only = false;
+    let mut depth = None;
+    let mut filters = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--all" | "-a" => all = true,
+            "--package-lock-only" => lock_only = true,
+            "--depth" => depth = Some(parse_depth(iter.next().ok_or("EUSAGE: missing depth")?)?),
+            s if s.starts_with("--depth=") => depth = Some(parse_depth(&s[8..])?),
+            s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported ls option {s}")),
+            s => filters.push(s),
+        }
+    }
+    let depth = depth.unwrap_or(if all || !filters.is_empty() {
+        usize::MAX
+    } else {
+        0
+    });
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let arb = Arborist::new(&cwd);
+    let tree = if lock_only {
+        arb.load_virtual()
+    } else {
+        arb.load_actual()
+    }
+    .map_err(|e| e.to_string())?;
+    let root = tree.root().ok_or("ENOENT: missing root")?;
+    if root.errors.iter().any(|e| e.code == "EJSONPARSE") {
+        return Err("EJSONPARSE: Failed to parse root package.json".into());
+    }
+    let flags = tree.calc_dep_flags(Flags::default());
+    let mut extras = BTreeMap::<&str, Vec<&Node>>::new();
+    for (loc, node) in tree.inventory.iter() {
+        if flags[loc].extraneous && !node.is_top() {
+            let parent = loc.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+            extras.entry(parent).or_default().push(node);
+        }
+    }
+    let mut output = json!({});
+    if let Some(version) = &root.version {
+        output["version"] = json!(version);
+    }
+    if !root.name.is_empty() {
+        output["name"] = json!(root.name);
+    }
+    let mut items = vec![Item {
+        node: Some(root),
+        depth: 0,
+        name: root.name.clone(),
+        label: id(root),
+        output,
+        include: filters.is_empty(),
+        children: Vec::new(),
+    }];
+    let mut seen = HashSet::from([""]);
+    let mut problems = Vec::new();
+    let mut cursor = 0;
+    while cursor < items.len() {
+        let parent_idx = cursor;
+        cursor += 1;
+        let Some(parent) = items[parent_idx].node else {
+            continue;
+        };
+        let parent = parent
+            .target
+            .as_deref()
+            .and_then(|t| tree.inventory.get(t))
+            .unwrap_or(parent);
+        let level = items[parent_idx].depth;
+        if level > depth {
+            continue;
+        }
+        if level > 256 {
+            return Err("E2BIG: dependency tree too deep".into());
+        }
+        let mut children = BTreeMap::new();
+        for edge in parent.edges_out.values() {
+            let child = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc));
+            children.insert(&edge.name, (child, Some(edge)));
+        }
+        if let Some(nodes) = extras.get(parent.location.as_str()) {
+            for node in nodes {
+                children.entry(&node.name).or_insert((Some(node), None));
+            }
+        }
+        for (name, (node, edge)) in children {
+            let include = filters.is_empty()
+                || node.is_some_and(|n| filters.iter().any(|f| super::explain::matches_spec(n, f)));
+            let mut output = json!({});
+            let mut issue = None;
+            let mut deduped = false;
+            let mut label = String::new();
+            if let Some(n) = node {
+                deduped = !seen.insert(n.location.as_str());
+                label = id(n);
+                if let Some(version) = &n.version {
+                    output["version"] = json!(version);
+                }
+                if deduped {
+                    label.push_str(" deduped");
+                } else {
+                    if let Some(url) = n.package["resolved"]
+                        .as_str()
+                        .or_else(|| n.package["_resolved"].as_str())
+                    {
+                        output["resolved"] = json!(url);
+                    }
+                    output["overridden"] = json!(false);
+                }
+                let path = cwd.join(&n.location);
+                if let Some(e) = edge
+                    && !tree.edge_valid(e)
+                {
+                    let from = if e.from.is_empty() {
+                        "the root project"
+                    } else {
+                        &e.from
+                    };
+                    let invalid = format!("{} from {from}", json!(e.spec));
+                    label.push_str(&format!(" invalid: {invalid}"));
+                    output["invalid"] = json!(invalid);
+                    issue = Some(format!("invalid: {} {}", id(n), path.display()));
+                } else if flags[n.location.as_str()].extraneous && !deduped {
+                    label.push_str(" extraneous");
+                    output["extraneous"] = json!(true);
+                    issue = Some(format!("extraneous: {} {}", id(n), path.display()));
+                }
+                if let Some(target) = &n.target {
+                    label.push_str(&format!(" -> ./{target}"));
+                }
+            } else if let Some(e) = edge {
+                let optional = if e.optional() { "OPTIONAL " } else { "" };
+                label = format!("UNMET {optional}DEPENDENCY {}@{}", name, e.spec);
+                if !e.optional() {
+                    output["missing"] = json!(true);
+                    issue = Some(format!(
+                        "missing: {}@{}, required by {}",
+                        name,
+                        e.spec,
+                        id(parent)
+                    ));
+                }
+            }
+            if include && let Some(issue) = issue {
+                output["problems"] = json!([issue]);
+                if !problems.contains(&issue) {
+                    problems.push(issue);
+                }
+            }
+            let child_idx = items.len();
+            items[parent_idx].children.push(child_idx);
+            items.push(Item {
+                node: node.filter(|_| !deduped),
+                depth: if edge.is_some_and(|e| e.kind == EdgeType::Workspace) {
+                    0
+                } else {
+                    level + 1
+                },
+                name: name.clone(),
+                label,
+                output,
+                include,
+                children: vec![],
+            });
+        }
+    }
+    if !problems.is_empty() {
+        items[0].output["problems"] = json!(problems);
+    }
+    for i in (0..items.len()).rev() {
+        for j in items[i].children.clone() {
+            if items[j].include {
+                items[i].include = true;
+                if json {
+                    let name = items[j].name.clone();
+                    let child = items[j].output.take();
+                    items[i].output["dependencies"][name] = child;
+                }
+            }
+        }
+    }
+    let failed = problems.iter().any(|p| !p.starts_with("extraneous:"));
+    if json {
+        if failed {
+            items[0].output["error"] =
+                json!({"code":"ELSPROBLEMS","summary":problems.join("\n"),"detail":""});
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items[0].output).map_err(|e| e.to_string())?
+        );
+    } else {
+        if root.name.is_empty() {
+            println!("{}", cwd.display());
+        } else {
+            println!("{} {}", id(root), cwd.display());
+        }
+        human(&items, 0, "");
+        println!();
+    }
+    if failed {
+        return Err(format!("ELSPROBLEMS: {}", problems.join("\n")));
+    }
+    if !items[0].include {
+        return Err("No matching dependencies".into());
+    }
+    Ok(())
+}

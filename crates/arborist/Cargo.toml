@@ -6,6 +6,7 @@ license = "ISC"
 publish = false
 
 [dependencies]
+modpkg-npm-install-checks = {path="../npm-install-checks"}
 modpkg-bin-links = { path = "../bin-links" }
 modpkg-run-script = { path = "../run-script" }
 modpkg-map-workspaces = { path = "../map-workspaces" }

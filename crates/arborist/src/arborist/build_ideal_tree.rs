@@ -51,7 +51,7 @@ impl Arborist {
         let mut visited = HashSet::new();
         while let Some(from) = pending.pop_front() {
             let source = &tree.inventory.nodes[&from];
-            if ["overrides", "workspaces", "optionalDependencies"]
+            if ["overrides", "workspaces"]
                 .iter()
                 .any(|field| !source.package[*field].is_null())
             {
@@ -68,13 +68,17 @@ impl Arborist {
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
                 let explicit = from.is_empty() && update_names.contains(&name);
-                if !explicit && tree.edge_valid(&edge) {
+                if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_valid(&edge) {
                     if let Some(to) = edge.to {
                         pending.push_back(to);
                     }
                     continue;
                 }
-                let dep = Node::new(&format!("node_modules/{name}"), fetch(&edge)?)?;
+                let manifest = match fetch(&edge) {
+                    Err(e) if edge.optional() && matches!(e.code, "ETARGET" | "E404") => continue,
+                    other => other?,
+                };
+                let dep = Node::new(&format!("node_modules/{name}"), manifest)?;
                 if !dep.dep_valid(&edge.spec) {
                     return Err(Error::new(
                         "ETARGET",

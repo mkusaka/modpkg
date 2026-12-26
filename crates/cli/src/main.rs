@@ -1,9 +1,13 @@
 // Modified Rust port of selected npm CLI commands. See LICENSE.
 mod commands {
     pub mod ci;
+    pub mod config;
+    pub mod explain;
     pub mod install;
+    pub mod ls;
     pub mod pkg;
     pub mod run_script;
+    pub mod view;
 }
 mod utils {
     pub mod queryable;
@@ -28,6 +32,14 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, rest @ ..] if matches!(a.as_str(), "explain" | "why") => {
+            commands::explain::explain(rest, json)?
+        }
+        [a, rest @ ..] if matches!(a.as_str(), "ls" | "list") => commands::ls::ls(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "view" | "info" | "show" | "v") => {
+            commands::view::view(rest, json)?
+        }
+        [a, rest @ ..] if matches!(a.as_str(), "config") => commands::config::config(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "set" => commands::pkg::set(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "delete" => commands::pkg::delete(rest, json)?,
         [a, rest @ ..]

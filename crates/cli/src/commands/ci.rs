@@ -28,15 +28,16 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
 }
 pub fn ci(args: &[String]) -> Result<(), String> {
     let cfg = config(args)?;
-    reify(&cfg, None)
+    reify(&cfg, None, true)
 }
 pub fn reify(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
+    run_root_scripts: bool,
 ) -> Result<(), String> {
     let options = modpkg_arborist::ReifyOptions {
         ignore_scripts: cfg.get("ignore-scripts") == Some("true"),
-        run_root_scripts: true,
+        run_root_scripts,
         no_bin_links: cfg.get("bin-links") == Some("false"),
     };
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {

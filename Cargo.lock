@@ -488,6 +488,7 @@ dependencies = [
  "modpkg-bin-links",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
+ "modpkg-npm-install-checks",
  "modpkg-npm-package-arg",
  "modpkg-run-script",
  "serde_json",
@@ -515,7 +516,9 @@ version = "0.1.0"
 dependencies = [
  "modpkg-arborist",
  "modpkg-config",
+ "modpkg-node-semver",
  "modpkg-npm-package-arg",
+ "modpkg-npm-pick-manifest",
  "modpkg-package-json",
  "modpkg-pacote",
  "modpkg-run-script",
@@ -555,6 +558,14 @@ dependencies = [
 [[package]]
 name = "modpkg-node-semver"
 version = "0.1.0"
+
+[[package]]
+name = "modpkg-npm-install-checks"
+version = "0.1.0"
+dependencies = [
+ "modpkg-node-semver",
+ "serde_json",
+]
 
 [[package]]
 name = "modpkg-npm-package-arg"

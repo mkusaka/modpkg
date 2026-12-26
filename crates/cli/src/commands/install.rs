@@ -5,7 +5,7 @@ use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::Value;
 use std::{fs, io::Write, path::Path};
 
-fn stage(path: &str, value: &Value) -> Result<tempfile::NamedTempFile, String> {
+fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, String> {
     let mut f = tempfile::NamedTempFile::new_in(".").map_err(|e| e.to_string())?;
     if let Ok(m) = fs::symlink_metadata(path) {
         if !m.is_file() {
@@ -15,8 +15,7 @@ fn stage(path: &str, value: &Value) -> Result<tempfile::NamedTempFile, String> {
             .set_permissions(m.permissions())
             .map_err(|e| e.to_string())?;
     }
-    serde_json::to_writer_pretty(&mut f, value).map_err(|e| e.to_string())?;
-    f.write_all(b"\n").map_err(|e| e.to_string())?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(f)
 }
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
@@ -40,12 +39,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let cfg = config(&flags)?;
-    let mut root: Value =
-        serde_json::from_slice(&fs::read("package.json").map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    if !root.is_object() {
-        return Err("EJSONPARSE: expected a manifest".into());
-    }
+    let run_root = cmd == "install" && specs.is_empty();
+    let mut pkg = modpkg_package_json::PackageJson::load(Path::new("."))?;
+    let mut root = pkg.content.clone();
     let original = root.clone();
     let arb = Arborist::new(".");
     let lock = if Path::new("package-lock.json")
@@ -149,14 +145,16 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
     let resolved = ideal.lockfile_v3().map_err(|e| e.to_string())?;
-    let lock_file = stage("package-lock.json", &resolved)?;
+    let serialized = serde_json::to_string_pretty(&resolved).map_err(|e| e.to_string())? + "\n";
+    let lock_file = stage("package-lock.json", &serialized)?;
     let pkg_file = if root != original {
-        Some(stage("package.json", &root)?)
+        pkg.replace(root)?;
+        Some(stage("package.json", &pkg.render()?)?)
     } else {
         None
     };
     if !lock_only {
-        reify(&cfg, Some(ideal))?
+        reify(&cfg, Some(ideal), run_root)?
     }
     if let Some(f) = pkg_file {
         f.persist("package.json").map_err(|e| e.to_string())?;

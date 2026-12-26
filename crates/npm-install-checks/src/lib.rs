@@ -1,0 +1,95 @@
+//! Native port of npm-install-checks/lib/index.js. See LICENSE.
+mod dev_engines;
+pub use dev_engines::{DevEngineIssue, check_dev_engines};
+pub mod current_env;
+pub use current_env::Environment;
+use modpkg_node_semver::{Options, Range, SemVer};
+use serde_json::Value;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Error {
+    pub required: Box<Value>,
+    pub code: &'static str,
+    pub message: &'static str,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+impl std::error::Error for Error {}
+
+pub fn check_engine(
+    pkg: &Value,
+    npm: Option<&str>,
+    node: Option<&str>,
+    force: bool,
+) -> Result<(), Error> {
+    let opts = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    for (name, version) in [("node", node.filter(|_| !force)), ("npm", npm)] {
+        let Some((range, version)) = pkg["engines"][name].as_str().zip(version) else {
+            continue;
+        };
+        if !Range::parse_with(range, opts)
+            .is_ok_and(|r| SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v)))
+        {
+            return Err(Error {
+                required: Box::new(pkg["engines"].clone()),
+                code: "EBADENGINE",
+                message: "Unsupported engine",
+            });
+        }
+    }
+    Ok(())
+}
+
+pub fn check_platform(pkg: &Value, force: bool, env: Environment<'_>) -> Result<(), Error> {
+    if force {
+        return Ok(());
+    }
+    for (name, current) in [
+        ("os", Some(env.os)),
+        ("cpu", Some(env.cpu)),
+        ("libc", env.libc),
+    ] {
+        if !pkg[name].is_null() && !current.is_some_and(|v| check_list(v, &pkg[name])) {
+            return Err(Error {
+                required: Box::new(
+                    serde_json::json!({"os":pkg["os"],"cpu":pkg["cpu"],"libc":pkg["libc"]}),
+                ),
+                code: "EBADPLATFORM",
+                message: "Unsupported platform",
+            });
+        }
+    }
+    Ok(())
+}
+
+fn check_list(value: &str, list: &Value) -> bool {
+    let entries = list
+        .as_array()
+        .map_or(std::slice::from_ref(list), Vec::as_slice);
+    if entries.len() == 1 && entries[0] == "any" {
+        return true;
+    }
+    let mut negated = 0;
+    let mut matched = false;
+    for entry in entries {
+        let Some(item) = entry.as_str() else {
+            return false;
+        };
+        if let Some(excluded) = item.strip_prefix('!') {
+            if excluded == value {
+                return false;
+            }
+            negated += 1;
+        } else {
+            matched |= item == value;
+        }
+    }
+    matched || negated == entries.len()
+}
