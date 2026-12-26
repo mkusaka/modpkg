@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn check(name: &str) -> Result<(), String> {
+pub(super) fn check(name: &str) -> Result<(), String> {
     if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
         || name.split('/').any(|part| {
             part.starts_with('.')
@@ -20,7 +20,7 @@ fn check(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn directory(path: &Path) -> Result<(), String> {
+pub(super) fn directory(path: &Path) -> Result<(), String> {
     if path.is_symlink() {
         return Err(format!("Refusing symlink directory {}", path.display()));
     }

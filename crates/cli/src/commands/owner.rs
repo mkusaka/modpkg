@@ -1,27 +1,49 @@
-//! Read-only owner listing from npm/cli lib/commands/owner.js.
+//! Port of npm/cli lib/commands/owner.js.
+use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
+use serde_json::{Value, json};
 use std::path::Path;
+
+const USAGE: &str = "EUSAGE: mod owner ls [package] | add <user> [package] | rm <user> [package]";
 pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
-    let (cfg, args) = super::config::parse_options(args)?;
-    let usage = "EUSAGE: mod owner ls [package]";
+    let selection = super::workspaces::select(args)?;
+    let (cfg, args) = super::config::parse_options(&selection.args)?;
     let [command, rest @ ..] = args.as_slice() else {
-        return Err(usage.into());
+        return Err(USAGE.into());
     };
-    if !matches!(command.as_str(), "ls" | "list") {
-        return Err(usage.into());
-    }
-    let pkg = match rest {
-        [] if cfg.get("global") != Some("true") => {
-            PackageJson::load(&super::prefix::local_prefix()?)?.content["name"]
-                .as_str()
-                .ok_or(usage)?
-                .to_owned()
+    let (operation, package) = match (command.as_str(), rest) {
+        ("ls" | "list", packages) if packages.len() <= 1 => (None, packages.first()),
+        ("add" | "rm" | "remove", [raw, packages @ ..]) if packages.len() <= 1 => {
+            let (user, team) = super::access::entity(raw)?;
+            if team.is_some() {
+                return Err(USAGE.into());
+            }
+            (Some((user, command == "add")), packages.first())
         }
-        [name] => name.clone(),
-        _ => return Err(usage.into()),
+        _ => return Err(USAGE.into()),
     };
-    let spec = npa(&pkg, Path::new(".")).map_err(|e| e.to_string())?;
+    if let Some(pkg) = package {
+        return run(&cfg, pkg, operation);
+    }
+    if cfg.get("global") == Some("true") {
+        return Err(USAGE.into());
+    }
+    for (name, dir) in selection.targets {
+        let pkg = match name {
+            Some(name) => name,
+            None => PackageJson::load(&dir)?.content["name"]
+                .as_str()
+                .ok_or(USAGE)?
+                .to_owned(),
+        };
+        run(&cfg, &pkg, operation)?;
+    }
+    Ok(())
+}
+fn run(cfg: &Config, pkg: &str, operation: Option<(&str, bool)>) -> Result<(), String> {
+    let usage = USAGE;
+    let spec = npa(pkg, Path::new(".")).map_err(|e| e.to_string())?;
     if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag) {
         return Err(usage.into());
     }
@@ -30,7 +52,10 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
         cfg.registry_for(name),
         spec.escaped_name.as_deref().ok_or(usage)?,
     )?;
-    let pack = modpkg_pacote::registry::packument(url.as_str(), &cfg)?;
+    if let Some((user, add)) = operation {
+        return change(cfg, name, &url, user, add);
+    }
+    let pack = modpkg_pacote::registry::packument(url.as_str(), cfg)?;
     let owners = pack["maintainers"]
         .as_array()
         .into_iter()
@@ -46,5 +71,75 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
     } else {
         println!("{}", owners.join("\n"));
     }
+    Ok(())
+}
+
+fn change(cfg: &Config, name: &str, url: &url::Url, user: &str, add: bool) -> Result<(), String> {
+    use super::access::read;
+    let dry = cfg.get("dry-run") == Some("true");
+    if !dry {
+        super::deprecate::check_registry(cfg, url)?;
+    }
+    let account = super::ping::endpoint(
+        cfg.registry_for(name),
+        &format!("-/user/org.couchdb.user:{user}"),
+    )?;
+    let person = read(cfg, &account)?;
+    if person["name"] != user {
+        return Err("EOWNERMUTATE: unexpected registry user".into());
+    }
+    // Changing owners requires a fresh revision, never a cached packument.
+    let data = read(cfg, url)?;
+    if data["_id"] != name || data.get("name").is_some_and(|n| n != name) {
+        return Err("EMANIFESTMISMATCH: unexpected package identity".into());
+    }
+    let mut owners = match data.get("maintainers") {
+        None => Vec::new(),
+        Some(Value::Array(owners)) if owners.iter().all(|o| o["name"].is_string()) => {
+            owners.clone()
+        }
+        _ => return Err("EOWNERMUTATE: invalid owner data".into()),
+    };
+    if owners.iter().any(|o| o["name"] == user) == add {
+        return Ok(());
+    }
+    if add {
+        let mut owner = json!({"name":user});
+        if let Some(email) = person["email"].as_str() {
+            owner["email"] = email.into();
+        }
+        owners.push(owner);
+    } else {
+        owners.retain(|o| o["name"] != user);
+        if owners.is_empty() {
+            return Err(
+                "EOWNERRM: Cannot remove all owners of a package. Add someone else first.".into(),
+            );
+        }
+    }
+    let rev = data["_rev"]
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && !matches!(*s, "." | "..")
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .ok_or("EOWNERMUTATE: invalid registry revision")?;
+    if !dry {
+        let mut target = url.clone();
+        target
+            .path_segments_mut()
+            .map_err(|_| "invalid registry")?
+            .extend(["-rev", rev]);
+        let body = json!({"_id":name,"_rev":rev,"maintainers":owners});
+        modpkg_npm_registry_fetch::put_json(
+            target.as_str(),
+            cfg,
+            &serde_json::to_vec(&body).unwrap(),
+        )
+        .map_err(|e| format!("EOWNERMUTATE: Failed to update package: {e}"))?;
+    }
+    println!("{} {user} ({name})", if add { "+" } else { "-" });
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Read-only subcommands from npm/cli lib/commands/stage.
+//! Staged package subcommands from npm/cli lib/commands/stage.
 use modpkg_npm_registry_fetch::get_with_config;
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
@@ -46,7 +46,7 @@ fn print_item(item: &Value) {
     }
 }
 
-fn validate_uuid(id: &str) -> Result<(), String> {
+pub(super) fn validate_uuid(id: &str) -> Result<(), String> {
     if id.len() != 36
         || !id.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -62,6 +62,11 @@ fn validate_uuid(id: &str) -> Result<(), String> {
 }
 
 pub fn stage(args: &[String], json: bool) -> Result<(), String> {
+    if let Some((command, tail)) = args.split_first()
+        && command == "publish"
+    {
+        return super::publish::execute(tail, json, true);
+    }
     let (cfg, args) = super::config::parse_options(args)?;
     let registry = cfg.get("registry").ok_or("Invalid registry")?;
     let get = |u: &url::Url| get_with_config(u.as_str(), &cfg).map_err(|e| e.to_string());
@@ -69,6 +74,29 @@ pub fn stage(args: &[String], json: bool) -> Result<(), String> {
         serde_json::from_slice(&get(u)?).map_err(|_| "EJSONPARSE: invalid staging response".into())
     };
     match args.first().map(String::as_str) {
+        Some(action @ ("approve" | "reject")) if args.len() == 2 => {
+            let id = &args[1];
+            validate_uuid(id)?;
+            let route = if action == "approve" {
+                format!("-/stage/{id}/approve")
+            } else {
+                format!("-/stage/{id}")
+            };
+            let url = super::ping::endpoint(registry, &route)?;
+            if cfg.get("dry-run") == Some("true") {
+                println!("Would {action} staged package {id}.");
+                return Ok(());
+            }
+            checked_write(&cfg, &url)?;
+            if action == "approve" {
+                modpkg_npm_registry_fetch::post_json(url.as_str(), &cfg, &[])
+                    .map_err(|e| e.to_string())?;
+                println!("Staged package {id} approved and published successfully.");
+            } else {
+                modpkg_npm_registry_fetch::delete(url.as_str(), &cfg).map_err(|e| e.to_string())?;
+                println!("Staged package {id} has been rejected.");
+            }
+        }
         Some("list") if args.len() <= 2 => {
             let filter = if let Some(name) = args.get(1) {
                 let spec =
@@ -165,6 +193,23 @@ pub fn stage(args: &[String], json: bool) -> Result<(), String> {
                 "EUSAGE: mod stage list [package] | view <stage-id> | download <stage-id>".into(),
             );
         }
+    }
+    Ok(())
+}
+
+pub(super) fn checked_write(cfg: &modpkg_config::Config, url: &url::Url) -> Result<(), String> {
+    if cfg.source("registry") != Some(modpkg_config::Source::Cli) {
+        return Err("EREGISTRY: supply --registry for registry changes".into());
+    }
+    modpkg_npm_registry_fetch::validate_remote_url(url.as_str())
+        .map_err(|_| "Invalid registry URL")?;
+    if cfg.offline() {
+        return Err("ENOTCACHED: offline registry changes are unavailable".into());
+    }
+    let public = modpkg_npm_registry_fetch::public_metadata(url.as_str(), cfg)
+        .map_err(|_| "ENEEDAUTH: invalid registry credentials")?;
+    if public && !matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")) {
+        return Err("ENEEDAUTH: scoped credentials required for registry changes".into());
     }
     Ok(())
 }

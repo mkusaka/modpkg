@@ -142,7 +142,11 @@ pub fn put_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
 pub fn delete(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
     submit(raw, c, Submission::Delete)
 }
+pub fn delete_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
+    submit(raw, c, Submission::DeleteJson(body))
+}
 enum Submission<'a> {
+    DeleteJson(&'a [u8]),
     Post(&'a [u8]),
     Put(&'a [u8]),
     Delete,
@@ -157,18 +161,26 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
         validate_remote_url(raw)?;
     }
     let auth = auth::authorization(&url, c)?;
+    let otp = if url.path().ends_with("/-/npm/v1/security/advisories/bulk") {
+        None
+    } else {
+        auth::otp(&url, c)?
+    };
     let mut response = match method {
-        Submission::Post(body) | Submission::Put(body) => {
-            let mut request = if matches!(method, Submission::Post(_)) {
-                agent.post(url.as_str())
-            } else {
-                agent.put(url.as_str())
+        Submission::Post(body) | Submission::Put(body) | Submission::DeleteJson(body) => {
+            let mut request = match method {
+                Submission::Post(_) => agent.post(url.as_str()),
+                Submission::DeleteJson(_) => agent.delete(url.as_str()).force_send_body(),
+                _ => agent.put(url.as_str()),
             };
             request = request
                 .header("content-type", "application/json")
                 .header("accept", "application/json");
             if let Some(auth) = auth {
                 request = request.header("authorization", auth);
+            }
+            if let Some(code) = otp {
+                request = request.header("npm-otp", code);
             }
             request.send(body)
         }
@@ -178,6 +190,9 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
                 .header("accept", "application/json");
             if let Some(auth) = auth {
                 request = request.header("authorization", auth);
+            }
+            if let Some(code) = otp {
+                request = request.header("npm-otp", code);
             }
             request.call()
         }
@@ -386,6 +401,32 @@ mod tests {
         ] {
             assert_eq!(endpoint(bad, path).unwrap_err(), "Invalid registry URL");
         }
+    }
+    #[test]
+    fn otp_requires_an_explicit_bound_registry() {
+        let c = settings(&[
+            ("registry", "https://registry.example/team"),
+            ("otp", "123456"),
+        ]);
+        let target = Url::parse("https://registry.example/team/-/stage").unwrap();
+        let header = auth::otp(&target, &c).unwrap().unwrap();
+        assert!(header.is_sensitive());
+        assert_eq!(header, "123456");
+        for wrong in [
+            "https://registry.example/teams/-/stage",
+            "https://registry.example:8443/team/-/stage",
+            "https://other.example/team/-/stage",
+            "http://registry.example/team/-/stage",
+        ] {
+            let err = auth::otp(&Url::parse(wrong).unwrap(), &c).unwrap_err();
+            assert!(!err.to_string().contains("123456"));
+        }
+        assert!(auth::otp(&target, &settings(&[("otp", "123456")])).is_err());
+        let c = settings(&[
+            ("registry", "https://registry.example/team"),
+            ("otp", "bad code"),
+        ]);
+        assert!(auth::otp(&target, &c).is_err());
     }
     #[test]
     fn scoped_auth() {

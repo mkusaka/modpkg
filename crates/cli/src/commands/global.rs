@@ -1,0 +1,196 @@
+//! The global strategy keeps dependencies inside each installed package.
+//! Stage a complete isolated project before moving a package into the prefix.
+use modpkg_arborist::{Arborist, Error, InstallStrategy};
+use modpkg_bin_links::{BinLinks, bin_target, get_paths};
+use modpkg_config::{Config, Source};
+use modpkg_npm_package_arg::{Kind, npa};
+use modpkg_package_json::PackageJson;
+use serde_json::json;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+fn io_error(e: io::Error) -> String {
+    e.to_string()
+}
+
+fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<String, String> {
+    let arg = npa(spec, Path::new(".")).map_err(|e| e.to_string())?;
+    let (name, request, file) = match arg.kind {
+        Kind::File => {
+            if cfg.get("allow-file") == Some("none") {
+                return Err("EALLOWFILE".into());
+            }
+            let pkg = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
+            let bytes = modpkg_pacote::file::tarball(
+                Path::new("."),
+                pkg["resolved"].as_str().ok_or("Missing archive")?,
+                pkg["integrity"].as_str().ok_or("Missing integrity")?,
+            )
+            .map_err(io_error)?;
+            let name = pkg["name"]
+                .as_str()
+                .ok_or("Missing package name")?
+                .to_owned();
+            (name, "file:source.tgz".to_string(), Some(bytes))
+        }
+        Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => {
+            let name = arg.name.ok_or("Missing package name")?;
+            let request = if spec == name {
+                "latest".to_string()
+            } else {
+                arg.raw_spec
+            };
+            (name, request, None)
+        }
+        _ => return Err("ENOTSUP: expected a registry package or a local tarball".into()),
+    };
+    super::link::check(&name)?;
+    let modules = base.join("node_modules");
+    let target = modules.join(&name);
+    let parent = target.parent().ok_or("Invalid package path")?;
+    if modules.is_symlink() || parent.is_symlink() || target.symlink_metadata().is_ok() {
+        return Err(format!("EEXIST: {}", target.display()));
+    }
+    if !dry {
+        super::link::directory(base)?;
+    }
+    let temp = if dry {
+        tempfile::tempdir()
+    } else {
+        tempfile::tempdir_in(base)
+    }
+    .map_err(io_error)?;
+    let dir = temp.path();
+    if let Some(bytes) = file {
+        fs::write(dir.join("source.tgz"), bytes).map_err(io_error)?;
+    }
+    let root = json!({"private":true,"dependencies":{&name:request}});
+    fs::write(dir.join("package.json"), root.to_string()).map_err(io_error)?;
+    let arb = Arborist::new(dir)
+        .with_install_strategy(InstallStrategy::Shallow)
+        .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    let extract = |node: &modpkg_arborist::Node, dest: &Path| {
+        if node.package["resolved"] == "file:source.tgz"
+            && node.location == format!("node_modules/{name}")
+            && request == "file:source.tgz"
+        {
+            let bytes = modpkg_pacote::file::tarball(
+                dir,
+                "file:source.tgz",
+                node.package["integrity"]
+                    .as_str()
+                    .ok_or_else(|| Error::new("EINTEGRITY", &name))?,
+            )
+            .map_err(|e| Error::new("EFETCH", e.to_string()))?;
+            modpkg_pacote::extract(&bytes, dest).map_err(|e| Error::new("ETAR", e.to_string()))
+        } else {
+            super::ci::extract_node(cfg, &root, node, dest)
+        }
+    };
+    let ideal = arb
+        .build_ideal_tree_with_bundles(
+            root.clone(),
+            None,
+            &[],
+            |edge| {
+                if edge.from.is_empty() && edge.spec == "file:source.tgz" {
+                    modpkg_pacote::file::manifest(dir, &edge.spec)
+                } else {
+                    modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                }
+                .map_err(|e| Error::new("EFETCH", e))
+            },
+            extract,
+        )
+        .map_err(|e| e.to_string())?;
+    let options = super::ci::options(cfg, false);
+    if dry {
+        arb.validate_ideal(&ideal, options)
+            .map_err(|e| e.to_string())?;
+        return Ok(name);
+    }
+    arb.reify_parallel(
+        Some(ideal),
+        options,
+        if cfg.offline() { 1 } else { 8 },
+        extract,
+    )
+    .map_err(|e| e.to_string())?;
+    let source = dir.join("node_modules").join(&name);
+    let manifest = PackageJson::load(&source)?.content;
+    if !options.no_bin_links {
+        if bin_target(&target, true).map_err(io_error)?.is_symlink() {
+            return Err("EINVALIDLOCATION: global bin symlink".into());
+        }
+        for bin in get_paths(&target, &manifest, true, true).map_err(io_error)? {
+            if bin.symlink_metadata().is_ok() {
+                return Err(format!("EEXIST: {}", bin.display()));
+            }
+        }
+    }
+    super::link::directory(&modules)?;
+    super::link::directory(parent)?;
+    fs::rename(&source, &target).map_err(io_error)?;
+    if !options.no_bin_links
+        && let Err(e) = BinLinks::default().link(&target, &manifest, true, true, false)
+    {
+        fs::rename(&target, &source).map_err(io_error)?;
+        return Err(e.to_string());
+    }
+    Ok(name)
+}
+pub fn install(args: &[String]) -> Result<(), String> {
+    let mut specs = Vec::new();
+    let mut flags = Vec::new();
+    let mut prefix = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-g" | "--global" | "--location=global" => {}
+            "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
+            s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
+            "--registry" | "--cache" | "--omit" | "--include" | "--allow-file" | "--cafile" => {
+                flags.push(arg.clone());
+                flags.push(it.next().ok_or("Missing value")?.clone());
+            }
+            s if s.starts_with('-') => flags.push(arg.clone()),
+            _ => specs.push(arg),
+        }
+    }
+    if specs.is_empty() {
+        return Err("EUSAGE: mod install -g <package>".into());
+    }
+    let cfg = super::ci::config(&flags)?;
+    if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
+        return Err("Unsupported project prefix".into());
+    }
+    let prefix = PathBuf::from(
+        prefix
+            .or_else(|| cfg.get("prefix"))
+            .ok_or("Missing prefix")?,
+    );
+    let base = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        prefix.join("lib")
+    };
+    if !prefix.is_absolute() || prefix.is_symlink() || base.is_symlink() {
+        return Err("Expected an absolute global prefix without symlinks".into());
+    }
+    let mut installed = vec![];
+    for spec in specs {
+        installed.push(install_one(
+            &cfg,
+            &base,
+            spec,
+            cfg.get("dry-run") == Some("true"),
+        )?);
+    }
+    if cfg.get("json") == Some("true") {
+        println!("{}", json!({"added":installed.len(),"packages":installed}));
+    } else {
+        println!("added {} packages", installed.len());
+    }
+    Ok(())
+}

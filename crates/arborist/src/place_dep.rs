@@ -1,6 +1,7 @@
-//! Ancestor search for hoisted ordinary dependencies in lib/place-dep.js.
+//! Ancestor search for ordinary dependencies in lib/place-dep.js.
 use crate::{can_place_dep::child_location, CanPlaceDep, Edge, Error, Node, Placement, Tree};
 
+use crate::InstallStrategy;
 use std::collections::HashMap;
 
 /// Index the pending and resolved requests by package name while constructing
@@ -87,7 +88,14 @@ impl Requests {
 
 impl Tree {
     pub fn place_dep(&mut self, edge: &Edge, dep: &Node) -> Result<String, Error> {
-        self.place_dep_request(edge, dep, false, &mut Requests::default(), &[])
+        self.place_dep_request(
+            edge,
+            dep,
+            false,
+            &mut Requests::default(),
+            &[],
+            InstallStrategy::Hoisted,
+        )
     }
     pub(crate) fn place_dep_request(
         &mut self,
@@ -96,6 +104,7 @@ impl Tree {
         explicit_request: bool,
         requests: &mut Requests,
         peer_constraints: &[Edge],
+        strategy: InstallStrategy,
     ) -> Result<String, Error> {
         if let Some(to) = edge
             .to
@@ -131,6 +140,13 @@ impl Tree {
                     break;
                 }
                 best = Some((child_location(parent, &edge.name), action));
+                // Test peer targets before applying the depth limit. A peer
+                // provider must live alongside its consumer, never inside it.
+                if strategy == InstallStrategy::Nested
+                    || strategy == InstallStrategy::Shallow && !parent.contains("/node_modules/")
+                {
+                    break;
+                }
             }
             if parent.is_empty() {
                 break;
@@ -146,6 +162,22 @@ impl Tree {
             )
         })?;
         if action != Placement::Keep {
+            if strategy == InstallStrategy::Nested {
+                let mut path = location.as_str();
+                while let Some((ancestor, _)) = path.rsplit_once("/node_modules/") {
+                    if self
+                        .inventory
+                        .get(ancestor)
+                        .is_some_and(|node| node.name == dep.name && node.version == dep.version)
+                    {
+                        return Err(Error::new(
+                            "ENOTSUP",
+                            format!("Nested cycle requires an ancestor link at {location}"),
+                        ));
+                    }
+                    path = ancestor;
+                }
+            }
             let mut next = Node::new(&location, dep.package.clone())?;
             if self.legacy_peer_deps {
                 next.ignore_peers();

@@ -72,3 +72,45 @@ pub(super) fn username(url: &Url, c: &Config) -> io::Result<Option<String>> {
         .map(Some)
         .ok_or_else(invalid)
 }
+
+/// Explicit OTPs are scoped to one selected HTTPS registry and its path prefix.
+/// Never use a project-provided passcode or forward one to a different registry.
+pub(super) fn otp(url: &Url, config: &Config) -> io::Result<Option<HeaderValue>> {
+    use modpkg_config::Source;
+    let Some(code) = config.get("otp").filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if !matches!(
+        config.source("otp"),
+        Some(Source::Environment | Source::Cli)
+    ) {
+        return Ok(None);
+    }
+    let denied = || {
+        Error::new(
+            ErrorKind::PermissionDenied,
+            "OTP requires an explicit matching HTTPS registry",
+        )
+    };
+    let base = config
+        .get("registry")
+        .filter(|_| config.source("registry") == Some(Source::Cli))
+        .ok_or_else(denied)?;
+    let registry = super::endpoint(base, "").map_err(|_| denied())?;
+    if config.interpolated("registry")
+        || registry.scheme() != "https"
+        || url.origin() != registry.origin()
+        || !url.path().starts_with(registry.path())
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(denied());
+    }
+    let invalid = || Error::new(ErrorKind::InvalidInput, "invalid one-time password");
+    if code.contains("${") || !code.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(invalid());
+    }
+    let mut header = HeaderValue::from_str(code).map_err(|_| invalid())?;
+    header.set_sensitive(true);
+    Ok(Some(header))
+}

@@ -15,6 +15,18 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             cli.insert("fund".into(), "false".into());
             continue;
         }
+        if matches!(key, "--legacy-bundling" | "--global-style") && value.is_none() {
+            cli.insert(
+                "install-strategy".into(),
+                if key == "--legacy-bundling" {
+                    "nested"
+                } else {
+                    "shallow"
+                }
+                .into(),
+            );
+            continue;
+        }
         let value = match key {
             "--legacy-peer-deps"
             | "--dry-run"
@@ -38,7 +50,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 cli.insert(key[5..].into(), "false".into());
                 continue;
             }
-            "--fetch-timeout"
+            "--install-strategy"
+            | "--fetch-timeout"
             | "--fetch-retries"
             | "--fetch-retry-factor"
             | "--fetch-retry-mintimeout"
@@ -84,7 +97,23 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
     }
     let cfg =
         modpkg_config::Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    strategy(&cfg)?;
     Ok(cfg)
+}
+pub(super) fn strategy(
+    cfg: &modpkg_config::Config,
+) -> Result<modpkg_arborist::InstallStrategy, String> {
+    let fallback = if cfg.get("legacy-bundling") == Some("true") {
+        "nested"
+    } else if cfg.get("global-style") == Some("true") {
+        "shallow"
+    } else {
+        "hoisted"
+    };
+    cfg.get("install-strategy")
+        .unwrap_or(fallback)
+        .parse()
+        .map_err(|e: Error| e.to_string())
 }
 pub fn ci(args: &[String]) -> Result<(), String> {
     let cfg = config(args)?;

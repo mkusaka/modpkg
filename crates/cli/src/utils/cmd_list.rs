@@ -177,10 +177,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if i < args.len() {
         let name = args.remove(i);
         let command = deref(&name).unwrap_or(&name).to_owned();
-        if !matches!(
-            command.as_str(),
-            "root" | "prefix" | "link" | "config" | "get" | "set"
-        ) {
+        if !args
+            .iter()
+            .any(|a| matches!(a.as_str(), "-g" | "--global" | "--location=global"))
+            && !matches!(
+                command.as_str(),
+                "root" | "prefix" | "link" | "config" | "get" | "set"
+            )
+        {
             if let Some((_, path)) = prefixes.last() {
                 std::env::set_current_dir(path).map_err(|e| e.to_string())?;
             }

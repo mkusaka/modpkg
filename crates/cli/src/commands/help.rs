@@ -46,7 +46,7 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ("completion", "", "Print the Bash completion script."),
     (
         "install",
-        "[package...] [--save-dev] [--save-exact] [--package-lock-only] [--offline] [--ignore-scripts]",
+        "[package...] [--save-dev] [--save-exact] [--package-lock-only] [--offline] [--ignore-scripts] [--install-strategy hoisted|shallow|nested]\n  mod install -g <package> [--prefix path]",
         "Install project dependencies or add packages. This can run scripts and update both manifest and lockfile.",
     ),
     (
@@ -158,13 +158,13 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "stage",
-        "list [package] | view <stage-id> | download <stage-id> [--json]",
-        "List and inspect staged packages or save a staged tarball without overwriting local files.",
+        "list [package] | view <id> | download <id> | publish [directory] | approve <id> | reject <id> [--registry url] [--dry-run]",
+        "Inspect staged packages. Approval publishes a package and rejection deletes its record. Registry changes require explicit --registry.",
     ),
     (
         "trust",
-        "list [package] [--json]",
-        "Show trusted publisher configurations and their permissions.",
+        "list [package] [--json]\n  mod trust <github|gitlab|circleci> [package] [provider options] [--allow-publish] [--allow-stage-publish] [--dry-run | --yes --registry url]\n  mod trust revoke [package] --id value [--dry-run | --registry url]",
+        "Manage trusted publishers. GitHub uses --repo and --file, GitLab uses --project and --file. CircleCI uses --org-id, --project-id, --pipeline-definition-id and --vcs-origin.",
     ),
     (
         "publish",
@@ -203,13 +203,13 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "org",
-        "ls <organization> [user]",
-        "List organization members.",
+        "ls <org> [user] | set <org> <user> [role] | rm <org> <user>",
+        "List or update organization members. Use --dry-run to preview changes.",
     ),
     (
         "team",
-        "ls <organization>[:team]",
-        "List teams or team members.",
+        "ls <org>[:team] | create|destroy <org:team> | add|rm <org:team> <user>",
+        "List or update teams and members. Writes require an explicit registry.",
     ),
     ("token", "list", "List registry token metadata."),
     (
@@ -227,7 +227,11 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
         "ls [package]\n  mod dist-tag add <package>@<version> [tag]\n  mod dist-tag rm <package> <tag>",
         "List or change registry distribution tags.",
     ),
-    ("owner", "ls [package] [--json]", "List package owners."),
+    (
+        "owner",
+        "ls [package] | add|rm <user> [package]",
+        "List owners or change ownership with an explicit registry. Use --dry-run to preview.",
+    ),
     (
         "profile",
         "get [key...] [--json]",

@@ -5,7 +5,7 @@ use modpkg_config::Config;
 use modpkg_libnpmpack::{Archive, Options as PackOptions, Package};
 use modpkg_node_semver::{SemVer, valid_range};
 use modpkg_npm_package_arg::{Kind, resolve};
-use modpkg_npm_registry_fetch::{public_metadata, put_json, validate_remote_url};
+use modpkg_npm_registry_fetch::{post_json, public_metadata, put_json, validate_remote_url};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ use url::Url;
 
 #[derive(Default)]
 pub struct Options {
+    pub stage: bool,
     pub tag: Option<String>,
     pub access: Option<String>,
     pub ignore_scripts: bool,
@@ -90,7 +91,10 @@ fn lifecycle(
     let mut run = RunOptions::new(root, event);
     run.inherit = opts.foreground;
     run.env.insert("npm_config_dry_run".into(), dry.to_string());
-    run.env.insert("npm_command".into(), "publish".into());
+    run.env.insert(
+        "npm_command".into(),
+        if opts.stage { "stage" } else { "publish" }.into(),
+    );
     let out = run_script_pkg(&run, pkg).map_err(|e| e.to_string())?;
     if out.code != 0 {
         return Err(format!("{event} failed with code {}", out.code));
@@ -107,7 +111,7 @@ pub fn publish(
     let dry = registry.is_none();
     let (manifest, _, _) = check_manifest(root, opts)?;
     let endpoint = registry
-        .map(|(raw, config)| endpoint(raw, config, &manifest))
+        .map(|(raw, config)| endpoint(raw, config, &manifest, opts.stage))
         .transpose()?;
     lifecycle(root, &manifest, "prepublishOnly", opts, dry)?;
     let package = Package::load(root).map_err(|e| e.to_string())?;
@@ -119,7 +123,7 @@ pub fn publish(
         ignore_scripts: opts.ignore_scripts,
         foreground: opts.foreground,
     };
-    let archive = package
+    let mut archive = package
         .archive(&options, workspaces)
         .map_err(|e| e.to_string())?;
     // Hooks can change publishConfig or introduce forbidden project policy.
@@ -136,12 +140,27 @@ pub fn publish(
         {
             return Err("EMANIFESTMISMATCH: manifest changed during packing".into());
         }
-        let (_, confirmed) = self::endpoint(base.as_str(), config, &manifest)?;
+        let (_, confirmed) = self::endpoint(base.as_str(), config, &manifest, opts.stage)?;
         if confirmed != target {
             return Err("EMANIFESTMISMATCH: package name changed during packing".into());
         }
         let payload = build_metadata(&base, &archive, &tag, &access)?;
-        put_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
+        if opts.stage {
+            let bytes = post_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
+            let reply: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "Invalid stage response after upload")?;
+            let id = reply["stageId"]
+                .as_str()
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+                .ok_or("Missing or invalid stage ID after upload")?;
+            archive.contents["stageId"] = id.into();
+        } else {
+            put_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
+        }
     }
     lifecycle(root, &manifest, "publish", opts, dry)?;
     lifecycle(root, &manifest, "postpublish", opts, dry)?;
@@ -154,7 +173,12 @@ pub fn publish(
 
 /// Only the explicit command-line registry can receive bytes. Neither scoped
 /// defaults nor publishConfig may silently change the upload destination.
-fn endpoint(raw: &str, config: &Config, manifest: &Value) -> Result<(Url, Url), String> {
+fn endpoint(
+    raw: &str,
+    config: &Config,
+    manifest: &Value,
+    stage: bool,
+) -> Result<(Url, Url), String> {
     if config.offline() {
         return Err("ENOTCACHED: publish requires network access".into());
     }
@@ -191,7 +215,12 @@ fn endpoint(raw: &str, config: &Config, manifest: &Value) -> Result<(Url, Url), 
     let name = manifest["name"].as_str().ok_or("Missing package name")?;
     let spec = resolve(Some(name), "*", Path::new(".")).map_err(|_| "Invalid package name")?;
     let escaped = spec.escaped_name.ok_or("Invalid package name")?;
-    let target = base.join(&escaped).map_err(|_| invalid)?;
+    let route = if stage {
+        format!("-/stage/package/{escaped}")
+    } else {
+        escaped
+    };
+    let target = base.join(&route).map_err(|_| invalid)?;
     if target.origin() != base.origin() || !target.path().starts_with(base.path()) {
         return Err(invalid.into());
     }

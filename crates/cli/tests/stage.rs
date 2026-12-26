@@ -115,7 +115,7 @@ fn view_and_validate() {
         vec!["stage", "view", "../parent"],
         vec!["stage", "list", "foo@1"],
         vec!["stage", "download", "bad-id"],
-        vec!["stage", "approve", ID],
+        vec!["stage", "approve", "not-a-stage"],
         vec!["trust", "revoke", "foo"],
     ] {
         assert!(!execute(dir.path(), &args, vec![]).status.success());

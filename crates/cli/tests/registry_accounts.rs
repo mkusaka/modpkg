@@ -8,6 +8,9 @@ use std::{
 };
 type Exchange = (&'static str, &'static str, &'static str);
 fn invoke(args: &[&str], steps: Vec<Exchange>) -> Output {
+    run(args, steps, true)
+}
+fn run(args: &[&str], steps: Vec<Exchange>, explicit: bool) -> Output {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -65,16 +68,15 @@ fn invoke(args: &[&str], steps: Vec<Exchange>) -> Output {
             cmd.env_remove(k);
         }
     }
-    let output = cmd
-        .current_dir(d)
+    cmd.current_dir(d)
         .env("HOME", d)
         .env("PREFIX", d)
         .env("npm_config_cache", d.join("cache"))
-        .args(args)
-        .arg("--registry")
-        .arg(&origin)
-        .output()
-        .unwrap();
+        .args(args);
+    if explicit {
+        cmd.arg("--registry").arg(&origin);
+    }
+    let output = cmd.output().unwrap();
     worker.join().unwrap();
     output
 }
@@ -367,5 +369,181 @@ fn dry_run_dist_tag_does_not_submit_changes() {
     assert_eq!(
         success(&["dist-tag", "ls", "."], vec![LIST]),
         "latest: 1.0.0\nnext: 2.0.0\n"
+    );
+}
+
+#[test]
+fn owner_add_remove_and_noop() {
+    let user = (
+        "GET /-/user/org.couchdb.user:bob",
+        "",
+        r#"{"name":"bob","email":"bob@example.invalid","other":"not forwarded"}"#,
+    );
+    let one = (
+        "GET /demo",
+        "",
+        r#"{"_id":"demo","_rev":"1-a","maintainers":[{"name":"alice"}]}"#,
+    );
+    let two = (
+        "GET /demo",
+        "",
+        r#"{"_id":"demo","_rev":"2-b","maintainers":[{"name":"alice"},{"name":"bob"}]}"#,
+    );
+    let add = (
+        "PUT /demo/-rev/1-a",
+        r#"{"_id":"demo","_rev":"1-a","maintainers":[{"name":"alice"},{"name":"bob","email":"bob@example.invalid"}]}"#,
+        "{}",
+    );
+    let rm = (
+        "PUT /demo/-rev/2-b",
+        r#"{"_id":"demo","_rev":"2-b","maintainers":[{"name":"alice"}]}"#,
+        "{}",
+    );
+    assert_eq!(
+        success(&["owner", "add", "bob", "demo"], vec![user, one, add]),
+        "+ bob (demo)\n"
+    );
+    assert_eq!(
+        success(&["owner", "rm", "bob"], vec![user, two, rm]),
+        "- bob (demo)\n"
+    );
+    assert_eq!(
+        success(
+            &["owner", "remove", "bob", "demo", "--dry-run"],
+            vec![user, two]
+        ),
+        "- bob (demo)\n"
+    );
+    assert_eq!(success(&["owner", "add", "bob"], vec![user, two]), "");
+    assert_eq!(success(&["owner", "rm", "bob"], vec![user, one]), "");
+    let last = (
+        "GET /demo",
+        "",
+        r#"{"_id":"demo","_rev":"1-a","maintainers":[{"name":"bob"}]}"#,
+    );
+    let out = invoke(&["owner", "rm", "bob"], vec![user, last]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EOWNERRM"));
+    for data in [
+        r#"{"_id":"wrong","_rev":"1-a"}"#,
+        r#"{"_id":"demo","_rev":"../other"}"#,
+        r#"{"_id":"demo","_rev":"1-a","maintainers":{}}"#,
+    ] {
+        assert!(
+            !invoke(
+                &["owner", "add", "bob"],
+                vec![user, ("GET /demo", "", data)]
+            )
+            .status
+            .success()
+        );
+    }
+    assert!(
+        !invoke(&["owner", "add", "../alice"], vec![])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn organization_memberships() {
+    let add = (
+        "PUT /-/org/scope/user",
+        r#"{"user":"dev","role":"developer"}"#,
+        r#"{"user":"dev","role":"developer","org":{"name":"scope","size":2}}"#,
+    );
+    let remove = ("DELETE /-/org/scope/user", r#"{"user":"dev"}"#, "{}");
+    let list = ("GET /-/org/scope/user", "", r#"{"alice":"owner"}"#);
+    let output = success(&["org", "set", "@scope", "@dev", "--parseable"], vec![add]);
+    assert_eq!(
+        output,
+        "org\torgsize\tuser\trole\nscope\t2\tdev\tdeveloper\n"
+    );
+    let output = success(&["org", "rm", "scope", "dev", "--json"], vec![remove, list]);
+    let result: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(
+        result,
+        serde_json::json!({"user":"dev","org":"scope","userCount":1,"deleted":true})
+    );
+    assert!(
+        !invoke(&["org", "set", "scope", "dev", "invalid"], vec![])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn team_mutations() {
+    let create = ("PUT /-/org/scope/team", r#"{"name":"example"}"#, "{}");
+    let add = ("PUT /-/team/scope/example/user", r#"{"user":"dev"}"#, "{}");
+    let remove = (
+        "DELETE /-/team/scope/example/user",
+        r#"{"user":"dev"}"#,
+        "{}",
+    );
+    let destroy = ("DELETE /-/team/scope/example", "", "{}");
+    assert_eq!(
+        success(&["team", "create", "@scope:example"], vec![create]),
+        "+@scope:example\n"
+    );
+    assert_eq!(
+        success(
+            &["team", "add", "scope:example", "dev", "--parseable"],
+            vec![add]
+        ),
+        "dev\tscope:example\tadded\n"
+    );
+    assert_eq!(
+        success(&["team", "rm", "scope:example", "dev"], vec![remove]),
+        "dev removed from @scope:example\n"
+    );
+    let output = success(
+        &["team", "destroy", "scope:example", "--json"],
+        vec![destroy],
+    );
+    let result: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(
+        result,
+        serde_json::json!({"team":"scope:example","deleted":true})
+    );
+    for args in [
+        &["team", "create", "scope"][..],
+        &["team", "add", "scope:example"],
+        &["team", "rm", "scope:example", "../x"],
+        &["team", "destroy", "scope:.."],
+    ] {
+        assert!(!invoke(args, vec![]).status.success());
+    }
+}
+
+#[test]
+fn administrative_writes_require_an_explicit_registry() {
+    for args in [
+        &["org", "set", "scope", "dev", "admin"][..],
+        &["org", "rm", "scope", "dev"],
+        &["team", "create", "scope:example"],
+        &["team", "destroy", "scope:example"],
+        &["team", "add", "scope:example", "dev"],
+        &["team", "rm", "scope:example", "dev"],
+    ] {
+        let out = run(args, vec![], false);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("EREGISTRY"),
+            "{out:?}"
+        );
+        let mut args = args.to_vec();
+        args.extend(["--dry-run", "--json"]);
+        let out = run(&args, vec![], false);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["dryRun"],
+            true
+        );
+    }
+    let out = run(&["owner", "add", "bob"], vec![], false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EREGISTRY"),
+        "{out:?}"
     );
 }

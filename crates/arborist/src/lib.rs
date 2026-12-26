@@ -9,7 +9,7 @@ pub mod query_selector_all;
 pub mod script_allowed;
 pub mod shrinkwrap;
 
-pub use arborist::{Arborist, RebuildReport, ReifyOptions, Tree};
+pub use arborist::{Arborist, InstallStrategy, RebuildReport, ReifyOptions, Tree};
 pub use edge::{Edge, EdgeType};
 pub use inventory::Inventory;
 pub use node::Node;

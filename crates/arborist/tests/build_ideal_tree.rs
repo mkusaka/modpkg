@@ -286,3 +286,71 @@ fn legacy_peer_deps_ignores_peer_edges_and_keeps_peer_metadata() {
     );
     assert_eq!(lock["packages"][""]["peerDependencies"]["unrequested"], "2");
 }
+
+// npm/cli test/place-dep.js "nest even though unnecessary", "nest because
+// globalStyle" and "nest only 1 level due to globalStyle".
+#[test]
+fn install_strategy_limits_ancestor_search_and_reuses_unchanged_locks() {
+    use modpkg_arborist::InstallStrategy::*;
+    for (strategy, bar, baz) in [
+        (Hoisted, "node_modules/bar", "node_modules/baz"),
+        (
+            Shallow,
+            "node_modules/foo/node_modules/bar",
+            "node_modules/foo/node_modules/baz",
+        ),
+        (
+            Nested,
+            "node_modules/foo/node_modules/bar",
+            "node_modules/foo/node_modules/bar/node_modules/baz",
+        ),
+    ] {
+        let root = json!({"dependencies":{"foo":"1"}});
+        let tree = Arborist::new(".")
+            .with_install_strategy(strategy)
+            .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                Ok(match edge.name.as_str() {
+                    "foo" => json!({"version":"1.0.0","dependencies":{"bar":"1"}}),
+                    "bar" => json!({"version":"1.0.0","dependencies":{"baz":"1"}}),
+                    "baz" => json!({"version":"1.0.0","dependencies":{"foo":"1"}}),
+                    _ => panic!("unexpected manifest"),
+                })
+            })
+            .unwrap();
+        assert!(tree.inventory.get(bar).is_some());
+        assert!(tree.inventory.get(baz).is_some());
+        assert_eq!(tree.inventory.iter().len(), 4);
+        let again = Arborist::new(".")
+            .build_ideal_tree_at(root, Some(&tree), &[], |_| {
+                panic!("lock already satisfies dependency")
+            })
+            .unwrap();
+        assert_eq!(tree.lockfile_v3().unwrap(), again.lockfile_v3().unwrap());
+    }
+}
+
+#[test]
+fn nested_and_shallow_keep_peer_providers_alongside_consumers() {
+    use modpkg_arborist::InstallStrategy::*;
+    for strategy in [Nested, Shallow] {
+        let tree = Arborist::new(".")
+            .with_install_strategy(strategy)
+            .build_ideal_tree_at(json!({"dependencies":{"project":"1"}}), None, &[], |edge| {
+                Ok(match edge.name.as_str() {
+                    "project" => json!({"version":"1.0.0","dependencies":{"plugin":"1"}}),
+                    "plugin" => json!({"version":"1.0.0","peerDependencies":{"host":"1"}}),
+                    "host" => json!({"version":"1.0.0"}),
+                    _ => panic!("unexpected manifest"),
+                })
+            })
+            .unwrap();
+        let plugin = tree
+            .inventory
+            .get("node_modules/project/node_modules/plugin")
+            .unwrap();
+        assert_eq!(
+            plugin.edges_out["host"].to.as_deref(),
+            Some("node_modules/project/node_modules/host")
+        );
+    }
+}

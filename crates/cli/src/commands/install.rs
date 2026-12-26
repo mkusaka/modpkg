@@ -68,7 +68,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "--no-save" => save = Some(false),
             "-S" | "--save" => save = Some(true),
             "-E" | "--save-exact" => exact = true,
-            "--fetch-timeout"
+            "--install-strategy"
+            | "--fetch-timeout"
             | "--fetch-retries"
             | "--fetch-retry-factor"
             | "--fetch-retry-mintimeout"
@@ -120,8 +121,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     } else {
         Default::default()
     };
-    let mut arb =
-        Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    let mut arb = Arborist::new(".")
+        .with_install_strategy(super::ci::strategy(&cfg)?)
+        .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let previous = if !use_lock {
         None
     } else {
@@ -373,7 +375,17 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         && root.package.get("patchedDependencies") != old_patches.as_ref()
     {
         let mut pkg = modpkg_package_json::PackageJson::load(&project)?;
-        pkg.replace(root.package.clone())?;
+        // Only copy the selector change back, preserving an unnamed manifest.
+        let mut edited = bundle_root;
+        if let Some(patched) = root.package.get("patchedDependencies") {
+            edited["patchedDependencies"] = patched.clone();
+        } else {
+            edited
+                .as_object_mut()
+                .ok_or("Invalid project manifest")?
+                .shift_remove("patchedDependencies");
+        }
+        pkg.replace(edited)?;
         let path = project.join("package.json");
         edits.retain(|(file, _)| file != &path);
         edits.push((path, pkg.render()?));

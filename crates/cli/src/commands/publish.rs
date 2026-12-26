@@ -4,10 +4,15 @@ use serde_json::Map;
 use std::path::PathBuf;
 
 pub fn publish(args: &[String], json: bool) -> Result<(), String> {
+    execute(args, json, false)
+}
+
+pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), String> {
     let mut registry = None;
     let mut offline = false;
     let selection = super::workspaces::select(args)?;
     let mut opts = Options {
+        stage,
         foreground: !json,
         ..Default::default()
     };
@@ -115,7 +120,18 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
                 .ok_or("Missing package name")?;
             result.insert(name.into(), data.contents);
         } else if !silent {
-            println!("+ {}", data.contents["id"].as_str().unwrap_or_default());
+            let suffix = if stage {
+                data.contents["stageId"]
+                    .as_str()
+                    .map(|id| format!(" (staged with id {id})"))
+                    .unwrap_or_else(|| " (staged)".into())
+            } else {
+                String::new()
+            };
+            println!(
+                "+ {}{suffix}",
+                data.contents["id"].as_str().unwrap_or_default()
+            );
         }
     }
     if json {

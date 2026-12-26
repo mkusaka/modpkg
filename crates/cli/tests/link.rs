@@ -45,3 +45,66 @@ fn scoped_registration_and_local_link() {
     .unwrap();
     run(&lib, &["missing"], false);
 }
+
+#[test]
+fn global_tarball_install_preserves_existing_prefix_and_local_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let prefix = root.join("prefix");
+    let manifest = r#"{"name":"tool","version":"1.0.0","bin":{"example":"tool.js"}}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    fs::write(root.join("tool.js"), "#!/usr/bin/env node\n").unwrap();
+    let run = |args: &[&str], ok: bool| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+    };
+    run(&["pack", "--ignore-scripts"], true);
+    let global = |dry: bool, ok: bool| {
+        let mut args = vec![
+            "-g",
+            "--prefix",
+            prefix.to_str().unwrap(),
+            "i",
+            "./tool-1.0.0.tgz",
+            "--ignore-scripts",
+            "--offline",
+        ];
+        if dry {
+            args.push("--dry-run");
+        }
+        run(&args, ok);
+    };
+    global(true, true);
+    assert!(!prefix.exists());
+    let bin = prefix.join(if cfg!(windows) {
+        "example"
+    } else {
+        "bin/example"
+    });
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "unrelated").unwrap();
+    global(false, false);
+    assert_eq!(fs::read_to_string(&bin).unwrap(), "unrelated");
+    fs::remove_file(&bin).unwrap();
+    global(false, true);
+    let target = prefix.join(if cfg!(windows) {
+        "node_modules/tool"
+    } else {
+        "lib/node_modules/tool"
+    });
+    assert!(target.join("tool.js").is_file());
+    assert!(bin.is_file());
+    fs::write(target.join("marker"), "keep").unwrap();
+    global(false, false);
+    assert!(target.join("marker").exists());
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        manifest
+    );
+}

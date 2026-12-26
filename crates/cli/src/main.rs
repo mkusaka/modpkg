@@ -16,6 +16,7 @@ mod commands {
     pub mod explain;
     pub mod explore;
     pub mod fund;
+    pub mod global;
     pub mod help;
     pub mod init;
     pub mod install;
@@ -76,6 +77,13 @@ fn run() -> Result<(), String> {
         "install" | "i" | "add" | "update" | "up" | "uninstall" | "remove" | "rm" | "ci"
     ) {
         return match args[0].as_str() {
+            "install"
+                if args
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "-g" | "--global" | "--location=global")) =>
+            {
+                commands::global::install(&args[1..])
+            }
             "ci" => commands::ci::ci(&args[1..]),
             "uninstall" | "remove" | "rm" => commands::install::install("uninstall", &args[1..]),
             "update" | "up" => commands::install::install("update", &args[1..]),

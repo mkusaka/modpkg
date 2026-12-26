@@ -52,17 +52,17 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     let (cfg, terms) = super::config::parse_options(&args)?;
-    let text = terms
+    let query = terms
         .iter()
         .filter(|s| !s.is_empty())
         .map(|s| s.to_lowercase())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if text.is_empty() {
+        .collect::<Vec<_>>();
+    if query.is_empty() {
         return Err("search must be called with arguments".into());
     }
     let limit = cfg.get("searchlimit").unwrap_or("20");
-    let _: usize = limit.parse().map_err(|_| "EUSAGE: invalid searchlimit")?;
+    let mut options = modpkg_libnpmsearch::Options::parse(cfg.get("searchopts").unwrap_or(""))?;
+    options.limit = limit.parse().map_err(|_| "EUSAGE: invalid searchlimit")?;
     let exclude = cfg.get("searchexclude").unwrap_or("").to_lowercase();
     let mut literals = vec![];
     let mut expressions = vec![];
@@ -75,26 +75,15 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
             literals.push(pattern);
         }
     }
-    let mut url = super::ping::endpoint(
-        cfg.get("registry").ok_or("Invalid registry")?,
-        "-/v1/search",
-    )?;
-    url.query_pairs_mut().extend_pairs([
-        ("text", text.as_str()),
-        ("size", limit),
-        ("from", "0"),
-        ("quality", "0.65"),
-        ("popularity", "0.98"),
-        ("maintenance", "0.5"),
-    ]);
-    let bytes = modpkg_npm_registry_fetch::get_with_config(url.as_str(), &cfg)
-        .map_err(|e| e.to_string())?;
-    let data: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid search response")?;
+    let data = modpkg_libnpmsearch::search(&cfg, &query, &options)?;
     let mut packages = vec![];
     let parseable = cfg.get("parseable") == Some("true");
-    for obj in data["objects"].as_array().ok_or("invalid search results")? {
-        let p = &obj["package"];
+    for obj in &data {
+        let p = if options.detailed {
+            &obj["package"]
+        } else {
+            obj
+        };
         let name = plain(p["name"].as_str().ok_or("missing search package name")?);
         let (maintainers, keywords) = words(p);
         let haystack = format!("{name} {maintainers} {}", keywords.join(" ")).to_lowercase();
@@ -103,7 +92,7 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
         {
             continue;
         }
-        packages.push(p);
+        packages.push(obj);
         if json {
             continue;
         }

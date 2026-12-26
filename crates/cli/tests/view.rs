@@ -383,3 +383,30 @@ fn regex_search_exclusions_and_parseable_fields() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("invalid searchexclude"));
 }
+
+#[test]
+fn searchopts_apply_sort_weights_without_replacing_registry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let pkg = json!({"name":"pkg","date":"2024-01-01T01:00:00Z"});
+    let server = local_registry(
+        d,
+        "GET /prefix/-/v1/search?text=pkg&size=20&from=4&quality=1&popularity=0&maintenance=0 ",
+        json!({"objects":[{"package":pkg,"score":{"final":1}}]}),
+    );
+    let out = invoke(
+        d,
+        &[
+            "search",
+            "pkg",
+            "--json",
+            "--searchopts=from=4&sortBy=quality&registry=http%3A%2F%2F127.0.0.1%3A1",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    server.join().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!([{"name":"pkg","date":"2024-01-01T01:00:00.000Z"}])
+    );
+}

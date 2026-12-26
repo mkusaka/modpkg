@@ -81,3 +81,5 @@ path = "../validate-npm-package-name"
 path = "../init-package-json"
 [dependencies.regex-automata]
 version = "0.4"
+[dependencies.modpkg-libnpmsearch]
+path = "../libnpmsearch"

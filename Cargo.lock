@@ -574,6 +574,7 @@ dependencies = [
  "modpkg-libnpmfund",
  "modpkg-libnpmpack",
  "modpkg-libnpmpublish",
+ "modpkg-libnpmsearch",
  "modpkg-libnpmversion",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
@@ -695,6 +696,17 @@ dependencies = [
  "modpkg-npm-registry-fetch",
  "modpkg-package-json",
  "modpkg-run-script",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "modpkg-libnpmsearch"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "modpkg-config",
+ "modpkg-npm-registry-fetch",
  "serde_json",
  "url",
 ]

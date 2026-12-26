@@ -190,8 +190,14 @@ impl Arborist {
                     ));
                 }
                 let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
-                let placed =
-                    tree.place_dep_request(&edge, &dep, explicit, &mut requests, &constraints)?;
+                let placed = tree.place_dep_request(
+                    &edge,
+                    &dep,
+                    explicit,
+                    &mut requests,
+                    &constraints,
+                    self.install_strategy,
+                )?;
                 if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
                     tree.load_bundle(&placed, &mut extract)?;
                     requests = crate::place_dep::Requests::default();
@@ -201,7 +207,8 @@ impl Arborist {
         }
         tree.prune_extraneous();
         for (loc, node) in tree.inventory.iter() {
-            if !self.overlays.is_empty()
+            if (!self.overlays.is_empty()
+                || self.install_strategy != super::InstallStrategy::Hoisted)
                 && !loc.starts_with("node_modules/")
                 && loc.contains("/node_modules/")
             {
