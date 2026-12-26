@@ -1004,9 +1004,11 @@ fn bounded_extraction_joins_workers_before_rollback() {
     let live = AtomicUsize::new(0);
     let peak = AtomicUsize::new(0);
     let completed = AtomicUsize::new(0);
+    let threads = std::sync::Mutex::new(std::collections::HashSet::new());
     let result = project
         .0
         .reify_parallel(None, Default::default(), 2, |node, path| {
+            threads.lock().unwrap().insert(std::thread::current().id());
             peak.fetch_max(live.fetch_add(1, SeqCst) + 1, SeqCst);
             std::thread::sleep(std::time::Duration::from_millis(5));
             fs::write(
@@ -1025,6 +1027,7 @@ fn bounded_extraction_joins_workers_before_rollback() {
     assert_eq!(live.load(SeqCst), 0);
     assert!(peak.load(SeqCst) <= 2);
     assert_eq!(completed.load(SeqCst), 4);
+    assert!(threads.into_inner().unwrap().len() <= 2);
     project.assert_preserved();
     assert!(!project
         .0
@@ -1383,4 +1386,36 @@ fn project_bundle_members_are_still_extracted_from_the_registry() {
     })
     .unwrap();
     assert_eq!(fetched, ["a", "b"]);
+}
+
+#[test]
+fn extraction_panic_fails_the_install_without_replacing_modules() {
+    let project = Project::new("thread-failure");
+    let mut lock = lockfile();
+    lock["packages"][""]["dependencies"]["b"] = json!("^1");
+    lock["packages"]["node_modules/b"] = lock["packages"]["node_modules/a"].clone();
+    fs::write(
+        project.0.path.join("package.json"),
+        lock["packages"][""].to_string(),
+    )
+    .unwrap();
+    project.write(&lock);
+    let completed = std::sync::atomic::AtomicBool::new(false);
+    let result = project
+        .0
+        .reify_parallel(None, Default::default(), 2, |node, path| {
+            if node.name == "a" {
+                panic!("simulated extractor panic");
+            }
+            fs::write(
+                path.join("package.json"),
+                r#"{"name":"b","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            completed.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        });
+    assert_eq!(result.unwrap_err().code, "EIO");
+    assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
+    project.assert_preserved();
 }

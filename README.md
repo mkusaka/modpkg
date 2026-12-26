@@ -108,7 +108,9 @@ scripts and npm audit, removes installed modules before each sample and reports
 wall-clock times. Tool order rotates on every round. The default extraction
 limit is eight online and one offline. Use `--maxsockets=1` for the serial
 baseline. Add `--delay-ms 20` to delay each loopback archive response by
-20 milliseconds. Warm trials always use offline mode. To include Bun, append
+20 milliseconds. Set `--delay-every 8` to delay only every eighth response,
+starting with fixture zero. Use `--baseline path/to/mod` for a previous build.
+Warm trials always use offline mode. To include Bun, append
 `--bun /path/to/bun`. Bun runs `install --no-save` and imports the npm lock
 in memory each time. The harness rejects a new Bun lock or changes to the
 npm lock and checks every extracted fixture after timing. The benchmark

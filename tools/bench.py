@@ -42,7 +42,7 @@ class Registry(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = payload[self.path]
-        if args.delay_ms:
+        if args.delay_ms and int(self.path.removeprefix("/fixture-").removesuffix(".tgz")) % args.delay_every == 0:
             time.sleep(args.delay_ms / 1000)
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -86,11 +86,13 @@ parser.add_argument("--bun", type=Path, help="Also compare Bun importing the npm
 parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--count", type=int, default=50)
 parser.add_argument("--runs", type=int, default=5)
+parser.add_argument("--delay-every", type=int, default=1, help="Delay every Nth fixture, starting with zero")
+parser.add_argument("--baseline", type=Path, help="Include an earlier mod binary")
 parser.add_argument("--delay-ms", type=int, default=0, help="Loopback response delay per archive")
 args = parser.parse_args()
 if args.delay_ms < 0:
     parser.error("delay must be nonnegative")
-if min(args.count, args.runs) < 1:
+if min(args.count, args.runs, args.delay_every) < 1:
     parser.error("counts must be positive")
 deps = {f"fixture-{i}": "1.0.0" for i in range(args.count)}
 payload = {f"/{name}.tgz": archive(name) for name in deps}
@@ -109,6 +111,8 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
                                                 integrity="sha512-" + integrity)
     binary = str(args.binary.resolve())
     cases = [("npm", ["node", str(args.oracle.resolve())]), ("mod", [binary])]
+    if args.baseline:
+        cases.append(("baseline", [str(args.baseline.resolve())]))
     if args.bun:
         cases.append(("bun", [str(args.bun.resolve())]))
     if args.compare_serial:
@@ -128,5 +132,5 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm))
     for (label, warm), times in samples.items():
         print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
-                              median_ms=statistics.median(times), samples_ms=times)))
+                              delay_every=args.delay_every, median_ms=statistics.median(times), samples_ms=times)))
     server.shutdown()
