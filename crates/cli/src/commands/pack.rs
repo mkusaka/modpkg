@@ -5,10 +5,16 @@ use serde_json::Map;
 use std::path::Path;
 
 pub fn pack(args: &[String], json: bool) -> Result<(), String> {
+    let config =
+        modpkg_config::Config::load(Path::new(".")).map_err(|_| "Invalid pack configuration")?;
     let mut options = Options {
+        global_ignore_file: config
+            .get("global-ignore-file")
+            .filter(|v| !v.is_empty())
+            .map(Into::into),
         destination: ".".into(),
         dry_run: false,
-        ignore_scripts: false,
+        ignore_scripts: config.get("ignore-scripts") == Some("true"),
         foreground: !json,
     };
     let selection = super::workspaces::select(args)?;
@@ -16,6 +22,16 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut roots = Vec::new();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--global-ignore-file" => {
+                options.global_ignore_file = Some(
+                    iter.next()
+                        .ok_or("EUSAGE: missing global ignore file")?
+                        .into(),
+                )
+            }
+            s if s.starts_with("--global-ignore-file=") => {
+                options.global_ignore_file = Some(s["--global-ignore-file=".len()..].into())
+            }
             "--ignore-scripts" => options.ignore_scripts = true,
             "--dry-run" => options.dry_run = true,
             "--foreground-scripts" => options.foreground = true,

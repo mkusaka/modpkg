@@ -60,6 +60,8 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             | "global" | "parseable" | "prefer-online" => value.unwrap_or("true"),
             "cache"
             | "registry"
+            | "scope"
+            | "auth-type"
             | "audit-registry"
             | "audit-level"
             | "tag"

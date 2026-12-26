@@ -93,3 +93,32 @@ fn invalid_manifests_and_failing_scripts() {
     run(cwd, &["--ignore-scripts"], true);
     assert!(cwd.join("a-1.0.0.tgz").exists());
 }
+
+#[test]
+fn scoped_bundle_and_global_ignore() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"),r#"{"name":"demo","version":"1.0.0","bundleDependencies":true,"dependencies":{"@test/pkg":"*"},"devDependencies":{"dev":"*"}}"#).unwrap();
+    fs::create_dir_all(root.join("node_modules/@test/pkg")).unwrap();
+    fs::write(
+        root.join("node_modules/@test/pkg/package.json"),
+        r#"{"name":"@test/pkg","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("node_modules/dev")).unwrap();
+    fs::write(
+        root.join("node_modules/dev/package.json"),
+        r#"{"name":"dev","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("ignore"), "ignored.txt\nignore\n").unwrap();
+    fs::write(root.join("ignored.txt"), "secret").unwrap();
+    let out: Value = serde_json::from_str(&run(
+        root,
+        &["--global-ignore-file", "ignore", "--dry-run", "--json"],
+        true,
+    ))
+    .unwrap();
+    assert_eq!(out["demo"]["bundled"], json!(["@test/pkg"]));
+    assert_eq!(out["demo"]["entryCount"], 2);
+}

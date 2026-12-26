@@ -112,3 +112,37 @@ fn unmatched_argument_is_atomic_and_manifest_cannot_forge_registry_identity() {
     assert_eq!(policy(root), Value::Null);
     assert!(!dir.join("SCRIPT_RAN").exists());
 }
+
+#[test]
+fn versioned_denial_blocks_approval_until_reviewed() {
+    let project = fixture();
+    let root = project.path();
+    let manifest = root.join("package.json");
+    let mut pkg: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    pkg["allowScripts"] = json!({"canvas@0.1.0":false});
+    fs::write(&manifest, pkg.to_string()).unwrap();
+    let result = run(root, &["approve-scripts", "canvas"]);
+    assert_eq!(result["allowScripts"][0]["changes"], json!([]));
+    assert_eq!(policy(root), json!({"canvas@0.1.0":false}));
+    run(root, &["install-scripts", "prune"]);
+    assert!(policy(root).is_null());
+    run(root, &["approve-scripts", "canvas"]);
+    assert_eq!(policy(root), json!({"canvas@1.0.0":true}));
+}
+
+#[test]
+fn missing_resolved_url_uses_only_the_dependency_name() {
+    let project = fixture();
+    let root = project.path();
+    let lock_path = root.join("package-lock.json");
+    let mut lock: Value = serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+    lock["packages"]["node_modules/canvas"]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("resolved");
+    fs::write(lock_path, lock.to_string()).unwrap();
+    run(root, &["approve-scripts", "canvas"]);
+    assert_eq!(policy(root), json!({"canvas":true}));
+    let listed = run(root, &["install-scripts", "ls"]);
+    assert_eq!(listed["allowScripts"].as_array().unwrap().len(), 1);
+}

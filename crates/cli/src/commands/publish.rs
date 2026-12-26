@@ -18,6 +18,16 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--dry-run" => preview = true,
+            "--global-ignore-file" => {
+                opts.global_ignore_file = Some(
+                    iter.next()
+                        .ok_or("EUSAGE: missing global ignore file")?
+                        .into(),
+                )
+            }
+            s if s.starts_with("--global-ignore-file=") => {
+                opts.global_ignore_file = Some(s["--global-ignore-file=".len()..].into())
+            }
             "--ignore-scripts" => opts.ignore_scripts = true,
             "--offline" => offline = true,
             "--force" => opts.force = true,
@@ -47,6 +57,12 @@ pub fn publish(args: &[String], json: bool) -> Result<(), String> {
     }
     let config = modpkg_config::Config::load(std::path::Path::new("."))
         .map_err(|_| "Invalid publish configuration")?;
+    if opts.global_ignore_file.is_none() {
+        opts.global_ignore_file = config
+            .get("global-ignore-file")
+            .filter(|v| !v.is_empty())
+            .map(Into::into);
+    }
     opts.ignore_scripts |= config.get("ignore-scripts") == Some("true");
     preview |= config.get("dry-run") == Some("true");
     if !preview {

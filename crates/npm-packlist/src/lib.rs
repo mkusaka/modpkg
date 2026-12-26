@@ -1,4 +1,5 @@
 //! Directory package selection from npm-packlist/lib/index.js.
+mod bundles;
 use globset::{GlobBuilder, GlobMatcher};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::Value;
@@ -109,6 +110,43 @@ fn ignore_for(dir: &Path) -> io::Result<Option<Gitignore>> {
 }
 
 pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
+    packlist_with_global(root, pkg, None)
+}
+
+pub fn packlist_with_global(
+    root: &Path,
+    pkg: &Value,
+    global_file: Option<&Path>,
+) -> io::Result<Vec<String>> {
+    let global = if let Some(file) = global_file
+        && file.try_exists()?
+    {
+        if !file.is_file() {
+            return Err(io::Error::other("Invalid global-ignore-file"));
+        }
+        let mut builder = GitignoreBuilder::new(root);
+        if let Some(e) = builder.add(file) {
+            return Err(io::Error::other(e));
+        }
+        Some(builder.build().map_err(io::Error::other)?)
+    } else {
+        None
+    };
+    let mut result = walk(root, pkg, global.as_ref())?;
+    bundles::gather(root, pkg, &mut result)?;
+    result.sort_by_cached_key(|key| {
+        let path = Path::new(key);
+        (
+            path.extension().unwrap_or_default().to_ascii_lowercase(),
+            path.file_name().unwrap_or_default().to_ascii_lowercase(),
+            key.clone(),
+        )
+    });
+    result.dedup();
+    Ok(result)
+}
+
+fn walk(root: &Path, pkg: &Value, global: Option<&Gitignore>) -> io::Result<Vec<String>> {
     let mut required = bins(pkg);
     for key in ["main", "browser"] {
         if let Some(path) = pkg[key].as_str() {
@@ -173,6 +211,8 @@ pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
             continue;
         }
         let mut included = whitelist.is_none();
+        let global_excluded =
+            global.is_some_and(|g| g.matched_path_or_any_parents(path, false).is_ignore());
         for (matcher, allow) in &rules {
             if matches(&key, matcher) {
                 included = *allow;
@@ -186,6 +226,9 @@ pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
         // ignores are applied in their own directories after the files list.
         let mut ignore_file_allowed = whitelist.is_some() && entry.depth() == 1;
         if included {
+            if whitelist.is_none() && global_excluded {
+                included = false
+            }
             for dir in path.ancestors().skip(1) {
                 if let Some(ignore) = ignores.get(dir) {
                     let rule = ignore.matched_path_or_any_parents(path, false);
@@ -207,13 +250,5 @@ pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
             result.push(key);
         }
     }
-    result.sort_by_cached_key(|key| {
-        let path = Path::new(key);
-        (
-            path.extension().unwrap_or_default().to_ascii_lowercase(),
-            path.file_name().unwrap_or_default().to_ascii_lowercase(),
-            key.clone(),
-        )
-    });
     Ok(result)
 }

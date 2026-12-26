@@ -525,6 +525,7 @@ dependencies = [
 name = "modpkg-arborist"
 version = "0.1.0"
 dependencies = [
+ "globset",
  "indexmap",
  "modpkg-bin-links",
  "modpkg-hosted-git-info",
@@ -731,6 +732,7 @@ version = "0.1.0"
 dependencies = [
  "globset",
  "ignore",
+ "modpkg-arborist",
  "serde_json",
  "tempfile",
  "walkdir",

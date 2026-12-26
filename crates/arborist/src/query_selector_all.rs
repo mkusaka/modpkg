@@ -1,0 +1,281 @@
+//! Local dependency selectors from lib/query-selector-all.js.
+mod attribute;
+mod parser;
+use crate::{EdgeType, Error, Flags, Node, Tree};
+use modpkg_npm_package_arg::{resolve, Kind};
+use parser::{compound, split, steps, unquote};
+use serde_json::json;
+use std::{
+    borrow::Cow,
+    collections::{BTreeSet, HashMap},
+    path::Path,
+};
+type Set = BTreeSet<usize>;
+
+pub struct QueryItem<'a> {
+    pub node: Cow<'a, Node>,
+    pub flags: Flags,
+    pub missing: bool,
+    pub overridden: bool,
+}
+
+struct Query<'a> {
+    tree: &'a Tree,
+    items: Vec<QueryItem<'a>>,
+    children: Vec<Set>,
+    parents: Vec<Set>,
+    root: usize,
+    workspace: Set,
+}
+
+impl Tree {
+    pub fn query_selector_all(
+        &self,
+        selector: &str,
+        scope: &str,
+    ) -> Result<Vec<QueryItem<'_>>, Error> {
+        if selector.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let flags = self.calc_dep_flags(Flags::default());
+        let mut index = HashMap::new();
+        let mut items = Vec::new();
+        for (loc, node) in self.inventory.iter() {
+            index.insert(loc, items.len());
+            items.push(QueryItem {
+                node: Cow::Borrowed(node),
+                flags: flags[loc],
+                missing: false,
+                overridden: false,
+            });
+        }
+        let mut children = vec![Set::new(); items.len()];
+        let mut parents = children.clone();
+        let mut workspace = Set::new();
+        for (loc, node) in self.inventory.iter() {
+            let from = index[loc];
+            for edge in node.edges_out.values() {
+                let to = if let Some(target) = &edge.to {
+                    index[target.as_str()]
+                } else if edge.missing() {
+                    let mut missing = Node::new("", json!({"name":edge.name,"version":edge.spec}))?;
+                    missing
+                        .edges_in
+                        .push((edge.from.clone(), edge.name.clone()));
+                    items.push(QueryItem {
+                        node: Cow::Owned(missing),
+                        flags: Flags::default(),
+                        missing: true,
+                        overridden: false,
+                    });
+                    parents.push(Set::new());
+                    children.push(Set::new());
+                    items.len() - 1
+                } else {
+                    continue;
+                };
+                if edge.kind == EdgeType::Workspace {
+                    workspace.insert(to);
+                }
+                items[to].overridden |= edge.override_key.is_some();
+                children[from].insert(to);
+                parents[to].insert(from);
+            }
+        }
+        for (loc, node) in self.inventory.iter() {
+            if let Some(target) = &node.target {
+                let link = index[loc];
+                let target = index[target.as_str()];
+                children[link] = children[target].clone();
+                for &child in &children[link] {
+                    parents[child].insert(link);
+                }
+                for &parent in &parents[link] {
+                    children[parent].insert(target);
+                }
+                let inherited = parents[link].clone();
+                parents[target].extend(inherited);
+                if workspace.contains(&link) {
+                    workspace.insert(target);
+                }
+            }
+        }
+        let scope = *index
+            .get(scope)
+            .ok_or_else(|| Error::new("ENOENT", scope))?;
+        let all = (0..items.len()).collect();
+        let q = Query {
+            tree: self,
+            items,
+            children,
+            parents,
+            root: index[""],
+            workspace,
+        };
+        let selected = q.select(selector, &all, scope)?;
+        let mut result: Vec<_> = q
+            .items
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, item)| selected.contains(&i).then_some(item))
+            .collect();
+        result.sort_by(|a, b| a.node.location.cmp(&b.node.location));
+        Ok(result)
+    }
+}
+
+impl Query<'_> {
+    fn expand(&self, relation: char, input: &Set) -> Set {
+        match relation {
+            '>' => input
+                .iter()
+                .flat_map(|i| self.children[*i].iter().copied())
+                .collect(),
+            '~' => input
+                .iter()
+                .flat_map(|i| &self.parents[*i])
+                .flat_map(|p| &self.children[*p])
+                .filter(|i| !input.contains(i))
+                .copied()
+                .collect(),
+            ' ' => {
+                let mut result = Set::new();
+                let mut stack: Vec<_> = input.iter().copied().collect();
+                while let Some(i) = stack.pop() {
+                    for &child in &self.children[i] {
+                        if result.insert(child) {
+                            stack.push(child);
+                        }
+                    }
+                }
+                result
+            }
+            _ => input.clone(),
+        }
+    }
+
+    fn select(&self, selector: &str, initial: &Set, scope: usize) -> Result<Set, Error> {
+        let mut result = Set::new();
+        for branch in split(selector)? {
+            let mut current = initial.clone();
+            for (op, step) in steps(branch)? {
+                current = self.expand(op, &current);
+                let filters = compound(step)?;
+                let missing = filters.contains(&":missing");
+                current.retain(|i| self.items[*i].missing == missing);
+                for token in filters {
+                    let (key, args) = token
+                        .split_once('(')
+                        .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
+                    if matches!(key, ":not" | ":is") {
+                        let inner = self.select(args, &current, scope)?;
+                        current.retain(|i| inner.contains(i) == (key == ":is"));
+                        continue;
+                    }
+                    let mut filtered = Set::new();
+                    for i in current {
+                        let item = &self.items[i];
+                        let n = &item.node;
+                        let matched = match key {
+                            "*" | ":missing" => true,
+                            ":root" => i == self.root,
+                            ":scope" => i == scope,
+                            ":empty" => n.edges_out.is_empty(),
+                            ":private" => n.package["private"] == true,
+                            ":extraneous" => item.flags.extraneous,
+                            ":link" => n.target.is_some() || n.is_top() && i != self.root,
+                            ":deduped" => n.edges_in.len() > 1,
+                            ":overridden" => item.overridden,
+                            ":has" => !self.select(args, &Set::from([i]), i)?.is_empty(),
+                            ":invalid" => n.edges_in.iter().any(|(from, name)| {
+                                !self
+                                    .tree
+                                    .edge_valid(&self.tree.inventory.nodes[from].edges_out[name])
+                            }),
+                            ".workspace" => self.workspace.contains(&i),
+                            ".bundled" => n.package["inBundle"] == true,
+                            ".prod" => !item.flags.dev,
+                            ".dev" | ".optional" | ".peer" => self.edge_type(i, key),
+                            ":semver" => attribute::semver_test(&n.package, args)?,
+                            ":attr" => !attribute::attributes(&n.package, token)?.is_empty(),
+                            ":type" => {
+                                args.is_empty()
+                                    || n.edges_in.iter().any(|(from, name)| {
+                                        let edge = &self.tree.inventory.nodes[from].edges_out[name];
+                                        resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(
+                                            |spec| match args {
+                                                "registry" => spec.registry == Some(true),
+                                                "file" => spec.kind == Kind::File,
+                                                _ => format!("{:?}", spec.kind)
+                                                    .eq_ignore_ascii_case(args),
+                                            },
+                                        )
+                                    })
+                            }
+                            ":path" => {
+                                args.is_empty()
+                                    || (!n.location.is_empty()
+                                        && globset::GlobBuilder::new(
+                                            unquote(args).trim_start_matches("./"),
+                                        )
+                                        .literal_separator(true)
+                                        .build()
+                                        .map_err(|e| Error::new("EQUERYNOSELECTOR", e.to_string()))?
+                                        .compile_matcher()
+                                        .is_match(n.target.as_deref().unwrap_or(&n.location)))
+                            }
+                            k if k.starts_with('#') => {
+                                let id = unquote(&k[1..]);
+                                n.name == id || n.package_name() == id
+                            }
+                            k if k.starts_with('[') => {
+                                !attribute::attributes(&n.package, token)?.is_empty()
+                            }
+                            k if k.starts_with(':') => return Err(Error::new("EQUERYNOPSEUDO", k)),
+                            k if k.starts_with('.') => {
+                                return Err(Error::new("EQUERYNODEPTYPE", k))
+                            }
+                            _ => return Err(Error::new("EQUERYNOSELECTOR", token)),
+                        };
+                        if matched {
+                            filtered.insert(i);
+                        }
+                    }
+                    current = filtered;
+                }
+            }
+            result.extend(current);
+        }
+        Ok(result)
+    }
+
+    fn edge_type(&self, start: usize, key: &str) -> bool {
+        let mut seen = Set::new();
+        let mut stack = vec![start];
+        while let Some(i) = stack.pop() {
+            if !seen.insert(i) {
+                continue;
+            }
+            let item = &self.items[i];
+            let flag = match key {
+                ".peer" => item.flags.peer,
+                ".dev" => item.flags.dev,
+                _ => item.flags.optional,
+            };
+            if flag
+                || item.node.edges_in.iter().any(|(from, name)| {
+                    let e = &self.tree.inventory.nodes[from].edges_out[name];
+                    match key {
+                        ".peer" => e.peer(),
+                        ".dev" => e.kind == EdgeType::Dev,
+                        _ => e.optional(),
+                    }
+                })
+            {
+                return true;
+            }
+            stack.extend(&self.parents[i]);
+        }
+        false
+    }
+}

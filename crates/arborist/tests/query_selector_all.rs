@@ -1,0 +1,83 @@
+//! Local query cases adapted from workspaces/arborist/test/query-selector-all.js.
+use modpkg_arborist::{Arborist, Shrinkwrap, Tree};
+use serde_json::json;
+fn graph() -> Tree {
+    let lock=Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"project","version":"1.0.0","private":true,"dependencies":{"foo":"2","bar":"2","missing":"^1"},"devDependencies":{"tool":"*"}},
+        "node_modules/foo":{"version":"2.2.2","dependencies":{"bar":"1","cycle":"*"},"keywords":["color","TEST"]},
+        "node_modules/foo/node_modules/bar":{"version":"1.4.0","funding":[{"type":"GitHub"}]},
+        "node_modules/bar":{"version":"2.0.0","engines":{"node":">=16"},"license":"MIT"},
+        "node_modules/tool":{"version":"1.0.0","dependencies":{"bar":"2","broken":"^3"}},
+        "node_modules/broken":{"version":"1.0.0"},
+        "node_modules/cycle":{"version":"1.0.0","dependencies":{"foo":"2"}},
+        "node_modules/@scope/extra":{"version":"2.0.0-beta.45"}
+    }})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn local_selectors() {
+    let tree = graph();
+    for (q, r) in [
+        ("", ""),
+        (":root,:scope", "project"),
+        (":root > *", "bar,foo,tool"),
+        (":private", "project"),
+        (":root > #foo:has(> #bar:semver(1.4.0))", "foo"),
+        ("#foo #bar", "bar"),
+        ("#foo ~ #tool", "tool"),
+        (":root > #foo > :empty", "bar"),
+        (":is(#bar, #foo):not(:empty)", "foo"),
+        (":root > :not(#foo, #tool)", "bar"),
+        (":deduped", "bar,foo"),
+        (":invalid", "broken"),
+        (":missing", "missing"),
+        (":extraneous", "@scope/extra"),
+        (":type(range):empty", "bar,broken,bar"),
+        (".prod.dev", "bar"),
+        (":path(node_modules/*):semver(>=2)", "bar,foo"),
+        (":path(**/bar)", "bar,bar"),
+        (":semver(^2.0.0, [version], gtr)", ""),
+        (":semver(2.0.0, [version], gt)", "foo"),
+        (":semver(18.0.0, :attr(engines, [node]))", "bar"),
+        ("[keywords=test i]", "foo"),
+        ("[name^=b][license$=IT]", "bar"),
+        (":attr(funding, :attr([type=github i]))", "bar"),
+        ("#@scope/extra:semver(2.0.0-beta.45)", "@scope/extra"),
+        ("#foo > *:not(:empty)", "cycle"),
+    ] {
+        let items = tree.query_selector_all(q, "").unwrap();
+        let names = items
+            .iter()
+            .map(|item| item.node.name.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(names, r, "{q}");
+    }
+    assert_eq!(
+        tree.query_selector_all(":scope > *", "node_modules/foo")
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn query_errors() {
+    for (q, code) in [
+        (":foo", "EQUERYNOPSEUDO"),
+        (".foo", "EQUERYNODEPTYPE"),
+        (":attr(foo, bar)", "EQUERYATTR"),
+        ("node", "EQUERYNOSELECTOR"),
+        (":semver(1.0.0, [version], eqqq)", "EQUERYINVALIDOPERATOR"),
+        (":semver(nope)", "EQUERYINVALIDSEMVER"),
+        (":has([foo]) )", "EQUERYNOSELECTOR"),
+    ] {
+        let tree = graph();
+        assert_eq!(
+            tree.query_selector_all(q, "").err().unwrap().code,
+            code,
+            "{q}"
+        );
+    }
+}

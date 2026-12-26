@@ -1,6 +1,34 @@
 //! Terminal help for the implemented portion of npm/cli lib/commands/help.js.
 //! No network access, external documentation readers or project scripts.
-const COMMANDS: &[(&str, &str, &str)] = &[
+pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
+    (
+        "doctor",
+        "[versions|environment|registry|permissions|cache]",
+        "Check local tool versions, directory readability and registry connectivity.",
+    ),
+    (
+        "edit",
+        "<package> [--editor command]",
+        "Open an installed directory and rebuild it on editor success.",
+    ),
+    (
+        "patch",
+        "ls",
+        "Count installed packages matching each patch selector. Patches are not applied.",
+    ),
+    ("ll", "[package...]", "Show the detailed dependency tree."),
+    (
+        "approve-scripts",
+        "<package...>",
+        "Approve selected package scripts.",
+    ),
+    (
+        "deny-scripts",
+        "<package...>",
+        "Deny selected package scripts.",
+    ),
+    ("install-scripts", "[ls]", "Inspect install script policy."),
+    ("completion", "", "Print the Bash completion script."),
     (
         "install",
         "[package...] [--save-dev] [--save-exact] [--package-lock-only] [--offline] [--ignore-scripts]",
@@ -109,14 +137,24 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "Inspect, edit or normalize package.json.",
     ),
     (
+        "stage",
+        "list [package] | view <stage-id> | download <stage-id> [--json]",
+        "List and inspect staged packages or save a staged tarball without overwriting local files.",
+    ),
+    (
+        "trust",
+        "list [package] [--json]",
+        "Show trusted publisher configurations and their permissions.",
+    ),
+    (
         "publish",
         "[directory] (--dry-run | --registry url) [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
         "Preview a package or upload one local package to an explicit registry. Dry runs still run lifecycle scripts unless disabled. Workspace support is limited to dry runs.",
     ),
     (
         "pack",
-        "[directory...] [--dry-run] [--pack-destination path] [--ignore-scripts] [--json]",
-        "Pack local directories without bundled dependencies. Dry runs can still execute lifecycle scripts.",
+        "[directory...] [--dry-run] [--pack-destination path] [--global-ignore-file path] [--ignore-scripts] [--json]",
+        "Pack local directories and their declared bundled dependencies. Dry runs can still execute lifecycle scripts.",
     ),
     (
         "version",

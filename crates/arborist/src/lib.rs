@@ -5,6 +5,7 @@ pub mod edge;
 pub mod install_scripts;
 pub mod inventory;
 pub mod node;
+pub mod query_selector_all;
 pub mod script_allowed;
 pub mod shrinkwrap;
 
@@ -49,3 +50,4 @@ pub use can_place_dep::{CanPlaceDep, Placement};
 pub mod audit_report;
 mod deepest_nesting_target;
 pub mod override_set;
+pub mod patched_dependencies;

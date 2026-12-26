@@ -10,9 +10,19 @@ pub(super) fn approve(
     if nodes
         .iter()
         .any(|node| node.decision(policy) == Some(false))
+        || policy.as_object().unwrap().iter().any(|(key, value)| {
+            value == false
+                && npa(key, Path::new(".")).is_ok_and(|spec| {
+                    spec.name.as_deref() == Some(name)
+                        && matches!(spec.kind, Kind::Tag | Kind::Range | Kind::Version)
+                })
+        })
     {
         eprintln!("mod warn {name} is denied. Remove the deny entry before approving it.");
         return changes;
+    }
+    if pin && nodes.iter().any(|node| node.resolved.is_none()) {
+        eprintln!("mod warn {name} has no resolved URL. Approving by name covers all versions.");
     }
     let pin = pin && nodes.iter().all(|n| n.version.is_some());
     let keys: BTreeSet<_> = nodes

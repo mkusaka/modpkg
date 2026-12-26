@@ -184,7 +184,7 @@ impl Arborist {
         let mut tasks = Vec::new();
         for (location, node) in tree.inventory.iter() {
             if !location.starts_with("node_modules/")
-                || !names.is_empty() && !names.contains(&node.name)
+                || !names.is_empty() && !names.iter().any(|n| n == &node.name || n == location)
                 || flags[location].should_omit(options.omit)
             {
                 continue;

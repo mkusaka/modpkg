@@ -1,5 +1,6 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
+pub mod web_login;
 use modpkg_config::Config;
 use std::{
     io::{self, Error, ErrorKind},

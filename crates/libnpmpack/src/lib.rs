@@ -1,5 +1,7 @@
 //! Local directory packing from libnpmpack, pacote/lib/dir and npm/cli/lib/utils/tar.
+mod inspect;
 use flate2::{Compression, write::GzEncoder};
+pub use inspect::inspect;
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::{Value, json};
@@ -15,6 +17,7 @@ pub struct Options {
     pub destination: PathBuf,
     pub ignore_scripts: bool,
     pub foreground: bool,
+    pub global_ignore_file: Option<PathBuf>,
 }
 
 pub struct Archive {
@@ -34,16 +37,7 @@ fn read_manifest(root: &Path) -> io::Result<PackageJson> {
     if !root.join("package.json").symlink_metadata()?.is_file() {
         return Err(io::Error::other("expected regular package.json"));
     }
-    let pkg = PackageJson::load(root).map_err(io::Error::other)?;
-    for key in ["bundleDependencies", "bundledDependencies"] {
-        let value = &pkg.content[key];
-        if !(value.is_null() || value == false || value.as_array().is_some_and(Vec::is_empty)) {
-            return Err(io::Error::other(
-                "ENOTSUP: bundled dependencies in local pack",
-            ));
-        }
-    }
-    Ok(pkg)
+    PackageJson::load(root).map_err(io::Error::other)
 }
 
 impl Package {
@@ -139,7 +133,11 @@ impl Package {
             None,
         )?;
         let mut current = read_manifest(&self.root)?;
-        let list = modpkg_npm_packlist::packlist(&self.root, &current.content)?;
+        let list = modpkg_npm_packlist::packlist_with_global(
+            &self.root,
+            &current.content,
+            options.global_ignore_file.as_deref(),
+        )?;
         let bins = modpkg_npm_packlist::bins(&current.content);
         let strip = current
             .content
@@ -148,6 +146,7 @@ impl Package {
             .is_some();
         let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::best()));
         let mut files = Vec::new();
+        let mut bundled = Vec::new();
         let mut unpacked = 0usize;
         let filename = self.filename();
         let dest = options.destination.join(&filename);
@@ -159,6 +158,19 @@ impl Package {
                 })
             {
                 continue;
+            }
+            if let Some(relative) = path.strip_prefix("node_modules/") {
+                let mut parts = relative.split('/');
+                if let Some(first) = parts.next() {
+                    let name = if first.starts_with('@') {
+                        format!("{first}/{}", parts.next().unwrap_or_default())
+                    } else {
+                        first.to_owned()
+                    };
+                    if !bundled.contains(&name) {
+                        bundled.push(name)
+                    }
+                }
             }
             let meta = source.symlink_metadata()?;
             if !meta.is_file() || !source.canonicalize()?.starts_with(&self.root) {
@@ -213,7 +225,7 @@ impl Package {
             manifest: current.content,
             contents: json!({"id":format!("{}@{}",self.name,self.version),"name":self.name,"version":self.version,
             "size":bytes.len(),"unpackedSize":unpacked,"shasum":shasum,"integrity":integrity,
-            "filename":filename,"files":files,"entryCount":files.len(),"bundled":[]}),
+            "filename":filename,"files":files,"entryCount":files.len(),"bundled":bundled}),
             data: bytes,
         })
     }

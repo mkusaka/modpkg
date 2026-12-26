@@ -140,7 +140,7 @@ impl Arborist {
             };
             let mut scripts = Map::new();
             for event in ["preinstall", "install", "postinstall", "prepare"] {
-                if event == "prepare" && version.is_some() {
+                if event == "prepare" && (version.is_some() || resolved.is_none()) {
                     continue;
                 }
                 let opts = RunOptions::new(&self.path.join(loc), event);

@@ -4,11 +4,14 @@ mod commands {
     pub mod audit;
     pub mod cache;
     pub mod ci;
+    pub mod completion;
     pub mod config;
     pub mod dedupe;
     pub mod deprecate;
     pub mod diff;
     pub mod dist_tag;
+    pub mod doctor;
+    pub mod edit;
     pub mod exec;
     pub mod explain;
     pub mod explore;
@@ -18,11 +21,14 @@ mod commands {
     pub mod install;
     pub mod install_scripts;
     pub mod install_test;
+    pub mod login;
+    pub mod logout;
     pub mod ls;
     pub mod org;
     pub mod outdated;
     pub mod owner;
     pub mod pack;
+    pub mod patch;
     pub mod ping;
     pub mod pkg;
     pub mod prefix;
@@ -35,8 +41,10 @@ mod commands {
     pub mod run_script;
     pub mod sbom;
     pub mod search;
+    pub mod stage;
     pub mod team;
     pub mod token;
+    pub mod trust;
     pub mod version;
     pub mod view;
     pub mod whoami;
@@ -85,6 +93,9 @@ fn run() -> Result<(), String> {
             }
             return Ok(());
         }
+        if cmd == "completion" {
+            return commands::completion::completion(tail);
+        }
         if cmd == "help-search" {
             return commands::help::help_search(tail);
         }
@@ -126,6 +137,8 @@ fn run() -> Result<(), String> {
         {
             commands::install_scripts::run(a, rest, json)?
         }
+        [a, rest @ ..] if a == "stage" => commands::stage::stage(rest, json)?,
+        [a, rest @ ..] if a == "trust" => commands::trust::trust(rest, json)?,
         [a, rest @ ..] if a == "publish" => commands::publish::publish(rest, json)?,
         [a, rest @ ..] if a == "fund" => commands::fund::fund(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs" | "homepage") => {
@@ -141,6 +154,11 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "deprecate" | "undeprecate") => {
             commands::deprecate::deprecate(a, rest)?
         }
+        [a, rest @ ..] if a == "patch" => commands::patch::patch(rest)?,
+        [a, rest @ ..] if a == "login" => commands::login::login(rest)?,
+        [a, rest @ ..] if a == "logout" => commands::logout::logout(rest)?,
+        [a, rest @ ..] if a == "doctor" => commands::doctor::doctor(rest, json)?,
+        [a, rest @ ..] if a == "edit" => commands::edit::edit(rest)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
         [a, b, rest @ ..] if a == "pkg" && b == "fix" => commands::pkg::fix(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
