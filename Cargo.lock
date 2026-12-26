@@ -555,11 +555,14 @@ dependencies = [
 name = "modpkg-cli"
 version = "0.1.0"
 dependencies = [
+ "globset",
  "modpkg-arborist",
+ "modpkg-cacache",
  "modpkg-config",
  "modpkg-libnpmexec",
  "modpkg-libnpmpack",
  "modpkg-libnpmversion",
+ "modpkg-map-workspaces",
  "modpkg-node-semver",
  "modpkg-npm-package-arg",
  "modpkg-npm-pick-manifest",
@@ -577,6 +580,16 @@ name = "modpkg-config"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "modpkg-git"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "modpkg-node-semver",
  "tempfile",
  "url",
 ]

@@ -1,0 +1,95 @@
+//! Cases translated from npm/cacache test/content/read.js and test/verify.js.
+use modpkg_cacache::{VerifyStats, has_content, read, read_with_size, verify, write};
+use modpkg_ssri::{Integrity, from_data};
+use std::{fs, io::ErrorKind};
+fn sri(data: &[u8], algorithm: &str) -> Integrity {
+    Integrity::parse(&from_data(data, algorithm).unwrap().to_string()).unwrap()
+}
+#[test]
+fn content_by_digest() {
+    let d = tempfile::tempdir().unwrap();
+    let cache = d.path();
+    let data = b"foobarbaz";
+    for algorithm in ["sha1", "sha256", "sha384", "sha512"] {
+        let key = sri(data, algorithm);
+        assert!(has_content(cache, &key).unwrap().is_none());
+        assert_eq!(read(cache, &key).unwrap_err().kind(), ErrorKind::NotFound);
+        write(cache, &key, data).unwrap();
+        assert_eq!(
+            has_content(cache, &key).unwrap(),
+            Some((key.preferred().clone(), 9))
+        );
+        assert_eq!(read(cache, &key).unwrap(), data);
+        assert_eq!(read_with_size(cache, &key, Some(9)).unwrap(), data);
+        assert!(
+            read_with_size(cache, &key, Some(8))
+                .unwrap_err()
+                .to_string()
+                .contains("EBADSIZE")
+        );
+    }
+    assert_eq!(
+        verify(cache).unwrap(),
+        VerifyStats {
+            verified_content: 4,
+            kept_size: 36,
+            ..Default::default()
+        }
+    );
+}
+#[test]
+fn alternate_digest() {
+    let d = tempfile::tempdir().unwrap();
+    let cache = d.path();
+    let key = sri(b"present", "sha512");
+    let missing = sri(b"missing", "sha512");
+    let weak = sri(b"weak", "sha1");
+    let multi = Integrity::parse(&format!("{weak} {missing} {key}")).unwrap();
+    write(cache, &weak, b"weak").unwrap();
+    assert_eq!(read(cache, &multi).unwrap_err().kind(), ErrorKind::NotFound);
+    write(cache, &multi, b"present").unwrap();
+    assert_eq!(read(cache, &multi).unwrap(), b"present");
+    assert_eq!(
+        has_content(cache, &multi).unwrap(),
+        Some((key.preferred().clone(), 7))
+    );
+    write(cache, &missing, b"missing").unwrap();
+    assert_eq!(read(cache, &multi).unwrap(), b"missing");
+}
+#[test]
+fn verify_corrupt_content() {
+    let d = tempfile::tempdir().unwrap();
+    let cache = d.path();
+    assert_eq!(verify(cache).unwrap(), VerifyStats::default());
+    let key = sri(b"abc", "sha256");
+    write(cache, &key, b"abc").unwrap();
+    let dir = cache.join("content-v2/sha256/ba/78");
+    let path = dir.join("16bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    fs::write(&path, b"corrupt").unwrap();
+    fs::write(dir.join("abc"), b"other").unwrap();
+    assert_eq!(
+        verify(cache).unwrap(),
+        VerifyStats {
+            bad_content_count: 1,
+            reclaimed_size: 7,
+            ..Default::default()
+        }
+    );
+    assert!(!path.exists());
+    assert_eq!(fs::read(dir.join("abc")).unwrap(), b"other");
+}
+#[test]
+#[cfg(unix)]
+fn verify_ignores_symlinks() {
+    let d = tempfile::tempdir().unwrap();
+    let cache = d.path().join("cache");
+    let outside = d.path().join("fixture");
+    fs::create_dir_all(&cache).unwrap();
+    fs::create_dir_all(outside.join("sha256/ba/78")).unwrap();
+    let file =
+        outside.join("sha256/ba/78/16bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    fs::write(&file, b"other").unwrap();
+    std::os::unix::fs::symlink(&outside, cache.join("content-v2")).unwrap();
+    assert_eq!(verify(&cache).unwrap(), VerifyStats::default());
+    assert_eq!(fs::read(file).unwrap(), b"other");
+}

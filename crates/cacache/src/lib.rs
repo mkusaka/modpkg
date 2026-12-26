@@ -1,27 +1,24 @@
 //! Content-v2 layout from cacache/lib/content/path.js.
+mod content {
+    pub mod read;
+}
+mod verify;
+pub use content::read::{has_content, read, read_with_size};
 use modpkg_ssri::{Hash, Integrity};
 use std::{
     fs,
     io::{ErrorKind, Result, Write},
     path::{Path, PathBuf},
 };
+pub use verify::{VerifyStats, verify};
 fn content_path(cache: &Path, hash: &Hash) -> PathBuf {
-    let hex = hash
-        .digest
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let hex = hash.hex_digest();
     cache
         .join("content-v2")
         .join(&hash.algorithm)
         .join(&hex[..2])
         .join(&hex[2..4])
         .join(&hex[4..])
-}
-pub fn read(cache: &Path, sri: &Integrity) -> Result<Vec<u8>> {
-    let data = fs::read(content_path(cache, sri.preferred()))?;
-    sri.check_data(&data)?;
-    Ok(data)
 }
 pub fn write(cache: &Path, sri: &Integrity, data: &[u8]) -> Result<()> {
     let path = content_path(cache, sri.check_data(data)?);

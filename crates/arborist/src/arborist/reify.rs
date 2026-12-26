@@ -29,6 +29,13 @@ fn valid_part(part: &str) -> bool {
 }
 
 fn validate_location(location: &str, lock: &Shrinkwrap) -> Result<(), Error> {
+    validate_parents(location, |parent| lock.packages.contains_key(parent))
+}
+
+pub(super) fn validate_parents(
+    location: &str,
+    present: impl Fn(&str) -> bool,
+) -> Result<(), Error> {
     let mut parts = location.split('/').peekable();
     let mut parent = String::new();
     let invalid = || Error::new("EINVALIDLOCATION", location);
@@ -49,7 +56,7 @@ fn validate_location(location: &str, lock: &Shrinkwrap) -> Result<(), Error> {
             return Err(invalid());
         }
         parent = super::super::can_place_dep::child_location(&parent, &format!("{prefix}{name}"));
-        if !lock.packages.contains_key(&parent) {
+        if !present(&parent) {
             return Err(invalid());
         }
     }
@@ -59,12 +66,13 @@ fn validate_location(location: &str, lock: &Shrinkwrap) -> Result<(), Error> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReifyOptions {
     pub ignore_scripts: bool,
+    pub strict_allow_scripts: bool,
     pub run_root_scripts: bool,
     pub no_bin_links: bool,
     pub omit: Flags,
 }
 
-fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(), Error> {
+fn check_supported(pkg: &Value) -> Result<(), Error> {
     if !pkg.is_object() {
         return Err(Error::new(
             "EINVALIDPACKAGEDATA",
@@ -100,23 +108,6 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
             ));
         }
     }
-    if options.ignore_scripts || root {
-        return Ok(());
-    }
-    if pkg["hasInstallScript"] == true || pkg["gypfile"] == true {
-        return Err(Error::new(
-            "ENOTSUP",
-            "Unsupported dependency lifecycle policy",
-        ));
-    }
-    for key in ["preinstall", "install", "postinstall"] {
-        if !pkg["scripts"][key].is_null() {
-            return Err(Error::new(
-                "ENOTSUP",
-                format!("Unsupported lifecycle script: {key}"),
-            ));
-        }
-    }
     Ok(())
 }
 
@@ -141,7 +132,7 @@ impl Arborist {
             ));
         }
         let pkg = read_manifest(&self.path)?;
-        check_supported(&pkg, true, options)?;
+        check_supported(&pkg)?;
         let root = lock
             .packages
             .get("")
@@ -160,7 +151,7 @@ impl Arborist {
         }
         self.validate_lock(&lock, options)?;
         let tree = Self::load_from_shrinkwrap(lock, Some(pkg))?;
-        Self::validate_graph(&tree, options)?;
+        Self::validate_graph(&tree)?;
         Ok(tree)
     }
 
@@ -190,17 +181,11 @@ impl Arborist {
                 {
                     return Err(Error::new("EINVALIDLOCATION", location));
                 }
-                check_supported(&node.package, false, options)?;
+                check_supported(&node.package)?;
                 if !node.package["bin"].is_null() && !options.no_bin_links {
                     return Err(Error::new(
                         "ENOTSUP",
                         "Linking local binaries is unsupported",
-                    ));
-                }
-                if !options.ignore_scripts && !node.package["scripts"]["prepare"].is_null() {
-                    return Err(Error::new(
-                        "ENOTSUP",
-                        "Local prepare scripts are unsupported",
                     ));
                 }
                 for field in [
@@ -219,7 +204,7 @@ impl Arborist {
         }
         for (location, meta) in &lock.packages {
             if location.is_empty() {
-                check_supported(meta, true, options)?;
+                check_supported(meta)?;
                 continue;
             }
             if !paths.insert(location.to_ascii_lowercase()) {
@@ -234,14 +219,7 @@ impl Arborist {
                 }
                 continue;
             }
-            check_supported(
-                meta,
-                false,
-                ReifyOptions {
-                    ignore_scripts: true,
-                    ..options
-                },
-            )?;
+            check_supported(meta)?;
             validate_location(location, lock)?;
             if location
                 .match_indices("/node_modules/")
@@ -281,15 +259,9 @@ impl Arborist {
         Ok(())
     }
 
-    fn validate_graph(tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
+    fn validate_graph(tree: &Tree) -> Result<(), Error> {
         let flags = tree.calc_dep_flags(Flags::default());
         for (location, node) in tree.inventory.iter() {
-            if node.target.is_none()
-                && !location.is_empty()
-                && !flags[location].should_omit(options.omit)
-            {
-                check_supported(&node.package, false, options)?;
-            }
             if flags[location].extraneous {
                 return Err(Error::new(
                     "EUSAGE",
@@ -351,7 +323,7 @@ impl Arborist {
                 .collect(),
         };
         self.validate_lock(&lock, options)?;
-        Self::validate_graph(&tree, options)?;
+        Self::validate_graph(&tree)?;
         self.install_tree(tree, options, extract)
     }
 
@@ -402,7 +374,7 @@ impl Arborist {
         }
         self.root_script(&tree, "preinstall", options)?;
         let mut staged = Vec::new();
-        let mut bins = modpkg_bin_links::BinLinks::default();
+
         let path = self
             .path
             .join(format!(".modpkg-stage-{}", std::process::id()));
@@ -433,7 +405,7 @@ impl Arborist {
                 return Err(error);
             }
             let pkg = read_manifest(&dest)?;
-            check_supported(&pkg, false, options)?;
+            check_supported(&pkg)?;
             if pkg["optionalDependencies"] != node.package["optionalDependencies"] {
                 return Err(Error::new(
                     "EINVALIDPACKAGEDATA",
@@ -462,18 +434,37 @@ impl Arborist {
             if pkg["name"] != node.package_name() || pkg["version"] != node.package["version"] {
                 return Err(Error::new("EINVALIDPACKAGEDATA", location));
             }
-            for entry in ["node_modules", "binding.gyp"] {
-                if entry == "binding.gyp" && options.ignore_scripts {
+            if dest.join("node_modules").symlink_metadata().is_ok() {
+                return Err(Error::new(
+                    "ENOTSUP",
+                    format!("Unexpected node_modules at {location}"),
+                ));
+            }
+            staged.push(super::rebuild::Task {
+                location: location.to_owned(),
+                path: dest,
+                manifest: pkg,
+                metadata: node.package.clone(),
+                flags: flags[location],
+                link: false,
+            });
+        }
+        staged.retain(|task| !inert.contains(&task.location));
+        for (location, node) in tree.inventory.iter() {
+            if let Some(target) = &node.target {
+                if inert.contains(location) {
                     continue;
                 }
-                if dest.join(entry).symlink_metadata().is_ok() {
-                    return Err(Error::new(
-                        "ENOTSUP",
-                        format!("Unexpected {entry} at {location}"),
-                    ));
-                }
+                let path = self.path.join(target);
+                staged.push(super::rebuild::Task {
+                    location: location.to_owned(),
+                    manifest: read_manifest(&path)?,
+                    path,
+                    metadata: serde_json::json!({"resolved":format!("file:{target}")}),
+                    flags: flags[location],
+                    link: true,
+                });
             }
-            staged.push((location.to_owned(), dest, pkg));
         }
         for location in &inert {
             if !location.starts_with("node_modules/") {
@@ -489,14 +480,8 @@ impl Arborist {
         if !inert.is_empty() {
             tree.resolve_edges();
         }
-        if !options.no_bin_links {
-            for (location, dest, pkg) in staged {
-                if !inert.contains(&location) {
-                    bins.link(&dest, &pkg, false, false, false)
-                        .map_err(io_error)?;
-                }
-            }
-        }
+        let project = read_manifest(&self.path)?;
+        tree.build_queues(staged, options, &project["allowScripts"])?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 super::local::link_directory(location, target, &stage.0)?;

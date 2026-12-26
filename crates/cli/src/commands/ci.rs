@@ -9,7 +9,11 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
         let value = match key {
-            "--no-bin-links" | "--ignore-scripts" | "--offline" if value.is_none() => "true",
+            "--strict-allow-scripts" | "--no-bin-links" | "--ignore-scripts" | "--offline"
+                if value.is_none() =>
+            {
+                "true"
+            }
             "--omit" | "--include" | "--cache" | "--registry" | "--min-release-age"
             | "--before" => value
                 .or_else(|| iter.next().map(String::as_str))
@@ -48,6 +52,14 @@ pub fn reify(
     ideal: Option<modpkg_arborist::Tree>,
     run_root_scripts: bool,
 ) -> Result<(), String> {
+    reify_quiet(cfg, ideal, run_root_scripts, false)
+}
+pub fn reify_quiet(
+    cfg: &modpkg_config::Config,
+    ideal: Option<modpkg_arborist::Tree>,
+    run_root_scripts: bool,
+    quiet: bool,
+) -> Result<(), String> {
     let options = options(cfg, run_root_scripts);
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
         let url = node.package["resolved"]
@@ -76,10 +88,14 @@ pub fn reify(
         None => arb.reify_with_options(options, extract),
     }
     .map_err(|e| e.to_string())?;
-    println!(
-        "added {} packages",
-        tree.inventory.iter().count().saturating_sub(1)
-    );
+    let count = tree
+        .inventory
+        .iter()
+        .filter(|(location, _)| location.starts_with("node_modules/"))
+        .count();
+    if !quiet {
+        println!("added {count} package{}", if count == 1 { "" } else { "s" });
+    }
     Ok(())
 }
 
@@ -99,6 +115,7 @@ pub fn options(
             && !contains("include", kind)
     };
     modpkg_arborist::ReifyOptions {
+        strict_allow_scripts: cfg.get("strict-allow-scripts") == Some("true"),
         omit: modpkg_arborist::Flags {
             dev: omit("dev"),
             peer: omit("peer"),

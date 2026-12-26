@@ -132,7 +132,7 @@ impl Arborist {
 }
 
 impl Tree {
-    fn prune_extraneous(&mut self) {
+    pub(super) fn prune_extraneous(&mut self) {
         let stale: Vec<_> = self
             .calc_dep_flags(Flags::default())
             .into_iter()

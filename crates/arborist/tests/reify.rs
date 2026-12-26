@@ -72,16 +72,22 @@ fn extraction_failure_preserves_old_tree() {
     assert_eq!(err.code, "EINTEGRITY");
     p.assert_preserved();
     let err =
-        p.0.reify(|_, dest| {
-            fs::write(
-                dest.join("package.json"),
-                r#"{"name":"a","version":"1.0.0","scripts":{"install":"false"}}"#,
-            )
-            .unwrap();
-            Ok(())
-        })
+        p.0.reify_with_options(
+            modpkg_arborist::ReifyOptions {
+                strict_allow_scripts: true,
+                ..Default::default()
+            },
+            |_, dest| {
+                fs::write(
+                    dest.join("package.json"),
+                    r#"{"name":"a","version":"1.0.0","scripts":{"install":"false"}}"#,
+                )
+                .unwrap();
+                Ok(())
+            },
+        )
         .unwrap_err();
-    assert_eq!(err.code, "ENOTSUP");
+    assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
     p.assert_preserved();
 }
 
@@ -109,7 +115,6 @@ fn invalid_entries_rejected_before_extract() {
     }
     for (key, value, code) in [
         ("link", json!(true), "ENOTSUP"),
-        ("hasInstallScript", json!(true), "ENOTSUP"),
         ("version", json!("2.0.0"), "EUSAGE"),
     ] {
         let mut lock = lockfile();
@@ -496,4 +501,63 @@ fn dev_optional_and_peer_omissions() {
             lock.to_string()
         );
     }
+}
+
+#[test]
+fn prune_actual_extraneous_and_dev() {
+    use modpkg_arborist::{Flags, ReifyOptions};
+    let p = Project::new("prune");
+    let root = json!({"dependencies":{"a":"1"},"devDependencies":{"b":"1"}});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let modules = p.0.path.join("node_modules");
+    for name in ["a", "b", "@scope/c", "@scope/c/node_modules/nested"] {
+        let dir = modules.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        p.0.prune(Default::default(), true).unwrap(),
+        [
+            "node_modules/@scope/c",
+            "node_modules/@scope/c/node_modules/nested"
+        ]
+    );
+    assert!(modules.join("@scope/c").exists());
+    let options = ReifyOptions {
+        omit: Flags {
+            dev: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let removed = p.0.prune(options, false).unwrap();
+    assert_eq!(removed.len(), 3);
+    assert!(!modules.join("@scope/c").exists());
+    assert!(!modules.join("b").exists());
+    assert!(modules.join("a").is_dir());
+    assert!(p.0.prune(options, false).unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_never_removes_link_targets_or_follows_scope_links() {
+    let p = Project::new("prune-links");
+    let modules = p.0.path.join("node_modules");
+    let src = p.0.path.join("src");
+    fs::create_dir_all(src.join("code")).unwrap();
+    std::os::unix::fs::symlink("../src", modules.join("@scope")).unwrap();
+    assert_eq!(
+        p.0.prune(Default::default(), false).unwrap_err().code,
+        "EINVALIDLOCATION"
+    );
+    assert!(src.join("code").exists());
+    fs::remove_file(modules.join("@scope")).unwrap();
+    std::os::unix::fs::symlink("../src", modules.join("extra")).unwrap();
+    p.0.prune(Default::default(), false).unwrap();
+    assert!(!modules.join("extra").exists());
+    assert!(src.join("code").exists());
 }

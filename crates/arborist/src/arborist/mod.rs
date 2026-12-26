@@ -1,7 +1,11 @@
+mod rebuild;
+pub use rebuild::RebuildReport;
 mod build_ideal_tree;
+mod dedupe;
 mod load_actual;
 mod load_virtual;
 pub(crate) mod local;
+mod prune;
 mod reify;
 
 use crate::{Inventory, Node};

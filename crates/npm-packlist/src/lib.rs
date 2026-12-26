@@ -74,8 +74,6 @@ fn excluded(key: &str) -> bool {
                 | "cvs"
                 | "node_modules"
                 | ".npmrc"
-                | ".npmignore"
-                | ".gitignore"
                 | "npm-debug.log"
                 | ".ds_store"
         ) || s.starts_with("._")
@@ -133,11 +131,10 @@ pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
                 .ok_or_else(|| io::Error::other("invalid files entry"))?;
             let pattern = normalized(value.trim_start_matches('!'));
             if !pattern.is_empty() {
-                let glob = GlobBuilder::new(&pattern)
-                    .literal_separator(true)
-                    .build()
-                    .map_err(io::Error::other)?;
-                rules.push((glob.compile_matcher(), !value.starts_with('!')));
+                // npm-packlist v11 treats malformed globs as matching nothing.
+                if let Ok(glob) = GlobBuilder::new(&pattern).literal_separator(true).build() {
+                    rules.push((glob.compile_matcher(), !value.starts_with('!')));
+                }
             }
         }
     }
@@ -181,12 +178,20 @@ pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
                 included = *allow;
             }
         }
+        let ignore_file = matches!(
+            entry.file_name().to_str(),
+            Some(".npmignore" | ".gitignore")
+        );
+        // The root files list can explicitly include an ignore file. Nested
+        // ignores are applied in their own directories after the files list.
+        let mut ignore_file_allowed = whitelist.is_some() && entry.depth() == 1;
         if included {
             for dir in path.ancestors().skip(1) {
                 if let Some(ignore) = ignores.get(dir) {
                     let rule = ignore.matched_path_or_any_parents(path, false);
                     if !rule.is_none() {
                         included = rule.is_whitelist();
+                        ignore_file_allowed = included;
                         break;
                     }
                 }
@@ -194,6 +199,9 @@ pub fn packlist(root: &Path, pkg: &Value) -> io::Result<Vec<String>> {
                     break;
                 }
             }
+        }
+        if ignore_file && !ignore_file_allowed {
+            continue;
         }
         if included || mandatory(&key) || required.contains(&key) {
             result.push(key);

@@ -1,0 +1,169 @@
+//! Workspace cases from npm/cli test/lib/commands/{pkg,run}.js and get-workspaces.js.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn fixture() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({"name":"root","version":"1.0.0","workspaces":["tools/*","packages/*","!packages/excluded"],"scripts":{"test":"echo root"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for (name, path) in [
+        ("b", "packages/b"),
+        ("@test/a", "packages/a"),
+        ("excluded", "packages/excluded"),
+        ("tool", "tools/tool"),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(&path).unwrap();
+        let mut pkg =
+            json!({"name":name,"version":"1.0.0","scripts":{"test":format!("echo {name}")}});
+        if name == "@test/a" {
+            pkg["scripts"]["fail"] = "exit 13".into()
+        }
+        if name == "b" {
+            pkg["scripts"]["fail"] = "echo after".into()
+        }
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+    }
+    dir
+}
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn text(root: &Path, args: &[&str]) -> String {
+    let out = run(root, args);
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+}
+
+#[test]
+fn run_in_declared_workspace_order_and_forward_arguments() {
+    let tmp = fixture();
+    let root = tmp.path();
+    assert_eq!(
+        text(
+            root,
+            &[
+                "test",
+                "--workspaces",
+                "--silent",
+                "--include-workspace-root"
+            ]
+        ),
+        "root\ntool\n@test/a\nb\n"
+    );
+    assert_eq!(
+        text(
+            root,
+            &[
+                "run", "test", "-w", "b", "-w", "@test/a", "-w", "b", "--silent"
+            ]
+        ),
+        "b\n@test/a\n"
+    );
+    assert_eq!(
+        text(root, &["test", "-w", "./packages", "--silent"]),
+        "@test/a\nb\n"
+    );
+    assert_eq!(
+        text(root, &["run", "test", "--workspace=packages/a", "-s"]),
+        "@test/a\n"
+    );
+    assert_eq!(
+        text(&root.join("packages/a"), &["test", "-w", "b", "--silent"]),
+        "b\n"
+    );
+    assert_eq!(
+        text(root, &["test", "--silent", "--no-workspaces"]),
+        "root\n"
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        text(
+            root,
+            &[
+                "test",
+                "--silent",
+                "-w",
+                "b",
+                "--",
+                "--workspaces",
+                "-w",
+                "tool"
+            ]
+        ),
+        "b --workspaces -w tool\n"
+    );
+}
+
+#[test]
+fn run_continues_after_failure_and_rejects_bad_selectors() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let out = run(root, &["run", "fail", "--workspaces", "-s", "--if-present"]);
+    assert_eq!(out.status.code(), Some(13), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "after");
+    assert!(String::from_utf8(out.stderr).unwrap().contains("@test/a"));
+    for args in [
+        vec!["test", "-w", "missing"],
+        vec!["test", "-w"],
+        vec!["test", "--no-workspaces", "-w", "b"],
+        vec!["pkg", "get", "name", "-w", "excluded"],
+    ] {
+        assert!(!run(root, &args).status.success(), "{args:?}");
+    }
+}
+
+#[test]
+fn list_script_and_pkg_output_by_workspace() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let scripts: Value =
+        serde_json::from_str(&text(root, &["run", "--workspaces", "--json"])).unwrap();
+    assert_eq!(scripts["b"]["test"], "echo b");
+    assert!(scripts.get("root").is_none());
+    assert_eq!(
+        text(root, &["run", "-w", "tool", "--parseable"]),
+        "tool:test:echo tool\n"
+    );
+    assert_eq!(
+        text(root, &["pkg", "get", "version", "--workspaces"]),
+        "tool 1.0.0\n@test/a 1.0.0\nb 1.0.0\n"
+    );
+    let info: Value = serde_json::from_str(&text(
+        root,
+        &["pkg", "get", "name", "--json", "-w", "packages/a"],
+    ))
+    .unwrap();
+    assert_eq!(info, json!({"@test/a":{"name":"@test/a"}}));
+}
+
+#[test]
+fn pkg_writes_only_selected_packages() {
+    let tmp = fixture();
+    let root = tmp.path();
+    text(
+        root,
+        &["pkg", "set", "private=true", "--json", "-w", "packages"],
+    );
+    text(root, &["pkg", "delete", "version", "--workspace=b"]);
+    let read = |dir: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(dir).join("package.json")).unwrap()).unwrap()
+    };
+    assert_eq!(read("packages/a")["private"], true);
+    assert_eq!(read("packages/b")["private"], true);
+    assert!(read("packages/b").get("version").is_none());
+    assert_eq!(read("packages/a")["version"], "1.0.0");
+    for path in ["", "tools/tool", "packages/excluded"] {
+        assert!(read(path).get("private").is_none());
+    }
+}

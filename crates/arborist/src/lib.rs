@@ -3,9 +3,10 @@ pub mod arborist;
 pub mod edge;
 pub mod inventory;
 pub mod node;
+pub mod script_allowed;
 pub mod shrinkwrap;
 
-pub use arborist::{Arborist, ReifyOptions, Tree};
+pub use arborist::{Arborist, RebuildReport, ReifyOptions, Tree};
 pub use edge::{Edge, EdgeType};
 pub use inventory::Inventory;
 pub use node::Node;

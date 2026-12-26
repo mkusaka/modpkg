@@ -1,0 +1,226 @@
+//! The preinstall, bins, install and postinstall queues of lib/arborist/rebuild.js.
+use crate::{
+    script_allowed::is_script_allowed, Arborist, Error, Flags, ReifyOptions, Shrinkwrap, Tree,
+};
+use modpkg_npm_package_arg::{resolve, Kind};
+use modpkg_run_script::{run_script_pkg, script_command, RunOptions};
+use serde_json::Value;
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Default)]
+pub struct RebuildReport {
+    pub scripts_run: Vec<(String, String)>,
+    pub linked: Vec<PathBuf>,
+    pub unreviewed: Vec<String>,
+}
+
+fn io_error(e: io::Error) -> Error {
+    Error::new("EIO", e.to_string())
+}
+
+pub(super) struct Task {
+    pub location: String,
+    pub path: PathBuf,
+    pub manifest: Value,
+    pub metadata: Value,
+    pub flags: Flags,
+    pub link: bool,
+}
+
+impl Task {
+    fn has_script(&self, event: &str) -> bool {
+        script_command(&RunOptions::new(&self.path, event), &self.manifest).is_some()
+    }
+
+    fn run(&self, event: &str, options: ReifyOptions) -> Result<(), Error> {
+        let mut opts = RunOptions::new(&self.path, event);
+        for (key, flag) in [
+            ("dev", self.flags.dev),
+            ("optional", self.flags.optional),
+            ("peer", self.flags.peer),
+            ("dev_optional", self.flags.dev_optional),
+        ] {
+            opts.env.insert(
+                format!("npm_package_{key}"),
+                if flag { "1" } else { "" }.into(),
+            );
+        }
+        for key in ["resolved", "integrity"] {
+            if let Some(value) = self.metadata[key].as_str() {
+                opts.env.insert(format!("npm_package_{key}"), value.into());
+            }
+        }
+        if options.omit.dev {
+            opts.env.insert("NODE_ENV".into(), "production".into());
+        }
+        let result = run_script_pkg(&opts, &self.manifest).map_err(io_error)?;
+        if result.code != 0 {
+            return Err(Error::new(
+                "ELIFECYCLE",
+                format!(
+                    "{} {event} exited with {}: {}",
+                    self.location,
+                    result.code,
+                    String::from_utf8_lossy(&result.stderr).trim()
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Tree {
+    fn script_decision(&self, task: &Task, policy: &Value) -> Option<bool> {
+        if task.metadata["inBundle"] == true || task.flags.extraneous {
+            return None;
+        }
+        let resolved = task.metadata["resolved"].as_str()?;
+        let node = self.inventory.get(&task.location)?;
+        let registry = !node.edges_in.is_empty()
+            && node.edges_in.iter().all(|(from, name)| {
+                let edge = &self.inventory.nodes[from].edges_out[name];
+                resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(|spec| {
+                    let source = spec.sub_spec.as_deref().unwrap_or(&spec);
+                    matches!(source.kind, Kind::Tag | Kind::Range | Kind::Version)
+                })
+            });
+        is_script_allowed(policy, resolved, registry)
+    }
+
+    pub(super) fn build_queues(
+        &self,
+        mut tasks: Vec<Task>,
+        options: ReifyOptions,
+        policy: &Value,
+    ) -> Result<RebuildReport, Error> {
+        let mut report = RebuildReport::default();
+        let mut bins = modpkg_bin_links::BinLinks::default();
+        tasks.sort_by(|a, b| {
+            (
+                a.link,
+                a.location.matches("node_modules/").count(),
+                &a.location,
+            )
+                .cmp(&(
+                    b.link,
+                    b.location.matches("node_modules/").count(),
+                    &b.location,
+                ))
+        });
+        let mut reviewed = Vec::new();
+        for task in tasks {
+            let mut run = false;
+            if !options.ignore_scripts
+                && (["preinstall", "install", "postinstall"]
+                    .iter()
+                    .any(|event| task.has_script(event))
+                    || task.link && task.has_script("prepare"))
+            {
+                match self.script_decision(&task, policy) {
+                    Some(allowed) => run = allowed,
+                    None => report.unreviewed.push(task.location.clone()),
+                }
+            }
+            reviewed.push((task, run));
+        }
+        if options.strict_allow_scripts && !report.unreviewed.is_empty() {
+            return Err(Error::new(
+                "ESTRICTALLOWSCRIPTS",
+                format!("Unreviewed scripts: {}", report.unreviewed.join(", ")),
+            ));
+        }
+        for link in [false, true] {
+            for event in ["preinstall", "prepare", "bin", "install", "postinstall"] {
+                if event == "prepare" && !link {
+                    continue;
+                }
+                for (task, run) in &reviewed {
+                    if task.link != link {
+                        continue;
+                    }
+                    if event == "bin" {
+                        if !options.no_bin_links && !task.manifest["bin"].is_null() {
+                            report.linked.extend(
+                                bins.link(&task.path, &task.manifest, false, false, false)
+                                    .map_err(io_error)?,
+                            );
+                        }
+                    } else if *run && task.has_script(event) {
+                        task.run(event, options)?;
+                        report
+                            .scripts_run
+                            .push((task.location.clone(), event.to_owned()));
+                    }
+                }
+            }
+        }
+        Ok(report)
+    }
+}
+
+impl Arborist {
+    /// Rebuild selected installed dependencies. Only lockfile metadata can
+    /// authorize registry scripts. Installed manifests are never policy input.
+    pub fn rebuild(&self, options: ReifyOptions, names: &[String]) -> Result<RebuildReport, Error> {
+        let root = self.path.canonicalize().map_err(io_error)?;
+        let tree = self.load_actual()?;
+        let project = tree
+            .root()
+            .ok_or_else(|| Error::new("ENOENT", "Missing root"))?;
+        if let Some(error) = project.errors.first() {
+            return Err(error.clone());
+        }
+        let lock = Shrinkwrap::load(&root).ok();
+        let flags = tree.calc_dep_flags(Flags::default());
+        let mut tasks = Vec::new();
+        for (location, node) in tree.inventory.iter() {
+            if !location.starts_with("node_modules/")
+                || !names.is_empty() && !names.contains(&node.name)
+                || flags[location].should_omit(options.omit)
+            {
+                continue;
+            }
+            super::reify::validate_parents(location, |key| tree.inventory.get(key).is_some())?;
+            let path = root.join(location);
+            let parent = path.parent().unwrap();
+            if parent.canonicalize().map_err(io_error)? != parent {
+                return Err(Error::new("EINVALIDLOCATION", location));
+            }
+            if let Some(error) = node.errors.first() {
+                return Err(error.clone());
+            }
+            let mut metadata = Value::Null;
+            if let Some(target) = &node.target {
+                if !target.is_empty()
+                    && !target.starts_with("node_modules/")
+                    && project
+                        .edges_out
+                        .get(&node.name)
+                        .is_some_and(|edge| tree.edge_valid(edge))
+                {
+                    metadata = serde_json::json!({"resolved":format!("file:{target}")});
+                }
+            } else if let Some(meta) = lock.as_ref().and_then(|lock| lock.packages.get(location)) {
+                if meta["version"] == node.package["version"]
+                    && meta["link"] != true
+                    && meta["integrity"].is_string()
+                    && meta["name"].as_str().unwrap_or(&node.name) == node.package_name()
+                {
+                    metadata = meta.clone();
+                }
+            }
+            tasks.push(Task {
+                location: location.into(),
+                path,
+                manifest: node.package.clone(),
+                metadata,
+                flags: flags[location],
+                link: node.target.is_some(),
+            });
+        }
+        tree.build_queues(tasks, options, &project.package["allowScripts"])
+    }
+}

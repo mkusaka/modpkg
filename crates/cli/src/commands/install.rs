@@ -5,7 +5,7 @@ use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::Value;
 use std::{fs, io::Write, path::Path};
 
-fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, String> {
+pub(super) fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, String> {
     let mut f = tempfile::NamedTempFile::new_in(".").map_err(|e| e.to_string())?;
     if let Ok(m) = fs::symlink_metadata(path) {
         if !m.is_file() {

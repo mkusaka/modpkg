@@ -1,0 +1,49 @@
+//! Translation of @npmcli/git test/lines-to-revs.js.
+use modpkg_git::{lines_to_revs, valid_sha};
+const FIRST: &str = "be3270e5fdf0bcc8b0e93bac3f5543703367d9aa\tHEAD\nbe3270e5fdf0bcc8b0e93bac3f5543703367d9aa\trefs/heads/master\n682a9b7a7a452752f50f6adc998a702a88039ab6\trefs/tags/69.42.0\nbe3270e5fdf0bcc8b0e93bac3f5543703367d9aa\trefs/tags/69.42.0^{}\n993448b904674e9869b0e401ba20000ba181b9da\trefs/tags/699007199254740992.0.0\neb559271fa1147bd0a523e38545f0bda824b2380\trefs/tags/699007199254740992.0.0^{}\ndc6aac383c4ebcfbf10cc2368d5f3931ebed81f1\trefs/tags/asdf\n587741df0e273eedf2d492cc775388bb9cb3305e\trefs/tags/asdf^{}\n1195f7beeff67aa73dff96f1e1421a03fed461d3\trefs/tags/quux\nb98736b8f65c4c82684622dc5e07848245fedc8e\trefs/tags/quux^{}\na2bf227ee5209e927617863954c208fa52979d14\trefs/tags/version-1.2.3\neb559271fa1147bd0a523e38545f0bda824b2380\trefs/tags/version-1.2.3^{}";
+const SECOND: &str = "90add9eed16ee6bff5869c006b7245946d881fea\tHEAD\n8e3a9b3579ab330238c06b761e7f1b5dc5b4ac6e5a96da4dd2fb3b7411009df8\trefs/heads/latest\n90add9eed16ee6bff5869c006b7245946d881fea\trefs/heads/master\n1111111111111111111111111111111111111111\trefs/pull/1/head\n2222222222222222222222222222222222222222\trefs/pull/1/merge\n9999999999999999999999999999999999999999\trefs/witaf/is/this^{}\n90add9eed16ee6bff5869c006b7245946d881fea\trefs/heads/master\nfc6d0a2c3aaccf4cba5aebe38c963b934942b34f\trefs/tags/69.42.0\n90add9eed16ee6bff5869c006b7245946d881fea\trefs/tags/69.42.0^{}\nb9ad1935ceee7c9bdfc4851743fd7994cf6838a6\trefs/tags/699007199254740992.0.0\n8e3a9b3579ab330238c06b761e7f1b5dc5b4ac6e5a96da4dd2fb3b7411009df8\trefs/tags/699007199254740992.0.0^{}\n4f0de9d26f02f67d77227bf4fcf10ec1549756b0\trefs/tags/asdf\n0000000000000000000000000000000000000000\t\nfc13b8fcdb7b036bdcdf76c8926033e2f1592362\trefs/tags/asdf^{}\n6a8378f1a56a1bb73e6f505194b2611b657efc69\trefs/tags/quux\n8c04f438e8f34620f056c7ef4f667ae4b14e55d4\trefs/tags/quux^{}\n574ed18efe056281a48bb97d4994d6ca2a00b9fb\trefs/tags/version-1.2.3\n8e3a9b3579ab330238c06b761e7f1b5dc5b4ac6e5a96da4dd2fb3b7411009df8\trefs/tags/version-1.2.3^{}";
+#[test]
+fn point_latest_at_head() {
+    let r = lines_to_revs(FIRST);
+    assert_eq!(r.dist_tags.len(), 2);
+    assert_eq!(r.dist_tags["HEAD"], "69.42.0");
+    assert_eq!(r.dist_tags["latest"], "69.42.0");
+}
+#[test]
+fn check_revs() {
+    let r = lines_to_revs(SECOND);
+    assert_eq!(r.dist_tags["HEAD"], "69.42.0");
+    assert_eq!(r.dist_tags["latest"], "1.2.3");
+    let version = &r.versions["1.2.3"];
+    assert_eq!(version.reference, "version-1.2.3");
+    assert_eq!(version.kind, "tag");
+    assert_eq!(version.sha, r.refs["latest"].sha);
+    assert!(!r.versions.contains_key("699007199254740992.0.0"));
+    assert_eq!(r.refs["pull/1"].raw_ref, "refs/pull/1/head");
+    assert_eq!(r.refs["pull/1/merge"].raw_ref, "refs/pull/1/merge");
+    for name in [
+        "latest",
+        "master",
+        "699007199254740992.0.0",
+        "asdf",
+        "quux",
+        "version-1.2.3",
+    ] {
+        let doc = &r.refs[name];
+        assert!(valid_sha(&doc.sha));
+        assert_eq!(doc.reference, name);
+        assert_eq!(
+            doc.kind,
+            if matches!(name, "latest" | "master") {
+                "branch"
+            } else {
+                "tag"
+            }
+        );
+    }
+    for (sha, refs) in &r.shas {
+        for name in refs {
+            assert_eq!(&r.refs[name].sha, sha);
+        }
+    }
+}

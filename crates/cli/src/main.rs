@@ -1,8 +1,10 @@
 // Modified Rust port of selected npm CLI commands. See LICENSE.
 mod commands {
     pub mod audit;
+    pub mod cache;
     pub mod ci;
     pub mod config;
+    pub mod dedupe;
     pub mod dist_tag;
     pub mod exec;
     pub mod explain;
@@ -15,12 +17,15 @@ mod commands {
     pub mod ping;
     pub mod pkg;
     pub mod prefix;
+    pub mod prune;
     pub mod query;
+    pub mod rebuild;
     pub mod run_script;
     pub mod search;
     pub mod version;
     pub mod view;
     pub mod whoami;
+    pub mod workspaces;
 }
 mod utils {
     pub mod queryable;
@@ -65,6 +70,14 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
+            commands::rebuild::rebuild(rest, json)?
+        }
+        [a, rest @ ..] if matches!(a.as_str(), "dedupe" | "ddp" | "find-dupes") => {
+            commands::dedupe::dedupe(rest, json, a == "find-dupes")?
+        }
+        [a, rest @ ..] if matches!(a.as_str(), "prune") => commands::prune::prune(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "cache") => commands::cache::cache(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "version") => {
             commands::version::version(rest, json)?
         }
@@ -129,11 +142,7 @@ fn run() -> Result<(), String> {
                 "mod install [package...]\nmod uninstall <package...>\nmod update [package...]\nmod pkg set|delete [args...]\nmod run <script> [-- args...]\nmod ci [--offline] [--cache path]\nmod pkg get [field ...] [--json]"
             )
         }
-        [a, b, fields @ ..]
-            if a == "pkg" && b == "get" && fields.iter().all(|s| !s.starts_with('-')) =>
-        {
-            commands::pkg::get(fields, json)?
-        }
+        [a, b, fields @ ..] if a == "pkg" && b == "get" => commands::pkg::get(fields, json)?,
         _ => return Err("EUSAGE: unsupported command or option. See mod --help".into()),
     }
     Ok(())

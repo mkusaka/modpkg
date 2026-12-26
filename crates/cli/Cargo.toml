@@ -47,3 +47,10 @@ path = "../libnpmexec"
 
 [dependencies.modpkg-libnpmversion]
 path = "../libnpmversion"
+[dependencies.modpkg-cacache]
+path = "../cacache"
+
+[dependencies.modpkg-map-workspaces]
+path = "../map-workspaces"
+[dependencies.globset]
+version = "0.4"

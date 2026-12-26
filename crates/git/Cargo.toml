@@ -1,0 +1,17 @@
+[package]
+name = "modpkg-git"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[dependencies]
+modpkg-node-semver = { path = "../node-semver" }
+indexmap = "2"
+url = "2"
+tempfile = "3"
+
+[package.metadata.upstream]
+name = "@npmcli/git"
+repository = "https://github.com/npm/git"
+revision = "v8.0.0"
