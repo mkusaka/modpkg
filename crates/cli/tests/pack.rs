@@ -122,3 +122,122 @@ fn scoped_bundle_and_global_ignore() {
     assert_eq!(out["demo"]["bundled"], json!(["@test/pkg"]));
     assert_eq!(out["demo"]["entryCount"], 2);
 }
+
+#[test]
+fn local_tarball_reuses_original_bytes_without_executing_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","scripts":{"prepack":"exit 9"}}"#,
+    )
+    .unwrap();
+    let before: Value =
+        serde_json::from_str(&run(root, &["--ignore-scripts", "--json"], true)).unwrap();
+    let original = root.join("demo-1.0.0.tgz");
+    let input = root.join("input.tgz");
+    fs::rename(&original, &input).unwrap();
+    let after: Value =
+        serde_json::from_str(&run(root, &["file:input.tgz", "--dry-run", "--json"], true)).unwrap();
+    assert_eq!(before, after);
+    assert!(!original.exists());
+    run(root, &["./input.tgz"], true);
+    assert_eq!(fs::read(&input).unwrap(), fs::read(&original).unwrap());
+    fs::write(input, "bad tarball").unwrap();
+    run(root, &["./input.tgz"], false);
+}
+
+#[test]
+fn registry_package_must_match_both_integrity_and_manifest() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    run(root, &[], true);
+    let filename = root.join("demo-1.0.0.tgz");
+    let data = fs::read(&filename).unwrap();
+    fs::remove_file(&filename).unwrap();
+    for (name, bad_digest) in [("demo", true), ("wrong", false), ("demo", false)] {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let hash = modpkg_ssri::from_data(if bad_digest { b"corrupt" } else { &data }, "sha512")
+            .unwrap()
+            .to_string();
+        let meta = json!({"name":name,"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":name,"version":"1.0.0","dist":{"tarball":format!("{base}/pkg.tgz"),"integrity":hash}}}});
+        let bytes = data.clone();
+        let worker = thread::spawn(move || {
+            for (path, body) in [
+                (format!("/{name}"), meta.to_string().into_bytes()),
+                ("/pkg.tgz".into(), bytes),
+            ] {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let stream = loop {
+                    if let Ok((s, _)) = server.accept() {
+                        break s;
+                    }
+                    assert!(Instant::now() < deadline, "missing GET {path}");
+                    thread::sleep(Duration::from_millis(5))
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(4)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut head).unwrap() > 0)
+                }
+                assert!(head.starts_with(&format!("GET {path} ")));
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                reader.get_mut().write_all(&body).unwrap();
+            }
+        });
+        let ok = name == "demo" && !bad_digest;
+        let cache = format!("cache-{name}-{bad_digest}");
+        run(
+            root,
+            &[
+                name,
+                "--registry",
+                &base,
+                "--cache",
+                &cache,
+                "--fetch-retries=0",
+            ],
+            ok,
+        );
+        worker.join().unwrap();
+        assert_eq!(filename.exists(), ok);
+        if ok {
+            assert_eq!(fs::read(&filename).unwrap(), data);
+            run(
+                root,
+                &[
+                    "demo@1.0.0",
+                    "--offline",
+                    "--registry",
+                    &base,
+                    "--cache",
+                    &cache,
+                    "--dry-run",
+                ],
+                true,
+            );
+        }
+    }
+}

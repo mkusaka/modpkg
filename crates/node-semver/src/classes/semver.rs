@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{cmp::Ordering, fmt};
 
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+use crate::internal::constants::{MAX_LENGTH, MAX_SAFE_INTEGER};
 #[derive(Debug, Clone)]
 pub struct SemVer {
     pub major: u64,
@@ -47,10 +47,12 @@ impl SemVer {
         Self::parse_with(s, Options::default())
     }
     pub fn parse_with(s: &str, o: Options) -> Result<Self, Error> {
-        if s.len() > 256 {
+        if s.len() > MAX_LENGTH
+            && (s.len() > 3 * MAX_LENGTH || s.encode_utf16().count() > MAX_LENGTH)
+        {
             return Err(InvalidVersion);
         }
-        let s = s.trim();
+        let s = s.trim_matches(crate::internal::constants::whitespace);
         let s = if o.loose {
             s.trim_start_matches(['v', '=', ' '])
         } else {
@@ -113,16 +115,7 @@ impl fmt::Display for SemVer {
 }
 fn cmp_ids(a: &[String], b: &[String]) -> Ordering {
     for (l, r) in a.iter().zip(b) {
-        let numeric = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-        let ord = match (numeric(l), numeric(r)) {
-            (true, true) => l
-                .parse::<f64>()
-                .unwrap()
-                .total_cmp(&r.parse::<f64>().unwrap()),
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            (false, false) => l.cmp(r),
-        };
+        let ord = crate::compare_identifiers(l, r);
         if ord != Ordering::Equal {
             return ord;
         }

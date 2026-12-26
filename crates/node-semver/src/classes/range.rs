@@ -1,15 +1,38 @@
+use crate::internal::lrucache::LruCache;
 use crate::{
     Comparator,
     Error::{self, InvalidRange},
     Options, SemVer,
     classes::{comparator::split_operator, semver::number},
 };
-use std::fmt;
+use std::{cell::RefCell, fmt, sync::Arc};
+type Group = Arc<[Comparator]>;
+type Cache = LruCache<(Options, Arc<str>), Group>;
+thread_local! {
+    static CACHE:RefCell<Cache>=RefCell::new(Cache::new());
+}
+
+fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
+    // Do not retain unusually large untrusted inputs in worker-local caches.
+    if raw.len() > 1024 {
+        return parse_range(raw, options).map(Arc::from);
+    }
+    let key = (options, Arc::from(raw));
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(group) = cache.get(&key) {
+            return Ok(group.clone());
+        }
+        let group: Group = parse_range(raw, options)?.into();
+        cache.set(key, Some(group.clone()));
+        Ok(group)
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct Range {
     pub raw: String,
-    pub set: Vec<Vec<Comparator>>,
+    pub set: Vec<Group>,
     pub options: Options,
 }
 
@@ -20,12 +43,15 @@ impl Range {
     pub fn parse_with(s: &str, options: Options) -> Result<Self, Error> {
         let mut set = Vec::new();
         let raw = s
-            .replace('\u{feff}', " ")
-            .split_whitespace()
+            .split(crate::internal::constants::whitespace)
+            .filter(|v| !v.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
         for group in raw.split("||") {
-            let group = parse_range(group, options)?;
+            let group = parsed_group(
+                group.trim_matches(crate::internal::constants::whitespace),
+                options,
+            )?;
             if !group.is_empty() {
                 set.push(group);
             }
@@ -216,7 +242,7 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
     }])
 }
 fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
-    let normalized = s.trim();
+    let normalized = s.trim_matches(crate::internal::constants::whitespace);
     let words: Vec<_> = normalized
         .split(' ')
         .map(|w| {

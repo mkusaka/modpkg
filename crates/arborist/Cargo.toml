@@ -23,3 +23,6 @@ name = "@npmcli/arborist"
 repository = "https://github.com/npm/cli"
 path = "workspaces/arborist"
 revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
+
+[dev-dependencies]
+tempfile = "3"

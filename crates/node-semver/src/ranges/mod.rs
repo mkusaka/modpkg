@@ -49,7 +49,10 @@ pub fn min_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Opt
     select(versions, r, false, o)
 }
 pub fn intersects(a: &str, b: &str) -> Result<bool, crate::Error> {
-    Ok(Range::parse(a)?.intersects(&Range::parse(b)?))
+    intersects_with(a, b, Options::default())
+}
+pub fn intersects_with(a: &str, b: &str, o: Options) -> Result<bool, crate::Error> {
+    Ok(Range::parse_with(a, o)?.intersects(&Range::parse_with(b, o)?))
 }
 pub fn to_comparators(s: &str) -> Result<Vec<Vec<String>>, crate::Error> {
     Ok(Range::parse(s)?

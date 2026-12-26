@@ -605,7 +605,17 @@ impl Arborist {
         if !inert.is_empty() {
             tree.resolve_edges();
         }
-        let project = read_manifest(&self.path)?;
+        let creating_manifest = incremental
+            && self
+                .path
+                .join("package.json")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        let project = if creating_manifest {
+            serde_json::json!({})
+        } else {
+            read_manifest(&self.path)?
+        };
         tree.build_queues(staged, options, &project["allowScripts"])?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
@@ -621,7 +631,11 @@ impl Arborist {
             }
         }
         if tree.inventory.iter().len() > 1 {
-            let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
+            let reference = if creating_manifest {
+                b"{}".to_vec()
+            } else {
+                fs::read(self.path.join("package.json")).map_err(io_error)?
+            };
             tree.write_hidden(&modules, &reference)?;
         }
         let current = self.path.join("node_modules");

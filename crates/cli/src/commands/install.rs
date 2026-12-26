@@ -99,7 +99,17 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     lock_only |= cfg.get("package-lock-only") == Some("true");
     let run_root = cmd == "install" && specs.is_empty();
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
-    let mut project_manifest = modpkg_package_json::PackageJson::load(&project)?.content;
+    let fresh = cmd == "install"
+        && !specs.is_empty()
+        && project
+            .join("package.json")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let mut project_manifest = if fresh {
+        serde_json::json!({})
+    } else {
+        modpkg_package_json::PackageJson::load(&project)?.content
+    };
     let members = if project_manifest.get("workspaces").is_some() {
         modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
             .map_err(|e| e.to_string())?
@@ -139,7 +149,11 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             .to_str()
             .ok_or("Invalid workspace path")?
             .replace('\\', "/");
-        let mut pkg = modpkg_package_json::PackageJson::load(&dir)?;
+        let mut pkg = if fresh && location.is_empty() {
+            modpkg_package_json::PackageJson::create(&dir)
+        } else {
+            modpkg_package_json::PackageJson::load(&dir)?
+        };
         let mut root = pkg.content.clone();
         let original = root.clone();
         for section in sections {
@@ -338,6 +352,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
     let reference = match previous.as_ref() {
         Some(bytes) => bytes,
+        None if fresh => b"{}".as_slice(),
         None => &fs::read("package.json").map_err(|e| e.to_string())?,
     };
     let serialized =

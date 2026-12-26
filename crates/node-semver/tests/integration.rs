@@ -216,3 +216,19 @@ fn whitespace() {
         "<1.2.3"
     );
 }
+
+#[test]
+fn unicode_whitespace_and_utf16_length() {
+    for c in ['\u{feff}', '\u{3000}', '\u{a0}', '\u{2001}'] {
+        let v = format!("{c}1.2.3{c}");
+        assert_eq!(valid(&v).as_deref(), Some("1.2.3"));
+        assert_eq!(clean(&format!("{c}=v1.2.3{c}")).as_deref(), Some("1.2.3"));
+        assert_eq!(valid_range(&format!(">={v}")).as_deref(), Some(">=1.2.3"));
+    }
+    assert!(valid("\u{85}1.2.3").is_none());
+    assert!(valid_range(">=\u{85}1.2.3").is_none());
+    for count in [251, 252] {
+        let input = format!("{}1.2.3", "\u{3000}".repeat(count));
+        assert_eq!(valid(&input).is_some(), count == 251);
+    }
+}

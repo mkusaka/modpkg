@@ -29,7 +29,10 @@ pub use coerce::{coerce, coerce_with};
 mod cmp;
 pub use cmp::*;
 pub fn clean(s: &str) -> Option<String> {
-    valid(s.trim().trim_start_matches(['=', 'v']))
+    valid(
+        s.trim_matches(crate::internal::constants::whitespace)
+            .trim_start_matches(['=', 'v']),
+    )
 }
 pub fn major(s: &str) -> Result<u64, Error> {
     major_with(s, Options::default())

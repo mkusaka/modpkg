@@ -35,3 +35,173 @@ fn init_prefix_root() {
         );
     }
 }
+
+fn init(root: &std::path::Path, args: &[&str], ok: bool) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .arg("init")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+fn read(dir: &std::path::Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap()
+}
+
+// npm/cli/test/lib/commands/init.js and init-package-json default-input cases.
+#[test]
+fn scoped_defaults_and_detected_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("node-Test  Project.js");
+    for dir in ["bin", "tests", "docs", "node_modules/mocha"] {
+        fs::create_dir_all(root.join(dir)).unwrap()
+    }
+    for file in ["main.js", "a.js", "bin/cli.js"] {
+        fs::write(root.join(file), "").unwrap()
+    }
+    fs::write(root.join(".npmrc"),"init-author-name=Test Author\ninit-author-email=dev@example.invalid\ninit-license=MIT\ninit-version=1.1.1\n").unwrap();
+    assert_eq!(
+        init(
+            &root,
+            &[
+                "-y",
+                "--silent",
+                "--scope=demo",
+                "--init-type",
+                "module",
+                "--init-private",
+                "--init-version=2.0.0"
+            ],
+            true
+        ),
+        ""
+    );
+    let data = read(&root);
+    assert_eq!(data["name"], "@demo/test-project");
+    assert_eq!(data["license"], "MIT");
+    assert_eq!(data["author"], "Test Author <dev@example.invalid>");
+    assert_eq!(data["version"], "2.0.0");
+    assert_eq!(data["private"], true);
+    assert_eq!(data["type"], "module");
+    assert_eq!(data["main"], "main.js");
+    assert_eq!(data["directories"]["test"], "tests");
+    assert_eq!(data["directories"]["doc"], "docs");
+    assert_eq!(data["scripts"]["test"], "mocha");
+    assert_eq!(data["bin"]["test-project"], "bin/cli.js");
+}
+
+#[test]
+fn existing_fields_and_invalid_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    fs::write(
+        &manifest,
+        "{\r\n\t\"name\": \"demo\",\r\n\t\"private\": false,\r\n\t\"custom\": 123\r\n}\r\n",
+    )
+    .unwrap();
+    init(root, &["--yes", "--init-private"], true);
+    assert_eq!(read(root)["custom"], 123);
+    assert_eq!(read(root)["private"], false);
+    assert!(
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .contains("\r\n\t\"main\"")
+    );
+    fs::write(&manifest, "invalid").unwrap();
+    init(root, &["--yes"], false);
+    assert_eq!(fs::read_to_string(manifest).unwrap(), "invalid");
+}
+
+#[test]
+fn init_workspaces_and_glob_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init(root, &["-y", "-w", "pkg/one"], false);
+    assert!(!root.join("pkg").exists());
+    init(
+        root,
+        &[
+            "-y",
+            "-w",
+            "pkg/one",
+            "-w",
+            "pkg/two",
+            "--include-workspace-root",
+        ],
+        true,
+    );
+    assert_eq!(
+        read(root)["workspaces"],
+        serde_json::json!(["pkg/one", "pkg/two"])
+    );
+    assert_eq!(read(&root.join("pkg/two"))["name"], "two");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","workspaces":["pkg/*"]}"#,
+    )
+    .unwrap();
+    init(root, &["-y", "--workspace=pkg/three"], true);
+    assert_eq!(read(root)["workspaces"], serde_json::json!(["pkg/*"]));
+    assert_eq!(read(&root.join("pkg/three"))["name"], "three");
+    init(root, &["-y", "-w", "../outside"], false);
+}
+
+#[test]
+fn interactive_abort_and_confirmation() {
+    use std::{io::Write, process::Stdio};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let run = |answer: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .arg("init")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(
+            child.stdin.take().unwrap(),
+            "example\n1.2.3\nSample\n\n\n\nfoo,bar\n\nMIT\nmodule\n{answer}\n"
+        )
+        .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run("no");
+    assert!(!root.join("package.json").exists());
+    run("yes");
+    assert_eq!(read(root)["name"], "example");
+    assert_eq!(read(root)["keywords"], serde_json::json!(["foo", "bar"]));
+    assert_eq!(read(root)["type"], "module");
+}
+
+#[test]
+#[cfg(unix)]
+fn local_initializer_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    fs::create_dir_all(modules.join("@demo/create-app")).unwrap();
+    fs::create_dir(modules.join(".bin")).unwrap();
+    fs::write(
+        modules.join("@demo/create-app/package.json"),
+        r#"{"name":"@demo/create-app","version":"1.2.3","bin":{"create-app":"cli.js"}}"#,
+    )
+    .unwrap();
+    let bin = modules.join(".bin/create-app");
+    fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments\n").unwrap();
+    fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+    init(root, &["@demo/app@1", "--", "--option", "space here"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("arguments")).unwrap(),
+        "--option\nspace here\n"
+    );
+    init(root, &["@demo/app@2"], false);
+    assert!(!root.join("package.json").exists());
+}

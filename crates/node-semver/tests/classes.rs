@@ -90,3 +90,48 @@ fn version_and_increment() {
     );
     assert_eq!(v.to_string(), "1.0.0");
 }
+
+#[test]
+fn cached_comparators_are_shared_and_option_scoped() {
+    use std::sync::Arc;
+    let first = Range::parse("1.0.0").unwrap();
+    let second = Range::parse("1.0.0").unwrap();
+    assert!(Arc::ptr_eq(&first.set[0], &second.set[0]));
+    let other = Range::parse_with("1.0.0", loose()).unwrap();
+    assert!(!Arc::ptr_eq(&first.set[0], &other.set[0]));
+    let union = Range::parse("1.0.0 || ^2").unwrap();
+    assert!(Arc::ptr_eq(&first.set[0], &union.set[0]));
+}
+
+#[test]
+fn invalid_increments_leave_version_intact() {
+    for (raw, id, base) in [
+        ("1.2.3", "", None),
+        ("1.2.3-dev", "dev", None),
+        ("1.2.3", "invalid/preid", Some(false)),
+    ] {
+        let mut version = SemVer::parse(raw).unwrap();
+        assert!(
+            version
+                .inc("prerelease", id, base, Options::default())
+                .is_err()
+        );
+        assert_eq!(version.to_string(), raw);
+    }
+}
+
+#[test]
+fn class_build_order() {
+    let version = |s| SemVer::parse(s).unwrap();
+    let no_build = version("1.0.0");
+    let build0 = version("1.0.0+0");
+    let build1 = version("1.0.0+1");
+    let build10 = version("1.0.0+1.0");
+    assert_eq!(no_build.compare_build(&build0), Less);
+    assert_eq!(build0.compare_build(&build0), Equal);
+    assert_eq!(build0.compare_build(&no_build), Greater);
+    assert_eq!(build0.compare_build(&version("1.0.0+0.0")), Less);
+    assert_eq!(build0.compare_build(&build1), Less);
+    assert_eq!(build1.compare_build(&build0), Greater);
+    assert_eq!(build10.compare_build(&build1), Greater);
+}

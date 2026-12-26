@@ -3,20 +3,18 @@ use modpkg_arborist::{Arborist, Error};
 use serde_json::{json, Value};
 use std::fs;
 
-struct Project(Arborist);
-impl Drop for Project {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0.path).unwrap();
-    }
-}
+struct Project(Arborist, #[allow(dead_code)] tempfile::TempDir);
 impl Project {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("modpkg-{tag}-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let tmp = tempfile::Builder::new()
+            .prefix(&format!("modpkg-{tag}-"))
+            .tempdir()
+            .unwrap();
+        let dir = tmp.path();
         fs::create_dir(dir.join("node_modules")).unwrap();
         fs::write(dir.join("node_modules/previous"), "old").unwrap();
         fs::write(dir.join("package.json"), r#"{"dependencies":{"a":"^1"}}"#).unwrap();
-        Self(Arborist::new(dir))
+        Self(Arborist::new(dir), tmp)
     }
     fn write(&self, lock: &Value) {
         fs::write(self.0.path.join("package-lock.json"), lock.to_string()).unwrap();

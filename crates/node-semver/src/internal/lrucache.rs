@@ -1,0 +1,68 @@
+//! Port of npm/node-semver internal/lrucache.js. The access counter gives
+//! BTreeMap the same oldest-first order as JavaScript's insertion-ordered Map.
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::Hash,
+};
+const MAX: usize = 1000;
+pub(crate) struct LruCache<K, V> {
+    tick: u64,
+    by_key: HashMap<K, (u64, V)>,
+    by_age: BTreeMap<u64, K>,
+}
+impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
+    pub(crate) fn new() -> Self {
+        Self {
+            tick: 0,
+            by_key: HashMap::new(),
+            by_age: BTreeMap::new(),
+        }
+    }
+    pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
+        let (age, value) = self.by_key.get_mut(key)?;
+        self.by_age.remove(age);
+        self.tick += 1;
+        *age = self.tick;
+        self.by_age.insert(*age, key.clone());
+        Some(value)
+    }
+    pub(crate) fn set(&mut self, key: K, value: Option<V>) {
+        if let Some((old, _)) = self.by_key.remove(&key) {
+            self.by_age.remove(&old);
+        }
+        if let Some(value) = value {
+            if self.by_key.len() >= MAX
+                && let Some((_, oldest)) = self.by_age.pop_first()
+            {
+                self.by_key.remove(&oldest);
+            }
+            self.tick += 1;
+            self.by_age.insert(self.tick, key.clone());
+            self.by_key.insert(key, (self.tick, value));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn basic_cache_operation() {
+        let mut c = LruCache::new();
+        for i in 0..1000 {
+            c.set(i, Some(i));
+        }
+        for i in 0..1000 {
+            assert_eq!(c.get(&i), Some(&i));
+        }
+        c.set(1001, Some(1001));
+        assert_eq!(c.get(&0), None);
+        c.set(42, None);
+        assert_eq!(c.get(&42), None);
+        c.set(42, Some(42));
+        c.get(&1);
+        c.set(1002, Some(1002));
+        assert_eq!(c.get(&1), Some(&1));
+        assert_eq!(c.get(&2), None);
+    }
+}

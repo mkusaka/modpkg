@@ -132,3 +132,28 @@ fn no_save_and_section_changes() {
     }
     run(root, &["clean-install", "--offline"], true);
 }
+
+#[test]
+fn first_add_creates_manifest_only_after_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    fs::remove_file(root.join("package.json")).unwrap();
+    run(
+        root,
+        &["install", "./vendor/missing.tgz", "--offline"],
+        false,
+    );
+    assert!(!root.join("package.json").exists());
+    let archive = "./vendor/test-foo-1.2.3.tgz";
+    run(root, &["install", archive, "--offline", "--dry-run"], true);
+    assert!(!root.join("package.json").exists());
+    run(root, &["install", archive, "--offline"], true);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest,
+        json!({"dependencies":{"@test/foo":"file:vendor/test-foo-1.2.3.tgz"}})
+    );
+    run(root, &["ci", "--offline"], true);
+}

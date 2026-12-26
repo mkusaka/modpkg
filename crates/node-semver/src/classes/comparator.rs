@@ -16,12 +16,15 @@ pub(crate) fn split_operator(s: &str) -> (&'static str, &str) {
 }
 impl Comparator {
     pub fn parse_with(s: &str, o: Options) -> Result<Self, Error> {
-        let s = s.trim();
+        let s = s.trim_matches(crate::internal::constants::whitespace);
         let (operator, v) = split_operator(s);
         let semver = if s.is_empty() {
             None
         } else {
-            Some(SemVer::parse_with(v.trim(), o)?)
+            Some(SemVer::parse_with(
+                v.trim_matches(crate::internal::constants::whitespace),
+                o,
+            )?)
         };
         Ok(Self { operator, semver })
     }

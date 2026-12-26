@@ -240,3 +240,42 @@ fn simplified_ranges() {
         assert_eq!(simplify(&versions, r).as_deref(), Ok(expected));
     }
 }
+
+#[test]
+fn intersects_in_both_directions_and_modes() {
+    for &(a, b, expected, m) in include!("fixtures/comparator-intersection.in")
+        .iter()
+        .chain(include!("fixtures/range-intersection.in").iter())
+    {
+        for loose in [false, true] {
+            let o = Options {
+                loose,
+                ..options(m)
+            };
+            for (x, y) in [(a, b), (b, a)] {
+                assert_eq!(
+                    intersects_with(x, y, o),
+                    Ok(expected),
+                    "{x} intersects {y} {o:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn class_increments_preserve_build() {
+    for (input, kind, expected, loose, id, base) in include!("fixtures/increments.in") {
+        let o = Options {
+            loose,
+            ..Options::default()
+        };
+        let result = SemVer::parse_with(input, o).and_then(|mut v| {
+            let build = v.build.clone();
+            v.inc(kind, id, base, o)?;
+            assert_eq!(v.build, build);
+            Ok(v.to_string())
+        });
+        assert_eq!(result.ok().as_deref(), expected, "{input} {kind} {id}");
+    }
+}

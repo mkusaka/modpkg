@@ -173,8 +173,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "pack",
-        "[directory...] [--dry-run] [--pack-destination path] [--global-ignore-file path] [--ignore-scripts] [--json]",
-        "Pack local directories and their declared bundled dependencies. Dry runs can still execute lifecycle scripts.",
+        "[package-spec...] [--dry-run] [--pack-destination path] [--global-ignore-file path] [--ignore-scripts] [--json]",
+        "Pack local directories, local tarballs or registry packages. Directory dry runs can execute lifecycle scripts.",
     ),
     (
         "version",
