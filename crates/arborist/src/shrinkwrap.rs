@@ -1,4 +1,5 @@
 //! Package table reader for lib/shrinkwrap.js.
+mod hidden;
 mod legacy;
 use crate::Error;
 use serde_json::{Map, Value};
@@ -28,7 +29,10 @@ impl Shrinkwrap {
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             {
-                parsed.packages.insert(String::new(), pkg);
+                parsed.packages.insert(
+                    String::new(),
+                    Self::meta_from_node(&crate::Node::new("", pkg)?, Default::default())?,
+                );
             }
         }
         Ok(parsed)

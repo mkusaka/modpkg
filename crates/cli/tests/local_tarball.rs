@@ -1,0 +1,109 @@
+//! Local archive flow from npm/cli test/lib/commands/install.js.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, args: &[&str], success: bool) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
+    out
+}
+
+fn fixture(root: &Path) {
+    fs::create_dir_all(root.join("source")).unwrap();
+    fs::create_dir_all(root.join("vendor")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("source/package.json"),
+        r#"{"name":"@test/foo","version":"1.2.3"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("source/test.js"), "fixture").unwrap();
+    run(
+        root,
+        &["pack", "./source", "--pack-destination", "vendor"],
+        true,
+    );
+}
+
+#[test]
+fn install_local_scoped_tarball_and_verify_frozen_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    let file = "vendor/test-foo-1.2.3.tgz";
+    run(
+        root,
+        &["install", "--offline", "./vendor/test-foo-1.2.3.tgz"],
+        true,
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["dependencies"],
+        json!({"@test/foo":"file:vendor/test-foo-1.2.3.tgz"})
+    );
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let json: Value = serde_json::from_slice(&lock).unwrap();
+    let pkg = &json["packages"]["node_modules/@test/foo"];
+    assert_eq!(pkg["resolved"], format!("file:{file}"));
+    assert_eq!(pkg["version"], "1.2.3");
+    assert!(pkg["integrity"].as_str().unwrap().starts_with("sha512-"));
+    let installed = root.join("node_modules/@test/foo");
+    assert!(!installed.is_symlink());
+    assert_eq!(
+        fs::read_to_string(installed.join("test.js")).unwrap(),
+        "fixture"
+    );
+    fs::remove_dir_all(root.join("node_modules")).unwrap();
+    run(root, &["ci", "--offline"], true);
+    assert_eq!(
+        fs::read_to_string(installed.join("test.js")).unwrap(),
+        "fixture"
+    );
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    fs::write(root.join(file), "modified").unwrap();
+    let out = run(root, &["ci", "--offline"], false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EINTEGRITY"),
+        "{out:?}"
+    );
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+}
+
+#[test]
+fn install_existing_manifest_and_reject_parent_tarball() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("package.json"), "{}").unwrap();
+    run(
+        &nested,
+        &["install", "--offline", "../vendor/test-foo-1.2.3.tgz"],
+        false,
+    );
+    assert!(!nested.join("package-lock.json").exists());
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","dependencies":{"@test/foo":"file:vendor/test-foo-1.2.3.tgz"}}"#,
+    )
+    .unwrap();
+    run(root, &["install", "--offline"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("node_modules/@test/foo/test.js")).unwrap(),
+        "fixture"
+    );
+}

@@ -22,12 +22,14 @@ fn io_error(err: io::Error) -> Error {
 }
 
 fn load_fs_node(location: &str, dir: &Path) -> Result<Node, Error> {
-    let manifest = fs::read(dir.join("package.json"))
-        .map_err(io_error)
-        .and_then(|data| {
-            serde_json::from_slice::<Value>(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
-                .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
-        });
+    let path = dir.join("package.json");
+    if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+        return Err(Error::new("EINVALIDLOCATION", path.display().to_string()));
+    }
+    let manifest = fs::read(path).map_err(io_error).and_then(|data| {
+        serde_json::from_slice::<Value>(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
+            .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
+    });
     match manifest.and_then(|pkg| Node::new(location, pkg)) {
         Ok(node) => Ok(node),
         Err(error) => {
@@ -125,6 +127,20 @@ impl Arborist {
         };
         tree.resolve_edges();
         tree.apply_overrides()?;
+        if let Ok(lock) = crate::Shrinkwrap::load_hidden(&root, &tree) {
+            for (loc, meta) in &lock.packages {
+                if loc.is_empty() || meta["link"] == true {
+                    continue;
+                }
+                let node = &mut tree.inventory.nodes[loc];
+                for field in ["integrity", "resolved"] {
+                    if let Some(value) = meta.get(field) {
+                        node.package[field] = value.clone();
+                    }
+                }
+            }
+            tree.original = Some(std::sync::Arc::new(lock));
+        }
         Ok(tree)
     }
 }

@@ -1,7 +1,7 @@
 mod build_ideal_tree;
 mod load_actual;
 mod load_virtual;
-mod local;
+pub(crate) mod local;
 mod reify;
 
 use crate::{Inventory, Node};

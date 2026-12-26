@@ -80,10 +80,16 @@ impl Arborist {
             names.sort();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
-                let explicit = from.is_empty()
-                    && update_names.contains(&name)
-                    && !edge.spec.starts_with("file:")
-                    && !edge.spec.starts_with("./");
+                let tarball = super::local::is_tarball(&edge.spec);
+                if tarball && !from.is_empty() {
+                    return Err(Error::new(
+                        "ENOTSUP",
+                        "Transitive local tarballs are unsupported",
+                    ));
+                }
+                let directory =
+                    !tarball && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"));
+                let explicit = from.is_empty() && update_names.contains(&name) && !directory;
                 if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_valid(&edge) {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
@@ -91,10 +97,7 @@ impl Arborist {
                     }
                     continue;
                 }
-                if edge.kind == crate::EdgeType::Workspace
-                    || edge.spec.starts_with("file:")
-                    || edge.spec.starts_with("./")
-                {
+                if edge.kind == crate::EdgeType::Workspace || directory {
                     return Err(Error::new(
                         "ERESOLVE",
                         format!("Invalid local package {name}"),

@@ -53,7 +53,12 @@ fn format(input: &str) -> (&str, &str) {
 
 impl PackageJson {
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let filename = dir.join("package.json");
+        Self::load_file(&dir.join("package.json"))
+    }
+
+    /// Read a manifest or lockfile with its original indentation and line endings.
+    pub fn load_file(filename: &Path) -> Result<Self, String> {
+        let filename = filename.to_owned();
         let data = fs::read_to_string(&filename)
             .map_err(|e| format!("Could not read package.json: {e}"))?;
         let content = parse(&data)?;

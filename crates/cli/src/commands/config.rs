@@ -56,6 +56,8 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             }
             "cache"
             | "registry"
+            | "audit-registry"
+            | "audit-level"
             | "tag"
             | "userconfig"
             | "globalconfig"

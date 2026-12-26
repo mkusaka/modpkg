@@ -1,5 +1,6 @@
 // Modified Rust port of selected npm CLI commands. See LICENSE.
 mod commands {
+    pub mod audit;
     pub mod ci;
     pub mod config;
     pub mod dist_tag;
@@ -17,6 +18,7 @@ mod commands {
     pub mod query;
     pub mod run_script;
     pub mod search;
+    pub mod version;
     pub mod view;
     pub mod whoami;
 }
@@ -63,6 +65,15 @@ fn run() -> Result<(), String> {
     let json = args.iter().any(|s| s == "--json");
     args.retain(|s| s != "--json");
     match args.as_slice() {
+        [a, rest @ ..] if matches!(a.as_str(), "version") => {
+            commands::version::version(rest, json)?
+        }
+        [a, rest @ ..] if a == "audit" => {
+            let code = commands::audit::audit(rest, json)?;
+            if code != 0 {
+                std::process::exit(code)
+            }
+        }
         [a, rest @ ..] if matches!(a.as_str(), "pack") => commands::pack::pack(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "search") => commands::search::search(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "dist-tag") => {

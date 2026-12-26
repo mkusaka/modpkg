@@ -10,7 +10,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
         let value = match key {
             "--no-bin-links" | "--ignore-scripts" | "--offline" if value.is_none() => "true",
-            "--cache" | "--registry" | "--min-release-age" | "--before" => value
+            "--omit" | "--include" | "--cache" | "--registry" | "--min-release-age"
+            | "--before" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|v| !v.is_empty())
                 .ok_or("EUSAGE: missing value")?,
@@ -20,7 +21,19 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             cli.insert("bin-links".into(), "false".into());
             continue;
         }
-        cli.insert(key[2..].to_owned(), value.to_owned());
+        let key = &key[2..];
+        if matches!(key, "omit" | "include") {
+            if !matches!(value, "dev" | "optional" | "peer" | "prod") {
+                return Err(format!("Invalid dependency type: {value}"));
+            }
+            let list = cli.entry(key.to_string()).or_insert_with(String::new);
+            if !list.is_empty() {
+                list.push(',')
+            }
+            list.push_str(value);
+        } else {
+            cli.insert(key.to_owned(), value.to_owned());
+        }
     }
     let cfg =
         modpkg_config::Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
@@ -35,26 +48,26 @@ pub fn reify(
     ideal: Option<modpkg_arborist::Tree>,
     run_root_scripts: bool,
 ) -> Result<(), String> {
-    let options = modpkg_arborist::ReifyOptions {
-        ignore_scripts: cfg.get("ignore-scripts") == Some("true"),
-        run_root_scripts,
-        no_bin_links: cfg.get("bin-links") == Some("false"),
-    };
+    let options = options(cfg, run_root_scripts);
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
         let url = node.package["resolved"]
             .as_str()
             .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
-        let registry = url::Url::parse(cfg.registry_for(node.package_name()))
-            .map_err(|_| Error::new("EREGISTRY", "Invalid registry"))?;
-        let remote = url::Url::parse(url).map_err(|_| Error::new("ERESOLVED", &node.name))?;
-        if remote.origin() != registry.origin() && cfg.get("allow-remote") != Some("all") {
-            return Err(Error::new("EALLOWREMOTE", &node.name));
-        }
         let sri = node.package["integrity"]
             .as_str()
             .ok_or_else(|| Error::new("EINTEGRITY", &node.name))?;
-        let data = modpkg_pacote::tarball_with_config(url, sri, cfg)
-            .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
+        let data = if url.starts_with("file:") {
+            modpkg_pacote::file::tarball(Path::new("."), url, sri)
+        } else {
+            let registry = url::Url::parse(cfg.registry_for(node.package_name()))
+                .map_err(|_| Error::new("EREGISTRY", "Invalid registry"))?;
+            let remote = url::Url::parse(url).map_err(|_| Error::new("ERESOLVED", &node.name))?;
+            if remote.origin() != registry.origin() && cfg.get("allow-remote") != Some("all") {
+                return Err(Error::new("EALLOWREMOTE", &node.name));
+            }
+            modpkg_pacote::tarball_with_config(url, sri, cfg)
+        }
+        .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
         modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
     };
     let arb = Arborist::new(".");
@@ -68,4 +81,32 @@ pub fn reify(
         tree.inventory.iter().count().saturating_sub(1)
     );
     Ok(())
+}
+
+pub fn options(
+    cfg: &modpkg_config::Config,
+    run_root_scripts: bool,
+) -> modpkg_arborist::ReifyOptions {
+    let contains = |key: &str, kind: &str| {
+        cfg.get_all(key)
+            .iter()
+            .flat_map(|s| s.split(','))
+            .any(|k| k.trim() == kind)
+    };
+    let production = std::env::var("NODE_ENV").is_ok_and(|s| s == "production");
+    let omit = |kind: &str| {
+        (contains("omit", kind) || (kind == "dev" && production && cfg.get_all("omit").is_empty()))
+            && !contains("include", kind)
+    };
+    modpkg_arborist::ReifyOptions {
+        omit: modpkg_arborist::Flags {
+            dev: omit("dev"),
+            peer: omit("peer"),
+            optional: omit("optional"),
+            ..Default::default()
+        },
+        ignore_scripts: cfg.get("ignore-scripts") == Some("true"),
+        run_root_scripts,
+        no_bin_links: cfg.get("bin-links") == Some("false"),
+    }
 }

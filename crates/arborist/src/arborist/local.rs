@@ -7,8 +7,7 @@ use std::{
 };
 
 impl Arborist {
-    /// Return a canonical project-relative target plus the manifest on disk.
-    pub fn local_package(&self, spec: &str) -> Result<(String, Value), Error> {
+    fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
         let raw = spec.strip_prefix("file:").unwrap_or(spec);
         let invalid = || Error::new("EINVALIDLOCATION", spec);
         if raw.is_empty() || raw.contains(['\\', ':', '\0']) || raw.starts_with('/') {
@@ -42,6 +41,21 @@ impl Arborist {
         if path.canonicalize().map_err(|_| invalid())? != path {
             return Err(invalid());
         }
+        Ok((relative.to_string_lossy().replace('\\', "/"), path))
+    }
+
+    pub(super) fn validate_tarball(&self, spec: &str) -> Result<(), Error> {
+        let (_, path) = self.local_path(spec)?;
+        if !is_tarball(spec) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(Error::new("EINVALIDLOCATION", spec));
+        }
+        Ok(())
+    }
+
+    /// Return a canonical project-relative target plus the manifest on disk.
+    pub fn local_package(&self, spec: &str) -> Result<(String, Value), Error> {
+        let (relative, path) = self.local_path(spec)?;
+        let invalid = || Error::new("EINVALIDLOCATION", spec);
         let manifest = path.join("package.json");
         if !manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
             return Err(invalid());
@@ -53,7 +67,7 @@ impl Arborist {
         if !pkg.is_object() {
             return Err(Error::new("EINVALIDPACKAGEDATA", spec));
         }
-        Ok((relative.to_string_lossy().replace('\\', "/"), pkg))
+        Ok((relative, pkg))
     }
 
     pub(super) fn load_local_nodes(&self, root: &mut Node) -> Result<Inventory, Error> {
@@ -70,8 +84,9 @@ impl Arborist {
             {
                 continue;
             }
-            if edge.spec.ends_with(".tgz") || edge.spec.ends_with(".tar.gz") {
-                return Err(Error::new("ENOTSUP", "Local tarballs are unsupported"));
+            if is_tarball(&edge.spec) && edge.kind != EdgeType::Workspace {
+                self.validate_tarball(&edge.spec)?;
+                continue;
             }
             let (target, pkg) = self.local_package(&edge.spec)?;
             let location = format!("node_modules/{}", edge.name);
@@ -98,4 +113,9 @@ pub(super) fn link_directory(location: &str, target: &str, stage: &Path) -> Resu
     #[cfg(windows)]
     let result = std::os::windows::fs::symlink_dir(relative, dest);
     result.map_err(|e| Error::new("EIO", e.to_string()))
+}
+
+pub(crate) fn is_tarball(spec: &str) -> bool {
+    (spec.starts_with("file:") || spec.starts_with("./"))
+        && (spec.ends_with(".tgz") || spec.ends_with(".tar.gz"))
 }

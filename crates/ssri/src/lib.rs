@@ -1,5 +1,7 @@
 //! Data integrity subset of npm/ssri v14.0.0, lib/index.js.
+mod integrity_stream;
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub use integrity_stream::{IntegrityStream, StreamResult, from_stream};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use std::io::{Error, ErrorKind, Result};
@@ -20,6 +22,15 @@ fn invalid() -> Error {
         "EINTEGRITY: invalid or mismatched digest",
     )
 }
+fn digest_len(algorithm: &str) -> Result<usize> {
+    match algorithm {
+        "sha1" => Ok(20),
+        "sha256" => Ok(32),
+        "sha384" => Ok(48),
+        "sha512" => Ok(64),
+        _ => Err(invalid()),
+    }
+}
 pub fn from_data(data: &[u8], algorithm: &str) -> Result<Hash> {
     let digest = match algorithm {
         "sha1" => Sha1::digest(data).to_vec(),
@@ -33,9 +44,44 @@ pub fn from_data(data: &[u8], algorithm: &str) -> Result<Hash> {
         digest,
     })
 }
-#[derive(Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Integrity(Vec<Hash>);
+impl std::fmt::Display for Integrity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, hash) in self.0.iter().enumerate() {
+            if index != 0 {
+                f.write_str(" ")?;
+            }
+            write!(f, "{hash}")?;
+        }
+        Ok(())
+    }
+}
+impl Hash {
+    pub fn hex_digest(&self) -> String {
+        self.digest.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
 impl Integrity {
+    pub fn from_hex(hex: &str, algorithm: &str) -> Result<Self> {
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) || hex.len() != digest_len(algorithm)? * 2 {
+            return Err(invalid());
+        }
+        let digest = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| invalid()))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self(vec![Hash {
+            algorithm: algorithm.into(),
+            digest,
+        }]))
+    }
+    /// Alternate hashes are eligible only at the strongest supported algorithm.
+    pub fn candidates(&self) -> impl Iterator<Item = &Hash> {
+        let algorithm = &self.preferred().algorithm;
+        self.0.iter().filter(move |h| &h.algorithm == algorithm)
+    }
+
     pub fn parse(sri: &str) -> Result<Self> {
         let mut hashes = vec![];
         for item in sri.split_ascii_whitespace() {
@@ -46,7 +92,7 @@ impl Integrity {
                 continue;
             }
             let digest = STANDARD.decode(encoded).map_err(|_| invalid())?;
-            if digest.len() != from_data(&[], algorithm)?.digest.len() {
+            if digest.len() != digest_len(algorithm)? {
                 return Err(invalid());
             }
             hashes.push(Hash {

@@ -1,4 +1,5 @@
 //! Frozen tarball fetch and extraction subset of pacote/lib/fetcher.js.
+pub mod file;
 pub mod registry;
 use flate2::read::GzDecoder;
 use modpkg_ssri::Integrity;

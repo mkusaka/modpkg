@@ -81,7 +81,10 @@ impl Tree {
         {
             return false;
         }
-        if edge.from.is_empty() && (edge.spec.starts_with("file:") || edge.spec.starts_with("./")) {
+        if edge.from.is_empty()
+            && !crate::arborist::local::is_tarball(&edge.spec)
+            && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"))
+        {
             let spec = edge.spec.strip_prefix("file:").unwrap_or(&edge.spec);
             return target.target.as_deref()
                 == Some(spec.trim_start_matches("./").trim_end_matches('/'));

@@ -366,3 +366,134 @@ fn reject_directory_escape_before_reading_local_manifests() {
     );
     p.assert_preserved();
 }
+
+#[test]
+fn hidden_lockfile_only_used_if_up_to_date() {
+    use modpkg_arborist::Shrinkwrap;
+    let p = Project::new("hidden");
+    p.write(&lockfile());
+    p.0.reify(|_, dest| {
+        fs::write(
+            dest.join("package.json"),
+            r#"{"name":"a","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let actual = p.0.load_actual().unwrap();
+    let hidden = Shrinkwrap::load_hidden(&p.0.path, &actual).unwrap();
+    assert_eq!(hidden.version, 3);
+    assert!(!hidden.packages.contains_key(""));
+    assert_eq!(
+        actual.inventory.get("node_modules/a").unwrap().package["integrity"],
+        "sha512-fixture"
+    );
+    let dir = p.0.path.join("node_modules/untracked");
+    fs::create_dir(&dir).unwrap();
+    let changed = p.0.load_actual().unwrap();
+    assert_eq!(
+        Shrinkwrap::load_hidden(&p.0.path, &changed)
+            .unwrap_err()
+            .code,
+        "ESTALE"
+    );
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(p.0.path.join("node_modules/a")).unwrap();
+    let missing = p.0.load_actual().unwrap();
+    assert_eq!(
+        Shrinkwrap::load_hidden(&p.0.path, &missing)
+            .unwrap_err()
+            .code,
+        "ESTALE"
+    );
+}
+
+#[test]
+fn root_file_tarball_must_match_declaration() {
+    let p = Project::new("file-tarball");
+    let root = json!({"dependencies":{"a":"file:./a.tgz"}});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    fs::write(p.0.path.join("a.tgz"), "fixture").unwrap();
+    let tree=p.0.build_ideal_tree_at(root,None,&[],|edge|{
+        assert_eq!(edge.spec,"file:./a.tgz");
+        Ok(json!({"name":"a","version":"1.0.0","resolved":"file:a.tgz","integrity":"sha512-fixture"}))
+    }).unwrap();
+    let mut lock = tree.lockfile_v3().unwrap();
+    p.write(&lock);
+    p.0.reify(|node, dest| {
+        assert_eq!(node.package["resolved"], "file:a.tgz");
+        fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    lock["packages"]["node_modules/a"]["resolved"] = json!("file:../outside.tgz");
+    p.write(&lock);
+    assert_eq!(
+        p.0.reify(|_, _| panic!()).unwrap_err().code,
+        "EINVALIDLOCATION"
+    );
+}
+
+// Port of the omit matrix and peer omission from test/arborist/reify.js.
+#[test]
+fn dev_optional_and_peer_omissions() {
+    use modpkg_arborist::{Flags, ReifyOptions};
+    let p = Project::new("omit-matrix");
+    let root = json!({
+        "devDependencies":{"dev":"*"},
+        "optionalDependencies":{"opt":"*"},
+        "peerDependencies":{"peer":"*"},
+        "dependencies":{"prod":"*"}
+    });
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        let mut pkg = json!({"name":edge.name,"version":"1.0.0","resolved":"https://registry.example/fixture","integrity":"sha512-fixture"});
+        if matches!(edge.name.as_str(), "dev" | "opt") {
+            pkg["dependencies"] = json!({"shared":"*","prod":"*"});
+        }
+        Ok(pkg)
+    }).unwrap();
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(lock["packages"]["node_modules/shared"]["devOptional"], true);
+    p.write(&lock);
+    for mask in 0..8 {
+        let omit = Flags {
+            dev: mask & 1 != 0,
+            optional: mask & 2 != 0,
+            peer: mask & 4 != 0,
+            ..Default::default()
+        };
+        let options = ReifyOptions {
+            omit,
+            ..Default::default()
+        };
+        let installed =
+            p.0.reify_with_options(options, |node, dest| {
+                let mut pkg = node.package.clone();
+                pkg["name"] = json!(node.name);
+                fs::write(dest.join("package.json"), pkg.to_string()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        for (name, missing) in [
+            ("dev", omit.dev),
+            ("opt", omit.optional),
+            ("peer", omit.peer),
+            ("shared", omit.dev && omit.optional),
+            ("prod", false),
+        ] {
+            let loc = format!("node_modules/{name}");
+            assert_eq!(
+                installed.inventory.get(&loc).is_none(),
+                missing,
+                "{name} with {omit:?}"
+            );
+            assert_eq!(p.0.path.join(loc).is_dir(), !missing);
+        }
+        assert_eq!(
+            fs::read_to_string(p.0.path.join("package-lock.json")).unwrap(),
+            lock.to_string()
+        );
+    }
+}

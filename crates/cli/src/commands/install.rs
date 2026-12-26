@@ -30,7 +30,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "--package-lock-only" => lock_only = true,
             "-D" | "--save-dev" => dev = true,
             "-E" | "--save-exact" => exact = true,
-            "--registry" | "--cache" | "--min-release-age" | "--before" => {
+            "--omit" | "--include" | "--registry" | "--cache" | "--min-release-age"
+            | "--before" => {
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
             }
@@ -51,7 +52,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         let data: Value =
             serde_json::from_slice(&fs::read("package-lock.json").map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-        if data["lockfileVersion"] != 3
+        if !matches!(data["lockfileVersion"].as_u64(), Some(1..=3))
             || data.get("patches").is_some()
             || data.get("packageExtensionsHash").is_some()
             || data.get("npmExtensionHash").is_some()
@@ -89,6 +90,23 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     for spec in specs {
         let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
+        if cmd == "install" && arg.kind == Kind::File {
+            let manifest = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
+            let name = manifest["name"]
+                .as_str()
+                .ok_or("Missing name in tarball")?
+                .to_owned();
+            let section = if dev {
+                "devDependencies"
+            } else {
+                "dependencies"
+            };
+            root[section][&name] = manifest["resolved"].clone();
+            root[section].as_object_mut().unwrap().sort_keys();
+            selected.insert(name.clone(), manifest);
+            updates.push(name);
+            continue;
+        }
         if cmd == "install" && arg.kind == Kind::Directory {
             let (target, manifest) = arb
                 .local_package(&arg.raw_spec)
@@ -161,11 +179,17 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             {
                 return Ok(pkg);
             }
+            if edge.from.is_empty()
+                && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"))
+            {
+                return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
+                    .map_err(|e| Error::new("EFETCH", e));
+            }
             modpkg_pacote::registry::manifest(&cfg, &edge.name, &edge.spec)
                 .map_err(|e| Error::new("EFETCH", e))
         })
         .map_err(|e| e.to_string())?;
-    let resolved = ideal.lockfile_v3().map_err(|e| e.to_string())?;
+    let resolved = ideal.lockfile().map_err(|e| e.to_string())?;
     let serialized = serde_json::to_string_pretty(&resolved).map_err(|e| e.to_string())? + "\n";
     let lock_file = stage("package-lock.json", &serialized)?;
     let pkg_file = if root != original {

@@ -1,4 +1,4 @@
-//! Registry GET transport with scoped credentials and idempotent retries.
+//! Registry transport with scoped credentials and idempotent retries.
 mod auth;
 use modpkg_config::Config;
 use std::{
@@ -35,30 +35,112 @@ pub fn public_metadata(raw: &str, c: &Config) -> io::Result<bool> {
 pub fn get(raw: &str) -> io::Result<Vec<u8>> {
     get_with_config(raw, &Config::default())
 }
+fn setting(c: &Config, key: &str, default: u64) -> io::Result<u64> {
+    c.get(key).map_or(Ok(default), |s| {
+        s.parse::<u64>()
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, format!("invalid {key}")))
+    })
+}
+fn agent_for(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
+    let timeout = setting(c, "fetch-timeout", 300_000)?;
+    let mut cfg = ureq::Agent::config_builder()
+        .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
+        .max_redirects(0);
+    if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
+        cfg = cfg.proxy(None);
+    } else if let Some(proxy) = c
+        .get("https-proxy")
+        .filter(|_| url.scheme() == "https")
+        .or_else(|| c.get("proxy"))
+    {
+        let bypass = c.get("noproxy").is_some_and(|list| {
+            list.split(',').map(str::trim).any(|p| {
+                let host = url.host_str().unwrap_or_default();
+                let name = p.trim_start_matches('.');
+                p == "*"
+                    || (!name.is_empty() && (host == name || host.ends_with(&format!(".{name}"))))
+            })
+        });
+        cfg = cfg.proxy(if bypass || proxy == "false" {
+            None
+        } else {
+            Some(
+                ureq::Proxy::new(proxy)
+                    .map_err(|_| Error::new(ErrorKind::InvalidInput, "Invalid proxy"))?,
+            )
+        });
+    }
+    if url.scheme() == "https"
+        && let Some(path) = c.get("cafile")
+    {
+        use ureq::tls::{PemItem, RootCerts, TlsConfig, parse_pem};
+        let bytes = std::fs::read(path)?;
+        let mut certs = Vec::new();
+        for item in parse_pem(&bytes) {
+            if let PemItem::Certificate(cert) =
+                item.map_err(|_| Error::new(ErrorKind::InvalidData, "Invalid CA bundle"))?
+            {
+                certs.push(cert)
+            }
+        }
+        if certs.is_empty() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "No certificates in CA bundle",
+            ));
+        }
+        cfg = cfg.tls_config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::new_with_certs(&certs))
+                .build(),
+        );
+    }
+    let agent: ureq::Agent = cfg.build().into();
+    Ok(agent)
+}
+/// Submit only a caller-prepared JSON payload. Do not replay it on redirects.
+pub fn post_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
+    if c.offline() {
+        return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
+    }
+    let url = checked_url(raw)?;
+    let agent = agent_for(&url, c)?;
+    let mut request = agent
+        .post(url.as_str())
+        .header("content-type", "application/json")
+        .header("accept", "application/json");
+    if let Some(auth) = auth::authorization(&url, c)? {
+        request = request.header("authorization", auth);
+    }
+    let mut response = request.send(body).map_err(|e| match e {
+        ureq::Error::StatusCode(code) => Error::other(format!("E{code}: registry request failed")),
+        ureq::Error::Timeout(_) => {
+            Error::new(ErrorKind::TimedOut, "ETIMEDOUT: registry request timed out")
+        }
+        _ => Error::other("registry request failed"),
+    })?;
+    if !response.status().is_success() {
+        return Err(Error::other("denied registry redirect"));
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|_| Error::other("failed to read registry response"))
+}
 pub fn get_with_config(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
     let url = checked_url(raw)?;
     let auth = auth::authorization(&url, c)?;
-    let read = |key: &str, default: u64| {
-        c.get(key).map_or(Ok(default), |s| {
-            s.parse::<u64>()
-                .map_err(|_| Error::new(ErrorKind::InvalidInput, format!("invalid {key}")))
-        })
-    };
-    let timeout = read("fetch-timeout", 300_000)?;
+    let read = |key, default| setting(c, key, default);
+    let agent = agent_for(&url, c)?;
     let retries = read("fetch-retries", 2)?;
     let factor = read("fetch-retry-factor", 10)?;
     let cap = read("fetch-retry-maxtimeout", 60_000)?;
     let mut delay = read("fetch-retry-mintimeout", 10_000)?.min(cap);
-    let mut cfg = ureq::Agent::config_builder()
-        .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
-        .max_redirects(0);
-    if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
-        cfg = cfg.proxy(None);
-    }
-    let agent: ureq::Agent = cfg.build().into();
     for attempt in 0..=retries {
         let mut current = url.clone();
         for hop in 0..=5 {

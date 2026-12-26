@@ -44,3 +44,6 @@ path = "../npm-registry-fetch"
 path = "../libnpmpack"
 [dependencies.modpkg-libnpmexec]
 path = "../libnpmexec"
+
+[dependencies.modpkg-libnpmversion]
+path = "../libnpmversion"

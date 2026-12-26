@@ -14,6 +14,15 @@ pub struct Flags {
 }
 
 impl Flags {
+    /// Node.shouldOmit in lib/node.js. A shared dev/optional node is needed
+    /// unless both paths have been disabled.
+    pub fn should_omit(self, omit: Self) -> bool {
+        self.dev && omit.dev
+            || self.peer && omit.peer
+            || self.optional && omit.optional
+            || self.dev_optional && omit.dev && omit.optional
+    }
+
     const RESET: Self = Self {
         dev: true,
         optional: true,

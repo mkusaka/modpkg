@@ -39,3 +39,48 @@ fn refuses_patch_downgrade() {
     let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
     assert_eq!(tree.lockfile_v3().unwrap_err().code, "ELOCKFILEVERSION");
 }
+
+#[test]
+fn legacy_requires_and_nested_dependencies_become_package_table() {
+    let legacy = json!({"name":"root","version":"1.0.0","lockfileVersion":1,"requires":true,
+        "dependencies":{"a":{"version":"1.0.0","requires":{"b":"2","c":"1"},"dependencies":{"b":{"version":"2.0.0"}}},
+        "c":{"version":"1.0.0","optional":true}}
+    });
+    let root = json!({"name":"root","version":"1.0.0","dependencies":{"a":"1"}});
+    let tree =
+        Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(legacy).unwrap(), Some(root)).unwrap();
+    let lock = tree.lockfile().unwrap();
+    assert_eq!(lock["lockfileVersion"], 3);
+    assert!(lock.get("dependencies").is_none());
+    assert_eq!(
+        lock["packages"]["node_modules/a"]["dependencies"],
+        json!({"b":"2"})
+    );
+    assert_eq!(
+        lock["packages"]["node_modules/a"]["optionalDependencies"],
+        json!({"c":"1"})
+    );
+    assert_eq!(
+        lock["packages"]["node_modules/a/node_modules/b"]["version"],
+        "2.0.0"
+    );
+}
+
+#[test]
+fn v2_is_superset_of_v1_and_v3() {
+    let data = json!({"name":"app","lockfileVersion":2,"requires":true,"custom":{"persist":true},
+        "packages":{"":{"name":"app","dependencies":{"a":"1"},"extra":5},"node_modules/a":{"version":"1.2.3","vendor":"abc","dependencies":{"b":"1"}},"node_modules/a/node_modules/b":{"version":"1.1.0"}}});
+    let tree =
+        Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data.clone()).unwrap(), None).unwrap();
+    let dual = tree.lockfile().unwrap();
+    let modern = tree.lockfile_v3().unwrap();
+    assert_eq!(dual["lockfileVersion"], 2);
+    assert_eq!(dual["packages"], modern["packages"]);
+    assert_eq!(dual["packages"], data["packages"]);
+    assert_eq!(dual["custom"], data["custom"]);
+    assert!(modern.get("dependencies").is_none());
+    assert_eq!(
+        dual["dependencies"],
+        json!({"a":{"version":"1.2.3","requires":{"b":"1"},"dependencies":{"b":{"version":"1.1.0"}}}})
+    );
+}

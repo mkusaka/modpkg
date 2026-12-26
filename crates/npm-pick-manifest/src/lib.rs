@@ -59,20 +59,13 @@ pub fn timestamp(date: &str) -> Option<i64> {
 }
 
 fn engine_ok(manifest: &Value, o: &Options) -> bool {
-    let opts = ParseOptions {
-        include_prerelease: true,
-        loose: false,
-    };
-    [("node", &o.node_version), ("npm", &o.npm_version)]
-        .iter()
-        .all(|(key, v)| {
-            let (Some(version), Some(range)) = (v.as_deref(), manifest["engines"][*key].as_str())
-            else {
-                return true;
-            };
-            Range::parse_with(range, opts)
-                .is_ok_and(|r| SemVer::parse(version).is_ok_and(|v| r.test(&v)))
-        })
+    modpkg_npm_install_checks::check_engine(
+        manifest,
+        o.npm_version.as_deref(),
+        o.node_version.as_deref(),
+        false,
+    )
+    .is_ok()
 }
 fn deprecated(m: &Value) -> bool {
     match &m["deprecated"] {

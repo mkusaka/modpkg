@@ -61,6 +61,7 @@ pub struct ReifyOptions {
     pub ignore_scripts: bool,
     pub run_root_scripts: bool,
     pub no_bin_links: bool,
+    pub omit: Flags,
 }
 
 fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(), Error> {
@@ -159,7 +160,7 @@ impl Arborist {
         }
         self.validate_lock(&lock, options)?;
         let tree = Self::load_from_shrinkwrap(lock, Some(pkg))?;
-        Self::validate_graph(&tree)?;
+        Self::validate_graph(&tree, options)?;
         Ok(tree)
     }
 
@@ -182,6 +183,13 @@ impl Arborist {
                     return Err(Error::new("EINVALIDLOCATION", location));
                 }
             } else {
+                if meta["link"] == true
+                    || meta["name"]
+                        .as_str()
+                        .is_some_and(|name| name != node.package_name())
+                {
+                    return Err(Error::new("EINVALIDLOCATION", location));
+                }
                 check_supported(&node.package, false, options)?;
                 if !node.package["bin"].is_null() && !options.no_bin_links {
                     return Err(Error::new(
@@ -226,7 +234,14 @@ impl Arborist {
                 }
                 continue;
             }
-            check_supported(meta, false, options)?;
+            check_supported(
+                meta,
+                false,
+                ReifyOptions {
+                    ignore_scripts: true,
+                    ..options
+                },
+            )?;
             validate_location(location, lock)?;
             if location
                 .match_indices("/node_modules/")
@@ -234,9 +249,26 @@ impl Arborist {
             {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
-            if !meta["resolved"]
+            let local_tarball = meta["resolved"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
+                .filter(|url| url.starts_with("file:"));
+            if let Some(spec) = local_tarball {
+                self.validate_tarball(spec)?;
+                let name = location
+                    .strip_prefix("node_modules/")
+                    .ok_or_else(|| Error::new("EINVALIDLOCATION", location))?;
+                if !root
+                    .edges_out
+                    .get(name)
+                    .is_some_and(|edge| super::local::is_tarball(&edge.spec))
+                {
+                    return Err(Error::new("EINVALIDLOCATION", location));
+                }
+            }
+            if local_tarball.is_none()
+                && !meta["resolved"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
                 || !meta["integrity"].as_str().is_some_and(|s| !s.is_empty())
                 || meta["version"].as_str().is_none()
             {
@@ -249,9 +281,15 @@ impl Arborist {
         Ok(())
     }
 
-    fn validate_graph(tree: &Tree) -> Result<(), Error> {
+    fn validate_graph(tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
         let flags = tree.calc_dep_flags(Flags::default());
         for (location, node) in tree.inventory.iter() {
+            if node.target.is_none()
+                && !location.is_empty()
+                && !flags[location].should_omit(options.omit)
+            {
+                check_supported(&node.package, false, options)?;
+            }
             if flags[location].extraneous {
                 return Err(Error::new(
                     "EUSAGE",
@@ -313,7 +351,7 @@ impl Arborist {
                 .collect(),
         };
         self.validate_lock(&lock, options)?;
-        Self::validate_graph(&tree)?;
+        Self::validate_graph(&tree, options)?;
         self.install_tree(tree, options, extract)
     }
 
@@ -326,6 +364,9 @@ impl Arborist {
             .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", "Missing root"))?;
         let mut opts = modpkg_run_script::RunOptions::new(&self.path, event);
         opts.inherit = true;
+        if options.omit.dev {
+            opts.env.insert("NODE_ENV".into(), "production".into());
+        }
         let result = modpkg_run_script::run_script_pkg(&opts, &root.package).map_err(io_error)?;
         if result.code != 0 {
             return Err(Error::new(
@@ -348,6 +389,10 @@ impl Arborist {
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = IndexSet::new();
         for (location, node) in tree.inventory.iter() {
+            if flags[location].should_omit(options.omit) {
+                inert.insert(location.to_owned());
+                continue;
+            }
             if let Err(err) = check_platform(&node.package, false, environment) {
                 if !flags[location].optional {
                     return Err(Error::new(err.code, format!("{}: {location}", err.message)));
@@ -431,6 +476,10 @@ impl Arborist {
             staged.push((location.to_owned(), dest, pkg));
         }
         for location in &inert {
+            if !location.starts_with("node_modules/") {
+                tree.inventory.delete(location);
+                continue;
+            }
             match fs::remove_dir_all(stage.0.join(location)) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(io_error(err)),
                 _ => {}
@@ -453,6 +502,7 @@ impl Arborist {
                 super::local::link_directory(location, target, &stage.0)?;
             }
         }
+        tree.write_hidden(&modules)?;
         let current = self.path.join("node_modules");
         let previous = self
             .path

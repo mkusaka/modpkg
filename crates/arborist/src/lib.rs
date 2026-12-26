@@ -43,5 +43,6 @@ mod dep_valid;
 mod peer_entry_sets;
 mod place_dep;
 pub use can_place_dep::{CanPlaceDep, Placement};
+pub mod audit_report;
 mod deepest_nesting_target;
 pub mod override_set;

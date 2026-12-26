@@ -1,0 +1,93 @@
+//! Hidden package-lock cache. Validate against independently observed paths;
+//! never visit a filesystem location supplied solely by a lock entry.
+use crate::{Error, Shrinkwrap, Tree};
+use serde_json::Value;
+use std::{collections::HashSet, fs, io::Write, path::Path};
+
+impl Tree {
+    pub fn hidden_lockfile(&self) -> Result<Value, Error> {
+        let mut lock = self.lockfile_v3()?;
+        lock["packages"].as_object_mut().unwrap().shift_remove("");
+        Ok(lock)
+    }
+
+    pub(crate) fn write_hidden(&self, modules: &Path) -> Result<(), Error> {
+        let mut data = serde_json::to_vec_pretty(&self.hidden_lockfile()?)
+            .map_err(|e| Error::new("EJSON", e.to_string()))?;
+        data.push(b'\n');
+        let mut file = fs::File::create_new(modules.join(".package-lock.json"))
+            .map_err(|e| Error::new("EIO", e.to_string()))?;
+        file.write_all(&data)
+            .map_err(|e| Error::new("EIO", e.to_string()))
+    }
+}
+
+impl Shrinkwrap {
+    pub fn load_hidden(root: &Path, actual: &Tree) -> Result<Self, Error> {
+        let modules = root.join("node_modules");
+        let path = modules.join(".package-lock.json");
+        let stale = |s: String| Error::new("ESTALE", s);
+        let io = |e: std::io::Error| Error::new("EIO", e.to_string());
+        if !modules.symlink_metadata().map_err(io)?.is_dir() {
+            return Err(stale("Invalid node_modules".into()));
+        }
+        let meta = path.symlink_metadata().map_err(io)?;
+        if !meta.is_file() {
+            return Err(stale("Invalid hidden lockfile".into()));
+        }
+        let time = meta.modified().map_err(io)?;
+        let data = serde_json::from_slice(&fs::read(&path).map_err(io)?)
+            .map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
+        let lock = Self::from_json(data)?;
+        let mut dirs = HashSet::from([modules]);
+        for (loc, node) in actual.inventory.iter() {
+            if loc.is_empty() {
+                continue;
+            }
+            if !loc.split('/').all(|part| {
+                !part.is_empty() && !matches!(part, "." | "..") && !part.contains(['\\', ':'])
+            }) {
+                return Err(stale(format!("invalid location: {loc}")));
+            }
+            let entry = lock
+                .packages
+                .get(loc)
+                .ok_or_else(|| stale(format!("missing from lockfile: {loc}")))?;
+            if !node.errors.is_empty()
+                || node.target.is_some() != (entry["link"] == true)
+                || node
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| entry["resolved"] != target.as_str())
+                || (node.target.is_none() && node.package["version"] != entry["version"])
+            {
+                return Err(stale(format!("metadata changed: {loc}")));
+            }
+            let dir = root.join(loc);
+            if let Some(parent) = dir.parent() {
+                if parent.ends_with("node_modules")
+                    || parent
+                        .file_name()
+                        .is_some_and(|p| p.to_string_lossy().starts_with('@'))
+                {
+                    dirs.insert(parent.to_path_buf());
+                }
+            }
+            dirs.insert(dir);
+        }
+        for dir in dirs {
+            if dir.symlink_metadata().map_err(io)?.modified().map_err(io)? > time {
+                return Err(stale(format!(
+                    "out of date, updated: {}",
+                    dir.strip_prefix(root).unwrap_or(&dir).display()
+                )));
+            }
+        }
+        for loc in lock.packages.keys() {
+            if actual.inventory.get(loc).is_none() {
+                return Err(stale(format!("missing from node_modules: {loc}")));
+            }
+        }
+        Ok(lock)
+    }
+}
