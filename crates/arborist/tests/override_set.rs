@@ -115,3 +115,116 @@ fn reference_override_preserves_original_manifest_and_lock() {
     .unwrap();
     assert_eq!(next.lockfile_v3().unwrap(), lock);
 }
+
+#[test]
+fn child_rule_matching_uses_raw_alias_git_and_local_specs() {
+    let rules = OverrideSet::new(&json!({
+        "foo":{"bar":"$bar"},
+        "baz@^1.0.0":{"buzz@^1.0.0":"$buzz"}
+    }))
+    .unwrap();
+    let foo = rules.get_edge_rule(0, "foo", "^1.0.0");
+    let baz = rules.get_edge_rule(0, "baz", "^1.0.0");
+    for spec in [
+        "1.0.0",
+        "file:../bar",
+        "file:../bar.tgz",
+        "npm:bar2@^1.0.0",
+        "github:foo/bar",
+    ] {
+        assert_eq!(
+            rules.rule(rules.get_edge_rule(foo, "bar", spec)).value,
+            "$bar"
+        );
+    }
+    for spec in [
+        "1.0.0",
+        "file:../buzz",
+        "file:../buzz.tgz",
+        "npm:buzz2@^1.0.0",
+        "github:baz/buzz#semver:^1.0.0",
+        "latest",
+    ] {
+        assert_eq!(
+            rules.rule(rules.get_edge_rule(baz, "buzz", spec)).value,
+            "$buzz"
+        );
+    }
+    for spec in [
+        "npm:buzz2@^2.0.0",
+        "github:baz/buzz#semver:^2.0.0",
+        "github:baz/buzz",
+    ] {
+        assert_eq!(rules.get_edge_rule(baz, "buzz", spec), baz);
+    }
+}
+
+#[test]
+fn empty_or_omitted_rule_is_wildcard() {
+    let set = OverrideSet::new(&json!({"foo":{".":""},"bar":{}})).unwrap();
+    for name in ["foo", "bar"] {
+        assert_eq!(set.rule(set.get_edge_rule(0, name, "^1")).value, "*");
+    }
+}
+
+#[test]
+fn conflicts_require_disjoint_ranges_for_the_same_key() {
+    for (left, right, want) in [
+        ("^4", "^4.17", false),
+        ("4.17.21", "4.17.21", false),
+        ("4", "5", true),
+        ("$ref1", "$ref2", false),
+        ("$ref1", "4.17.21", false),
+        ("github:user/repo", "file:./local", false),
+    ] {
+        let set = OverrideSet::new(&json!({"a":{"lodash":left},"b":{"lodash":right}})).unwrap();
+        let children = &set.rule(0).children;
+        assert_eq!(
+            set.have_conflicting_rules(children["a"], children["b"]),
+            want
+        );
+    }
+}
+
+#[test]
+fn incompatible_sibling_overrides_nest_the_conflicting_provider() {
+    let root = json!({"dependencies":{"foo":"1","bar":"1"},"overrides":{"foo":{"shared":"1"},"bar":{"shared":"2"}}});
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        Ok(match edge.name.as_str() {
+            "foo" | "bar" => {
+                json!({"name":edge.name,"version":"1.0.0","dependencies":{"shared":"*"}})
+            }
+            "shared" => json!({"name":"shared","version":format!("{}.0.0",edge.spec)}),
+            _ => panic!("unexpected dependency"),
+        })
+    })
+    .unwrap();
+    for (name, version) in [("foo", "1.0.0"), ("bar", "2.0.0")] {
+        let edge = &tree
+            .inventory
+            .get(&format!("node_modules/{name}"))
+            .unwrap()
+            .edges_out["shared"];
+        assert_eq!(edge.raw_spec, "*");
+        assert!(tree.edge_valid(edge));
+        assert_eq!(
+            tree.inventory
+                .get(edge.to.as_deref().unwrap())
+                .unwrap()
+                .version
+                .as_deref(),
+            Some(version)
+        );
+    }
+}
+
+#[test]
+fn unresolved_reference_is_an_override_error() {
+    let root = json!({"dependencies":{"a":"1"},"overrides":{"a":{"b":"$missing"}}});
+    let err = Arborist::build_ideal_tree(root, |_| {
+        Ok(json!({"name":"a","version":"1.0.0","dependencies":{"b":"1"}}))
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EOVERRIDE");
+    assert_eq!(err.message, "Unable to resolve reference $missing");
+}

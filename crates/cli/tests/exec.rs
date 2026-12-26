@@ -272,3 +272,21 @@ fn registry_requires_yes_and_uses_disposable_prefix() {
     }
     worker.join().unwrap();
 }
+
+#[test]
+fn forwarded_prefix_after_binary_is_not_an_exec_option() {
+    let tmp = fixture();
+    for args in [
+        vec!["--", "tool", "--prefix", "absent"],
+        vec!["tool", "--prefix", "absent"],
+        vec!["--package", "@npmcli/foo", "tool", "--prefix", "absent"],
+        vec!["@npmcli/foo@1", "--prefix", "absent"],
+    ] {
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7), "{args:?}: {out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+            "app npx\n--prefix\nabsent\n"
+        );
+    }
+}

@@ -10,7 +10,11 @@ pub mod classes {
     pub mod range;
     pub mod semver;
 }
-pub use classes::{comparator::Comparator, range::Range, semver::SemVer};
+pub use classes::{
+    comparator::Comparator,
+    range::{Range, RangeInput},
+    semver::SemVer,
+};
 pub mod functions;
 pub mod ranges;
 pub use functions::*;

@@ -159,26 +159,108 @@ fn remove_one(base: &Path, name: &str, dry: bool) -> Result<bool, String> {
         return Ok(true);
     }
     paths.push(path);
+    replace(base, &paths, || Ok(()))?;
+    Ok(true)
+}
+
+fn replace(
+    base: &Path,
+    paths: &[PathBuf],
+    place: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let retired = tempfile::tempdir_in(base).map_err(io_error)?;
-    for (i, source) in paths.iter().enumerate() {
-        if let Err(err) = fs::rename(source, retired.path().join(i.to_string())) {
-            for j in (0..i).rev() {
-                if let Err(e) = fs::rename(retired.path().join(j.to_string()), &paths[j]) {
-                    return Err(format!(
-                        "Rollback failed: {e}. Recover files from {}",
-                        retired.keep().display()
-                    ));
-                }
+    let mut moved = 0;
+    let result = paths
+        .iter()
+        .enumerate()
+        .try_for_each(|(i, source)| {
+            fs::rename(source, retired.path().join(i.to_string())).map_err(io_error)?;
+            moved += 1;
+            Ok(())
+        })
+        .and_then(|()| place());
+    if let Err(err) = result {
+        for j in (0..moved).rev() {
+            if paths[j].symlink_metadata().is_ok()
+                || fs::rename(retired.path().join(j.to_string()), &paths[j]).is_err()
+            {
+                return Err(format!(
+                    "{err}. Rollback failed. Recover files from {}",
+                    retired.keep().display()
+                ));
             }
-            return Err(io_error(err));
+        }
+        return Err(err);
+    }
+    retired.close().map_err(io_error)
+}
+
+fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
+    super::link::check(name)?;
+    let modules = base.join("node_modules");
+    let target = modules.join(name);
+    if modules.is_symlink() || target.is_symlink() || target.parent().is_some_and(Path::is_symlink)
+    {
+        return Err("EINVALIDLOCATION: unexpected symlink".into());
+    }
+    if !target.try_exists().map_err(io_error)? {
+        return Ok(false);
+    }
+    let old = PackageJson::load(&target)?.content;
+    if old["name"] != name {
+        return Err("Package name mismatch".into());
+    }
+    let next = modpkg_pacote::registry::manifest(cfg, name, cfg.get("tag").unwrap_or("latest"))?;
+    let version = |pkg: &serde_json::Value| {
+        modpkg_node_semver::SemVer::parse(pkg["version"].as_str().unwrap_or_default())
+            .map_err(|e| e.to_string())
+    };
+    let wanted = version(&next)?;
+    if wanted <= version(&old)? {
+        return Ok(false);
+    }
+    if cfg.get("dry-run") == Some("true") {
+        return Ok(true);
+    }
+    // Build a new prefix before removing any of the existing files.
+    let stage = tempfile::tempdir_in(base).map_err(io_error)?;
+    let staged_base = if cfg!(windows) {
+        stage.path().to_owned()
+    } else {
+        stage.path().join("lib")
+    };
+    install_one(cfg, &staged_base, &format!("{name}@{wanted}"), false)?;
+    let source = staged_base.join("node_modules").join(name);
+    let manifest = PackageJson::load(&source)?.content;
+    if manifest["name"] != name || version(&manifest)? != wanted {
+        return Err("EMANIFESTMISMATCH".into());
+    }
+    let mut retired = modpkg_bin_links::owned_paths(&target, &old).map_err(io_error)?;
+    let bins = cfg.get("bin-links") != Some("false");
+    if bins {
+        for dest in get_paths(&target, &manifest, true, true).map_err(io_error)? {
+            if !retired.contains(&dest) && dest.symlink_metadata().is_ok() {
+                return Err(format!("EEXIST: {}", dest.display()));
+            }
         }
     }
-    retired.close().map_err(io_error)?;
+    retired.push(target.clone());
+    replace(base, &retired, || {
+        fs::rename(&source, &target).map_err(io_error)?;
+        if bins && let Err(err) = BinLinks::default().link(&target, &manifest, true, true, false) {
+            for bin in modpkg_bin_links::owned_paths(&target, &manifest).map_err(io_error)? {
+                fs::remove_file(bin).map_err(io_error)?;
+            }
+            fs::rename(&target, &source).map_err(io_error)?;
+            return Err(io_error(err));
+        }
+        Ok(())
+    })?;
     Ok(true)
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
-    if !matches!(cmd, "install" | "uninstall") {
+    if !matches!(cmd, "install" | "uninstall" | "update") {
         return Err(format!("ENOTSUP: global {cmd}"));
     }
     let mut specs = Vec::new();
@@ -217,6 +299,20 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     };
     if !prefix.is_absolute() || prefix.is_symlink() || base.is_symlink() {
         return Err("Expected an absolute global prefix without symlinks".into());
+    }
+    if cmd == "update" {
+        let mut changed = 0;
+        for name in specs {
+            if update_one(&cfg, &base, name)? {
+                changed += 1;
+            }
+        }
+        if cfg.get("json") == Some("true") {
+            println!("{}", json!({"changed":changed}));
+        } else {
+            println!("changed {changed} packages");
+        }
+        return Ok(());
     }
     if cmd == "uninstall" {
         let mut removed = 0;

@@ -1,23 +1,9 @@
 //! Local and opt-in registry npm exec, from npm/cli lib/commands/exec.js.
 pub fn exec(args: &[String]) -> Result<i32, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    // Once the executable is present, all remaining arguments belong to it.
-    let mut index = 0;
-    while let Some(arg) = args.get(index) {
-        match arg.as_str() {
-            "--" => {
-                index = args.len();
-                break;
-            }
-            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
-            | "--min-release-age" | "--workspace" | "-w" | "--package" | "--call" | "-c"
-            | "--script-shell" => index += 2,
-            a if a.starts_with('-') => index += 1,
-            _ => break,
-        }
-    }
+    let index = crate::utils::cmd_list::exec_options_end(args);
     let mut cli_args = args.to_vec();
-    if index < args.len() {
+    if args.get(index).is_some_and(|arg| arg != "--") {
         cli_args.insert(index, "--".into())
     }
     let selection = super::workspaces::select(&cli_args)?;

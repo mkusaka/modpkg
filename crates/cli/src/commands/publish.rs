@@ -1,4 +1,4 @@
-//! Local directory subset of npm/cli lib/commands/publish.js.
+//! Local directory and tarball subset of npm/cli lib/commands/publish.js.
 use modpkg_libnpmpublish::Options;
 use serde_json::Map;
 use std::path::PathBuf;
@@ -117,7 +117,12 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
     };
     let paths = targets
         .iter()
-        .map(|(_, path)| path.canonicalize().map_err(|e| e.to_string()))
+        .map(|(_, path)| {
+            if path.is_symlink() && path.is_file() {
+                return Err("Refusing a symlinked archive".to_owned());
+            }
+            path.canonicalize().map_err(|e| e.to_string())
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let mut result = Map::new();
     for ((workspace, _), root) in targets.iter().zip(&paths) {

@@ -238,6 +238,10 @@ fn simplified_ranges() {
         ("2.1 || 2.2 || 2.3", "2.1.0 - 2.3.1"),
     ] {
         assert_eq!(simplify(&versions, r).as_deref(), Ok(expected));
+        assert_eq!(
+            simplify(&versions, &Range::parse(r).unwrap()).as_deref(),
+            Ok(expected)
+        );
     }
 }
 

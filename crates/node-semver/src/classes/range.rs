@@ -318,3 +318,55 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
     }
     Ok(out)
 }
+
+/// Inputs understood by the upstream Range constructor. Option-compatible
+/// objects can be used directly, while differing options require reparsing.
+#[derive(Debug, Clone, Copy)]
+pub enum RangeInput<'a> {
+    Raw(&'a str),
+    Parsed(&'a Range),
+    Comparator(&'a Comparator),
+}
+
+impl<'a> From<&'a str> for RangeInput<'a> {
+    fn from(raw: &'a str) -> Self {
+        Self::Raw(raw)
+    }
+}
+
+impl<'a> From<&'a String> for RangeInput<'a> {
+    fn from(raw: &'a String) -> Self {
+        Self::Raw(raw)
+    }
+}
+
+impl<'a> From<&'a Range> for RangeInput<'a> {
+    fn from(range: &'a Range) -> Self {
+        Self::Parsed(range)
+    }
+}
+
+impl<'a> From<&'a Comparator> for RangeInput<'a> {
+    fn from(comparator: &'a Comparator) -> Self {
+        Self::Comparator(comparator)
+    }
+}
+
+impl Range {
+    pub fn from_input<'a>(
+        input: impl Into<RangeInput<'a>>,
+        options: Options,
+    ) -> Result<std::borrow::Cow<'a, Self>, Error> {
+        use std::borrow::Cow;
+        match input.into() {
+            RangeInput::Parsed(r) if r.options == options => Ok(Cow::Borrowed(r)),
+            RangeInput::Parsed(r) => Self::parse_with(&r.raw, options).map(Cow::Owned),
+            RangeInput::Raw(raw) => Self::parse_with(raw, options).map(Cow::Owned),
+            RangeInput::Comparator(c) => Ok(Cow::Owned(Self {
+                raw: c.to_string(),
+                set: vec![Arc::from([c.clone()])],
+                options,
+            })),
+        }
+    }
+}

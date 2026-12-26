@@ -1,14 +1,27 @@
-use crate::{Comparator, Error, Options, Range, SemVer};
+use crate::{Comparator, Error, Options, Range, RangeInput, SemVer};
 
-pub fn subset(sub: &str, dom: &str) -> Result<bool, Error> {
+pub fn subset<'a>(
+    sub: impl Into<RangeInput<'a>>,
+    dom: impl Into<RangeInput<'a>>,
+) -> Result<bool, Error> {
     subset_with(sub, dom, Options::default())
 }
-pub fn subset_with(sub: &str, dom: &str, o: Options) -> Result<bool, Error> {
-    if sub == dom {
+pub fn subset_with<'a>(
+    sub: impl Into<RangeInput<'a>>,
+    dom: impl Into<RangeInput<'a>>,
+    o: Options,
+) -> Result<bool, Error> {
+    let (sub, dom) = (sub.into(), dom.into());
+    if match (sub, dom) {
+        (RangeInput::Raw(a), RangeInput::Raw(b)) => a == b,
+        (RangeInput::Parsed(a), RangeInput::Parsed(b)) => std::ptr::eq(a, b),
+        (RangeInput::Comparator(a), RangeInput::Comparator(b)) => std::ptr::eq(a, b),
+        _ => false,
+    } {
         return Ok(true);
     }
-    let sub = Range::parse_with(sub, o)?;
-    let dom = Range::parse_with(dom, o)?;
+    let sub = Range::from_input(sub, o)?;
+    let dom = Range::from_input(dom, o)?;
     let min = [Comparator::parse_with(
         if o.include_prerelease {
             ">=0.0.0-0"
@@ -20,6 +33,10 @@ pub fn subset_with(sub: &str, dom: &str, o: Options) -> Result<bool, Error> {
     let mut saw_non_null = false;
     'outer: for a in &sub.set {
         for b in &dom.set {
+            if std::sync::Arc::ptr_eq(a, b) {
+                saw_non_null = true;
+                continue 'outer;
+            }
             let result = simple_subset(a, b, o, &min);
             saw_non_null |= result.is_some();
             if result == Some(true) {

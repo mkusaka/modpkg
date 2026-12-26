@@ -1,5 +1,15 @@
 //! Modified port of npm/cli lib/utils/cmd-list.js.
 //! Include unimplemented commands in ambiguity checks.
+use std::{path::PathBuf, sync::OnceLock};
+
+// A prefix changes where npm resolves the project. INIT_CWD still names
+// the directory in which the user invoked the CLI.
+static INVOCATION_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn invocation_directory() -> Option<&'static std::path::Path> {
+    INVOCATION_DIRECTORY.get().map(PathBuf::as_path)
+}
+
 const NAMES: &[(&str, &str)] = &[
     ("access", "access"),
     ("approve-scripts", "approve-scripts"),
@@ -146,6 +156,23 @@ pub fn deref(name: &str) -> Option<&'static str> {
     matches.next().is_none().then_some(*command)
 }
 
+// npm exec accepts either an explicit separator or a positional executable.
+// All tokens after either belong to the child, including npm option names.
+pub fn exec_options_end(args: &[String]) -> usize {
+    let mut index = 0;
+    while let Some(arg) = args.get(index) {
+        match arg.as_str() {
+            "--" => break,
+            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
+            | "--min-release-age" | "--workspace" | "-w" | "--package" | "--call" | "-c"
+            | "--script-shell" | "--prefix" => index += 2,
+            a if a.starts_with('-') => index += 1,
+            _ => break,
+        }
+    }
+    index.min(args.len())
+}
+
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut i = 0;
     let mut prefixes = Vec::new();
@@ -177,7 +204,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             "--save-prefix" | "--tag" | "--loglevel" | "--node-gyp" | "--script-shell"
             | "--registry" | "--cache" | "-w" | "--workspace" | "--omit" | "--include" => i += 2,
             "--prefix" => {
-                prefixes.push((i..i + 2, args.get(i + 1).ok_or("Missing prefix")?.clone()));
+                let value = args
+                    .get(i + 1)
+                    .filter(|arg| !arg.is_empty() && *arg != "--")
+                    .ok_or("Missing prefix")?;
+                prefixes.push((i..i + 2, value.clone()));
                 i += 2;
             }
             s if s.starts_with("--prefix=") => {
@@ -193,7 +224,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         let name = args.remove(i);
         let command = deref(&name).unwrap_or(&name).to_owned();
         // Arguments after the separator belong to the child process.
-        let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        let end = if command == "exec" {
+            exec_options_end(args)
+        } else {
+            args.iter().position(|a| a == "--").unwrap_or(args.len())
+        };
         if matches!(
             command.as_str(),
             "install"
@@ -212,7 +247,24 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 | "pack"
         ) {
             while i < end {
-                if args[i] == "--prefix" {
+                if matches!(
+                    args[i].as_str(),
+                    "--workspace" | "-w" | "--node-gyp" | "--loglevel" | "--script-shell"
+                ) || (command == "exec"
+                    && matches!(
+                        args[i].as_str(),
+                        "--call"
+                            | "-c"
+                            | "--package"
+                            | "--registry"
+                            | "--cache"
+                            | "--fetch-retries"
+                            | "--fetch-timeout"
+                            | "--min-release-age"
+                    ))
+                {
+                    i += 2;
+                } else if args[i] == "--prefix" {
                     let path = args
                         .get(i + 1)
                         .filter(|p| !p.is_empty() && *p != "--")
@@ -236,6 +288,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             )
         {
             if let Some((_, path)) = prefixes.last() {
+                let _ =
+                    INVOCATION_DIRECTORY.set(std::env::current_dir().map_err(|e| e.to_string())?);
                 std::env::set_current_dir(path).map_err(|e| e.to_string())?;
             }
             for (range, _) in prefixes.into_iter().rev() {

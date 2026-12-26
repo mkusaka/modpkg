@@ -1260,3 +1260,48 @@ fn nested_workspace_rejects_redirected_node_modules_before_extraction() {
     );
     p.assert_preserved();
 }
+
+#[test]
+fn malformed_lock_entries_do_not_reach_extraction_or_disappear_during_install() {
+    let p = Project::new("invalid-lock-shapes");
+    for bad in [
+        Value::Null,
+        json!({"optional":true}),
+        json!({"version":"latest"}),
+        json!({"version":1}),
+        json!({"version":"1.0.0","integrity":{}}),
+        json!({"version":"1.0.0","link":"false"}),
+        json!({"version":"1.0.0","peer":"true"}),
+        json!({"version":"1.0.0","dependencies":{"b":true}}),
+        json!({"version":"1.0.0","dependencies":[]}),
+    ] {
+        let mut lock = lockfile();
+        lock["packages"]["node_modules/a"] = bad.clone();
+        p.write(&lock);
+        let err =
+            p.0.reify(|_, _| panic!("malformed lock must not extract"))
+                .unwrap_err();
+        assert_eq!(err.code, "EINVALIDLOCK", "{bad:?}");
+        assert_eq!(
+            p.0.load_virtual_for_install().unwrap_err().code,
+            "EINVALIDLOCK"
+        );
+        p.assert_preserved();
+    }
+}
+
+#[test]
+fn wildcard_dependencies_require_a_concrete_lock_version() {
+    let p = Project::new("wildcard-invalid-lock");
+    let mut lock = lockfile();
+    lock["packages"][""]["dependencies"]["a"] = "*".into();
+    fs::write(
+        p.0.path.join("package.json"),
+        lock["packages"][""].to_string(),
+    )
+    .unwrap();
+    lock["packages"]["node_modules/a"]["version"] = "not-a-version".into();
+    p.write(&lock);
+    assert_eq!(p.0.frozen_tree().unwrap_err().code, "EINVALIDLOCK");
+    p.assert_preserved();
+}

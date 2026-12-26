@@ -1,4 +1,4 @@
-//! Directory publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
+//! Directory and tarball publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
 //! and lib/commands/publish.js.
 mod unpublish;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -39,6 +39,11 @@ fn check_manifest(root: &Path, opts: &Options) -> Result<(Value, String, String)
         return Err("Refusing symlinked package.json".into());
     }
     let manifest = PackageJson::load(root)?.content;
+    let (tag, access) = settings(root, &manifest, opts)?;
+    Ok((manifest, tag, access))
+}
+
+fn settings(root: &Path, manifest: &Value, opts: &Options) -> Result<(String, String), String> {
     if manifest["private"] == true {
         return Err("EPRIVATE: This package has been marked as private".into());
     }
@@ -83,8 +88,7 @@ fn check_manifest(root: &Path, opts: &Options) -> Result<(Value, String, String)
             "You must specify a tag using --tag when publishing a prerelease version.".into(),
         );
     }
-    let (tag, access) = (tag.to_owned(), access.to_owned());
-    Ok((manifest, tag, access))
+    Ok((tag.to_owned(), access.to_owned()))
 }
 
 fn lifecycle(
@@ -117,6 +121,9 @@ pub fn publish(
     workspaces: &[PathBuf],
     registry: Option<(&str, &Config)>,
 ) -> Result<Report, String> {
+    if root.is_file() {
+        return publish_tarball(root, opts, registry);
+    }
     let dry = registry.is_none();
     let (manifest, _, _) = check_manifest(root, opts)?;
     let endpoint = registry
@@ -153,31 +160,7 @@ pub fn publish(
         if confirmed != target {
             return Err("EMANIFESTMISMATCH: package name changed during packing".into());
         }
-        check_registry_versions(
-            &base,
-            config,
-            &manifest,
-            opts.tag.is_none()
-                && opts.default_tag.is_none()
-                && manifest["publishConfig"]["tag"].is_null(),
-        )?;
-        let payload = build_metadata(&base, &archive, &tag, &access)?;
-        if opts.stage {
-            let bytes = post_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
-            let reply: Value = serde_json::from_slice(&bytes)
-                .map_err(|_| "Invalid stage response after upload")?;
-            let id = reply["stageId"]
-                .as_str()
-                .filter(|id| {
-                    !id.is_empty()
-                        && id.len() <= 128
-                        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                })
-                .ok_or("Missing or invalid stage ID after upload")?;
-            archive.contents["stageId"] = id.into();
-        } else {
-            put_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
-        }
+        upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
     }
     lifecycle(root, &manifest, "publish", opts, dry)?;
     lifecycle(root, &manifest, "postpublish", opts, dry)?;
@@ -343,4 +326,83 @@ fn check_registry_versions(
         ));
     }
     Ok(())
+}
+
+fn upload(
+    archive: &mut Archive,
+    opts: &Options,
+    config: &Config,
+    base: &Url,
+    target: &Url,
+    tag: &str,
+    access: &str,
+) -> Result<(), String> {
+    check_registry_versions(
+        base,
+        config,
+        &archive.manifest,
+        opts.tag.is_none()
+            && opts.default_tag.is_none()
+            && archive.manifest["publishConfig"]["tag"].is_null(),
+    )?;
+    let payload = build_metadata(base, archive, tag, access)?;
+    if opts.stage {
+        let bytes = post_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
+        let reply: Value =
+            serde_json::from_slice(&bytes).map_err(|_| "Invalid stage response after upload")?;
+        let id = reply["stageId"]
+            .as_str()
+            .filter(|id| {
+                !id.is_empty()
+                    && id.len() <= 128
+                    && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            })
+            .ok_or("Missing or invalid stage ID after upload")?;
+        archive.contents["stageId"] = id.into();
+    } else {
+        put_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+// npm publish <tarball> uses the supplied bytes and skips all directory hooks.
+fn publish_tarball(
+    path: &Path,
+    opts: &Options,
+    registry: Option<(&str, &Config)>,
+) -> Result<Report, String> {
+    let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.len() > 256 * 1024 * 1024 {
+        return Err("Expected a regular package archive up to 256 MiB".into());
+    }
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let (contents, manifest) =
+        modpkg_libnpmpack::inspect_manifest(&data).map_err(|e| e.to_string())?;
+    if manifest.get("patchedDependencies").is_some() {
+        return Err("Refusing to publish an archive containing patchedDependencies".into());
+    }
+    if contents["files"].as_array().is_some_and(|files| {
+        files.iter().any(|file| {
+            file["path"]
+                .as_str()
+                .is_some_and(|p| p.split('/').any(|part| part.eq_ignore_ascii_case(".npmrc")))
+        })
+    }) {
+        return Err("Refusing to publish an archive containing .npmrc".into());
+    }
+    let (tag, access) = settings(path, &manifest, opts)?;
+    let mut archive = Archive {
+        contents,
+        manifest,
+        data,
+    };
+    if let Some((raw, config)) = registry {
+        let (base, target) = endpoint(raw, config, &archive.manifest, opts.stage)?;
+        upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
+    }
+    Ok(Report {
+        tag,
+        access,
+        contents: archive.contents,
+    })
 }

@@ -168,8 +168,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "publish",
-        "[directory] (--dry-run | --registry url) [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
-        "Preview a package or upload one local package to an explicit registry. Dry runs still run lifecycle scripts unless disabled. Workspace support is limited to dry runs.",
+        "[directory|tarball] (--dry-run | --registry url) [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
+        "Preview a package or upload one local package to an explicit registry. Directory previews run lifecycle scripts unless disabled. Tarballs skip all hooks. Workspace support is limited to dry runs.",
     ),
     (
         "pack",

@@ -37,6 +37,78 @@ impl Shrinkwrap {
         {
             return Err(Error::new("ENOTSUP", "Unsupported lockfile metadata"));
         }
+        // Validate before rebuilding or pruning. An unused malformed record
+        // must not disappear on an ordinary install or package-lock-only edit.
+        for (location, meta) in &self.packages {
+            if !location.is_empty()
+                && location.split('/').any(|part| {
+                    matches!(part, "" | "." | "..")
+                        || part.contains(['\\', ':', '\0'])
+                        || part.ends_with([' ', '.'])
+                })
+            {
+                return Err(Error::new("EINVALIDLOCATION", location));
+            }
+            let invalid =
+                |field: &str| Error::new("EINVALIDLOCK", format!("Invalid {field} at {location}"));
+            let fields = meta.as_object().ok_or_else(|| invalid("package record"))?;
+            for key in ["name", "version", "resolved", "integrity"] {
+                if fields.get(key).is_some_and(|v| !v.is_string()) {
+                    return Err(invalid(key));
+                }
+            }
+            for key in [
+                "link",
+                "inBundle",
+                "hasInstallScript",
+                "hasShrinkwrap",
+                "dev",
+                "devOptional",
+                "extraneous",
+                "optional",
+                "peer",
+            ] {
+                if fields.get(key).is_some_and(|v| !v.is_boolean()) {
+                    return Err(invalid(key));
+                }
+            }
+            for key in [
+                "dependencies",
+                "devDependencies",
+                "peerDependencies",
+                "optionalDependencies",
+            ] {
+                if let Some(deps) = fields.get(key) {
+                    if !deps.as_object().is_some_and(|m| {
+                        m.iter()
+                            .all(|(name, value)| !name.is_empty() && value.is_string())
+                    }) {
+                        return Err(invalid(key));
+                    }
+                }
+            }
+            if let Some(patch) = fields.get("patched") {
+                if !patch["integrity"].is_string() || !patch["path"].is_string() {
+                    return Err(invalid("patched"));
+                }
+            }
+            if (location.starts_with("node_modules/") || location.contains("/node_modules/"))
+                && meta["link"] != true
+            {
+                let version = meta["version"].as_str().ok_or_else(|| invalid("version"))?;
+                if modpkg_node_semver::SemVer::parse_with(
+                    version,
+                    modpkg_node_semver::Options {
+                        loose: true,
+                        ..Default::default()
+                    },
+                )
+                .is_err()
+                {
+                    return Err(invalid("version"));
+                }
+            }
+        }
         Ok(())
     }
 

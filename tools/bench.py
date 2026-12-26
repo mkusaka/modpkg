@@ -42,6 +42,8 @@ class Registry(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = payload[self.path]
+        if args.delay_ms:
+            time.sleep(args.delay_ms / 1000)
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -74,7 +76,10 @@ parser.add_argument("oracle", type=Path)
 parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--count", type=int, default=50)
 parser.add_argument("--runs", type=int, default=5)
+parser.add_argument("--delay-ms", type=int, default=0, help="Loopback response delay per archive")
 args = parser.parse_args()
+if args.delay_ms < 0:
+    parser.error("delay must be nonnegative")
 if min(args.count, args.runs) < 1:
     parser.error("counts must be positive")
 deps = {f"fixture-{i}": "1.0.0" for i in range(args.count)}
@@ -110,6 +115,6 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
             for warm in (False, True):
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm))
     for (label, warm), times in samples.items():
-        print(json.dumps(dict(cli=label, packages=args.count, warm=warm,
+        print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               median_ms=statistics.median(times), samples_ms=times)))
     server.shutdown()

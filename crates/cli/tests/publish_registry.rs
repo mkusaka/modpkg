@@ -204,3 +204,35 @@ fn reject_http_otp_and_malformed_dry_run_before_upload() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn publish_tarball_preserves_bytes_without_running_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    fs::write(&manifest,r#"{"name":"archive","version":"1.2.3","scripts":{"prepublishOnly":"exit 12","prepare":"exit 13","publish":"exit 14","postpublish":"exit 15"}}"#).unwrap();
+    let pack = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["pack", "--ignore-scripts", "--json"])
+        .output()
+        .unwrap();
+    assert!(pack.status.success(), "{pack:?}");
+    let details: Value = serde_json::from_slice(&pack.stdout).unwrap();
+    fs::remove_file(&manifest).unwrap();
+    let filename = "archive-1.2.3.tgz";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/npm/", listener.local_addr().unwrap());
+    let server = request(listener, "201 Created");
+    let out = invoke(root, &url, &[filename, "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let req = server.join().unwrap();
+    assert_eq!(req[0].0, "GET /npm/archive");
+    assert_eq!(req[1].0, "PUT /npm/archive");
+    let dist = &req[1].1["versions"]["1.2.3"]["dist"];
+    assert_eq!(dist["integrity"], details["archive"]["integrity"]);
+    assert_eq!(dist["shasum"], details["archive"]["shasum"]);
+    assert_eq!(
+        req[1].1["_attachments"][filename]["length"],
+        fs::metadata(root.join(filename)).unwrap().len()
+    );
+}

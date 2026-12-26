@@ -15,6 +15,9 @@ pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String
         ),
         ("npm_config_npm_version".into(), NPM_VERSION.into()),
     ]);
+    if let Some(dir) = crate::utils::cmd_list::invocation_directory() {
+        env.insert("INIT_CWD".into(), dir.to_string_lossy().into_owned());
+    }
     if let Some(p) = cfg.get("prefix") {
         env.insert("npm_config_global_prefix".into(), p.into());
     }

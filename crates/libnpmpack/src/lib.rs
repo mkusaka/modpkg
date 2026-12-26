@@ -1,7 +1,7 @@
 //! Local directory packing from libnpmpack, pacote/lib/dir and npm/cli/lib/utils/tar.
 mod inspect;
 use flate2::{Compression, write::GzEncoder};
-pub use inspect::inspect;
+pub use inspect::{inspect, inspect_manifest};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::{Value, json};

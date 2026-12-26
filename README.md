@@ -47,13 +47,19 @@ cargo test --workspace --locked --doc
 - Install registry packages or local archives using `mod install -g <spec>`
   and remove matching packages with `mod uninstall -g <name>`. Use an isolated
   absolute `--prefix`. Existing packages and bin collisions are rejected.
-  Global updates, aliases during removal and linked package removal are incomplete.
+  Update a named registry package with `mod update -g <name>`. The replacement
+  is staged before the previous installation is retired. Updating all global
+  packages at once, aliases during removal and linked package removal are unsupported.
+- Inspect advisories with `mod audit`. Preview repairs with `mod audit fix --dry-run`.
+  Repairs require an in-range version, unchanged outgoing dependency requirements
+  and a second advisory check. Use `--package-lock-only` to skip reinstallation.
 - Preview with `mod install --dry-run --json` or
   `mod publish --dry-run --ignore-scripts`. Publish previews without
   `--ignore-scripts` may run lifecycle scripts.
 - `mod publish --registry <url>` and `mod dist-tag add` or `rm` can write to
-  a registry. Uploads require an explicit registry and support a single
-  directory. Tests use loopback servers. No production publish has been tested.
+  a registry. Publish and unpublish require an explicit registry for writes.
+  A publish accepts one directory or archive. Removing the final version requires
+  `--force`. Tests use loopback servers. No production publish has been tested.
 - Run `mod help` for the current command list and `mod help <command>` for usage.
 - Options, diagnostics, output, edge cases and command coverage differ from npm.
   A successful local test suite does not certify npm compatibility.
@@ -76,12 +82,14 @@ python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compa
 
 The differential test checks local help against the command list in the pinned npm release. It uses isolated projects and a loopback registry and
 compares package queries, installed payload files, lock mismatch rejection,
-offline replay, addition, removal and multi-workspace edits. The hidden lockfile is excluded from
+offline replay, range and alias edits, audit repair and multi-workspace edits.
+It also checks the global install, update and removal cycle in a temporary prefix. The hidden lockfile is excluded from
 the payload comparison. The benchmark uses small generated packages, disables
 scripts and npm audit, removes installed modules before each sample and reports
 wall-clock times. Tool order rotates on every round. The default extraction
 limit is eight online and one offline. Use `--maxsockets=1` for the serial
-baseline. The benchmark does not measure real network latency or application
+baseline. Add `--delay-ms 20` to delay each loopback archive response by
+20 milliseconds. Warm trials always use offline mode. The benchmark does not measure real network latency or application
 builds. Run the Rust workflow manually for a stable Cargo release benchmark
 after the OS matrix passes.
 

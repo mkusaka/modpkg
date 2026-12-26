@@ -235,6 +235,7 @@ impl Tree {
             if let Some(target) = &source.target {
                 queue.push_back((target.clone(), context));
             }
+            let mut resolved = Vec::new();
             for edge in source.edges_out.values_mut() {
                 let child = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
                 let rule = rules.rule(child);
@@ -266,7 +267,15 @@ impl Tree {
                     edge.override_key = Some(rule.key_spec.clone());
                 }
                 if let Some(to) = &edge.to {
-                    queue.push_back((to.clone(), child));
+                    resolved.push((edge.name.clone(), to.clone(), child));
+                }
+            }
+            // An ancestor provider may temporarily be visible through a
+            // sibling's incompatible override. Only propagate rule contexts
+            // through satisfied edges. Placement will nest the missing version.
+            for (name, to, child) in resolved {
+                if self.edge_valid(&self.inventory.nodes[&location].edges_out[&name]) {
+                    queue.push_back((to, child));
                 }
             }
         }

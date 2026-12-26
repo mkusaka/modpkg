@@ -183,3 +183,52 @@ fn workspace_validation_uses_root_dev_engines() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"));
 }
+
+#[test]
+fn prefix_changes_project_without_consuming_child_options_or_init_cwd() {
+    use serde_json::{Value, json};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("project");
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"example","scripts":{"test":"node show.cjs"},"bin":{"show":"show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("show.cjs"),r#"console.log(JSON.stringify([process.cwd(), process.env.INIT_CWD, process.env.npm_config_local_prefix, process.argv.slice(2)]))"#).unwrap();
+    for args in [
+        vec!["--prefix", "project", "t", "-s", "--"],
+        vec!["run", "test", "--prefix=project", "-s", "--"],
+        vec!["--prefix=project", "exec", "--", "show"],
+        vec!["exec", "--prefix", "project", "--", "show"],
+        vec!["x", "--prefix=project", "show"],
+    ] {
+        let forwarded = [
+            "--prefix",
+            "missing dir",
+            "--global",
+            "--prefix=elsewhere",
+            "--json",
+            "--workspace",
+            "ignored",
+        ];
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(temp.path())
+            .args(&args)
+            .args(forwarded)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let observed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(observed[3], json!(forwarded));
+        for (i, expected) in [dir.as_path(), temp.path(), dir.as_path()]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                fs::canonicalize(observed[i].as_str().unwrap()).unwrap(),
+                fs::canonicalize(expected).unwrap()
+            );
+        }
+    }
+}

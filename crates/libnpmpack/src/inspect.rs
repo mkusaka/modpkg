@@ -7,6 +7,10 @@ use std::{
 };
 
 pub fn inspect(data: &[u8]) -> io::Result<Value> {
+    inspect_manifest(data).map(|(contents, _)| contents)
+}
+
+pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
     let limit = 1024 * 1024 * 1024u64;
     let mut decoder = GzDecoder::new(data).take(limit);
     let mut manifest = Value::Null;
@@ -81,7 +85,8 @@ pub fn inspect(data: &[u8]) -> io::Result<Value> {
     });
     let shasum = modpkg_ssri::from_data(data, "sha1")?.hex_digest();
     let integrity = modpkg_ssri::from_data(data, "sha512")?.to_string();
-    Ok(
+    Ok((
         json!({"name":name,"version":version,"filename":filename,"id":format!("{name}@{version}"),"size":data.len(),"unpackedSize":unpacked,"files":files,"entryCount":files.len(),"bundled":bundled,"shasum":shasum,"integrity":integrity}),
-    )
+        manifest,
+    ))
 }

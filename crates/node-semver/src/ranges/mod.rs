@@ -1,4 +1,4 @@
-use crate::{Options, Range, SemVer};
+use crate::{Options, Range, RangeInput, SemVer};
 pub fn valid_range(s: &str) -> Option<String> {
     valid_range_with(s, Options::default())
 }
@@ -39,7 +39,7 @@ pub use min_version::{min_version, min_version_with};
 pub use outside::{gtr, ltr, outside};
 mod simplify;
 mod subset;
-pub use simplify::simplify;
+pub use simplify::{simplify, simplify_with};
 pub use subset::{subset, subset_with};
 
 pub fn max_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Option<&'a str> {
@@ -48,11 +48,18 @@ pub fn max_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Opt
 pub fn min_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Option<&'a str> {
     select(versions, r, false, o)
 }
-pub fn intersects(a: &str, b: &str) -> Result<bool, crate::Error> {
+pub fn intersects<'a>(
+    a: impl Into<RangeInput<'a>>,
+    b: impl Into<RangeInput<'a>>,
+) -> Result<bool, crate::Error> {
     intersects_with(a, b, Options::default())
 }
-pub fn intersects_with(a: &str, b: &str, o: Options) -> Result<bool, crate::Error> {
-    Ok(Range::parse_with(a, o)?.intersects(&Range::parse_with(b, o)?))
+pub fn intersects_with<'a>(
+    a: impl Into<RangeInput<'a>>,
+    b: impl Into<RangeInput<'a>>,
+    o: Options,
+) -> Result<bool, crate::Error> {
+    Ok(Range::from_input(a, o)?.intersects(Range::from_input(b, o)?.as_ref()))
 }
 pub fn to_comparators(s: &str) -> Result<Vec<Vec<String>>, crate::Error> {
     Ok(Range::parse(s)?

@@ -238,5 +238,18 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     expected = repair(Path(d) / "npm-repair", oracle, registry)
     found = repair(Path(d) / "mod-repair", [binary], registry)
     assert found == expected, (found, expected)
+    prefix = Path(d) / "global"
+    def global_run(*args):
+        subprocess.run([binary, *args, "-g", "--prefix", str(prefix), "--registry", registry,
+                        "--cache", str(Path(d) / "cache"), "--ignore-scripts"],
+                       cwd=d, check=True, timeout=30, stdout=subprocess.PIPE)
+    installed = (prefix if os.name == "nt" else prefix / "lib") / "node_modules/multi/package.json"
+    global_run("install", "multi@1.0.0")
+    global_run("update", "multi", "--dry-run")
+    assert json.loads(installed.read_text())["version"] == "1.0.0"
+    global_run("update", "multi")
+    assert json.loads(installed.read_text())["version"] == "2.0.0"
+    global_run("rm", "multi")
+    assert not installed.exists()
     srv.shutdown()
     print("pkg get, clean install, offline replay, lock mismatch and workspace edits passed")
