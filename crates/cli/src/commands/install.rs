@@ -434,7 +434,10 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         None
     } else {
         let resolved = ideal
-            .lockfile_with_version(lock_version)
+            .lockfile_for_install(
+                lock_version,
+                cfg.get("omit-lockfile-registry-resolved") == Some("true"),
+            )
             .map_err(|e| e.to_string())?;
         let reference = match previous.as_ref() {
             Some(bytes) => bytes,

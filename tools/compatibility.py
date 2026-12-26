@@ -66,6 +66,7 @@ class Registry(BaseHTTPRequestHandler):
                                   "dist-tags": {"latest": "2.0.0"}}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "public, max-age=600")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -77,6 +78,7 @@ class Registry(BaseHTTPRequestHandler):
                         base64.b64encode(hashlib.sha512(data).digest()).decode()}}}}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "public, max-age=600")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -252,6 +254,28 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     expected = repair(Path(d) / "npm-repair", oracle, registry)
     found = repair(Path(d) / "mod-repair", [binary], registry)
     assert found == expected, (found, expected)
+    for label, command in [("npm", oracle), ("mod", [binary])]:
+        project = Path(d) / (label + "-omit-resolved")
+        project.mkdir()
+        (project / "package.json").write_text('{"name":"app","version":"1.0.0"}')
+        options = ["--registry", registry, "--cache", str(project / "cache"),
+                   "--ignore-scripts", "--no-audit", "--no-fund"]
+        subprocess.run(command + ["install", "multi@1.0.0", "--omit-lockfile-registry-resolved"]
+                       + options, cwd=project, check=True, timeout=30, stdout=subprocess.PIPE)
+        path = project / "package-lock.json"
+        saved = json.loads(path.read_text())
+        meta = saved["packages"]["node_modules/multi"]
+        assert "resolved" not in meta and meta["integrity"].startswith("sha512-")
+        if label == "npm":
+            reference = saved
+        else:
+            assert saved == reference, (saved, reference)
+        # Prime the metadata representation requested by ci separately from install.
+        subprocess.run(command + ["ci"] + options, cwd=project, check=True,
+                       timeout=30, stdout=subprocess.PIPE)
+        subprocess.run(command + ["ci", "--offline"] + options, cwd=project, check=True,
+                       timeout=30, stdout=subprocess.PIPE)
+        assert json.loads(path.read_text()) == saved
     # Distribution fields may both be absent in an npm-generated lock.
     for label, command in [("npm", oracle), ("mod", [binary])]:
         project = Path(d) / (label + "-minimal")

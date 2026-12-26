@@ -94,6 +94,14 @@ impl Tree {
     }
 
     pub fn lockfile_with_version(&self, requested: Option<u64>) -> Result<Value, Error> {
+        self.lockfile_for_install(requested, false)
+    }
+
+    pub fn lockfile_for_install(
+        &self,
+        requested: Option<u64>,
+        omit_registry_resolved: bool,
+    ) -> Result<Value, Error> {
         if requested.is_some_and(|v| !(1..=3).contains(&v)) {
             return Err(Error::new(
                 "ELOCKFILEVERSION",
@@ -101,6 +109,22 @@ impl Tree {
             ));
         }
         let mut lock = self.package_table()?;
+        if omit_registry_resolved {
+            // Preserve explicit remote URLs, local sources and workspace links.
+            // Derive registry provenance from incoming requests, never the host.
+            for (loc, node) in self.inventory.iter() {
+                if node.target.is_none()
+                    && node.package["resolved"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
+                    && !self.registry_package_names(node).is_empty()
+                {
+                    if let Some(meta) = lock["packages"][loc].as_object_mut() {
+                        meta.shift_remove("resolved");
+                    }
+                }
+            }
+        }
         if self
             .inventory
             .iter()

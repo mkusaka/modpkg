@@ -290,7 +290,15 @@ impl Arborist {
             }) {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
-            if meta.get("resolved").is_none() && meta.get("integrity").is_none() {
+            if meta.get("resolved").is_none() {
+                // omit-lockfile-registry-resolved retains integrity. A present
+                // but invalid digest must not fall back to registry metadata.
+                if meta.get("integrity").is_some_and(|sri| {
+                    !sri.as_str()
+                        .is_some_and(|raw| modpkg_ssri::Integrity::parse(raw).is_ok())
+                }) {
+                    return Err(Error::new("EINTEGRITY", location));
+                }
                 // Verify the registry identity from resolved incoming edges
                 // after constructing the graph. Do not infer it from the path.
                 continue;
@@ -396,7 +404,9 @@ impl Arborist {
             for edge in node.edges_out.values() {
                 edge.check_remote()?;
                 // Frozen installs trust optional peer ranges in existing locks.
-                if frozen && edge.kind == crate::EdgeType::PeerOptional {
+                if (frozen && edge.kind == crate::EdgeType::PeerOptional)
+                    || tree.locked_optional_peer(edge)
+                {
                     continue;
                 }
                 if !tree.edge_valid(edge) {

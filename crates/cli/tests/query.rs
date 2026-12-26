@@ -122,3 +122,37 @@ fn virtual_workspace_paths_cannot_read_external_files() {
     assert!(!out.status.success());
     assert!(!String::from_utf8_lossy(&out.stdout).contains("external-fixture"));
 }
+
+#[test]
+fn bundled_selector_matches_workspace_link_but_reports_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"project","workspaces":["packages/*"],"dependencies":{"@org/a":"1"},"bundleDependencies":["@org/a"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":{
+            "":pkg,
+            "node_modules/@org/a":{"link":true,"resolved":"packages/a"},
+            "packages/a":{"name":"@org/a","version":"1.0.0"},
+            "node_modules/b":{"link":true,"resolved":"packages/b"},
+            "packages/b":{"name":"b","version":"1.0.0"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "query",
+            ".bundled",
+            "--package-lock-only",
+            "--expect-result-count=1",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let items: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(items[0]["location"], "packages/a");
+    assert_eq!(items[0]["inBundle"], false);
+}

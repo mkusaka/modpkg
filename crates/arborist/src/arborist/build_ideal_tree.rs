@@ -196,6 +196,13 @@ impl Arborist {
                     ));
                 }
                 let manifest = match peers.take(&edge).map_or_else(|| fetch(&edge), Ok) {
+                    Err(e)
+                        if (e.code == "ENOTCACHED"
+                            || e.code == "EFETCH" && e.message.starts_with("ENOTCACHED:"))
+                            && tree.locked_optional_peer(&edge) =>
+                    {
+                        continue;
+                    }
                     Err(e) if edge.optional() && matches!(e.code, "ETARGET" | "E404") => continue,
                     other => other?,
                 };
@@ -262,7 +269,11 @@ impl Arborist {
                     format!("Nested external directory dependency at {loc}"),
                 ));
             }
-            if let Some(edge) = node.edges_out.values().find(|edge| !tree.edge_valid(edge)) {
+            if let Some(edge) = node
+                .edges_out
+                .values()
+                .find(|edge| !tree.edge_valid(edge) && !tree.locked_optional_peer(edge))
+            {
                 return Err(Error::new(
                     "ERESOLVE",
                     format!("Unresolved {} from {}", edge.name, node.location),
@@ -276,6 +287,40 @@ impl Arborist {
 }
 
 impl Tree {
+    // npm tolerates a preexisting transitive peerOptional conflict when an
+    // offline registry cannot provide a nested replacement. Keep edge_valid
+    // accurate for diagnostics and for online resolution on a later install.
+    pub(super) fn locked_optional_peer(&self, edge: &Edge) -> bool {
+        if edge.kind != crate::EdgeType::PeerOptional
+            || !edge.from.contains("/node_modules/")
+            || edge.spec != edge.raw_spec
+        {
+            return false;
+        }
+        let (Some(lock), Some(to)) = (&self.original, edge.to.as_deref()) else {
+            return false;
+        };
+        if to != format!("node_modules/{}", edge.name) {
+            return false;
+        }
+        let Some(old) = lock.packages.get(&edge.from) else {
+            return false;
+        };
+        old["peerDependencies"][&edge.name] == edge.spec
+            && old["peerDependenciesMeta"][&edge.name]["optional"] == true
+            && [edge.from.as_str(), to].iter().all(|&location| {
+                self.inventory.get(location).is_some_and(|node| {
+                    node.target.is_none()
+                        && node.version.is_some()
+                        && lock.packages.get(location).is_some_and(|pkg| {
+                            pkg["version"] == node.package["version"]
+                                && pkg["resolved"] == node.package["resolved"]
+                                && pkg["integrity"] == node.package["integrity"]
+                        })
+                })
+            })
+    }
+
     pub(super) fn prune_extraneous(&mut self) {
         self.prune_for_install(false);
     }

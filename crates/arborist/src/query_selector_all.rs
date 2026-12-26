@@ -17,7 +17,10 @@ pub struct QueryItem<'a> {
     pub flags: Flags,
     pub missing: bool,
     pub overridden: bool,
+    /// The CLI reports the physical target's inBundle flag.
     pub bundled: bool,
+    // The selector itself tests the logical node, which may be a link.
+    logical_bundle: bool,
 }
 
 struct Query<'a> {
@@ -49,6 +52,7 @@ impl Tree {
                 flags: flags[loc],
                 missing: false,
                 bundled: bundled.contains(node.target.as_deref().unwrap_or(loc)),
+                logical_bundle: bundled.contains(loc),
                 overridden: false,
             });
         }
@@ -70,6 +74,7 @@ impl Tree {
                         flags: Flags::default(),
                         missing: true,
                         bundled: false,
+                        logical_bundle: false,
                         overridden: false,
                     });
                     parents.push(Set::new());
@@ -197,7 +202,7 @@ impl Query<'_> {
                                     .edge_valid(&self.tree.inventory.nodes[from].edges_out[name])
                             }),
                             ".workspace" => self.workspace.contains(&i),
-                            ".bundled" => item.bundled,
+                            ".bundled" => item.logical_bundle,
                             ".prod" => !item.flags.dev,
                             ".dev" | ".optional" | ".peer" => self.edge_type(i, key),
                             ":semver" => attribute::semver_test(&n.package, args)?,

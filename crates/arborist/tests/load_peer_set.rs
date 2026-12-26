@@ -180,3 +180,39 @@ fn requeue_optional_peer_after_later_placement() {
         Some("1.1.0")
     );
 }
+
+// Reduced from the pinned npm/cli lockfile. The git client has an optional
+// peer that cannot use the filter version installed by the parent project.
+#[test]
+fn offline_install_preserves_nested_optional_peer_conflict() {
+    use modpkg_arborist::{Error, Shrinkwrap};
+    let root = json!({"name":"demo","dependencies":{"git-raw-commits":"5","conventional-commits-filter":"3"}});
+    let mut lock = json!({"name":"demo","lockfileVersion":3,"requires":true,"packages":{
+        "":root,
+        "node_modules/conventional-commits-filter":{"version":"3.0.0"},
+        "node_modules/git-raw-commits":{"version":"5.0.1","dependencies":{"@conventional-changelog/git-client":"^2.6.0"}},
+        "node_modules/git-raw-commits/node_modules/@conventional-changelog/git-client":{
+            "version":"2.7.0","peerDependencies":{"conventional-commits-filter":"^5.0.0"},
+            "peerDependenciesMeta":{"conventional-commits-filter":{"optional":true}}
+        }
+    }});
+    let build = |data: &Value, failure: &str| {
+        let current =
+            Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data.clone()).unwrap(), None)
+                .unwrap();
+        Arborist::build_ideal_tree_with_lock(root.clone(), Some(&current), |edge| {
+            assert_eq!(edge.name, "conventional-commits-filter");
+            Err(Error::new("EFETCH", failure))
+        })
+    };
+    let unavailable = "ENOTCACHED: registry metadata unavailable offline";
+    let ideal = build(&lock, unavailable).unwrap();
+    assert_eq!(ideal.lockfile_v3().unwrap(), lock);
+    assert_eq!(build(&lock, "EIO").unwrap_err().code, "EFETCH");
+    lock["packages"]
+        ["node_modules/git-raw-commits/node_modules/@conventional-changelog/git-client"]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("peerDependenciesMeta");
+    assert_eq!(build(&lock, unavailable).unwrap_err().code, "EFETCH");
+}

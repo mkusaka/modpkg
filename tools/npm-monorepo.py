@@ -1,4 +1,4 @@
-"""Compare clean frozen install plans on the pinned npm CLI workspace manifests."""
+"""Compare frozen plans and lock-only installs on the pinned npm CLI workspace manifests."""
 from itertools import combinations
 import json
 from pathlib import Path
@@ -28,14 +28,18 @@ def plan(command, flags):
 
 # The npm repository tracks a partial node_modules tree for bootstrapping.
 # Copy only manifests to measure the plan for a clean checkout.
-with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp).resolve()
+def copy_manifests(root):
     for path in [checkout / "package.json", checkout / "package-lock.json",
                  *(checkout / folder / "package.json" for folder in ("docs", "smoke-tests", "mock-globals", "mock-registry")),
                  *checkout.glob("workspaces/*/package.json")]:
         dest = root / path.relative_to(checkout)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    copy_manifests(root)
     original = (root / "package-lock.json").read_bytes()
     omit = ("dev", "optional", "peer")
     for group in (items for size in range(len(omit) + 1) for items in combinations(omit, size)):
@@ -46,3 +50,40 @@ with tempfile.TemporaryDirectory() as tmp:
                                     sorted(set(actual) - set(expected))[:8],
                                     sorted(set(expected) - set(actual))[:8])
         print("Matched", len(actual), "package paths, names and versions", flags)
+
+    # npm retains a previously locked optional peer conflict here. Verify
+    # offline replay including formatting and the absence of new modules.
+    for command in (["node", str(oracle)], [str(binary)]):
+        for _ in range(2):
+            subprocess.run(command + ["install", "--package-lock-only", "--offline",
+                           "--ignore-scripts", "--no-audit", "--no-fund",
+                           "--cache", str(root / "empty-cache")], cwd=root, check=True,
+                           stdout=subprocess.PIPE, timeout=90)
+            assert (root / "package-lock.json").read_bytes() == original
+            assert not (root / "node_modules").exists()
+    print("Repeated lock-only installs preserved all", len(original), "bytes")
+
+# Dropping peer-only branches rewrites the lock. Compare independent fresh
+# installs against npm, then verify that both rewritten locks are stable.
+with tempfile.TemporaryDirectory() as tmp:
+    projects = [Path(tmp).resolve() / client for client in ("npm", "mod")]
+    for project in projects:
+        copy_manifests(project)
+    previous = original
+    for replay in range(2):
+        locks = []
+        for project, command in zip(projects, (["node", str(oracle)], [str(binary)])):
+            subprocess.run(command + ["install", "--package-lock-only", "--legacy-peer-deps",
+                           "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
+                           "--cache", str(project / "empty-cache")], cwd=project, check=True,
+                           stdout=subprocess.PIPE, timeout=90)
+            assert not (project / "node_modules").exists()
+            locks.append((project / "package-lock.json").read_bytes())
+        expected, actual = locks
+        assert actual == expected, (replay, len(actual), len(expected))
+        if replay:
+            assert expected == previous, "Legacy peer lock changed on replay"
+        else:
+            assert len(json.loads(expected)["packages"]) < len(json.loads(original)["packages"])
+        previous = expected
+    print("Matched legacy peer lock rewrite and replay across all", len(previous), "bytes")

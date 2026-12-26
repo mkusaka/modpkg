@@ -174,3 +174,88 @@ fn alias_uses_the_registry_of_the_target_scope() {
     assert_eq!(fs::read_to_string(lock).unwrap(), doc.to_string());
     assert!(d.join("node_modules/alias/package.json").is_file());
 }
+
+fn lock_without_registry_url(d: &Path, integrity: &str) -> String {
+    let root = json!({"name":"app","version":"1.0.0","dependencies":{"demo":"^1"}});
+    fs::write(d.join("package.json"), root.to_string()).unwrap();
+    let lock = json!({"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{
+        "":root,"node_modules/demo":{"version":"1.0.0","integrity":integrity}
+    }})
+    .to_string();
+    fs::write(d.join("package-lock.json"), &lock).unwrap();
+    lock
+}
+
+#[test]
+fn omitted_registry_url_can_use_verified_content_without_packument() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let bytes = archive(d);
+    let sri = from_data(&bytes, "sha512").unwrap().to_string();
+    let lock = lock_without_registry_url(d, &sri);
+    modpkg_cacache::write(
+        &d.join("cache/_cacache"),
+        &modpkg_ssri::Integrity::parse(&sri).unwrap(),
+        &bytes,
+    )
+    .unwrap();
+    run(d, &["ci", "--offline"], true);
+    assert!(d.join("node_modules/demo/package.json").is_file());
+    assert_eq!(
+        fs::read_to_string(d.join("package-lock.json")).unwrap(),
+        lock
+    );
+}
+
+#[test]
+fn omitted_registry_url_uses_the_lock_digest_for_the_exact_version() {
+    for matches in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let bytes = archive(d);
+        // A registry can publish a different hash algorithm for the same bytes.
+        // The lock remains authoritative even if the registry's hash matches.
+        let sri = from_data(if matches { &bytes } else { b"other archive" }, "sha256")
+            .unwrap()
+            .to_string();
+        let lock = lock_without_registry_url(d, &sri);
+        fs::create_dir(d.join("node_modules")).unwrap();
+        fs::write(d.join("node_modules/previous"), "old").unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let registry = format!("http://{}", server.local_addr().unwrap());
+        fs::write(
+            d.join(".npmrc"),
+            format!("registry={registry}/\nfetch-timeout=3000\nfetch-retries=0"),
+        )
+        .unwrap();
+        let dist = json!({"tarball":format!("{registry}/demo.tgz"),"integrity":from_data(&bytes,"sha512").unwrap().to_string()});
+        let metadata = json!({"name":"demo","dist-tags":{"latest":"1.1.0"},"versions":{
+            "1.0.0":{"name":"demo","version":"1.0.0","dist":dist},
+            "1.1.0":{"name":"demo","version":"1.1.0"}
+        }});
+        let worker = std::thread::spawn(move || {
+            serve(
+                server.try_clone().unwrap(),
+                "/demo",
+                metadata.to_string().into_bytes(),
+            )
+            .join()
+            .unwrap();
+            serve(server, "/demo.tgz", bytes).join().unwrap();
+        });
+        let stderr = run(d, &["ci"], matches);
+        worker.join().unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("package-lock.json")).unwrap(),
+            lock
+        );
+        assert_eq!(d.join("node_modules/demo/package.json").exists(), matches);
+        if !matches {
+            assert!(stderr.contains("EINTEGRITY"), "{stderr}");
+            assert_eq!(
+                fs::read_to_string(d.join("node_modules/previous")).unwrap(),
+                "old"
+            );
+        }
+    }
+}

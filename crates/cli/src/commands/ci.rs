@@ -35,6 +35,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "dry-run"
                     | "json"
                     | "strict-allow-scripts"
+                    | "omit-lockfile-registry-resolved"
                     | "bin-links"
                     | "ignore-scripts"
                     | "offline"
@@ -153,9 +154,9 @@ pub(super) fn extract_node(
     node: &modpkg_arborist::Node,
     dest: &Path,
 ) -> Result<(), Error> {
-    // npm can omit both distribution fields. Derive the registry from the
-    // validated incoming edge and resolve only the exact locked version.
-    if node.package.get("resolved").is_none() && node.package.get("integrity").is_none() {
+    // Derive the registry from a validated incoming edge. A missing URL
+    // never authorizes replacing a digest already pinned in the lock.
+    if node.package.get("resolved").is_none() {
         let [name] = node.registry_names.as_slice() else {
             return Err(Error::new(
                 "ERESOLVED",
@@ -166,6 +167,24 @@ pub(super) fn extract_node(
             .version
             .as_deref()
             .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+        let locked = node.package.get("integrity");
+        if let Some(sri) = locked {
+            let key = sri
+                .as_str()
+                .and_then(|raw| modpkg_ssri::Integrity::parse(raw).ok())
+                .ok_or_else(|| Error::new("EINTEGRITY", name))?;
+            // npm's content cache can contain a verified tarball without
+            // any corresponding packument. This also supports offline ci.
+            match modpkg_cacache::read(&cfg.cache(), &key) {
+                Ok(bytes) => {
+                    return modpkg_pacote::extract(&bytes, dest)
+                        .map_err(|e| Error::new("ETAR", e.to_string()));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData && !cfg.offline() => {}
+                Err(e) => return Err(Error::new("EFETCH", e.to_string())),
+            }
+        }
         let pkg = modpkg_pacote::registry::manifest(cfg, name, version)
             .map_err(|e| Error::new("EFETCH", e))?;
         if pkg["name"] != *name || pkg["version"] != version {
@@ -173,7 +192,9 @@ pub(super) fn extract_node(
         }
         let mut hydrated = node.clone();
         hydrated.package["resolved"] = pkg["resolved"].clone();
-        hydrated.package["integrity"] = pkg["integrity"].clone();
+        if locked.is_none() {
+            hydrated.package["integrity"] = pkg["integrity"].clone();
+        }
         return extract_node(cfg, root, &hydrated, dest);
     }
     let url = node.package["resolved"]

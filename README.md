@@ -39,6 +39,9 @@ cargo test --workspace --locked --doc
 - Read and edit project fields with `mod pkg get`, `set` and `delete`.
 - For supported registry projects, use `mod install`, `mod update`,
   `mod uninstall` and `mod ci`. Local directory links must stay in the project.
+  Use `--lockfile-version=1`, `2` or `3` for ordinary registry installs.
+  Text patches use v4. With `--omit-lockfile-registry-resolved`, registry
+  tarball URLs are omitted while the lock's integrity digest is retained.
 - Inspect dependency trees with `mod ls`, `mod explain` and a subset of
   `mod query` selectors. Registry lookup and local packing are partial.
 - Use `mod run <script> -- <args>` to run project scripts.
@@ -64,6 +67,13 @@ cargo test --workspace --locked --doc
 - Options, diagnostics, output, edge cases and command coverage differ from npm.
   A successful local test suite does not certify npm compatibility.
 
+Known gaps include the linked install strategy, transitive local archives,
+external symlink targets, binary patches, some workspace selections, and
+diagnostic and traversal order. Deep `ls` output can expand a shared package
+under a different parent. A locked optional peer conflict can be retained
+offline without the warning emitted by npm. See the [upstream test inventory](tools/porting.py)
+to compare the available test files.
+
 ## Testing against npm
 
 The reference is npm 12.2.3. `scripts/upstream.sh` keeps the archived npm/npm
@@ -84,7 +94,10 @@ python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compa
 The monorepo test copies npm's own lockfile and workspace manifests to an
 empty directory. It compares dry-run package paths, names and versions with
 and without development, optional and peer dependencies across all eight
-combinations. It does not download the dependency tree.
+combinations. It also compares repeated offline lock-only installs, including
+the byte-level rewrite under `--legacy-peer-deps`. It does not download the
+dependency tree. See [the SemVer comparison](tools/semver-diff.md) for the
+separate range normalization and inclusion checks.
 
 The differential test checks local help against the command list in the pinned npm release. It uses isolated projects and a loopback registry and
 compares package queries, installed payload files, lock mismatch rejection,
