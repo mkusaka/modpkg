@@ -197,10 +197,14 @@ fn local_initializer_only() {
     let bin = modules.join(".bin/create-app");
     fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments\n").unwrap();
     fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
-    init(root, &["@demo/app@1", "--", "--option", "space here"], true);
+    init(
+        root,
+        &["@demo/app@1", "--", "--option", "space here", "--json"],
+        true,
+    );
     assert_eq!(
         fs::read_to_string(root.join("arguments")).unwrap(),
-        "--option\nspace here\n"
+        "--option\nspace here\n--json\n"
     );
     init(root, &["@demo/app@2"], false);
     assert!(!root.join("package.json").exists());
@@ -232,4 +236,55 @@ fn global_prefix_and_root_are_read_only() {
         );
         assert!(!prefix.exists());
     }
+}
+
+#[test]
+fn init_aliases_with_leading_flags() {
+    for alias in ["create", "innit"] {
+        let dir = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["-y", alias, "--init-private", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(read(dir.path())["private"], true);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn scoped_initializer_workspace_uses_root_bin() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    fs::create_dir_all(modules.join("@demo/create")).unwrap();
+    fs::create_dir(modules.join(".bin")).unwrap();
+    fs::write(
+        modules.join("@demo/create/package.json"),
+        r#"{"name":"@demo/create","version":"1.2.3","bin":{"create":"cli.js"}}"#,
+    )
+    .unwrap();
+    let bin = modules.join(".bin/create");
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+printf '%s\n' "$npm_command" "$npm_config_init_private" "$@" > arguments
+printf '{"name":"example"}' > package.json
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+    init(
+        root,
+        &["@demo@1", "-w", "pkg/one", "--init-private", "--", "--json"],
+        true,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("pkg/one/arguments")).unwrap(),
+        "init\ntrue\n--json\n"
+    );
+    assert_eq!(read(root)["workspaces"], serde_json::json!(["pkg/one"]));
 }

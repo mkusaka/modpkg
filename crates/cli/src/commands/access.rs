@@ -1,4 +1,4 @@
-//! Read-only access commands from lib/commands/access.js and libnpmaccess.
+//! Access commands from lib/commands/access.js and libnpmaccess.
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
@@ -49,7 +49,7 @@ fn get_packages(cfg: &Config, owner: &str) -> Result<Value, String> {
     }
 }
 
-fn package_info(cfg: &Config, arg: Option<&str>, status: bool) -> Result<Value, String> {
+fn package(arg: Option<&str>) -> Result<modpkg_npm_package_arg::PackageSpec, String> {
     let pkg = if let Some(name) = arg {
         name.to_string()
     } else {
@@ -62,6 +62,10 @@ fn package_info(cfg: &Config, arg: Option<&str>, status: bool) -> Result<Value, 
     if !matches!(spec.kind, Kind::Range | Kind::Version | Kind::Tag) {
         return Err("must use package name only".into());
     }
+    Ok(spec)
+}
+fn package_info(cfg: &Config, arg: Option<&str>, status: bool) -> Result<Value, String> {
+    let spec = package(arg)?;
     let name = spec.name.as_deref().ok_or("missing package name")?;
     let escaped = spec.escaped_name.as_deref().ok_or("invalid package name")?;
     let operation = if status {
@@ -87,7 +91,7 @@ fn package_info(cfg: &Config, arg: Option<&str>, status: bool) -> Result<Value, 
 
 pub fn access(args: &[String], json: bool) -> Result<(), String> {
     let (cfg, fields) = super::config::parse_options(args)?;
-    let usage = "EUSAGE: mod access list packages | list collaborators | get status";
+    let usage = "EUSAGE: mod access list packages | list collaborators | get status | set status=public|private | grant <read-only|read-write> <org:team> | revoke <org:team>";
     let [command, sub, args @ ..] = fields.as_slice() else {
         return Err(usage.into());
     };
@@ -102,6 +106,43 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
         }
         ("ls" | "list", "collaborators") if args.len() <= 2 => package_info(&cfg, first, false)?,
         ("get", "status") if args.len() <= 1 => package_info(&cfg, first, true)?,
+        ("grant", "read-write" | "read-only") if matches!(args.len(), 1 | 2) => {
+            return permissions(
+                &cfg,
+                &args[0],
+                args.get(1).map(String::as_str),
+                Some(sub),
+                json,
+            );
+        }
+        ("revoke", _) if args.len() <= 1 => return permissions(&cfg, sub, first, None, json),
+        ("set", "status=public" | "status=private") if args.len() <= 1 => {
+            let spec = package(first)?;
+            let name = spec
+                .name
+                .as_deref()
+                .filter(|s| s.starts_with('@'))
+                .ok_or("EUSAGE: This command is only available for scoped packages.")?;
+            let escaped = spec.escaped_name.as_deref().ok_or("invalid package name")?;
+            let url = super::ping::endpoint(
+                cfg.registry_for(name),
+                &format!("-/package/{escaped}/access"),
+            )?;
+            let target = if sub == "status=public" {
+                "public"
+            } else {
+                "restricted"
+            };
+            let body = json!({"access":target});
+            if cfg.get("dry-run") == Some("true") {
+                return preview(name, "set", &body, json);
+            }
+            super::deprecate::check_registry(&cfg, &url)?;
+            modpkg_npm_registry_fetch::post_json(url.as_str(), &cfg, body.to_string().as_bytes())
+                .map_err(|e| e.to_string())?;
+            package_info(&cfg, Some(name), true)
+                .map_err(|e| format!("Access updated. Could not refresh status: {e}"))?
+        }
         _ => return Err(usage.into()),
     };
     let mut outputs = BTreeMap::new();
@@ -122,5 +163,59 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+fn preview(name: &str, action: &str, details: &Value, json: bool) -> Result<(), String> {
+    if json {
+        println!(
+            "{}",
+            json!({"dryRun":true,"package":name,"action":action,"details":details})
+        );
+    } else {
+        println!("Dry run: {action} {name} {details}");
+    }
+    Ok(())
+}
+
+fn permissions(
+    cfg: &Config,
+    raw: &str,
+    arg: Option<&str>,
+    permission: Option<&str>,
+    json: bool,
+) -> Result<(), String> {
+    let (org, team) = entity(raw)?;
+    let team = team.ok_or("EUSAGE: team must be in format scope:team")?;
+    let spec = package(arg)?;
+    let name = spec.name.as_deref().ok_or("missing package name")?;
+    let url = super::ping::endpoint(
+        cfg.registry_for(name),
+        &format!("-/team/{org}/{team}/package"),
+    )?;
+    let mut body = json!({"package":name});
+    if let Some(role) = permission {
+        body["permissions"] = role.into();
+    }
+    if cfg.get("dry-run") == Some("true") {
+        body["team"] = format!("{org}:{team}").into();
+        return preview(
+            name,
+            if permission.is_some() {
+                "grant"
+            } else {
+                "revoke"
+            },
+            &body,
+            json,
+        );
+    }
+    super::deprecate::check_registry(cfg, &url)?;
+    let submit = if permission.is_some() {
+        modpkg_npm_registry_fetch::put_json
+    } else {
+        modpkg_npm_registry_fetch::delete_json
+    };
+    submit(url.as_str(), cfg, body.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
 }

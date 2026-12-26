@@ -18,11 +18,11 @@ if subprocess.check_output(oracle + ["--version"], text=True).strip() != "12.2.3
     raise RuntimeError("Expected npm 12.2.3")
 
 
-def archive():
+def archive(package="demo", version="1.0.0"):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tgz:
         for name, data in [
-            ("package.json", b'{"name":"demo","version":"1.0.0"}'),
+            ("package.json", json.dumps({"name": package, "version": version}).encode()),
             ("lib/index.js", b"module.exports = 42;"),
         ]:
             entry = tarfile.TarInfo("package/" + name)
@@ -32,10 +32,24 @@ def archive():
 
 
 data = archive()
+multi = {version: archive("multi", version) for version in ("1.0.0", "2.0.0")}
 
 
 class Registry(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/multi":
+            versions = {v: {"name": "multi", "version": v, "dist": {
+                "tarball": f"{url.rsplit('/', 1)[0]}/multi-{v}.tgz",
+                "integrity": "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode()}}
+                for v, blob in multi.items()}
+            payload = json.dumps({"name": "multi", "versions": versions,
+                                  "dist-tags": {"latest": "2.0.0"}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path == "/demo":
             payload = json.dumps({"name": "demo", "dist-tags": {"latest": "1.0.0"},
                 "versions": {"1.0.0": {"name": "demo", "version": "1.0.0",
@@ -47,13 +61,16 @@ class Registry(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
-        if self.path != "/demo.tgz":
+        archives = {f"/multi-{v}.tgz": blob for v, blob in multi.items()}
+        archives["/demo.tgz"] = data
+        if self.path not in archives:
             self.send_error(404)
             return
+        blob = archives[self.path]
         self.send_response(200)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(blob)))
         self.end_headers()
-        self.wfile.write(data)
+        self.wfile.write(blob)
 
 
 def exercise(root, command, url):
@@ -128,6 +145,30 @@ def workspaces(root, command):
     return results
 
 
+def workspace_conflict(root, command, registry):
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({
+        "name": "root", "version": "1.0.0", "workspaces": ["packages/*"]}))
+    for member, version in [("a", "1.0.0"), ("b", "2.0.0")]:
+        path = root / "packages" / member
+        path.mkdir(parents=True)
+        (path / "package.json").write_text(json.dumps({
+            "name": member, "version": "1.0.0", "dependencies": {"multi": version}}))
+    results = []
+    for args in [["install"], ["ci", "--offline"], ["install", "--offline"]]:
+        output = subprocess.check_output(command + args + [
+            "--no-audit", "--no-fund", "--ignore-scripts", "--json",
+            "--registry", registry, "--cache", str(root / "cache")],
+            env=dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1"),
+            cwd=root, text=True, timeout=40)
+        results.append(json.loads(output)["added"])
+        for path in ["package-lock.json", "node_modules/.package-lock.json",
+                     "node_modules/multi/package.json",
+                     "packages/b/node_modules/multi/package.json"]:
+            results.append(json.loads((root / path).read_text()))
+    return results
+
+
 with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
     # Compare the public command vocabulary without invoking destructive
     # commands. A successful help lookup does not imply behavior parity.
@@ -146,6 +187,11 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     assert found == expected, (found, expected)
     expected = workspaces(Path(d) / "npm-workspaces", oracle)
     found = workspaces(Path(d) / "mod-workspaces", [binary])
+    for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
+        assert actual == wanted, (i, actual, wanted)
+    registry = url.rsplit("/", 1)[0] + "/"
+    expected = workspace_conflict(Path(d) / "npm-conflict", oracle, registry)
+    found = workspace_conflict(Path(d) / "mod-conflict", [binary], registry)
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
         assert actual == wanted, (i, actual, wanted)
     srv.shutdown()

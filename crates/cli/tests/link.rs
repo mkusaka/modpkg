@@ -101,6 +101,23 @@ fn global_tarball_install_preserves_existing_prefix_and_local_project() {
     fs::write(target.join("marker"), "keep").unwrap();
     global(false, false);
     assert!(target.join("marker").exists());
+    let remove = |dry: bool| {
+        let mut args = vec!["rm", "-g", "tool", "--prefix", prefix.to_str().unwrap()];
+        if dry {
+            args.push("--dry-run");
+        }
+        run(&args, true);
+    };
+    remove(true);
+    assert!(bin.is_file() && target.is_dir());
+    remove(false);
+    assert!(!bin.try_exists().unwrap() && !bin.is_symlink() && !target.exists());
+    remove(false);
+    global(false, true);
+    fs::remove_file(&bin).unwrap();
+    fs::write(&bin, "other program").unwrap();
+    remove(false);
+    assert_eq!(fs::read_to_string(&bin).unwrap(), "other program");
     assert!(!root.join("package-lock.json").exists());
     assert!(!root.join("node_modules").exists());
     assert_eq!(

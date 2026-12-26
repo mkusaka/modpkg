@@ -38,3 +38,15 @@ fn invalid() {
     assert!(!run(&["pkg", "get", "contributors[]"]).status.success());
     assert!(!run(&["pkg", "get", "--bogus"]).status.success());
 }
+
+#[test]
+fn string_indexes_and_json_flags() {
+    let fields = get(&["--json=true", "name[1]", "name.length", "missing"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&fields).unwrap(),
+        serde_json::json!({"name[1]":"o","name.length":3})
+    );
+    let out = run(&["-g", "pk", "get", "name"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EPKGGLOBAL"));
+}

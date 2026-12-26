@@ -1,7 +1,7 @@
 //! Rust port of npm/cli workspaces/libnpmsearch/lib/index.js.
 use chrono::{DateTime, SecondsFormat};
 use modpkg_config::Config;
-use modpkg_npm_registry_fetch::{endpoint, get_with_config};
+use modpkg_npm_registry_fetch::endpoint;
 use serde_json::Value;
 use url::{Url, form_urlencoded};
 
@@ -77,9 +77,7 @@ pub fn search_url(registry: &str, terms: &[String], options: &Options) -> Result
     ]);
     Ok(url)
 }
-fn results(bytes: &[u8], detailed: bool) -> Result<Vec<Value>, String> {
-    let mut response: Value =
-        serde_json::from_slice(bytes).map_err(|_| "EJSONPARSE: invalid search response")?;
+fn results(mut response: Value, detailed: bool) -> Result<Vec<Value>, String> {
     let Value::Array(mut objects) = response
         .get_mut("objects")
         .ok_or("invalid search results")?
@@ -112,8 +110,10 @@ pub fn search(cfg: &Config, terms: &[String], options: &Options) -> Result<Vec<V
         terms,
         options,
     )?;
-    let bytes = get_with_config(url.as_str(), cfg).map_err(|e| e.to_string())?;
-    results(&bytes, options.detailed)
+    results(
+        modpkg_npm_registry_fetch::metadata::search(&url, cfg)?,
+        options.detailed,
+    )
 }
 
 #[cfg(test)]
@@ -122,14 +122,14 @@ mod tests {
     use serde_json::json;
     #[test]
     fn all_results_and_detailed_format() {
-        let data=json!({"objects":[
+        let data = json!({"objects":[
             {"package":{"name":"cool","version":"1.0.0","date":"2024-01-01T01:00:00+03:00"},"score":{"final":0.8}},
             {"package":{"name":"foo","version":"2.0.0"}}
-        ]}).to_string();
-        let packages = results(data.as_bytes(), false).unwrap();
+        ]});
+        let packages = results(data.clone(), false).unwrap();
         assert_eq!(packages[0]["date"], "2023-12-31T22:00:00.000Z");
         assert_eq!(packages[1]["name"], "foo");
-        let detail = results(data.as_bytes(), true).unwrap();
+        let detail = results(data, true).unwrap();
         assert_eq!(detail[0]["score"]["final"], 0.8);
         assert_eq!(detail[0]["package"], packages[0]);
     }

@@ -43,7 +43,11 @@ cargo test --workspace --locked --doc
   `mod query` selectors. Registry lookup and local packing are partial.
 - Use `mod run <script> -- <args>` to run project scripts.
 - Select workspace manifests with repeated `-w <name>` during registry edits.
-  Installs requiring nested workspace dependencies are unsupported.
+  Nested workspace dependencies are staged with rollback on install failure.
+- Install registry packages or local archives using `mod install -g <spec>`
+  and remove matching packages with `mod uninstall -g <name>`. Use an isolated
+  absolute `--prefix`. Existing packages and bin collisions are rejected.
+  Global updates, aliases during removal and linked package removal are incomplete.
 - Preview with `mod install --dry-run --json` or
   `mod publish --dry-run --ignore-scripts`. Publish previews without
   `--ignore-scripts` may run lifecycle scripts.

@@ -1,5 +1,6 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
+pub mod metadata;
 mod pool;
 use pool::agent_for;
 pub mod web_login;
@@ -215,7 +216,7 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
         .map_err(|_| Error::other("failed to read registry response"))
 }
 pub fn get_with_config(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
-    request_get(raw, c, false)
+    request_get(raw, c, false).map(|p| p.0)
 }
 /// Public tarball requests must never inherit credentials or follow redirects.
 pub fn validate_remote_url(raw: &str) -> io::Result<()> {
@@ -236,9 +237,9 @@ pub fn validate_remote_url(raw: &str) -> io::Result<()> {
 }
 pub fn get_remote(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
     validate_remote_url(raw)?;
-    request_get(raw, c, true)
+    request_get(raw, c, true).map(|p| p.0)
 }
-fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<Vec<u8>> {
+fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool)> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
@@ -306,13 +307,17 @@ fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<Vec<u8>> {
                 current = checked_url(next.as_str())?;
                 continue;
             }
+            let cacheable = hop == 0
+                && auth.is_none()
+                && response.status() == 200
+                && metadata::cacheable(response.headers());
             match response
                 .body_mut()
                 .with_config()
                 .limit(256 * 1024 * 1024)
                 .read_to_vec()
             {
-                Ok(bytes) => return Ok(bytes),
+                Ok(bytes) => return Ok((bytes, cacheable)),
                 Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) if attempt < retries => break,
                 Err(_) => return Err(Error::other("failed to read registry response")),
             }

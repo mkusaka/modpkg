@@ -6,6 +6,7 @@ mod normalize;
 
 pub use fix_bin::fix_bin;
 pub use get_paths::{bin_target, get_node_modules, get_paths, get_prefix};
+pub use link_gently::owned_paths;
 pub use normalize::bins;
 use serde_json::Value;
 use std::{

@@ -410,3 +410,65 @@ fn searchopts_apply_sort_weights_without_replacing_registry() {
         json!([{"name":"pkg","date":"2024-01-01T01:00:00.000Z"}])
     );
 }
+
+#[test]
+fn offline_search_is_bound_to_registry_query_and_cache_policy() {
+    for (header, cached) in [
+        ("", true),
+        ("Cache-Control: no-store\r\n", false),
+        ("Cache-Control: private\r\n", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        fs::write(
+            d.join(".npmrc"),
+            format!("registry=http://{address}/custom/\nfetch-retries=0"),
+        )
+        .unwrap();
+        let thread = std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader};
+            let (socket, _) = server.accept().unwrap();
+            let mut conn = BufReader::new(socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(conn.read_line(&mut headers).unwrap() > 0);
+            }
+            assert!(headers.starts_with("GET /custom/-/v1/search?text=demo&"));
+            let body = r#"{"objects":[{"package":{"name":"demo","version":"1.0.0"}}]}"#;
+            write!(
+                conn.get_mut(),
+                "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let initial = invoke(d, &["search", "demo", "--json"]);
+        assert!(initial.status.success(), "{initial:?}");
+        thread.join().unwrap();
+        let replay = invoke(d, &["search", "demo", "--offline", "--json"]);
+        assert_eq!(replay.status.success(), cached, "{replay:?}");
+        if cached {
+            assert_eq!(initial.stdout, replay.stdout);
+        }
+        let other = invoke(
+            d,
+            &[
+                "search",
+                "demo",
+                "--offline",
+                "--searchopts=from=1",
+                "--json",
+            ],
+        );
+        assert!(!other.status.success());
+        assert!(String::from_utf8_lossy(&other.stderr).contains("ENOTCACHED"));
+        fs::write(
+            d.join(".npmrc"),
+            format!("registry=http://{address}/other/"),
+        )
+        .unwrap();
+        assert!(!invoke(d, &["search", "demo", "--offline"]).status.success());
+    }
+}

@@ -547,3 +547,82 @@ fn administrative_writes_require_an_explicit_registry() {
         "{out:?}"
     );
 }
+
+#[test]
+fn access_team_and_visibility_changes() {
+    let grant = (
+        "PUT /-/team/club/core/package",
+        r#"{"package":"@club/pkg","permissions":"read-write"}"#,
+        "{}",
+    );
+    let revoke = (
+        "DELETE /-/team/club/core/package",
+        r#"{"package":"@club/pkg"}"#,
+        "{}",
+    );
+    assert_eq!(
+        success(
+            &["access", "grant", "read-write", "@club:core", "@club/pkg"],
+            vec![grant]
+        ),
+        ""
+    );
+    assert_eq!(
+        success(
+            &["access", "revoke", "club:core", "@club/pkg"],
+            vec![revoke]
+        ),
+        ""
+    );
+    for (status, body, result, expected) in [
+        (
+            "status=private",
+            r#"{"access":"restricted"}"#,
+            r#"{"public":false}"#,
+            "private",
+        ),
+        (
+            "status=public",
+            r#"{"access":"public"}"#,
+            r#"{"public":true}"#,
+            "public",
+        ),
+    ] {
+        let status_change = ("POST /-/package/@club%2fpkg/access", body, "{}");
+        let check = ("GET /-/package/@club%2fpkg/visibility", "", result);
+        let out = success(
+            &["access", "set", status, "@club/pkg", "--json"],
+            vec![status_change, check],
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&out).unwrap()["@club/pkg"],
+            expected
+        );
+    }
+    for args in [
+        &["access", "grant", "read-only", "club:core", "@club/pkg"][..],
+        &["access", "revoke", "club:core", "@club/pkg"],
+        &["access", "set", "status=public", "@club/pkg"],
+    ] {
+        let out = run(args, vec![], false);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("EREGISTRY"),
+            "{out:?}"
+        );
+        let mut args = args.to_vec();
+        args.extend(["--dry-run", "--offline", "--json"]);
+        let out = run(&args, vec![], false);
+        assert!(out.status.success(), "{out:?}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["dryRun"], true);
+        assert_eq!(result["package"], "@club/pkg");
+    }
+    for args in [
+        &["access", "set", "status=private", "unscoped"][..],
+        &["access", "grant", "owner", "club:core", "@club/pkg"],
+        &["access", "revoke", "invalid", "@club/pkg"],
+    ] {
+        assert!(!invoke(args, vec![]).status.success());
+    }
+}

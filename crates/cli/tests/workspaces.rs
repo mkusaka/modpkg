@@ -248,3 +248,37 @@ fn workspace_ancestor_ignore_rules_for_pack_and_publish() {
     .unwrap();
     assert_eq!(data["b"]["entryCount"], 4);
 }
+
+#[test]
+fn pkg_options_before_command_and_subcommand() {
+    let tmp = fixture();
+    let root = tmp.path();
+    text(
+        root,
+        &[
+            "-w",
+            "b",
+            "pk",
+            "--json=true",
+            "set",
+            "files=[\"lib\",\"bin\"]",
+        ],
+    );
+    assert_eq!(
+        text(root, &["pkg", "--workspace=b", "get", "files"]),
+        "b lib,bin\n"
+    );
+    assert_eq!(
+        text(root, &["-ws", "pkg", "get", "name"]),
+        "tool tool\n@test/a @test/a\nb b\n"
+    );
+    let before = fs::read(root.join("tools/tool/package.json")).unwrap();
+    let out = run(root, &["pkg", "--workspaces", "set", "files.node=cli.js"]);
+    assert!(!out.status.success());
+    assert_eq!(
+        fs::read(root.join("tools/tool/package.json")).unwrap(),
+        before
+    );
+    text(root, &["--workspace", "b", "pkg", "delete", "files[0]"]);
+    assert_eq!(text(root, &["pkg", "-w", "b", "get", "files"]), "b bin\n");
+}

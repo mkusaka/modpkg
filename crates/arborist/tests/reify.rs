@@ -1140,3 +1140,123 @@ fn npm_omits_empty_dependency_maps_from_the_lock() {
         Ok(())
     }).unwrap();
 }
+
+// Ported from npm/cli Arborist "a workspace with a conflicted nested duplicated dep".
+#[cfg(unix)]
+#[test]
+fn workspace_nested_conflict_replay_and_directory_rollback() {
+    let p = Project::new("workspace-conflict");
+    let base = &p.0.path;
+    let root = json!({"name":"app","workspaces":["packages/*"],"scripts":{"postinstall":"test -f packages/b/node_modules/x/package.json && echo reached > reached; exit 7"}});
+    fs::write(base.join("package.json"), root.to_string()).unwrap();
+    for (member, version) in [("a", "1"), ("b", "2")] {
+        let path = base.join("packages").join(member);
+        fs::create_dir_all(path.join("node_modules")).unwrap();
+        fs::write(path.join("node_modules/previous"), member).unwrap();
+        fs::write(
+            path.join("package.json"),
+            json!({"name":member,"version":"1.0.0","dependencies":{"x":version}}).to_string(),
+        )
+        .unwrap();
+    }
+    let extract = |node: &modpkg_arborist::Node, dest: &std::path::Path| {
+        fs::write(dest.join("package.json"), node.package.to_string()).unwrap();
+        Ok(())
+    };
+    let tree=p.0.build_ideal_tree_at(root.clone(),None,&[],|edge|{
+        assert_eq!(edge.name,"x");
+        Ok(json!({"name":"x","version":format!("{}.0.0",edge.spec),"integrity":"sha512-fixture","resolved":format!("https://registry.example/x-{}.tgz",edge.spec)}))
+    }).unwrap();
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(lock["packages"]["node_modules/x"]["version"], "1.0.0");
+    assert_eq!(
+        lock["packages"]["packages/b/node_modules/x"]["version"],
+        "2.0.0"
+    );
+    p.write(&lock);
+    let replay = p.0.load_virtual().unwrap();
+    let reused =
+        p.0.build_ideal_tree_at(root, Some(&replay), &[], |_| {
+            panic!("should reuse workspace locks")
+        })
+        .unwrap();
+    assert_eq!(reused.lockfile_v3().unwrap(), lock);
+    let fail =
+        p.0.reify_tree(
+            tree,
+            modpkg_arborist::ReifyOptions {
+                run_root_scripts: true,
+                ..Default::default()
+            },
+            extract,
+        )
+        .unwrap_err();
+    assert_eq!(fail.code, "ELIFECYCLE");
+    assert!(
+        base.join("reached").exists(),
+        "root lifecycle saw nested modules"
+    );
+    p.assert_preserved();
+    for member in ["a", "b"] {
+        assert_eq!(
+            fs::read_to_string(
+                base.join("packages")
+                    .join(member)
+                    .join("node_modules/previous")
+            )
+            .unwrap(),
+            member
+        );
+    }
+    p.0.reify(extract).unwrap();
+    assert!(!base.join("packages/a/node_modules/previous").exists());
+    let installed = p.0.load_actual().unwrap();
+    for (loc, expected) in [
+        ("packages/a", "node_modules/x"),
+        ("packages/b", "packages/b/node_modules/x"),
+    ] {
+        assert_eq!(
+            installed.inventory.get(loc).unwrap().edges_out["x"]
+                .to
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    let hidden: Value =
+        serde_json::from_slice(&fs::read(base.join("node_modules/.package-lock.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        hidden["packages"]["packages/b/node_modules/x"]["version"],
+        "2.0.0"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_workspace_rejects_redirected_node_modules_before_extraction() {
+    let p = Project::new("workspace-redirect");
+    let workspace = p.0.path.join("packages/app");
+    fs::create_dir_all(&workspace).unwrap();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
+    fs::write(
+        workspace.join("package.json"),
+        r#"{"name":"app","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let tree =
+        p.0.build_ideal_tree_at(root, None, &[], |_| panic!())
+            .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("keep"), "untouched").unwrap();
+    std::os::unix::fs::symlink(outside.path(), workspace.join("node_modules")).unwrap();
+    let err =
+        p.0.reify_tree(tree, Default::default(), |_, _| panic!())
+            .unwrap_err();
+    assert_eq!(err.code, "EINVALIDLOCATION");
+    assert_eq!(
+        fs::read_to_string(outside.path().join("keep")).unwrap(),
+        "untouched"
+    );
+    p.assert_preserved();
+}

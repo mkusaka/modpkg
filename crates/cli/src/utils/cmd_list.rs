@@ -153,6 +153,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         match a.as_str() {
             "-g"
             | "--global"
+            | "-y"
+            | "--yes"
+            | "-f"
+            | "--force"
+            | "--no-force"
+            | "--no-json"
+            | "-ws"
+            | "--no-workspaces"
             | "--json"
             | "--offline"
             | "--ignore-scripts"
@@ -170,6 +178,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 prefixes.push((i..i + 1, s[9..].to_owned()));
                 i += 1;
             }
+            _ if a.starts_with("-w=") => i += 1,
             _ if a.starts_with("--") && a.contains('=') => i += 1,
             _ => break,
         }
@@ -192,7 +201,35 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 args.drain(range);
             }
         }
+        if command == "pkg" {
+            normalize_pkg(args)?;
+        }
         args.insert(0, command);
+    }
+    Ok(())
+}
+// npm parses options on either side of the subcommand. Do not mistake
+// a workspace named "set" for an instruction to modify the manifest.
+fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
+    let mut index = 0;
+    let mut subcommand = None;
+    while let Some(arg) = args.get_mut(index) {
+        match arg.as_str() {
+            "--" => break,
+            "--workspace" | "-w" => index += 1,
+            "-g" | "--global" | "--global=true" | "--location=global" => {
+                return Err(
+                    "EPKGGLOBAL: There's no package.json file to manage on global mode".into(),
+                );
+            }
+            "--json" => *arg = "--json=true".into(),
+            _ if !arg.starts_with('-') && subcommand.is_none() => subcommand = Some(index),
+            _ => {}
+        }
+        index += 1;
+    }
+    if let Some(index) = subcommand {
+        args[..=index].rotate_right(1);
     }
     Ok(())
 }

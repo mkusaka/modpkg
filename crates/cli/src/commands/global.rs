@@ -140,7 +140,47 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
     }
     Ok(name)
 }
-pub fn install(args: &[String]) -> Result<(), String> {
+fn remove_one(base: &Path, name: &str, dry: bool) -> Result<bool, String> {
+    super::link::check(name)?;
+    let modules = base.join("node_modules");
+    let path = modules.join(name);
+    if modules.is_symlink() || path.parent().is_some_and(Path::is_symlink) || path.is_symlink() {
+        return Err("EINVALIDLOCATION: unexpected symlink".into());
+    }
+    if !path.try_exists().map_err(io_error)? {
+        return Ok(false);
+    }
+    let pkg = PackageJson::load(&path)?.content;
+    if pkg["name"] != name {
+        return Err("Package name mismatch".into());
+    }
+    let mut paths = modpkg_bin_links::owned_paths(&path, &pkg).map_err(io_error)?;
+    if dry {
+        return Ok(true);
+    }
+    paths.push(path);
+    let retired = tempfile::tempdir_in(base).map_err(io_error)?;
+    for (i, source) in paths.iter().enumerate() {
+        if let Err(err) = fs::rename(source, retired.path().join(i.to_string())) {
+            for j in (0..i).rev() {
+                if let Err(e) = fs::rename(retired.path().join(j.to_string()), &paths[j]) {
+                    return Err(format!(
+                        "Rollback failed: {e}. Recover files from {}",
+                        retired.keep().display()
+                    ));
+                }
+            }
+            return Err(io_error(err));
+        }
+    }
+    retired.close().map_err(io_error)?;
+    Ok(true)
+}
+
+pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
+    if !matches!(cmd, "install" | "uninstall") {
+        return Err(format!("ENOTSUP: global {cmd}"));
+    }
     let mut specs = Vec::new();
     let mut flags = Vec::new();
     let mut prefix = None;
@@ -159,7 +199,7 @@ pub fn install(args: &[String]) -> Result<(), String> {
         }
     }
     if specs.is_empty() {
-        return Err("EUSAGE: mod install -g <package>".into());
+        return Err(format!("EUSAGE: mod {cmd} -g <package>"));
     }
     let cfg = super::ci::config(&flags)?;
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
@@ -177,6 +217,20 @@ pub fn install(args: &[String]) -> Result<(), String> {
     };
     if !prefix.is_absolute() || prefix.is_symlink() || base.is_symlink() {
         return Err("Expected an absolute global prefix without symlinks".into());
+    }
+    if cmd == "uninstall" {
+        let mut removed = 0;
+        for name in specs {
+            if remove_one(&base, name, cfg.get("dry-run") == Some("true"))? {
+                removed += 1;
+            }
+        }
+        if cfg.get("json") == Some("true") {
+            println!("{}", json!({"removed":removed}));
+        } else {
+            println!("removed {removed} packages");
+        }
+        return Ok(());
     }
     let mut installed = vec![];
     for spec in specs {

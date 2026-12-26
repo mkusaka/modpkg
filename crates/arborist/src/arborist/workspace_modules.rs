@@ -1,0 +1,163 @@
+//! Track the separate node_modules directories owned by declared workspaces.
+//! Nothing under an arbitrary file: dependency participates in this transaction.
+use crate::{EdgeType, Error, Node};
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub(super) fn workspace_paths(root: &Node) -> BTreeSet<String> {
+    root.edges_out
+        .values()
+        .filter(|edge| edge.kind == EdgeType::Workspace)
+        .filter_map(|edge| edge.raw_spec.strip_prefix("file:").map(str::to_string))
+        .collect()
+}
+
+pub(super) fn split<'a>(
+    location: &'a str,
+    workspaces: &BTreeSet<String>,
+) -> Option<(&'a str, &'a str)> {
+    let (base, _) = location.split_once("/node_modules/")?;
+    workspaces
+        .contains(base)
+        .then_some((base, &location[base.len() + 1..]))
+}
+
+fn io_error(error: io::Error) -> Error {
+    Error::new("EIO", error.to_string())
+}
+fn invalid(path: &Path) -> Error {
+    Error::new("EINVALIDLOCATION", path.display().to_string())
+}
+
+fn directory(path: &Path) -> Result<bool, Error> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(invalid(path)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io_error(e)),
+    }
+}
+
+// The target directory must itself be a workspace, not a link or an alias.
+pub(super) fn check(root: &Path, workspaces: &BTreeSet<String>) -> Result<(), Error> {
+    if workspaces.is_empty() {
+        return Ok(());
+    }
+    let base = root.canonicalize().map_err(io_error)?;
+    for location in workspaces {
+        if location.is_empty()
+            || location.split('/').any(|p| {
+                p.starts_with('.')
+                    || p.is_empty()
+                    || p.eq_ignore_ascii_case("node_modules")
+                    || p.contains(['\\', ':'])
+            })
+        {
+            return Err(invalid(Path::new(location)));
+        }
+        let target = base.join(location);
+        if target.canonicalize().map_err(io_error)? != target {
+            return Err(invalid(&target));
+        }
+        directory(&target.join("node_modules"))?;
+    }
+    Ok(())
+}
+
+struct Swap {
+    source: PathBuf,
+    current: PathBuf,
+    backup: PathBuf,
+    moved_old: bool,
+    moved_new: bool,
+}
+
+impl Swap {
+    fn prepare(stage: &Path, base: &Path, location: &str) -> Result<Self, Error> {
+        let dir = base.join(location);
+        let backup = dir.join(format!(".modpkg-backup-{}", std::process::id()));
+        if backup.symlink_metadata().is_ok() {
+            return Err(Error::new("EEXIST", backup.display().to_string()));
+        }
+        Ok(Self {
+            source: stage.join(location).join("node_modules"),
+            current: dir.join("node_modules"),
+            backup,
+            moved_old: false,
+            moved_new: false,
+        })
+    }
+    fn validate(&self) -> Result<(), Error> {
+        let parent = self.current.parent().unwrap();
+        if parent.canonicalize().map_err(io_error)? != parent {
+            return Err(invalid(parent));
+        }
+        Ok(())
+    }
+    fn apply(&mut self) -> Result<(), Error> {
+        self.validate()?;
+        if directory(&self.current)? {
+            fs::rename(&self.current, &self.backup).map_err(io_error)?;
+            self.moved_old = true;
+        }
+        if directory(&self.source)? {
+            fs::rename(&self.source, &self.current).map_err(io_error)?;
+            self.moved_new = true;
+        }
+        Ok(())
+    }
+    fn rollback(&self) -> Result<(), Error> {
+        self.validate()?;
+        if self.moved_new && directory(&self.current)? {
+            fs::rename(&self.current, &self.source).map_err(io_error)?;
+        }
+        if self.moved_old {
+            fs::rename(&self.backup, &self.current).map_err(io_error)?;
+        }
+        Ok(())
+    }
+}
+
+/// Keep every previous directory until the last new one is in place and the
+/// rebuild succeeds. A failed rollback deliberately leaves backups on disk.
+pub(super) fn publish(
+    root: &Path,
+    stage: &Path,
+    workspaces: &BTreeSet<String>,
+    finish: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let base = root.canonicalize().map_err(io_error)?;
+    check(&base, workspaces)?;
+    let mut swaps = workspaces
+        .iter()
+        .map(|location| Swap::prepare(stage, &base, location))
+        .collect::<Result<Vec<_>, _>>()?;
+    swaps.push(Swap::prepare(stage, &base, "")?);
+    if let Err(cause) = swaps
+        .iter_mut()
+        .try_for_each(Swap::apply)
+        .and_then(|()| finish())
+    {
+        let mut failures = Vec::new();
+        for item in swaps.iter().rev().filter(|s| s.moved_old || s.moved_new) {
+            if let Err(e) = item.rollback() {
+                failures.push(format!("{}: {e}", item.backup.display()));
+            }
+        }
+        if !failures.is_empty() {
+            return Err(Error::new(
+                "EREIFYROLLBACK",
+                format!("{cause}; unable to restore {}", failures.join(", ")),
+            ));
+        }
+        return Err(cause);
+    }
+    for item in swaps.iter().filter(|s| s.moved_old) {
+        item.validate()?;
+        fs::remove_dir_all(&item.backup).map_err(io_error)?;
+    }
+    Ok(())
+}

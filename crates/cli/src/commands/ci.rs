@@ -245,7 +245,7 @@ pub fn reify_quiet(
         for (loc, n) in tree
             .inventory
             .iter()
-            .filter(|(k, _)| k.starts_with("node_modules/"))
+            .filter(|(k, _)| k.starts_with("node_modules/") || k.contains("/node_modules/"))
         {
             if omitted(loc) || n.package["inBundle"] == true {
                 continue;
@@ -272,7 +272,7 @@ pub fn reify_quiet(
         }
         if let Some(old) = actual {
             for (loc, node) in old.inventory.iter() {
-                if loc.starts_with("node_modules/")
+                if (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))
                     && (tree.inventory.get(loc).is_none() || omitted(loc))
                 {
                     removed += 1;

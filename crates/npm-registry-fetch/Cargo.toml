@@ -11,7 +11,9 @@ url = "2"
 modpkg-config = { path = "../config" }
 base64 = "0.22"
 
-[dev-dependencies]
+modpkg-cacache = { path = "../cacache" }
+modpkg-ssri = { path = "../ssri" }
+serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
 
 [package.metadata.upstream]

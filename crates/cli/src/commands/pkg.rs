@@ -1,8 +1,83 @@
 // Partial Rust port of npm/cli lib/commands/pkg.js.
+use super::workspaces::{Selection, select};
 use crate::utils::queryable;
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
-use std::path::Path;
+
+struct Options {
+    selection: Selection,
+    force: bool,
+    json: bool,
+}
+
+fn options(args: &[String], json: bool) -> Result<Options, String> {
+    let mut selection = select(args)?;
+    let prefix = selection
+        .workspace_prefix
+        .as_deref()
+        .unwrap_or(&selection.targets[0].1);
+    let config = modpkg_config::Config::load(prefix).map_err(|e| e.to_string())?;
+    if config.get("global") == Some("true") || config.get("location") == Some("global") {
+        return Err("EPKGGLOBAL: There's no package.json file to manage on global mode".into());
+    }
+    let mut json = json || config.get("json") == Some("true");
+    let mut force = config.get("force") == Some("true");
+    selection.args.retain(|arg| {
+        match arg.as_str() {
+            "--json=true" => json = true,
+            "--json=false" | "--no-json" => json = false,
+            "--force=true" | "-f" | "--force" => force = true,
+            "--force=false" | "--no-force" => force = false,
+            "--global=false" | "--no-global" => (),
+            _ => return true,
+        }
+        false
+    });
+    Ok(Options {
+        selection,
+        json,
+        force,
+    })
+}
+
+// Validate the complete workspace selection before saving any edits.
+fn edit(
+    selection: Selection,
+    apply: impl Fn(&mut PackageJson, &[String]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut pending = vec![];
+    for (_, path) in selection.targets {
+        if path.join("package.json").is_symlink() {
+            return Err("Refusing to edit a symlinked package.json".into());
+        }
+        let mut pkg = PackageJson::load(&path)?;
+        apply(&mut pkg, &selection.args)?;
+        pending.push(pkg);
+    }
+    for mut pkg in pending {
+        pkg.save().map_err(|e| format!("package.json: {e}"))?;
+    }
+    Ok(())
+}
+
+fn workspace_value(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a
+            .iter()
+            .map(|v| {
+                if v.is_null() {
+                    String::new()
+                } else {
+                    workspace_value(v)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".into(),
+        _ => value.to_string(),
+    }
+}
 fn inspect(v: &Value) -> String {
     match v {
         Value::String(s) => format!(
@@ -37,7 +112,9 @@ fn inspect(v: &Value) -> String {
     }
 }
 pub fn get(args: &[String], json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
+    let Options {
+        selection, json, ..
+    } = options(args, json)?;
     let fields = &selection.args;
     if fields.iter().any(|arg| arg.starts_with('-')) {
         return Err("EUSAGE: unsupported pkg get option".into());
@@ -60,7 +137,11 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
         {
             println!(
                 "{prefix}{}",
-                v.as_str().map(str::to_owned).unwrap_or_else(|| inspect(v))
+                if prefix.is_empty() {
+                    v.as_str().map(str::to_owned).unwrap_or_else(|| inspect(v))
+                } else {
+                    workspace_value(v)
+                }
             )
         } else if let Some(m) = result.as_object() {
             for (k, v) in m {
@@ -75,69 +156,56 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
 }
 
 pub fn set(args: &[String], json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
-    for (_, path) in selection.targets {
-        set_at(&path, &selection.args, json)?
-    }
-    Ok(())
-}
-fn set_at(path: &Path, args: &[String], json: bool) -> Result<(), String> {
-    let usage = "EUSAGE: npm pkg set expects a key=value pair of args.";
-    let force = args.iter().any(|arg| arg == "--force");
-    if args.iter().all(|arg| arg == "--force") {
-        return Err(usage.into());
-    }
-    let mut pkg = PackageJson::load(path)?;
-    let mut content = pkg.content.clone();
-    for arg in args.iter().filter(|arg| arg.as_str() != "--force") {
-        let (key, raw) = arg
-            .split_once('=')
-            .filter(|(key, value)| !key.is_empty() && !value.is_empty() && !key.starts_with('-'))
-            .ok_or(usage)?;
-        let value = if json {
-            serde_json::from_str(raw).map_err(|e| format!("EJSONPARSE: {e}"))?
-        } else {
-            Value::String(raw.into())
-        };
-        queryable::setter(&mut content, key, Some(value), force)?;
-    }
-    pkg.replace(content)?;
-    pkg.save().map_err(|e| format!("package.json: {e}"))
-}
-
-pub fn delete(args: &[String], _json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
-    for (_, path) in selection.targets {
-        delete_at(&path, &selection.args)?
-    }
-    Ok(())
-}
-fn delete_at(path: &Path, args: &[String]) -> Result<(), String> {
-    if args.is_empty()
-        || args
-            .iter()
-            .any(|key| key.is_empty() || key.starts_with('-'))
-    {
-        return Err("EUSAGE: npm pkg delete expects key args.".into());
-    }
-    let mut pkg = PackageJson::load(path)?;
-    let mut content = pkg.content.clone();
-    for key in args {
-        queryable::setter(&mut content, key, None, false)?;
-    }
-    pkg.replace(content)?;
-    pkg.save().map_err(|e| format!("package.json: {e}"))
+    let Options {
+        selection,
+        force,
+        json,
+    } = options(args, json)?;
+    edit(selection, |pkg, args| {
+        let usage = "EUSAGE: npm pkg set expects a key=value pair of args.";
+        if args.is_empty() {
+            return Err(usage.into());
+        }
+        let mut content = pkg.content.clone();
+        for arg in args {
+            let (key, raw) = arg
+                .split_once('=')
+                .filter(|(key, value)| {
+                    !key.is_empty() && !value.is_empty() && !key.starts_with('-')
+                })
+                .ok_or(usage)?;
+            let value = if json {
+                serde_json::from_str(raw).map_err(|e| format!("EJSONPARSE: {e}"))?
+            } else {
+                Value::String(raw.into())
+            };
+            queryable::setter(&mut content, key, Some(value), force)?;
+        }
+        pkg.replace(content)
+    })
 }
 
-pub fn fix(args: &[String], _json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
+pub fn delete(args: &[String], json: bool) -> Result<(), String> {
+    edit(options(args, json)?.selection, |pkg, args| {
+        if args.is_empty()
+            || args
+                .iter()
+                .any(|key| key.is_empty() || key.starts_with('-'))
+        {
+            return Err("EUSAGE: npm pkg delete expects key args.".into());
+        }
+        let mut content = pkg.content.clone();
+        for key in args {
+            queryable::setter(&mut content, key, None, false)?;
+        }
+        pkg.replace(content)
+    })
+}
+
+pub fn fix(args: &[String], json: bool) -> Result<(), String> {
+    let selection = options(args, json)?.selection;
     if !selection.args.is_empty() {
         return Err("EUSAGE: pkg fix expects no arguments".into());
     }
-    for (_, path) in selection.targets {
-        let mut pkg = PackageJson::load(&path)?;
-        pkg.fix()?;
-        pkg.save().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    edit(selection, |pkg, _| pkg.fix())
 }

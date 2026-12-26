@@ -1,6 +1,7 @@
 mod bundles;
 mod load_peer_set;
 mod rebuild;
+mod workspace_modules;
 pub use rebuild::RebuildReport;
 mod build_ideal_tree;
 mod dedupe;

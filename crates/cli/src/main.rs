@@ -77,12 +77,11 @@ fn run() -> Result<(), String> {
         "install" | "i" | "add" | "update" | "up" | "uninstall" | "remove" | "rm" | "ci"
     ) {
         return match args[0].as_str() {
-            "install"
-                if args
-                    .iter()
-                    .any(|a| matches!(a.as_str(), "-g" | "--global" | "--location=global")) =>
+            cmd if args
+                .iter()
+                .any(|a| matches!(a.as_str(), "-g" | "--global" | "--location=global")) =>
             {
-                commands::global::install(&args[1..])
+                commands::global::run(cmd, &args[1..])
             }
             "ci" => commands::ci::ci(&args[1..]),
             "uninstall" | "remove" | "rm" => commands::install::install("uninstall", &args[1..]),
@@ -116,6 +115,9 @@ fn run() -> Result<(), String> {
                 std::process::exit(code)
             }
             return Ok(());
+        }
+        if cmd == "init" {
+            return commands::init::init(tail, false);
         }
         if matches!(cmd.as_str(), "exec" | "x") {
             let code = commands::exec::exec(tail)?;
@@ -202,7 +204,6 @@ fn run() -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "prefix" | "root") => {
             commands::prefix::display(rest, a == "root")?
         }
-        [a, rest @ ..] if a == "init" => commands::init::init(rest, json)?,
         [a, ..] if matches!(a.as_str(), "get" | "set") => commands::config::config(&args, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
             commands::outdated::outdated(rest, json)?

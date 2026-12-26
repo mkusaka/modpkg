@@ -66,13 +66,17 @@ impl Arborist {
             }
         }
         let locals = self.load_local_nodes(&mut root_node, &self.overlays)?;
+        let workspaces = super::workspace_modules::workspace_paths(&root_node);
         inventory.add(root_node);
         if let Some(locked) = lock {
             for (loc, node) in locked.inventory.iter() {
                 if loc.is_empty() {
                     continue;
                 }
-                if node.target.is_some() || !loc.starts_with("node_modules/") {
+                if node.target.is_some()
+                    || (!loc.starts_with("node_modules/")
+                        && super::workspace_modules::split(loc, &workspaces).is_none())
+                {
                     continue;
                 }
                 // Named refs cannot be compared against a pinned commit. A
@@ -207,14 +211,13 @@ impl Arborist {
         }
         tree.prune_extraneous();
         for (loc, node) in tree.inventory.iter() {
-            if (!self.overlays.is_empty()
-                || self.install_strategy != super::InstallStrategy::Hoisted)
-                && !loc.starts_with("node_modules/")
+            if !loc.starts_with("node_modules/")
                 && loc.contains("/node_modules/")
+                && super::workspace_modules::split(loc, &workspaces).is_none()
             {
                 return Err(Error::new(
                     "ENOTSUP",
-                    format!("Nested workspace installation required at {loc}"),
+                    format!("Nested external directory dependency at {loc}"),
                 ));
             }
             if let Some(edge) = node.edges_out.values().find(|edge| !tree.edge_valid(edge)) {

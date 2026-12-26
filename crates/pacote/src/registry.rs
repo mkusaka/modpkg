@@ -65,91 +65,7 @@ fn integrity(dist: &Value) -> Result<String, String> {
     .to_string())
 }
 
-/// URL keys point to cacache integrity objects, never credential-bearing URLs.
-/// This index is private to mod and does not overwrite npm's index-v5.
-fn index_path(url: &str, c: &Config) -> std::io::Result<std::path::PathBuf> {
-    let key = modpkg_ssri::from_data(url.as_bytes(), "sha256")?
-        .digest
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    Ok(c.cache().join("mod-packuments-v1").join(key))
-}
-fn read_packument(path: &Path, url: &str, c: &Config) -> std::io::Result<Value> {
-    let hash = match std::fs::read_to_string(path) {
-        Ok(hash) => hash,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            use modpkg_cacache::entry_index::{HTTP_KEY, find, read_entry};
-            let item = find(&c.cache(), &format!("{HTTP_KEY}{url}"))?
-                .filter(|item| {
-                    let metadata = &item["metadata"];
-                    metadata["url"] == url
-                        && metadata["status"].as_u64().unwrap_or(200) == 200
-                        && metadata["reqHeaders"].as_object().is_none_or(|headers| {
-                            !headers.keys().any(|k| {
-                                k.eq_ignore_ascii_case("authorization")
-                                    || k.eq_ignore_ascii_case("cookie")
-                            })
-                        })
-                })
-                .ok_or(e)?;
-            return Ok(serde_json::from_slice(&read_entry(&c.cache(), &item)?)?);
-        }
-        Err(e) => return Err(e),
-    };
-    let key = Integrity::parse(&hash)?;
-    let bytes = modpkg_cacache::read(&c.cache(), &key)?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-fn cache_packument(path: &Path, bytes: &[u8], c: &Config) -> std::io::Result<()> {
-    use std::io::Write;
-    let digest = modpkg_ssri::from_data(bytes, "sha512")?.to_string();
-    modpkg_cacache::write(&c.cache(), &Integrity::parse(&digest)?, bytes)?;
-    let dir = path.parent().unwrap();
-    std::fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.write_all(digest.as_bytes())?;
-    tmp.persist(path)?;
-    Ok(())
-}
-/// Make an explicitly requested public package visible to cache listing.
-pub fn index_packument(url: &str, c: &Config) -> std::io::Result<()> {
-    if !modpkg_npm_registry_fetch::public_metadata(url, c)? {
-        return Ok(());
-    }
-    let path = index_path(url, c)?;
-    if !path.is_file() {
-        return Ok(());
-    }
-    let key = Integrity::parse(&std::fs::read_to_string(path)?)?;
-    if let Some((_, size)) = modpkg_cacache::has_content(&c.cache(), &key)? {
-        modpkg_cacache::entry_index::record(&c.cache(), url, &key, size as usize)?;
-    }
-    Ok(())
-}
-pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
-    let shared = modpkg_npm_registry_fetch::public_metadata(url, c).map_err(|e| e.to_string())?;
-    let path = index_path(url, c).map_err(|e| e.to_string())?;
-    if shared && (c.offline() || c.prefer_offline()) {
-        match read_packument(&path, url, c) {
-            Ok(pack) => return Ok(pack),
-            Err(e) if c.offline() && e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(e.to_string());
-            }
-            Err(_) => {}
-        }
-    }
-    if c.offline() {
-        return Err("ENOTCACHED: registry metadata unavailable offline".into());
-    }
-    let bytes = modpkg_npm_registry_fetch::get_with_config(url, c).map_err(|e| e.to_string())?;
-    let pack = serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"))?;
-    if shared {
-        cache_packument(&path, &bytes, c).map_err(|e| e.to_string())?;
-    }
-    Ok(pack)
-}
-
+pub use modpkg_npm_registry_fetch::metadata::{index_packument, packument};
 pub fn pick_options(config: &Config, name: &str) -> Result<Options, String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -241,31 +157,6 @@ mod tests {
         let c = load(&env);
         assert_eq!(cutoff(&c, "foo", 172_800_001).unwrap(), Some(1));
         assert_eq!(cutoff(&c, "@local/pkg", 123).unwrap(), None);
-    }
-    #[test]
-    fn metadata_cache_is_scoped_and_validated() {
-        let d = tempfile::tempdir().unwrap();
-        let env = BTreeMap::from([
-            ("HOME".into(), d.path().display().to_string()),
-            ("PREFIX".into(), d.path().display().to_string()),
-            ("npm_config_offline".into(), "true".into()),
-        ]);
-        let c = Config::load_from(d.path(), &env, &BTreeMap::new(), None).unwrap();
-        let url = "https://reg.example/p";
-        let path = index_path(url, &c).unwrap();
-        cache_packument(&path, br#"{"name":"p"}"#, &c).unwrap();
-        assert_eq!(packument(url, &c).unwrap()["name"], "p");
-        assert!(packument("https://other.example/p", &c).is_err());
-        let private = Config::load_from(
-            d.path(),
-            &env,
-            &BTreeMap::from([("//reg.example/:_authToken".into(), "secret".into())]),
-            None,
-        )
-        .unwrap();
-        assert!(packument(url, &private).is_err());
-        fs::write(path, "corrupt").unwrap();
-        assert!(packument(url, &c).unwrap_err().contains("EINTEGRITY"));
     }
     #[test]
     fn scoped_packument() {

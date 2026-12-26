@@ -1,4 +1,5 @@
 //! Frozen registry subset of reify. Stage a clean tree before replacing the old one.
+use super::workspace_modules as workspace;
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use indexmap::IndexSet;
 use modpkg_npm_install_checks::{check_platform, Environment};
@@ -176,6 +177,8 @@ impl Arborist {
                 .clone(),
         )?;
         let locals = self.load_local_nodes(&mut root, overlays)?;
+        let workspaces = workspace::workspace_paths(&root);
+        workspace::check(&self.path, &workspaces)?;
         for (location, node) in locals.iter() {
             let meta = lock.packages.get(location).ok_or_else(|| {
                 Error::new("EUSAGE", format!("Missing local dependency: {location}"))
@@ -236,11 +239,16 @@ impl Arborist {
                 continue;
             }
             check_supported(meta)?;
-            validate_location(location, lock)?;
-            if location
-                .match_indices("/node_modules/")
-                .any(|(i, _)| locals.get(&location[..i]).is_some())
-            {
+            if let Some((base, relative)) = workspace::split(location, &workspaces) {
+                validate_parents(relative, |parent| {
+                    lock.packages.contains_key(&format!("{base}/{parent}"))
+                })?;
+            } else {
+                validate_location(location, lock)?;
+            }
+            if location.match_indices("/node_modules/").any(|(i, _)| {
+                locals.get(&location[..i]).is_some() && !workspaces.contains(&location[..i])
+            }) {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
             if meta["inBundle"] == true {
@@ -478,6 +486,10 @@ impl Arborist {
         limit: usize,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
+        let workspaces = workspace::workspace_paths(
+            tree.root()
+                .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?,
+        );
         let environment = Environment::current();
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = IndexSet::new();
@@ -510,7 +522,10 @@ impl Arborist {
         let mut nodes: Vec<_> = tree
             .inventory
             .iter()
-            .filter(|(loc, node)| loc.starts_with("node_modules/") && node.target.is_none())
+            .filter(|(loc, node)| {
+                (loc.starts_with("node_modules/") || workspace::split(loc, &workspaces).is_some())
+                    && node.target.is_none()
+            })
             .collect();
         nodes.sort_by_key(|(loc, _)| loc.matches('/').count());
         for level in nodes.chunk_by(|a, b| a.0.matches('/').count() == b.0.matches('/').count()) {
@@ -602,7 +617,7 @@ impl Arborist {
                     continue;
                 }
                 let (_, manifest) = self.local_package(target)?;
-                super::local::link_directory(location, target, &stage.0, true)?;
+                super::local::link_directory(location, target, &stage.0, workspaces.is_empty())?;
                 staged.push(super::rebuild::Task {
                     location: location.to_owned(),
                     manifest,
@@ -614,7 +629,9 @@ impl Arborist {
             }
         }
         for location in &inert {
-            if !location.starts_with("node_modules/") {
+            if !location.starts_with("node_modules/")
+                && workspace::split(location, &workspaces).is_none()
+            {
                 tree.inventory.delete(location);
                 continue;
             }
@@ -638,6 +655,20 @@ impl Arborist {
         } else {
             read_manifest(&self.path)?
         };
+        // Linked lifecycle scripts run against the proposed root and workspace
+        // directories. On failure, restore every previous directory together.
+        if !workspaces.is_empty() {
+            for task in &mut staged {
+                task.path = self.path.join(&task.location);
+            }
+            workspace::publish(&self.path, &stage.0, &workspaces, || {
+                tree.build_queues(staged, options, &project["allowScripts"])?;
+                let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
+                tree.write_hidden(&self.path.join("node_modules"), &reference)?;
+                self.finish_install(&tree, options)
+            })?;
+            return Ok((tree, false));
+        }
         tree.build_queues(staged, options, &project["allowScripts"])?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
@@ -660,45 +691,9 @@ impl Arborist {
             };
             tree.write_hidden(&modules, &reference)?;
         }
-        let current = self.path.join("node_modules");
-        let previous = self
-            .path
-            .join(format!(".modpkg-backup-{}", std::process::id()));
-        if previous.symlink_metadata().is_ok() {
-            return Err(Error::new("EEXIST", previous.display().to_string()));
-        }
-        let replace = match current.symlink_metadata() {
-            Ok(meta) if meta.is_dir() => true,
-            Ok(_) => {
-                return Err(Error::new(
-                    "EINVALIDLOCATION",
-                    "node_modules must be a directory",
-                ))
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
-            Err(err) => return Err(io_error(err)),
-        };
-        if replace {
-            fs::rename(&current, &previous).map_err(io_error)?;
-        }
-        if let Err(err) = fs::rename(&modules, &current) {
-            if replace {
-                fs::rename(&previous, &current).map_err(|e| {
-                    Error::new(
-                        "EIO",
-                        format!(
-                            "Rollback failed: {e}. Previous tree at {}",
-                            previous.display()
-                        ),
-                    )
-                })?;
-            }
-            return Err(io_error(err));
-        }
-        if replace {
-            fs::remove_dir_all(previous).map_err(io_error)?;
-        }
-        self.finish_install(&tree, options)?;
+        workspace::publish(&self.path, &stage.0, &workspaces, || {
+            self.finish_install(&tree, options)
+        })?;
         Ok((tree, false))
     }
 

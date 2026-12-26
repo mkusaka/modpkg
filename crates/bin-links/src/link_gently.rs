@@ -60,14 +60,7 @@ pub fn link_gently(_pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Res
         ));
     }
     let files = super::get_paths::shims(dest);
-    let scripts = [
-        format!(
-            "#!/bin/sh\nexec node \"$(dirname \"$0\")/{}\" \"$@\"\n",
-            target.replace('\\', "/")
-        ),
-        format!("@echo off\r\nnode \"%~dp0{target}\" %*\r\n"),
-        format!("& node \"$PSScriptRoot\\{target}\" @args\nexit $LASTEXITCODE\n"),
-    ];
+    let scripts = scripts(target);
     if !force && files.iter().any(|f| f.exists()) {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -80,4 +73,49 @@ pub fn link_gently(_pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Res
         temp.persist(file)?;
     }
     Ok(true)
+}
+
+#[cfg(windows)]
+fn scripts(target: &str) -> [String; 3] {
+    [
+        format!(
+            "#!/bin/sh\nexec node \"$(dirname \"$0\")/{}\" \"$@\"\n",
+            target.replace('\\', "/")
+        ),
+        format!("@echo off\r\nnode \"%~dp0{target}\" %*\r\n"),
+        format!("& node \"$PSScriptRoot\\{target}\" @args\nexit $LASTEXITCODE\n"),
+    ]
+}
+
+/// Select only links still pointing at the installed program.
+pub fn owned_paths(path: &Path, pkg: &serde_json::Value) -> io::Result<Vec<PathBuf>> {
+    let dir = super::bin_target(path, true)?;
+    if dir.is_symlink() {
+        return Err(io::Error::other("Unexpected bin symlink"));
+    }
+    let mut paths = vec![];
+    for (name, source) in super::bins(pkg) {
+        let dest = dir.join(name);
+        let target = relative(&dir, &path.join(source));
+        #[cfg(unix)]
+        if dest.is_symlink() && fs::read_link(&dest)? == target {
+            paths.push(dest);
+        }
+        #[cfg(windows)]
+        if let Some(target) = target.to_str() {
+            for (file, expected) in super::get_paths::shims(&dest)
+                .into_iter()
+                .zip(scripts(target))
+            {
+                if !file.is_symlink()
+                    && file.is_file()
+                    && std::fs::metadata(&file)?.len() == expected.len() as u64
+                    && std::fs::read(&file)? == expected.as_bytes()
+                {
+                    paths.push(file);
+                }
+            }
+        }
+    }
+    Ok(paths)
 }

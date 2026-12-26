@@ -43,7 +43,7 @@ fn template(dir: &Path, cfg: &Config, yes: bool, silent: bool) -> Result<bool, S
     Ok(true)
 }
 
-fn create(dir: &Path, args: &[String]) -> Result<bool, String> {
+fn create(root: &Path, dir: &Path, cfg: &Config, args: &[String]) -> Result<bool, String> {
     let mut args = args.to_vec();
     let name = &args[0];
     args[0] = if name.starts_with('@') && !name.contains('/') {
@@ -62,7 +62,19 @@ fn create(dir: &Path, args: &[String]) -> Result<bool, String> {
         };
         format!("{pkg}@{}", spec.raw_spec)
     };
-    let code = modpkg_libnpmexec::exec(dir, dir, &[], None, &args)?;
+    let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
+    opts.env = super::script_env::script_env(cfg, root, "init");
+    opts.script_shell = cfg
+        .get("script-shell")
+        .filter(|s| !s.is_empty())
+        .map(Into::into);
+    if cfg.source("init-private") != Some(modpkg_config::Source::Default)
+        && let Some(value @ ("true" | "false")) = cfg.get("init-private")
+    {
+        opts.env
+            .insert("npm_config_init_private".into(), value.into());
+    }
+    let code = modpkg_libnpmexec::exec_with_options(root, opts, &[], None, &args)?;
     if code != 0 {
         return Err(format!("Initializer failed with exit code {code}"));
     }
@@ -92,7 +104,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
     let mut include_root = false;
-    let mut yes = false;
+
     let mut silent = false;
     let mut initializer = vec![];
     let mut iter = args.iter();
@@ -101,9 +113,20 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             .split_once('=')
             .map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
         match flag {
-            "-y" | "--yes" | "-f" | "--force" => yes = value != Some("false"),
+            "-y" | "--yes" | "-f" | "--force" | "--json" => {
+                let key = match flag {
+                    "-y" | "--yes" => "yes",
+                    "--json" => "json",
+                    _ => "force",
+                };
+                values.insert(key.into(), value.unwrap_or("true").into());
+            }
+            "--no-yes" | "--no-force" | "--no-json" => {
+                values.insert(flag[5..].into(), "false".into());
+            }
             "-s" | "--silent" => silent = true,
-            "--include-workspace-root" => include_root = true,
+            "--include-workspace-root" => include_root = value != Some("false"),
+            "--no-include-workspace-root" => include_root = false,
             "--no-workspaces-update" => (),
             "--init-private" => {
                 values.insert("init-private".into(), value.unwrap_or("true").into());
@@ -111,7 +134,8 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             "--no-init-private" => {
                 values.insert("init-private".into(), "false".into());
             }
-            "--scope"
+            "--script-shell"
+            | "--scope"
             | "--init-version"
             | "--init-author-name"
             | "--init-author-email"
@@ -138,12 +162,12 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
         }
     }
     let cfg = Config::load_with_cli(&cwd, &values).map_err(|e| e.to_string())?;
-    yes |= cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
+    let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let initialize = |dir: &Path| {
         if initializer.is_empty() {
             template(dir, &cfg, yes, silent)
         } else {
-            create(dir, &initializer)
+            create(&cwd, dir, &cfg, &initializer)
         }
     };
     if (workspaces.is_empty() || include_root) && !initialize(&cwd)? {

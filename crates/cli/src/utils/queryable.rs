@@ -4,6 +4,14 @@ use serde_json::{Map, Value};
 fn parse_keys(mut key: &str, append: bool) -> Result<Vec<&str>, String> {
     let mut parts = Vec::new();
     key = key.trim();
+    // An initial bracket has no preceding property to index.
+    if key.starts_with('[')
+        && !key.starts_with("[]")
+        && let Some(end) = key.find(']')
+    {
+        parts.push(&key[..=end]);
+        key = key[end + 1..].strip_prefix('.').unwrap_or(&key[end + 1..]);
+    }
     while !key.is_empty() {
         if let Some(rest) = key.strip_prefix('[') {
             let (k, tail) = rest
@@ -27,6 +35,15 @@ fn parse_keys(mut key: &str, append: bool) -> Result<Vec<&str>, String> {
     Ok(parts)
 }
 
+fn string_property(value: &str, key: &str) -> Option<Value> {
+    if key == "length" {
+        return Some(value.encode_utf16().count().into());
+    }
+    let index = key.parse::<usize>().ok()?;
+    let unit = value.encode_utf16().nth(index)?;
+    Some(String::from_utf16_lossy(&[unit]).into())
+}
+
 pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
     if fields.is_empty() {
         return Ok(data.clone());
@@ -34,6 +51,7 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
     let mut result = Map::new();
     'query: for field in fields {
         let mut cur = data;
+        let mut text;
         let mut label = String::new();
         for k in parse_keys(field, false)? {
             let next = if let Some(items) = cur.as_array() {
@@ -41,12 +59,19 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
                     items.get(index)
                 } else {
                     for (idx, item) in items.iter().enumerate() {
-                        if let Some(v) = item.get(k) {
-                            result.insert(format!("{label}[{idx}].{k}"), v.clone());
+                        if let Some(v) = item
+                            .get(k)
+                            .cloned()
+                            .or_else(|| item.as_str().and_then(|s| string_property(s, k)))
+                        {
+                            result.insert(format!("{label}[{idx}].{k}"), v);
                         }
                     }
                     continue 'query;
                 }
+            } else if let Some(value) = cur.as_str() {
+                text = string_property(value, k);
+                text.as_ref()
             } else {
                 cur.get(k)
             };
@@ -71,6 +96,7 @@ pub fn setter(
         return Err("EINVALIDSYNTAX: invalid property depth".into());
     }
     let mut current = data;
+    let mut sparse_budget = 100_000usize;
     for (position, k) in keys.iter().copied().enumerate() {
         if matches!(k, "__proto__" | "prototype" | "constructor") {
             return Err(format!("EFORBIDDENKEY: Forbidden key: \"{k}\""));
@@ -95,7 +121,15 @@ pub fn setter(
         }
         if current.is_array() {
             let items = current.as_array_mut().unwrap();
-            let index = if k.is_empty() {
+            let index = if last
+                && value.is_none()
+                && let Some(offset) = k
+                    .strip_prefix('-')
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|n| *n > 0)
+            {
+                items.len().saturating_sub(offset)
+            } else if k.is_empty() {
                 items.len()
             } else {
                 index.ok_or_else(|| format!("ENOADDPROP: Can't add property {key} to an Array."))?
@@ -107,9 +141,9 @@ pub fn setter(
                 return Ok(());
             }
             if index >= items.len() {
-                if index - items.len() > 100_000 {
-                    return Err("EINVALIDSYNTAX: sparse array is too large".into());
-                }
+                sparse_budget = sparse_budget
+                    .checked_sub(index - items.len())
+                    .ok_or("EINVALIDSYNTAX: sparse array is too large")?;
                 items.resize(index + 1, Value::Null);
             }
             current = &mut items[index];

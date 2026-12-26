@@ -785,7 +785,10 @@ name = "modpkg-npm-registry-fetch"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "modpkg-cacache",
  "modpkg-config",
+ "modpkg-ssri",
+ "serde_json",
  "tempfile",
  "ureq",
  "url",
