@@ -16,6 +16,7 @@ impl Arborist {
         mut lock: Shrinkwrap,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
+        let original = Some(std::sync::Arc::new(lock.clone()));
         let root = manifest
             .or_else(|| lock.packages.remove(""))
             .unwrap_or_else(|| json!({}));
@@ -59,8 +60,12 @@ impl Arborist {
             link.edges_out.clear();
             inventory.add(link);
         }
-        let mut tree = Tree { inventory };
+        let mut tree = Tree {
+            inventory,
+            original,
+        };
         tree.resolve_edges();
+        tree.apply_overrides()?;
         Ok(tree)
     }
 }

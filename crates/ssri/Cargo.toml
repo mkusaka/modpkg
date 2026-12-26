@@ -9,3 +9,8 @@ publish = false
 base64 = "0.22"
 sha2 = "0.10"
 sha1 = "0.10"
+
+[package.metadata.upstream]
+name = "ssri"
+repository = "https://github.com/npm/ssri"
+revision = "b70a4da34d0ead6cf258b5499298f727e3cbc4b5"

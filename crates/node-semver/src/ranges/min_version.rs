@@ -1,6 +1,9 @@
 use crate::{Error, Range, SemVer};
 pub fn min_version(s: &str) -> Result<Option<SemVer>, Error> {
-    let r = Range::parse(s)?;
+    min_version_with(s, crate::Options::default())
+}
+pub fn min_version_with(s: &str, o: crate::Options) -> Result<Option<SemVer>, Error> {
+    let r = Range::parse_with(s, o)?;
     for start in ["0.0.0", "0.0.0-0"] {
         let v = SemVer::parse(start)?;
         if r.test(&v) {

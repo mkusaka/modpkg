@@ -1,0 +1,136 @@
+//! Translated from npm/node-semver test/functions and test/ranges (ISC).
+use modpkg_node_semver::*;
+use std::cmp::Ordering::*;
+
+fn options(mode: u8) -> Options {
+    Options {
+        loose: mode & 1 != 0,
+        include_prerelease: mode & 2 != 0,
+    }
+}
+
+#[test]
+fn operators() {
+    assert_eq!(cmp("1.2.3", "a frog", "4.5.6"), Err(Error::InvalidOperator));
+    for (a, b, m) in include!("fixtures/comparisons.in") {
+        let check = |x, op, y| cmp_with(x, op, y, options(m)).unwrap();
+        assert!(check(a, ">", b));
+        assert!(check(b, "<", a));
+        assert!(!check(b, ">", a));
+        assert!(!check(a, "<", b));
+        assert!(check(b, "==", b));
+        assert!(check(a, ">=", b));
+        assert!(check(b, "<=", a));
+        assert!(check(a, "!=", b));
+    }
+}
+#[test]
+fn equality() {
+    for (a, b, m) in include!("fixtures/equality.in") {
+        let check = |op| cmp_with(a, op, b, options(m)).unwrap();
+        assert!(check(""));
+        assert!(check("="));
+        assert!(check("=="));
+        assert!(!check("!="));
+        assert!(!check("==="));
+        assert!(check("!=="));
+        let normalize = |x| SemVer::parse_with(x, options(m)).unwrap().to_string();
+        assert!(cmp(&normalize(a), "===", &normalize(b)).unwrap());
+        assert!(!cmp(&normalize(a), "!==", &normalize(b)).unwrap());
+    }
+}
+#[test]
+fn clean_versions() {
+    for (s, v) in [
+        ("1.2.3", "1.2.3"),
+        (" 1.2.3 ", "1.2.3"),
+        (" 1.2.3-4 ", "1.2.3-4"),
+        (" 1.2.3-pre ", "1.2.3-pre"),
+        ("  =v1.2.3   ", "1.2.3"),
+        ("v1.2.3", "1.2.3"),
+        (" v1.2.3 ", "1.2.3"),
+        ("\t1.2.3", "1.2.3"),
+        ("0.12.0-dev.1150+3c22cecee", "0.12.0-dev.1150"),
+    ] {
+        assert_eq!(clean(s).as_deref(), Some(v));
+    }
+    for s in [">1.2.3", "~1.2.3", "<=1.2.3", "1.2.x"] {
+        assert_eq!(clean(s), None);
+    }
+}
+#[test]
+fn build_order() {
+    let (a, b, c, d) = ("1.0.0", "1.0.0+0", "1.0.0+1", "1.0.0+1.0");
+    for (x, y, want) in [
+        (a, b, Less),
+        (b, b, Equal),
+        (b, a, Greater),
+        (b, "1.0.0+0.0", Less),
+        (b, c, Less),
+        (c, b, Greater),
+        (d, c, Greater),
+    ] {
+        assert_eq!(compare_build(x, y), Ok(want));
+    }
+}
+#[test]
+fn loose_versions() {
+    for (a, b) in [
+        ("=1.2.3", "1.2.3"),
+        ("01.02.03", "1.2.3"),
+        ("1.2.3-beta.01", "1.2.3-beta.1"),
+        ("   =1.2.3", "1.2.3"),
+        ("1.2.3foo", "1.2.3-foo"),
+    ] {
+        assert!(SemVer::parse(a).is_err());
+        assert_eq!(SemVer::parse_with(a, options(1)).unwrap().to_string(), b);
+        assert!(cmp_with(a, "=", b, options(1)).unwrap());
+        assert!(eq(a, b).is_err());
+        assert!(compare(b, a).is_err());
+        assert_eq!(compare_loose(a, b), Ok(Equal));
+    }
+}
+#[test]
+fn sorting() {
+    let list = ["1.2.3+1", "1.2.3+0", "1.2.3", "5.9.6", "0.1.2"];
+    let mut sorted = ["0.1.2", "1.2.3", "1.2.3+0", "1.2.3+1", "5.9.6"];
+    assert_eq!(sort(&list).unwrap(), sorted);
+    sorted.reverse();
+    assert_eq!(rsort(&list).unwrap(), sorted);
+}
+#[test]
+fn satisfying() {
+    for (list, r, min, max, m) in [
+        (&["1.2.3", "1.2.4"][..], "1.2", "1.2.3", "1.2.4", 0),
+        (&["1.2.4", "1.2.3"][..], "1.2", "1.2.3", "1.2.4", 0),
+        (
+            &["1.2.3", "1.2.4", "1.2.5", "1.2.6"][..],
+            "~1.2.3",
+            "1.2.3",
+            "1.2.6",
+            0,
+        ),
+        (
+            &[
+                "1.1.0", "1.2.0", "1.2.1", "1.3.0", "2.0.0b1", "2.0.0b2", "2.0.0b3", "2.0.0",
+                "2.1.0",
+            ][..],
+            "~2.0.0",
+            "2.0.0",
+            "2.0.0",
+            1,
+        ),
+    ] {
+        assert_eq!(min_satisfying_with(list, r, options(m)), Some(min));
+        assert_eq!(max_satisfying_with(list, r, options(m)), Some(max));
+    }
+    let invalid = "some frogs and sneks-v2.5.6";
+    assert_eq!(min_satisfying(&[], invalid), None);
+    assert_eq!(max_satisfying(&[], invalid), None);
+}
+#[test]
+fn comparators() {
+    for (r, expected) in include!("fixtures/to-comparators.in") {
+        assert_eq!(to_comparators(r).unwrap(), expected, "{r}");
+    }
+}

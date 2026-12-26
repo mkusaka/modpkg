@@ -1,11 +1,13 @@
 //! Package table reader for lib/shrinkwrap.js.
+mod legacy;
 use crate::Error;
 use serde_json::{Map, Value};
 use std::{fs, io::ErrorKind, path::Path};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Shrinkwrap {
     pub version: u64,
+    pub(crate) extra: Map<String, Value>,
     pub packages: Map<String, Value>,
 }
 
@@ -20,22 +22,59 @@ impl Shrinkwrap {
         })?;
         let lock = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
             .map_err(|err| Error::new("EJSONPARSE", err.to_string()))?;
-        Self::from_json(lock)
+        let mut parsed = Self::from_json(lock)?;
+        if parsed.version == 1 {
+            if let Some(pkg) = fs::read(root.join("package.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            {
+                parsed.packages.insert(String::new(), pkg);
+            }
+        }
+        Ok(parsed)
     }
 
     pub fn from_json(mut data: Value) -> Result<Self, Error> {
-        let version = data["lockfileVersion"].as_u64().unwrap_or(1);
-        if !(2..=4).contains(&version) {
+        let version = match data.get("lockfileVersion") {
+            None if data["dependencies"].is_object() => 1,
+            Some(v) => v
+                .as_u64()
+                .ok_or_else(|| Error::new("ELOCKFILEVERSION", "Invalid lockfileVersion"))?,
+            _ => return Err(Error::new("EINVALIDLOCK", "Missing lockfileVersion")),
+        };
+        if !(1..=4).contains(&version) {
             return Err(Error::new(
                 "ELOCKFILEVERSION",
                 format!("Unsupported lockfileVersion {version}"),
             ));
         }
-        let Some(Value::Object(packages)) = data.as_object_mut().and_then(|o| o.remove("packages"))
-        else {
-            return Err(Error::new("EINVALIDLOCK", "expected a packages object"));
-        };
-        Ok(Self { version, packages })
+        let packages =
+            if version == 1 && data["dependencies"].is_object() && data["packages"].is_null() {
+                legacy::migrate(&data)?
+            } else if let Some(Value::Object(map)) = data
+                .as_object_mut()
+                .and_then(|o| o.shift_remove("packages"))
+            {
+                map
+            } else {
+                return Err(Error::new("EINVALIDLOCK", "expected a packages object"));
+            };
+        let mut extra = data.as_object().unwrap().clone();
+        for field in [
+            "name",
+            "version",
+            "lockfileVersion",
+            "dependencies",
+            "requires",
+            "packages",
+        ] {
+            extra.shift_remove(field);
+        }
+        Ok(Self {
+            version,
+            packages,
+            extra,
+        })
     }
 }
 
@@ -172,6 +211,49 @@ impl crate::Tree {
                 return Err(err.clone());
             }
             packages.insert(loc.into(), Shrinkwrap::meta_from_node(node, flags[loc])?);
+        }
+        if let Some(sw) = &self.original {
+            for (key, value) in &sw.extra {
+                lock.insert(key.clone(), value.clone());
+            }
+            for (loc, meta) in &mut packages {
+                let Some(old) = sw.packages.get(loc) else {
+                    continue;
+                };
+                if !loc.is_empty()
+                    && (old["version"] != meta["version"]
+                        || old["resolved"] != meta["resolved"]
+                        || old["integrity"] != meta["integrity"])
+                {
+                    continue;
+                }
+                let Some(fields) = old.as_object() else {
+                    continue;
+                };
+                for (key, value) in fields {
+                    if !PACKAGE_FIELDS.contains(&key.as_str())
+                        && !matches!(
+                            key.as_str(),
+                            "name"
+                                | "integrity"
+                                | "resolved"
+                                | "devDependencies"
+                                | "link"
+                                | "dev"
+                                | "optional"
+                                | "devOptional"
+                                | "peer"
+                                | "extraneous"
+                                | "inBundle"
+                                | "scripts"
+                                | "overrides"
+                                | "from"
+                        )
+                    {
+                        meta[key] = value.clone();
+                    }
+                }
+            }
         }
         packages.sort_keys();
         lock.insert("packages".into(), Value::Object(packages));

@@ -85,6 +85,8 @@ impl Node {
                     Edge {
                         name: name.clone(),
                         spec: spec.to_owned(),
+                        raw_spec: spec.to_owned(),
+                        override_key: None,
                         from: self.location.clone(),
                         to: None,
                         kind,
@@ -113,6 +115,8 @@ impl Node {
                     from: self.location.clone(),
                     to: None,
                     name,
+                    raw_spec: spec.clone(),
+                    override_key: None,
                     spec,
                     kind: EdgeType::Workspace,
                 },

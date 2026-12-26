@@ -8,6 +8,7 @@ use std::fmt;
 
 #[derive(Debug, Clone)]
 pub struct Range {
+    pub raw: String,
     pub set: Vec<Vec<Comparator>>,
     pub options: Options,
 }
@@ -18,7 +19,12 @@ impl Range {
     }
     pub fn parse_with(s: &str, options: Options) -> Result<Self, Error> {
         let mut set = Vec::new();
-        for group in s.split("||") {
+        let raw = s
+            .replace('\u{feff}', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for group in raw.split("||") {
             let group = parse_range(group, options)?;
             if !group.is_empty() {
                 set.push(group);
@@ -36,7 +42,7 @@ impl Range {
                 set.truncate(1);
             }
         }
-        Ok(Self { set, options })
+        Ok(Self { set, options, raw })
     }
     pub fn test(&self, v: &SemVer) -> bool {
         self.set.iter().any(|g| {
@@ -210,11 +216,7 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
     }])
 }
 fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
-    let normalized = s
-        .replace('\u{feff}', " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let normalized = s.trim();
     let words: Vec<_> = normalized
         .split(' ')
         .map(|w| {

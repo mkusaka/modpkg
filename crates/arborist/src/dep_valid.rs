@@ -90,6 +90,10 @@ impl Tree {
             return target.target.as_deref() == edge.spec.strip_prefix("file:");
         }
         target.dep_valid(&edge.spec)
+            || edge
+                .override_key
+                .as_deref()
+                .is_some_and(|key| target.dep_valid(&edge.raw_spec) && !target.dep_valid(key))
             || source.package["acceptDependencies"][&edge.name]
                 .as_str()
                 .is_some_and(|alt| target.dep_valid(alt))

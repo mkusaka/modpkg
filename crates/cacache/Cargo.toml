@@ -8,3 +8,8 @@ publish = false
 [dependencies]
 modpkg-ssri = { path = "../ssri" }
 tempfile = "3"
+
+[package.metadata.upstream]
+name = "cacache"
+repository = "https://github.com/npm/cacache"
+revision = "v21.0.1"

@@ -1,0 +1,20 @@
+[package]
+name = "modpkg-libnpmexec"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "libnpmexec"
+repository = "https://github.com/npm/cli"
+path = "workspaces/libnpmexec"
+revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
+
+[dependencies]
+modpkg-run-script = { path = "../run-script" }
+modpkg-package-json = { path = "../package-json" }
+modpkg-node-semver = { path = "../node-semver" }
+serde_json = { version = "1", features = ["preserve_order"] }
+modpkg-bin-links = { path = "../bin-links" }
+modpkg-npm-package-arg = { path = "../npm-package-arg" }

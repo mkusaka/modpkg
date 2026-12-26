@@ -1,17 +1,22 @@
-use crate::{Range, SemVer};
+use crate::{Options, Range, SemVer};
 pub fn valid_range(s: &str) -> Option<String> {
-    let normalized = Range::parse(s).ok()?.to_string();
+    valid_range_with(s, Options::default())
+}
+pub fn valid_range_with(s: &str, o: Options) -> Option<String> {
+    let normalized = Range::parse_with(s, o).ok()?.to_string();
     Some(if normalized.is_empty() {
         "*".to_string()
     } else {
         normalized
     })
 }
-fn select<'a>(versions: &[&'a str], r: &str, max: bool) -> Option<&'a str> {
-    let range = Range::parse(r).ok()?;
+fn select<'a>(versions: &[&'a str], r: &str, max: bool, o: Options) -> Option<&'a str> {
+    let range = Range::parse_with(r, o).ok()?;
     let mut best: Option<(SemVer, &str)> = None;
     for &s in versions {
-        let Ok(v) = SemVer::parse(s) else { continue };
+        let Ok(v) = SemVer::parse_with(s, o) else {
+            continue;
+        };
         if range.test(&v)
             && best
                 .as_ref()
@@ -23,16 +28,33 @@ fn select<'a>(versions: &[&'a str], r: &str, max: bool) -> Option<&'a str> {
     best.map(|(_, s)| s)
 }
 pub fn max_satisfying<'a>(versions: &[&'a str], r: &str) -> Option<&'a str> {
-    select(versions, r, true)
+    select(versions, r, true, Options::default())
 }
 pub fn min_satisfying<'a>(versions: &[&'a str], r: &str) -> Option<&'a str> {
-    select(versions, r, false)
+    select(versions, r, false, Options::default())
 }
 mod min_version;
 mod outside;
-pub use min_version::min_version;
+pub use min_version::{min_version, min_version_with};
 pub use outside::{gtr, ltr, outside};
 mod simplify;
 mod subset;
 pub use simplify::simplify;
 pub use subset::{subset, subset_with};
+
+pub fn max_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Option<&'a str> {
+    select(versions, r, true, o)
+}
+pub fn min_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Option<&'a str> {
+    select(versions, r, false, o)
+}
+pub fn intersects(a: &str, b: &str) -> Result<bool, crate::Error> {
+    Ok(Range::parse(a)?.intersects(&Range::parse(b)?))
+}
+pub fn to_comparators(s: &str) -> Result<Vec<Vec<String>>, crate::Error> {
+    Ok(Range::parse(s)?
+        .set
+        .iter()
+        .map(|g| g.iter().map(ToString::to_string).collect())
+        .collect())
+}

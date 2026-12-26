@@ -49,29 +49,30 @@ impl Arborist {
                 if node.target.is_some() || !loc.starts_with("node_modules/") {
                     continue;
                 }
-                inventory.add(node.clone());
+                let mut retained = node.clone();
+                for edge in retained.edges_out.values_mut() {
+                    edge.spec.clone_from(&edge.raw_spec);
+                    edge.override_key = None;
+                }
+                inventory.add(retained);
             }
         }
         for (_, node) in locals.nodes {
             inventory.add(node);
         }
-        let mut tree = Tree { inventory };
+        let original = lock.and_then(|tree| tree.original.clone());
+        let mut tree = Tree {
+            inventory,
+            original,
+        };
         tree.resolve_edges();
+        tree.apply_overrides()?;
         tree.prune_extraneous();
 
         let mut pending = VecDeque::from([String::new()]);
         let mut visited = HashSet::new();
         while let Some(from) = pending.pop_front() {
             let source = &tree.inventory.nodes[&from];
-            if ["overrides"]
-                .iter()
-                .any(|field| !source.package[*field].is_null())
-            {
-                return Err(Error::new(
-                    "ENOTSUP",
-                    format!("Unsupported dependency declarations at {from}"),
-                ));
-            }
             if !visited.insert((from.clone(), source.version.clone())) {
                 continue;
             }

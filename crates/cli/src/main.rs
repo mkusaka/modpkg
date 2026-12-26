@@ -3,9 +3,11 @@ mod commands {
     pub mod ci;
     pub mod config;
     pub mod dist_tag;
+    pub mod exec;
     pub mod explain;
     pub mod init;
     pub mod install;
+    pub mod install_test;
     pub mod ls;
     pub mod outdated;
     pub mod pack;
@@ -25,6 +27,26 @@ mod utils {
 fn run() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     if let Some((cmd, tail)) = args.split_first() {
+        if matches!(
+            cmd.as_str(),
+            "it" | "install-test" | "install-ci-test" | "cit" | "clean-install-test" | "sit"
+        ) {
+            let code = commands::install_test::install_test(
+                tail,
+                !matches!(cmd.as_str(), "it" | "install-test"),
+            )?;
+            if code != 0 {
+                std::process::exit(code)
+            }
+            return Ok(());
+        }
+        if matches!(cmd.as_str(), "exec" | "x") {
+            let code = commands::exec::exec(tail)?;
+            if code != 0 {
+                std::process::exit(code)
+            }
+            return Ok(());
+        }
         let run_args = match cmd.as_str() {
             "run" | "run-script" => Some(tail),
             "start" | "stop" | "test" | "restart" => Some(args.as_slice()),

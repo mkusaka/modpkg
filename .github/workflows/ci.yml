@@ -28,3 +28,12 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Smoke-test locally packed @modpkg/cli
+        if: runner.os == 'Linux'
+        run: |
+          node tools/stage-npm.cjs target/debug/mod
+          mkdir -p target/npm/smoke
+          cd target/npm/smoke
+          npm pack ../cli ../native
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
+          node_modules/.bin/mod --version

@@ -21,7 +21,7 @@ impl Comparator {
         let semver = if s.is_empty() {
             None
         } else {
-            Some(SemVer::parse_with(v, o)?)
+            Some(SemVer::parse_with(v.trim(), o)?)
         };
         Ok(Self { operator, semver })
     }

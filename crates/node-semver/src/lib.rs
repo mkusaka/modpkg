@@ -20,11 +20,13 @@ pub struct Options {
 pub enum Error {
     InvalidVersion,
     InvalidRange,
+    InvalidOperator,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::InvalidVersion => "Invalid version",
+            Self::InvalidOperator => "Invalid operator",
             Self::InvalidRange => "Invalid SemVer range",
         })
     }

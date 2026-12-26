@@ -15,6 +15,8 @@ pub struct Edge {
     pub to: Option<String>,
     pub name: String,
     pub spec: String,
+    pub raw_spec: String,
+    pub override_key: Option<String>,
     pub kind: EdgeType,
 }
 

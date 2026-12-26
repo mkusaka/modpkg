@@ -118,8 +118,13 @@ impl Arborist {
             }
             queue.extend(packages.into_iter().rev());
         }
-        let mut tree = Tree { inventory };
+        let original = None;
+        let mut tree = Tree {
+            inventory,
+            original,
+        };
         tree.resolve_edges();
+        tree.apply_overrides()?;
         Ok(tree)
     }
 }

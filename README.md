@@ -1,1 +1,88 @@
 # modpkg
+
+A work-in-progress Rust port of the npm CLI. The executable is `mod`. The npm
+distribution is named `@modpkg/cli`. There is no runtime fallback to npm.
+
+**Experimental.** Use disposable checkouts. Installing packages can replace
+`node_modules`, change manifests and lockfiles, and run project scripts.
+Compatibility with npm is incomplete. In particular, do not depend on policy
+parity, credential handling, private registries or lifecycle parity in production.
+
+## Development
+
+Use rustup, Node 24, Python 3.11+, Git, CMake and a native compiler toolchain.
+On x86-64 Linux or Apple Silicon macOS, run:
+
+```sh
+bash scripts/setup.sh
+bash scripts/upstream.sh
+python3 tools/porting.py --fetch
+cargo +ohm check --workspace
+cargo +ohm build --workspace
+./target/debug/mod --help
+```
+
+The Ohm installer registers a development toolchain. Use official stable Cargo
+for CI and releases. On platforms without Ohm use the official toolchain directly.
+
+```sh
+cargo fmt --all --check
+cargo check --workspace --locked --all-targets
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo build --workspace --locked
+cargo nextest run --workspace --locked
+cargo test --workspace --locked --doc
+```
+
+## Scope
+
+- Read and edit project fields with `mod pkg get`, `set` and `delete`.
+- For supported registry projects, use `mod install`, `mod update`,
+  `mod uninstall` and `mod ci`. Local directory links must stay in the project.
+- Inspect dependency trees with `mod ls`, `mod explain` and a subset of
+  `mod query` selectors. Registry lookup and local packing are partial.
+- Use `mod run <script> -- <args>` to run project scripts.
+- Options, diagnostics, output, edge cases and command coverage differ from npm.
+  A successful local test suite does not certify npm compatibility.
+
+## Testing against npm
+
+The reference is npm 12.2.3. `scripts/upstream.sh` keeps the archived npm/npm
+and the pinned npm/cli repositories outside this checkout. Dependency revisions
+are recorded in Cargo manifests. `tools/porting.py --json` inventories Git source
+and test files, including upstream files with no Rust equivalent. File counts
+are not a coverage percentage.
+
+```sh
+npm install --prefix target/oracle --ignore-scripts --no-audit --no-fund npm@12.2.3
+oracle=target/oracle/node_modules/npm/bin/npm-cli.js
+python3 tools/compatibility.py target/debug/mod "$oracle"
+python3 tools/bench.py target/debug/mod "$oracle" --runs 5 --count 50
+```
+
+The differential test uses isolated projects and a loopback registry. It
+compares package queries, installed payload files, lock mismatch rejection,
+offline replay, addition and removal. The hidden lockfile is excluded from
+the payload comparison. The benchmark uses small generated packages, disables
+scripts and npm audit, removes installed modules before each sample and reports
+wall-clock times. It does not measure real network latency or application builds.
+
+## Local distribution test
+
+```sh
+node tools/stage-npm.cjs target/debug/mod
+mkdir -p target/npm/smoke
+cd target/npm/smoke
+npm pack ../cli ../native
+npm install --offline --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
+node_modules/.bin/mod --version
+```
+
+This stages a local host binary and launcher. It does not publish any packages.
+Do not distribute an experimental-toolchain build.
+
+## Licensing
+
+Original project code is MIT licensed. Ported code retains its upstream
+license. See each crate's Cargo manifest and license files. The CLI contains
+modified Rust translations of npm CLI code under the Artistic License 2.0.

@@ -22,6 +22,7 @@ impl Arborist {
 
 #[derive(Debug)]
 pub struct Tree {
+    pub(crate) original: Option<std::sync::Arc<crate::Shrinkwrap>>,
     pub inventory: Inventory,
 }
 

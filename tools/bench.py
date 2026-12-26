@@ -1,0 +1,99 @@
+"""Benchmark fresh and warm cache installs from a reproducible loopback registry."""
+import argparse
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import tarfile
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def archive(name):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for filename, data in [
+            ("package.json", json.dumps({"name": name, "version": "1.0.0"}).encode()),
+            ("index.js", b"module.exports = 42\n"),
+        ]:
+            info = tarfile.TarInfo("package/" + filename)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class Registry(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path not in payload:
+            self.send_error(404)
+            return
+        body = payload[self.path]
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def trial(command, base, warm):
+    cache = base / "cache"
+    if not warm and cache.exists():
+        shutil.rmtree(cache)
+    modules = base / "node_modules"
+    if modules.exists():
+        shutil.rmtree(modules)
+    args = command + ["ci", "--cache", str(cache), "--ignore-scripts"]
+    if warm:
+        args.append("--offline")
+    start = time.perf_counter_ns()
+    subprocess.run(args, cwd=base, env=env, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.PIPE, check=True, timeout=180)
+    elapsed = (time.perf_counter_ns() - start) / 1e6
+    for name in deps:
+        if (modules / name / "index.js").read_bytes() != b"module.exports = 42\n":
+            raise RuntimeError(name)
+    return elapsed
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("binary", type=Path)
+parser.add_argument("oracle", type=Path)
+parser.add_argument("--count", type=int, default=50)
+parser.add_argument("--runs", type=int, default=5)
+args = parser.parse_args()
+if min(args.count, args.runs) < 1:
+    parser.error("counts must be positive")
+deps = {f"fixture-{i}": "1.0.0" for i in range(args.count)}
+payload = {f"/{name}.tgz": archive(name) for name in deps}
+with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    registry = f"http://127.0.0.1:{server.server_port}"
+    env = dict(os.environ, npm_config_registry=registry + "/", npm_config_audit="false",
+               npm_config_fund="false", npm_config_update_notifier="false",
+               NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    manifest = {"name": "bench", "version": "1.0.0", "dependencies": deps}
+    packages = {"": manifest}
+    for name in deps:
+        path = "/" + name + ".tgz"
+        integrity = base64.b64encode(hashlib.sha512(payload[path]).digest()).decode()
+        packages["node_modules/" + name] = dict(version="1.0.0", resolved=registry + path,
+                                                integrity="sha512-" + integrity)
+    for label, cmd in [("npm", ["node", str(args.oracle.resolve())]), ("mod", [str(args.binary.resolve())])]:
+        base = Path(tmp) / label
+        base.mkdir()
+        (base / "package.json").write_text(json.dumps(manifest))
+        (base / "package-lock.json").write_text(json.dumps(dict(lockfileVersion=3, packages=packages)))
+        for warm in (False, True):
+            times = [trial(cmd, base, warm) for _ in range(args.runs)]
+            print(json.dumps(dict(cli=label, packages=args.count, warm=warm,
+                                  median_ms=statistics.median(times), samples_ms=times)))
+    server.shutdown()

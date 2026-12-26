@@ -1,0 +1,181 @@
+//! v1 loadAll/fixDependencies and v2 buildLegacyLockfile from lib/shrinkwrap.js.
+use crate::{can_place_dep::child_location, Error, Tree};
+use serde_json::{json, Map, Value};
+
+pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
+    let mut packages = Map::new();
+    let mut root = json!({});
+    for key in ["name", "version"] {
+        if let Some(value) = data.get(key) {
+            root[key] = value.clone();
+        }
+    }
+    packages.insert(String::new(), root);
+    let mut pending = vec![(String::new(), data)];
+    while let Some((parent, entry)) = pending.pop() {
+        let Some(deps) = entry.get("dependencies") else {
+            continue;
+        };
+        let deps = deps
+            .as_object()
+            .ok_or_else(|| Error::new("EINVALIDLOCK", "Invalid legacy dependencies"))?;
+        for (name, dep) in deps {
+            let loc = child_location(&parent, name);
+            let mut meta = dep
+                .as_object()
+                .ok_or_else(|| Error::new("EINVALIDLOCK", name))?
+                .clone();
+            meta.shift_remove("dependencies");
+            if let Some(bundled) = meta.shift_remove("bundled") {
+                meta.insert("inBundle".into(), bundled);
+            }
+            if let Some(alias) = dep["version"].as_str().and_then(|v| v.strip_prefix("npm:")) {
+                let (real, version) = alias
+                    .rsplit_once('@')
+                    .ok_or_else(|| Error::new("EINVALIDLOCK", "Invalid alias"))?;
+                meta.insert("name".into(), real.into());
+                meta.insert("version".into(), version.into());
+            }
+            if dep["version"]
+                .as_str()
+                .is_some_and(|v| v.starts_with("file:"))
+            {
+                return Err(Error::new(
+                    "ENOTSUP",
+                    "Legacy local package conversion is unsupported",
+                ));
+            }
+            packages.insert(loc.clone(), Value::Object(meta));
+            pending.push((loc, dep));
+        }
+    }
+    let locations: Vec<_> = packages.keys().cloned().collect();
+    for loc in locations {
+        let Some(requires) = packages[&loc]
+            .as_object_mut()
+            .and_then(|m| m.shift_remove("requires"))
+        else {
+            continue;
+        };
+        let Some(fields) = requires.as_object() else {
+            continue;
+        };
+        for (name, spec) in fields {
+            let mut parent = loc.as_str();
+            let dep = loop {
+                if let Some(found) = packages.get(&child_location(parent, name)) {
+                    break Some(found);
+                }
+                if parent.is_empty() {
+                    break None;
+                }
+                parent = parent.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+            };
+            let field = if dep.is_some_and(|target| target["optional"] == true)
+                && packages[&loc]["optional"] != true
+            {
+                "optionalDependencies"
+            } else if dep.is_some_and(|target| target["dev"] == true)
+                && packages[&loc]["dev"] != true
+            {
+                "devDependencies"
+            } else {
+                "dependencies"
+            };
+            packages[&loc][field][name] = spec.clone();
+        }
+    }
+    Ok(packages)
+}
+
+impl Tree {
+    pub fn lockfile(&self) -> Result<Value, Error> {
+        let mut lock = self.lockfile_v3()?;
+        if self.original.as_ref().is_some_and(|sw| sw.version == 2) {
+            lock["lockfileVersion"] = 2.into();
+            let deps = self.legacy_dependencies(&lock["packages"])?;
+            if !deps.is_empty() {
+                lock["dependencies"] = Value::Object(deps);
+            }
+        }
+        Ok(lock)
+    }
+
+    fn legacy_dependencies(&self, packages: &Value) -> Result<Map<String, Value>, Error> {
+        let mut children = Map::new();
+        let mut locations: Vec<_> = self
+            .inventory
+            .iter()
+            .filter(|(loc, _)| loc.starts_with("node_modules/"))
+            .collect();
+        locations.sort_by_key(|(loc, _)| std::cmp::Reverse(loc.matches('/').count()));
+        for (location, node) in locations {
+            let meta = &packages[location];
+            let mut legacy = json!({});
+            if let Some(target) = &node.target {
+                legacy["version"] = format!("file:{target}").into();
+            } else {
+                if node.name != node.package_name() {
+                    let version = node
+                        .version
+                        .as_deref()
+                        .ok_or_else(|| Error::new("EINVALIDLOCK", location))?;
+                    legacy["version"] = format!("npm:{}@{version}", node.package_name()).into();
+                } else if let Some(v) = meta.get("version") {
+                    legacy["version"] = v.clone();
+                }
+                for key in [
+                    "resolved",
+                    "integrity",
+                    "dev",
+                    "optional",
+                    "peer",
+                    "devOptional",
+                    "extraneous",
+                ] {
+                    if let Some(value) = meta.get(key) {
+                        legacy[key] = value.clone();
+                    }
+                }
+                if meta["inBundle"] == true {
+                    legacy["bundled"] = true.into();
+                }
+            }
+            let depender = node
+                .target
+                .as_ref()
+                .and_then(|t| self.inventory.get(t))
+                .unwrap_or(node);
+            if !depender.edges_out.is_empty() {
+                let mut requires: Map<String, Value> = depender
+                    .edges_out
+                    .iter()
+                    .filter(|(_, e)| !e.peer())
+                    .map(|(name, e)| (name.clone(), e.spec.clone().into()))
+                    .collect();
+                requires.sort_keys();
+                legacy["requires"] = Value::Object(requires);
+            }
+            if let Some(mut nested) = children.shift_remove(location) {
+                if let Some(map) = nested.as_object_mut() {
+                    map.sort_keys();
+                }
+                legacy["dependencies"] = nested;
+            }
+            let parent = location
+                .rsplit_once("/node_modules/")
+                .map_or("", |(path, _)| path);
+            children.entry(parent).or_insert_with(|| json!({}))[&node.name] = legacy;
+        }
+        let root = children.shift_remove("").unwrap_or_else(|| json!({}));
+        if !children.is_empty() {
+            return Err(Error::new(
+                "EINVALIDLOCK",
+                "Missing parent for nested dependency",
+            ));
+        }
+        let mut result = root.as_object().unwrap().clone();
+        result.sort_keys();
+        Ok(result)
+    }
+}

@@ -557,6 +557,7 @@ version = "0.1.0"
 dependencies = [
  "modpkg-arborist",
  "modpkg-config",
+ "modpkg-libnpmexec",
  "modpkg-libnpmpack",
  "modpkg-node-semver",
  "modpkg-npm-package-arg",
@@ -585,6 +586,18 @@ version = "0.1.0"
 dependencies = [
  "percent-encoding",
  "url",
+]
+
+[[package]]
+name = "modpkg-libnpmexec"
+version = "0.1.0"
+dependencies = [
+ "modpkg-bin-links",
+ "modpkg-node-semver",
+ "modpkg-npm-package-arg",
+ "modpkg-package-json",
+ "modpkg-run-script",
+ "serde_json",
 ]
 
 [[package]]

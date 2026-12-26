@@ -57,6 +57,7 @@ impl Tree {
             let next = Node::new(&location, dep.package.clone())?;
             self.inventory.add(next);
             self.resolve_edges();
+            self.apply_overrides()?;
         }
         Ok(location)
     }

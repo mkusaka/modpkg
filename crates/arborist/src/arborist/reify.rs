@@ -84,7 +84,6 @@ fn check_supported(pkg: &Value, root: bool, options: ReifyOptions) -> Result<(),
     }
 
     for key in [
-        "overrides",
         "patchedDependencies",
         "packageExtensions",
         "bundleDependencies",
@@ -297,6 +296,7 @@ impl Arborist {
         extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
         let lock = Shrinkwrap {
+            extra: Default::default(),
             version: 3,
             packages: tree
                 .inventory
