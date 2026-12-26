@@ -578,6 +578,7 @@ dependencies = [
  "modpkg-libnpmversion",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
+ "modpkg-npm-install-checks",
  "modpkg-npm-package-arg",
  "modpkg-npm-pick-manifest",
  "modpkg-npm-registry-fetch",

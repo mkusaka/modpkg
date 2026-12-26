@@ -3,6 +3,9 @@
 use modpkg_config::{Config, Source};
 use std::{collections::BTreeMap, path::Path};
 
+// npm compatibility level of the pinned upstream revision.
+pub const NPM_VERSION: &str = "12.2.3";
+
 pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String, String> {
     let mut env = BTreeMap::from([
         ("npm_command".into(), command.into()),
@@ -10,10 +13,7 @@ pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String
             "npm_config_local_prefix".into(),
             prefix.to_string_lossy().into_owned(),
         ),
-        (
-            "npm_config_npm_version".into(),
-            env!("CARGO_PKG_VERSION").into(),
-        ),
+        ("npm_config_npm_version".into(), NPM_VERSION.into()),
     ]);
     if let Some(p) = cfg.get("prefix") {
         env.insert("npm_config_global_prefix".into(), p.into());

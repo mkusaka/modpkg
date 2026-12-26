@@ -50,7 +50,11 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 cli.insert(key[5..].into(), "false".into());
                 continue;
             }
-            "--install-strategy"
+            "--save-prefix" => value
+                .or_else(|| iter.next().map(String::as_str))
+                .ok_or("EUSAGE: missing value")?,
+            "--tag"
+            | "--install-strategy"
             | "--fetch-timeout"
             | "--fetch-retries"
             | "--fetch-retry-factor"

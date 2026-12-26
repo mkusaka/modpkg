@@ -153,6 +153,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         match a.as_str() {
             "-g"
             | "--global"
+            | "-s"
+            | "--silent"
+            | "--if-present"
+            | "--no-if-present"
+            | "--parseable"
             | "-y"
             | "--yes"
             | "-f"
@@ -169,7 +174,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--no-fund"
             | "--workspaces"
             | "--include-workspace-root" => i += 1,
-            "--registry" | "--cache" | "-w" | "--workspace" | "--omit" | "--include" => i += 2,
+            "--save-prefix" | "--tag" | "--loglevel" | "--node-gyp" | "--script-shell"
+            | "--registry" | "--cache" | "-w" | "--workspace" | "--omit" | "--include" => i += 2,
             "--prefix" => {
                 prefixes.push((i..i + 2, args.get(i + 1).ok_or("Missing prefix")?.clone()));
                 i += 2;

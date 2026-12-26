@@ -10,6 +10,7 @@ name = "mod"
 path = "src/main.rs"
 
 [dependencies]
+modpkg-npm-install-checks = {path="../npm-install-checks"}
 similar = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 

@@ -1,4 +1,6 @@
 //! npm/cli lib/commands/run.js for single packages and workspaces.
+mod dev_engines;
+mod did_you_mean;
 use modpkg_run_script::{RunOptions, run_script_pkg, script_command};
 use serde_json::Value;
 use std::{
@@ -87,7 +89,10 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
             "--silent" | "-s" => {
                 cli.insert("loglevel".into(), "silent".into());
             }
-            "--script-shell" | "--loglevel" => {
+            "-f" => {
+                cli.insert("force".into(), "true".into());
+            }
+            "--node-gyp" | "--script-shell" | "--loglevel" => {
                 cli.insert(
                     s[2..].to_owned(),
                     it.next()
@@ -96,7 +101,10 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                         .clone(),
                 );
             }
-            s if s.starts_with("--script-shell=") || s.starts_with("--loglevel=") => {
+            s if s.starts_with("--node-gyp=")
+                || s.starts_with("--script-shell=")
+                || s.starts_with("--loglevel=") =>
+            {
                 let (key, value) = s[2..].split_once('=').unwrap();
                 cli.insert(key.into(), value.into());
             }
@@ -108,6 +116,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                 if !matches!(
                     key,
                     "ignore-scripts"
+                        | "force"
                         | "foreground-scripts"
                         | "if-present"
                         | "json"
@@ -142,8 +151,17 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
     };
     let mut aggregate = serde_json::json!({});
     let mut exit = 0;
+    let force = cfg.get("force") == Some("true");
+    if selection.workspace_prefix.is_some() {
+        let pkg = modpkg_package_json::PackageJson::load(prefix)?;
+        dev_engines::check(&pkg.content, force, flags.silent)?;
+    }
+    let mut listed = false;
     for (workspace, root) in selection.targets {
         let mut manifest = modpkg_package_json::PackageJson::load(&root)?;
+        if workspace.is_none() {
+            dev_engines::check(&manifest.content, force, flags.silent)?;
+        }
         manifest.normalize()?;
         let pkg = manifest.content;
         if pos.is_empty() {
@@ -171,7 +189,11 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                     println!("{prefix}{name}:{}", cmd.as_str().unwrap_or_default())
                 }
             } else {
+                if listed {
+                    println!()
+                }
                 list(&pkg, &scripts);
+                listed = true;
             }
             continue;
         }
@@ -211,15 +233,25 @@ fn run_at(
 ) -> Result<i32, String> {
     let mut main = RunOptions::new(root, event);
     let mut restart = false;
-    if pkg["scripts"].get(event).is_none() {
+    if pkg["scripts"].get(event).is_none()
+        || (matches!(event, "env" | "restart") && pkg["scripts"][event] == "")
+    {
         match event {
             "restart" => restart = true,
             "env" => main.cmd = Some(if cfg!(windows) { "SET" } else { "env" }.into()),
             "start" if root.join("server.js").is_file() => main.cmd = Some("node server.js".into()),
             _ if flags.if_present => return Ok(0),
             _ => {
+                let suggestions = did_you_mean::suggest(pkg, event);
+                let workspace = flags
+                    .env
+                    .get("npm_config_local_prefix")
+                    .filter(|prefix| Path::new(prefix) != root)
+                    .and_then(|_| pkg["name"].as_str())
+                    .map(|name| format!(" --workspace={name}"))
+                    .unwrap_or_default();
                 return Err(format!(
-                    "Missing script: \"{event}\"\n\nTo see a list of scripts, run:\n  mod run"
+                    "Missing script: \"{event}\"{suggestions}\n\nTo see a list of scripts, run:\n  mod run{workspace}"
                 ));
             }
         }
@@ -262,7 +294,8 @@ fn run_at(
                 .or_else(|| pkg["name"].as_str())
                 .map(|s| format!("{s} "))
                 .unwrap_or_default();
-            println!("\n> {id}{}\n> {}\n", opts.event, cmd);
+            let line = format!("{} {}", cmd.trim(), opts.args.join(" "));
+            println!("\n> {id}{}\n> {}\n", opts.event, line.trim());
             std::io::stdout().flush().map_err(|e| e.to_string())?;
         }
         let result = run_script_pkg(&opts, pkg).map_err(|e| e.to_string())?;

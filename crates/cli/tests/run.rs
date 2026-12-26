@@ -117,3 +117,69 @@ console.log(JSON.stringify({
             .success()
     );
 }
+
+// npm/cli test/lib/base-cmd.js checkDevEngines.
+#[test]
+fn checks_dev_engines_before_running_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let invoke = |engines: serde_json::Value, args: &[&str]| {
+        let pkg = serde_json::json!({"name":"example","scripts":{"test":"echo ran"},"devEngines":engines});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let incompatible = serde_json::json!({"packageManager":{"name":"npm","version":"<1.0.0"}});
+    let blocked = invoke(incompatible.clone(), &["test"]);
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("EBADDEVENGINES"));
+    assert!(blocked.stdout.is_empty());
+    let forced = invoke(incompatible, &["--force", "test"]);
+    assert!(forced.status.success(), "{forced:?}");
+    assert!(String::from_utf8_lossy(&forced.stderr).contains("EBADDEVENGINES"));
+    for policy in ["warn", "ignore"] {
+        let out = invoke(
+            serde_json::json!({"runtime":{"name":"other","onFail":policy}}),
+            &["test"],
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"),
+            policy == "warn"
+        );
+    }
+    let good = invoke(
+        serde_json::json!({"packageManager":{"name":"npm","version":"^12"},"runtime":{"name":"node","version":">=8"}}),
+        &["test", "-s"],
+    );
+    assert!(good.status.success(), "{good:?}");
+    assert_eq!(String::from_utf8_lossy(&good.stdout).trim(), "ran");
+}
+
+#[test]
+fn workspace_validation_uses_root_dev_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","devEngines":{"cpu":{"name":"impossible"}},"workspaces":["app"]}"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("app")).unwrap();
+    fs::write(
+        root.join("app/package.json"),
+        r#"{"name":"app","scripts":{"test":"echo ran"}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["test", "-w", "app"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"));
+}

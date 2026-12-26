@@ -116,7 +116,9 @@ def exercise(root, command, url):
     (root / "package-lock.json").unlink()
     del manifest["dependencies"]
     (root / "package.json").write_text(json.dumps(manifest))
-    for args in [("install", "demo@1.0.0"), ("install", "--offline"), ("uninstall", "demo")]:
+    for args in [("install", "demo@1.0.0"), ("install", "--offline"), ("uninstall", "demo"),
+                 ("install", "demo@1", "--save-prefix", "~"),
+                 ("install", "demo@~1.0.0"), ("install", "alias@npm:demo@1")]:
         run(*args, "--cache", str(root / "cache"))
         result.append(json.loads((root / "package.json").read_text()))
         result.append(json.loads((root / "package-lock.json").read_text()))
