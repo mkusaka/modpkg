@@ -1,0 +1,1 @@
+{"name":"foo","version":"1.1.1","dependencies":{"@npmcli/test":"*"},"contributors":[{"name":"Alice"}],"scripts":{"test.unit":"test"}}

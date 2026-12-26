@@ -182,6 +182,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "modpkg-cli"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "modpkg-hosted-git-info"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "url",
+]
+
+[[package]]
 name = "modpkg-node-semver"
 version = "0.1.0"
 
@@ -189,6 +204,7 @@ version = "0.1.0"
 name = "modpkg-npm-package-arg"
 version = "0.1.0"
 dependencies = [
+ "modpkg-hosted-git-info",
  "modpkg-node-semver",
  "modpkg-validate-npm-package-name",
  "percent-encoding",

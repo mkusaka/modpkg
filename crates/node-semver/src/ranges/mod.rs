@@ -32,3 +32,7 @@ mod min_version;
 mod outside;
 pub use min_version::min_version;
 pub use outside::{gtr, ltr, outside};
+mod simplify;
+mod subset;
+pub use simplify::simplify;
+pub use subset::{subset, subset_with};

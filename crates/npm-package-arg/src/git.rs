@@ -59,76 +59,15 @@ fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn host(hostname: &str) -> Option<&'static str> {
-    match hostname {
-        "github.com" => Some("github"),
-        "gitlab.com" => Some("gitlab"),
-        "bitbucket.org" => Some("bitbucket"),
-        _ => None,
-    }
-}
-
-fn shortcut(path: &str) -> bool {
-    path.split_once('/').is_some_and(|(user, repo)| {
-        !user.is_empty()
-            && !repo.is_empty()
-            && !user.starts_with(['.', '-', '@'])
-            && !user.contains([':', ' '])
-            && !repo.contains(['/', ' ', '@', ':'])
-    })
-}
-
 pub(super) fn from_hosted_git(res: &mut PackageSpec, spec: &str) -> Result<bool, Error> {
-    let (base, fragment) = spec.split_once('#').unwrap_or((spec, ""));
-    let suffix = &spec[base.len()..];
-    let (provider, save, fetch) = if let Some((proto, address)) = base.split_once("://") {
-        if !matches!(
-            proto,
-            "git+https" | "https" | "git+ssh" | "ssh" | "git" | "http" | "git+http"
-        ) {
-            return Ok(false);
-        }
-        let addr = address.strip_prefix("git@").unwrap_or(address);
-        let Some((domain, path)) = addr.split_once(['/', ':']) else {
-            return Ok(false);
-        };
-        let Some(provider) = host(domain) else {
-            return Ok(false);
-        };
-        if !shortcut(path) || is_port(address) || path.ends_with(".tgz") {
-            return Ok(false);
-        }
-        let proto = proto.strip_prefix("git+").unwrap_or(proto);
-        let user = if proto == "ssh" { "git@" } else { "" };
-        let repo = path.strip_suffix(".git").unwrap_or(path);
-        let fetch = format!("{proto}://{user}{domain}/{repo}.git");
-        let prefix = if proto == "git" { "" } else { "git+" };
-        (provider, format!("{prefix}{fetch}{suffix}"), Some(fetch))
-    } else {
-        let (provider, path) = match base.split_once(':') {
-            Some(("github", s)) => ("github", s),
-            Some(("gitlab", s)) => ("gitlab", s),
-            Some(("bitbucket", s)) => ("bitbucket", s),
-            None => ("github", base),
-            _ => return Ok(false),
-        };
-        if !shortcut(path) {
-            return Ok(false);
-        }
-        (
-            provider,
-            format!(
-                "{provider}:{}{suffix}",
-                path.strip_suffix(".git").unwrap_or(path)
-            ),
-            None,
-        )
+    let Some(host) = modpkg_hosted_git_info::from_url(spec) else {
+        return Ok(false);
     };
-    res.hosted = Some(provider);
+    res.hosted = Some(host.provider);
     res.kind = Kind::Git;
-    res.save_spec = Some(save);
-    res.fetch_spec = fetch;
-    set_git_attrs(res, fragment)?;
+    res.save_spec = Some(host.to_string());
+    res.fetch_spec = host.fetch_spec();
+    set_git_attrs(res, host.committish.as_deref().unwrap_or_default())?;
     Ok(true)
 }
 

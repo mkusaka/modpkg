@@ -11,6 +11,7 @@ repository = "https://github.com/npm/npm-package-arg"
 revision = "e63b9418223a4aa7e5716e993369f2c15db74fee"
 
 [dependencies]
+modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-node-semver = { path = "../node-semver" }
 modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
 url = "2"

@@ -151,3 +151,74 @@ fn minimum_and_diff() {
     assert_eq!(diff("1.0.0-1", "1.1.1"), Ok(Some("major")));
     assert_eq!(diff("1.2.3", "1.2.4-beta"), Ok(Some("prepatch")));
 }
+
+#[test]
+fn subset_ranges() {
+    for (a, b, expected, include_prerelease) in include!("fixtures/subset.in") {
+        assert_eq!(
+            subset_with(
+                a,
+                b,
+                Options {
+                    include_prerelease,
+                    loose: false
+                }
+            ),
+            Ok(expected),
+            "{a} subset of {b}"
+        );
+    }
+}
+#[test]
+fn version_difference() {
+    for (a, b, expected) in include!("fixtures/diff.in") {
+        assert_eq!(diff(a, b), Ok(expected));
+    }
+    assert!(diff("bad", "1.2.3").is_err());
+}
+#[test]
+fn minimum_version() {
+    for (r, expected) in include!("fixtures/min-version.in") {
+        assert_eq!(
+            min_version(r).unwrap().map(|v| v.to_string()).as_deref(),
+            expected,
+            "{r}"
+        );
+    }
+}
+#[test]
+fn coercion() {
+    for (s, expected, rtl, include_prerelease) in include!("fixtures/coerce.in") {
+        let actual = coerce_with(
+            s,
+            Options {
+                include_prerelease,
+                loose: false,
+            },
+            rtl,
+        );
+        let expected = expected.map(|v| SemVer::parse(v).unwrap());
+        assert_eq!(actual, expected, "{s}");
+        if let (Some(a), Some(e)) = (actual, expected) {
+            assert_eq!(a.compare_build(&e), Ordering::Equal, "{s}");
+        }
+    }
+}
+#[test]
+fn simplified_ranges() {
+    let versions = [
+        "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.1.0", "1.1.1", "1.1.2", "1.2.0", "1.2.1",
+        "1.2.2", "1.2.3", "1.2.4", "1.2.5", "2.0.0", "2.0.1", "2.1.0", "2.1.1", "2.1.2", "2.2.0",
+        "2.2.1", "2.2.2", "2.3.0", "2.3.1", "2.4.0", "3.0.0", "3.1.0", "3.2.0", "3.3.0",
+    ];
+    for (r, expected) in [
+        ("1.x", "1.x"),
+        ("1.0.0 || 1.0.1 || 1.0.2 || 1.0.3 || 1.0.4", "<=1.0.4"),
+        (">=3.0.0 <3.1.0", "3.0.0"),
+        ("3.0.0 || 3.1 || 3.2 || 3.3", ">=3.0.0"),
+        ("1 || 2 || 3", "*"),
+        ("2.1 || 2.2 || 2.3", "2.1.0 - 2.3.1"),
+    ] {
+        assert_eq!(simplify(&versions, r).as_deref(), Ok(expected));
+    }
+}

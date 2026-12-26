@@ -1,0 +1,15 @@
+[package]
+name = "modpkg-hosted-git-info"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "hosted-git-info"
+repository = "https://github.com/npm/hosted-git-info"
+revision = "v10.1.1"
+
+[dependencies]
+url = "2"
+percent-encoding = "2"
