@@ -1,0 +1,301 @@
+{
+  "node_modules/rimraf/node_modules/balanced-match": {
+    "edges": {},
+    "name": "balanced-match",
+    "version": "1.0.0",
+    "manifest": {
+      "name": "balanced-match",
+      "version": "1.0.0",
+      "dependencies": {},
+      "devDependencies": {
+        "matcha": "^0.7.0",
+        "tape": "^4.6.0"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/brace-expansion": {
+    "edges": {
+      "balanced-match": {
+        "spec": "^1.0.0",
+        "to": "node_modules/rimraf/node_modules/balanced-match",
+        "type": "prod"
+      },
+      "concat-map": {
+        "spec": "0.0.1",
+        "to": "node_modules/rimraf/node_modules/concat-map",
+        "type": "prod"
+      }
+    },
+    "name": "brace-expansion",
+    "version": "1.1.11",
+    "manifest": {
+      "name": "brace-expansion",
+      "version": "1.1.11",
+      "dependencies": {
+        "balanced-match": "^1.0.0",
+        "concat-map": "0.0.1"
+      },
+      "devDependencies": {
+        "matcha": "^0.7.0",
+        "tape": "^4.6.0"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/concat-map": {
+    "edges": {},
+    "name": "concat-map",
+    "version": "0.0.1",
+    "manifest": {
+      "name": "concat-map",
+      "version": "0.0.1",
+      "devDependencies": {
+        "tape": "~2.4.0"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/fs.realpath": {
+    "edges": {},
+    "name": "fs.realpath",
+    "version": "1.0.0",
+    "manifest": {
+      "name": "fs.realpath",
+      "version": "1.0.0",
+      "dependencies": {},
+      "devDependencies": {}
+    }
+  },
+  "node_modules/rimraf/node_modules/glob": {
+    "edges": {
+      "fs.realpath": {
+        "spec": "^1.0.0",
+        "to": "node_modules/rimraf/node_modules/fs.realpath",
+        "type": "prod"
+      },
+      "inflight": {
+        "spec": "^1.0.4",
+        "to": "node_modules/rimraf/node_modules/inflight",
+        "type": "prod"
+      },
+      "inherits": {
+        "spec": "2",
+        "to": "node_modules/rimraf/node_modules/inherits",
+        "type": "prod"
+      },
+      "minimatch": {
+        "spec": "^3.0.4",
+        "to": "node_modules/rimraf/node_modules/minimatch",
+        "type": "prod"
+      },
+      "once": {
+        "spec": "^1.3.0",
+        "to": "node_modules/rimraf/node_modules/once",
+        "type": "prod"
+      },
+      "path-is-absolute": {
+        "spec": "^1.0.0",
+        "to": "node_modules/rimraf/node_modules/path-is-absolute",
+        "type": "prod"
+      }
+    },
+    "name": "glob",
+    "version": "7.1.6",
+    "manifest": {
+      "name": "glob",
+      "version": "7.1.6",
+      "dependencies": {
+        "fs.realpath": "^1.0.0",
+        "inflight": "^1.0.4",
+        "inherits": "2",
+        "minimatch": "^3.0.4",
+        "once": "^1.3.0",
+        "path-is-absolute": "^1.0.0"
+      },
+      "devDependencies": {
+        "mkdirp": "0",
+        "rimraf": "^2.2.8",
+        "tap": "^12.0.1",
+        "tick": "0.0.6"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/inflight": {
+    "edges": {
+      "once": {
+        "spec": "^1.3.0",
+        "to": "node_modules/rimraf/node_modules/once",
+        "type": "prod"
+      },
+      "wrappy": {
+        "spec": "1",
+        "to": "node_modules/rimraf/node_modules/wrappy",
+        "type": "prod"
+      }
+    },
+    "name": "inflight",
+    "version": "1.0.6",
+    "manifest": {
+      "name": "inflight",
+      "version": "1.0.6",
+      "dependencies": {
+        "once": "^1.3.0",
+        "wrappy": "1"
+      },
+      "devDependencies": {
+        "tap": "^7.1.2"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/inherits": {
+    "edges": {},
+    "name": "inherits",
+    "version": "2.0.4",
+    "manifest": {
+      "name": "inherits",
+      "version": "2.0.4",
+      "devDependencies": {
+        "tap": "^14.2.4"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/minimatch": {
+    "edges": {
+      "brace-expansion": {
+        "spec": "^1.1.7",
+        "to": "node_modules/rimraf/node_modules/brace-expansion",
+        "type": "prod"
+      }
+    },
+    "name": "minimatch",
+    "version": "3.0.4",
+    "manifest": {
+      "name": "minimatch",
+      "version": "3.0.4",
+      "dependencies": {
+        "brace-expansion": "^1.1.7"
+      },
+      "devDependencies": {
+        "tap": "^10.3.2"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/once": {
+    "edges": {
+      "wrappy": {
+        "spec": "1",
+        "to": "node_modules/rimraf/node_modules/wrappy",
+        "type": "prod"
+      }
+    },
+    "name": "once",
+    "version": "1.4.0",
+    "manifest": {
+      "name": "once",
+      "version": "1.4.0",
+      "dependencies": {
+        "wrappy": "1"
+      },
+      "devDependencies": {
+        "tap": "^7.0.1"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/path-is-absolute": {
+    "edges": {},
+    "name": "path-is-absolute",
+    "version": "1.0.1",
+    "manifest": {
+      "name": "path-is-absolute",
+      "version": "1.0.1",
+      "devDependencies": {
+        "xo": "^0.16.0"
+      }
+    }
+  },
+  "node_modules/rimraf/node_modules/wrappy": {
+    "edges": {},
+    "name": "wrappy",
+    "version": "1.0.2",
+    "manifest": {
+      "name": "wrappy",
+      "version": "1.0.2",
+      "dependencies": {},
+      "devDependencies": {
+        "tap": "^2.3.1"
+      }
+    }
+  },
+  "node_modules/rimraf": {
+    "edges": {
+      "glob": {
+        "spec": "^7.1.3",
+        "to": "node_modules/rimraf/node_modules/glob",
+        "type": "prod"
+      }
+    },
+    "name": "rimraf",
+    "version": "3.0.2",
+    "manifest": {
+      "name": "rimraf",
+      "version": "3.0.2",
+      "dependencies": {
+        "glob": "^7.1.3"
+      },
+      "devDependencies": {
+        "mkdirp": "^0.5.1",
+        "tap": "^12.1.1"
+      }
+    }
+  },
+  "node_modules/which/node_modules/isexe": {
+    "edges": {},
+    "name": "isexe",
+    "version": "2.0.0",
+    "manifest": {
+      "name": "isexe",
+      "version": "2.0.0",
+      "devDependencies": {
+        "mkdirp": "^0.5.1",
+        "rimraf": "^2.5.0",
+        "tap": "^10.3.0"
+      }
+    }
+  },
+  "node_modules/which": {
+    "edges": {
+      "isexe": {
+        "spec": "^2.0.0",
+        "to": "node_modules/which/node_modules/isexe",
+        "type": "prod"
+      }
+    },
+    "name": "which",
+    "version": "2.0.2",
+    "manifest": {
+      "name": "which",
+      "version": "2.0.2",
+      "dependencies": {
+        "isexe": "^2.0.0"
+      },
+      "devDependencies": {
+        "mkdirp": "^0.5.0",
+        "rimraf": "^2.6.2",
+        "tap": "^14.6.9"
+      }
+    }
+  },
+  "": {
+    "edges": {
+      "rimraf": {
+        "spec": "*",
+        "to": "node_modules/rimraf",
+        "type": "prod"
+      },
+      "which": {
+        "spec": "*",
+        "to": "node_modules/which",
+        "type": "prod"
+      }
+    },
+    "name": "lib"
+  }
+}

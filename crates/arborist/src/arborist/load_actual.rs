@@ -491,6 +491,9 @@ impl Arborist {
             if let Some(fields) = container.package.as_object_mut() {
                 fields.shift_remove("name");
             }
+            if let Some(name) = root.file_name().and_then(|s| s.to_str()) {
+                container.name = name.to_owned();
+            }
             inventory.add(container);
         }
         let original = None;

@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/utils/sbom-cyclonedx.js", 338, "schema validation", "src/commands/sbom/upstream.rs::schema_validation_cyclonedx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 292, "schema validation", "src/commands/sbom/upstream.rs::schema_validation_spdx"]
+]

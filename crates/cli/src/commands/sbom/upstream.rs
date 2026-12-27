@@ -5,13 +5,14 @@ use modpkg_arborist::Shrinkwrap;
 // Keep the producer identity of the native CLI in every report.
 #[test]
 fn upstream_cyclonedx() {
-    check(false)
+    let _ = check(false);
 }
 #[test]
 fn upstream_spdx() {
-    check(true)
+    let _ = check(true);
 }
-fn check(is_spdx: bool) {
+fn check(is_spdx: bool) -> Vec<Value> {
+    let mut rendered = Vec::new();
     let cases: Value = serde_json::from_str(if is_spdx {
         include_str!("../../../tests/fixtures/spdx.json")
     } else {
@@ -126,6 +127,56 @@ fn check(is_spdx: bool) {
         if actual != expected {
             failures.push(format!("{} {actual} vs {expected}", case["line"]));
         }
+        rendered.push(actual);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    rendered
+}
+
+// The ordinary Rust suite checks the root requirements on every rendered
+// document. Linux CI additionally resolves the full npm schemas locally.
+#[test]
+fn schema_validation_cyclonedx() {
+    let docs = check(false);
+    assert_eq!(docs.len(), 26);
+    for doc in &docs {
+        assert_eq!(doc["bomFormat"], "CycloneDX");
+        assert_eq!(doc["specVersion"], "1.5");
+    }
+    validate_schema("cyclonedx", &docs);
+}
+
+#[test]
+fn schema_validation_spdx() {
+    let docs = check(true);
+    assert_eq!(docs.len(), 16);
+    for doc in &docs {
+        assert_eq!(doc["SPDXID"], "SPDXRef-DOCUMENT");
+        assert_eq!(doc["dataLicense"], "CC0-1.0");
+        assert_eq!(doc["spdxVersion"], "SPDX-2.3");
+        assert!(doc["creationInfo"]["created"].is_string());
+        assert!(doc["name"].is_string());
+    }
+    validate_schema("spdx", &docs);
+}
+
+fn validate_schema(format: &str, documents: &[Value]) {
+    use std::process::{Command, Stdio};
+
+    let Some(reference) = std::env::var_os("MODPKG_SBOM_REFERENCE") else {
+        return;
+    };
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/test-ports-sbom.py");
+    let mut child = Command::new("python3")
+        .arg(script)
+        .arg("--reference")
+        .arg(reference)
+        .args(["--rendered", format])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let sent = serde_json::to_writer(child.stdin.take().unwrap(), documents);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "{format} schema validator: {status}");
+    sent.unwrap();
 }

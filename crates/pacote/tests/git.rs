@@ -644,3 +644,233 @@ fn symbolic_and_pinned_sources_prepare_the_same_checkout() {
         assert_eq!(first, std::ptr::from_ref(source.manifest().unwrap()));
     }
 }
+
+// npm/pacote test/git.js:102,233,387. The only executable fixture code is
+// generated here. No package manager, registry, or git daemon is required.
+#[cfg(unix)]
+mod local_packages {
+    use super::*;
+    use modpkg_npm_packlist::packlist_with_global;
+    use modpkg_pacote::dir::{DirFetcher, Options};
+    use modpkg_run_script::{RunOptions, run_script_pkg};
+    use serde_json::{Value, json};
+    use std::io;
+
+    fn add(root: &Path, name: &str, data: &str) {
+        fs::write(root.join(name), data).unwrap();
+        git(root, &["add", "--", name]);
+        git(root, &["commit", "-m", name]);
+    }
+
+    fn dependency(base: &Path) -> String {
+        let dir = base.join("abbrev");
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            r#"{"name":"abbrev","version":"1.1.1"}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("index.js"), "module.exports = {}").unwrap();
+        let options = Options {
+            packlist: Some(&packlist_with_global),
+            ignore_scripts: true,
+            ..Default::default()
+        };
+        let archive = DirFetcher::open(&dir, "file:abbrev", options)
+            .unwrap()
+            .tarball()
+            .unwrap();
+        let file = base.join("abbrev.tgz");
+        fs::write(&file, archive).unwrap();
+        format!("file:{}", file.display())
+    }
+
+    fn create_repo(base: &Path) -> (String, String, Value) {
+        let repo = base.join("repo");
+        fs::create_dir(&repo).unwrap();
+        let remote = local(&repo);
+        let mut package = json!({
+            "name":"repo","version":"0.0.0","description":"just some random thing",
+            "devDependencies":{"abbrev":dependency(base)},
+            "scripts":{"prepare":"node prepare.js","test":"node index.js"},
+            "files":["index.js"]
+        });
+        commit(&repo, &package.to_string());
+        add(&repo, ".gitignore", "index.js");
+        add(
+            &repo,
+            "prepare.js",
+            r#"require('abbrev');require('fs').writeFileSync('index.js','console.log("ok")')"#,
+        );
+        add(&repo, "README.md", "some docs");
+        package["version"] = "1.0.0".into();
+        commit(&repo, &package.to_string());
+        git(&repo, &["tag", "-a", "v1.0.0", "-m", "1.0.0"]);
+        add(&repo, "README.md", "some docs and some more docs");
+        for (reference, output) in [
+            ("v1.0.0", "../repo-1.0.0.tgz"),
+            ("HEAD", "../repo-HEAD.tgz"),
+        ] {
+            git(
+                &repo,
+                &[
+                    "archive",
+                    "--format=tar.gz",
+                    "--prefix=repo/",
+                    "-o",
+                    output,
+                    reference,
+                ],
+            );
+        }
+        let head = git(&repo, &["rev-parse", "--revs-only", "HEAD"]);
+        (remote, head, package)
+    }
+
+    fn create_submodule(base: &Path, pin: &str) -> String {
+        let root = base.join("submodule-repo");
+        fs::create_dir(&root).unwrap();
+        let remote = local(&root);
+        commit(&root, r#"{"name":"submod-repo","version":"1.2.3"}"#);
+        add(&root, "file", "data");
+        add(
+            &root,
+            ".gitmodules",
+            "[submodule \"fooblz\"]\n path = fooblz\n url = ../repo\n",
+        );
+        git(
+            &root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000",
+                pin,
+                "fooblz",
+            ],
+        );
+        git(&root, &["commit", "-m", "add submodule"]);
+        add(&root, "foo", "bar");
+        git(&root, &["tag", "-a", "asdf", "-m", "asdf"]);
+        add(&root, "bar", "foo");
+        git(&root, &["tag", "quux"]);
+        add(&root, "bob", "obo");
+        add(&root, "pull-file", "a humble request that you pull");
+        git(&root, &["update-ref", "refs/pull/1/head", "HEAD"]);
+        add(&root, "rando-ref", "some rando ref");
+        git(&root, &["update-ref", "refs/rando/file", "HEAD"]);
+        add(&root, "other-file", "file some other bits");
+        git(&root, &["tag", "-am", "version 1.2.3", "version-1.2.3"]);
+        git(&root, &["tag", "-am", "too big", "699007199254740992.0.0"]);
+        add(&root, "gleep", "glorp");
+        git(&root, &["tag", "-am", "head version", "69.42.0"]);
+        commit(&root, r#"{"name":"submod-repo","version":"69.42.0"}"#);
+        remote
+    }
+
+    #[test]
+    fn local_repository_snapshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let (remote, head, _) = create_repo(base);
+        assert!(modpkg_git::valid_sha(&head));
+        for (filename, docs) in [
+            ("repo-1.0.0.tgz", "some docs"),
+            ("repo-HEAD.tgz", "some docs and some more docs"),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let bytes = fs::read(base.join(filename)).unwrap();
+            modpkg_pacote::extract(&bytes, out.path()).unwrap();
+            assert_eq!(
+                fs::read_to_string(out.path().join("README.md")).unwrap(),
+                docs
+            );
+            assert!(out.path().join("prepare.js").is_file());
+        }
+        let pin = resolve(&Config::default(), &spec(&remote)).unwrap();
+        assert_eq!(pin, format!("{remote}#{head}"));
+    }
+
+    fn check_submodule(base: &Path, remote: &str, head: &str) {
+        let url = create_submodule(base, head);
+        let request = spec(&url);
+        let cfg = Config::default();
+        let mut plain = GitFetcher::new(&cfg, &request).unwrap();
+        assert!(plain.manifest().unwrap_err().starts_with("ENOTSUP"));
+        let links = [("fooblz", remote.strip_prefix("git+").unwrap())];
+        let mut subs = GitFetcher::new(&cfg, &request)
+            .unwrap()
+            .with_local_submodules(&links, &packlist_with_global)
+            .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        subs.extract(out.path()).unwrap();
+        assert_eq!(subs.manifest().unwrap()["version"], "69.42.0");
+        assert!(!out.path().join(".git").exists());
+        let sub = out.path().join("fooblz");
+        assert!(!sub.join(".git").exists());
+        assert!(!sub.join("index.js").exists());
+        let pkg: Value =
+            serde_json::from_slice(&fs::read(sub.join("package.json")).unwrap()).unwrap();
+        assert_eq!(pkg["name"], "repo");
+        assert_eq!(pkg["version"], "1.0.0");
+    }
+
+    #[test]
+    fn local_repository_gitlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (remote, head, _) = create_repo(tmp.path());
+        check_submodule(tmp.path(), &remote, &head);
+    }
+
+    #[test]
+    fn prepare_and_extract_local_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let (url, head, package) = create_repo(base);
+        let cfg = Config::default();
+        let prepare = |dir: &Path, pkg: &Value| -> io::Result<()> {
+            assert_eq!(pkg, &package);
+            let dest = dir.join("node_modules/abbrev");
+            fs::create_dir_all(&dest)?;
+            modpkg_pacote::file::extract(&fs::read(base.join("abbrev.tgz"))?, &dest)?;
+            let mut opts = RunOptions::new(dir, "prepare");
+            opts.cmd = Some("node prepare.js".into());
+            opts.script_shell = Some("/bin/sh".into());
+            assert_eq!(run_script_pkg(&opts, pkg)?.code, 0);
+            Ok(())
+        };
+        let fetch = |raw: &str| {
+            GitFetcher::new(&cfg, &spec(raw))
+                .unwrap()
+                .with_preparer(&prepare, &packlist_with_global)
+        };
+        let pin = format!("{url}#{head}");
+        let mut symbolic = fetch(&url);
+        let mut exact = fetch(&pin);
+        assert_eq!(GitFetcher::TYPES, ["git"]);
+        assert!(symbolic.resolved_sha().is_none());
+        assert_eq!(exact.resolved_sha(), Some(head.as_str()));
+        assert_eq!(symbolic.resolve().unwrap(), exact.resolve().unwrap());
+        let mut range = fetch(&format!("{url}#semver:1.x"));
+        assert!(range.resolved_sha().is_none());
+        assert_ne!(range.resolve().unwrap(), pin);
+        for source in [&mut symbolic, &mut exact] {
+            let out = tempfile::tempdir().unwrap();
+            assert_eq!(source.extract(out.path()).unwrap(), json!({"resolved":pin}));
+            let script = fs::read_to_string(out.path().join("index.js")).unwrap();
+            assert_eq!(script, r#"console.log("ok")"#);
+            assert!(!out.path().join("prepare.js").exists());
+            assert!(!out.path().join("node_modules").exists());
+            let manifest = source.manifest().unwrap();
+            for (k, value) in package.as_object().unwrap() {
+                assert_eq!(&manifest[k], value);
+            }
+            assert_eq!(manifest["_id"], "repo@1.0.0");
+            assert_eq!(manifest["_resolved"], pin);
+            assert!(manifest.get("_integrity").is_none());
+            let cached = std::ptr::from_ref(manifest);
+            assert_eq!(cached, std::ptr::from_ref(source.manifest().unwrap()));
+        }
+        check_submodule(base, &url, &head);
+    }
+}

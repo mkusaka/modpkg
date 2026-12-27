@@ -105,7 +105,8 @@ pub type Runner<'a> = dyn Fn(&Path, &Value) -> io::Result<()> + 'a;
 
 #[derive(Clone, Copy)]
 struct Preparation<'a> {
-    run: &'a Runner<'a>,
+    run: Option<&'a Runner<'a>>,
+    links: &'a [(&'a str, &'a str)],
     list: &'a super::dir::Packlist<'a>,
 }
 
@@ -122,11 +123,34 @@ fn fetch(
     packing: Packing<'_>,
 ) -> io::Result<(Vec<u8>, Value)> {
     let (repo, sha) = pinned(resolved)?;
-    let data = archive_tree(&repo, sha, c.offline(), subdir)?;
-    let dir = tempfile::tempdir()?;
-    // A checkout retains both ignore files. Package extraction applies the
-    // .gitignore rename only after npm-packlist has selected the files.
-    super::visit_archive(&data[..], dir.path(), super::ArchiveMode::Checkout)?;
+    let (dir, data) = if let Packing::Prepared(plan) = &packing
+        && !plan.links.is_empty()
+    {
+        let options = modpkg_git::LocalCloneOptions {
+            shallow: true,
+            submodules: plan.links,
+        };
+        let dir = modpkg_git::clone_local(&repo, Some(sha), &std::env::temp_dir(), &options)?;
+        // Only top-level gitlinks are supported. Remove repository internals
+        // before any caller-supplied hook or packlist sees this checkout.
+        fs::remove_dir_all(dir.path().join(".git"))?;
+        for entry in fs::read_dir(dir.path())? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                let metadata = entry.path().join(".git");
+                if metadata.try_exists()? {
+                    fs::remove_dir_all(metadata)?;
+                }
+            }
+        }
+        (dir, Vec::new())
+    } else {
+        let data = archive_tree(&repo, sha, c.offline(), subdir)?;
+        let dir = tempfile::tempdir()?;
+        // Keep both ignore files until npm-packlist has selected the files.
+        super::visit_archive(&data[..], dir.path(), super::ArchiveMode::Checkout)?;
+        (dir, data)
+    };
     let mut pkg: Value = serde_json::from_slice(&fs::read(dir.path().join("package.json"))?)?;
     let invalid = || Error::other("EINVALIDPACKAGEDATA: git dependency requires name and version");
     let name = pkg["name"].as_str().ok_or_else(invalid)?;
@@ -153,12 +177,12 @@ fn fetch(
         })
         || dir.path().join("binding.gyp").exists();
     if requires_prepare && c.get("ignore-scripts") != Some("true") {
-        let Packing::Prepared(approved) = &packing else {
+        let Packing::Prepared(Preparation { run: Some(run), .. }) = &packing else {
             return Err(Error::other(
                 "ENOTSUP: git source requires unsupported package preparation",
             ));
         };
-        (approved.run)(dir.path(), &pkg)?;
+        run(dir.path(), &pkg)?;
     }
     let bytes = match packing {
         Packing::Raw => {
@@ -353,9 +377,38 @@ impl<'a> GitFetcher<'a> {
         run: &'a Runner<'a>,
         list: &'a super::dir::Packlist<'a>,
     ) -> Self {
-        self.preparation = Some(Preparation { run, list });
+        self.preparation = Some(Preparation {
+            run: Some(run),
+            list,
+            links: self.preparation.map(|plan| plan.links).unwrap_or_default(),
+        });
         self.package = None;
         self
+    }
+
+    /// Allow specific top-level gitlinks from trusted file URLs. The root
+    /// must also be local. This does not authorize any lifecycle scripts.
+    pub fn with_local_submodules(
+        mut self,
+        links: &'a [(&'a str, &'a str)],
+        list: &'a super::dir::Packlist<'a>,
+    ) -> Result<Self, String> {
+        if self.subdir.is_some()
+            || !origin(&self.request)?.starts_with("file:///")
+            || links.is_empty()
+            || links.iter().any(|(_, remote)| {
+                !validate_remote(remote).is_ok_and(|url| url.scheme() == "file")
+            })
+        {
+            return Err("ENOTSUP: local gitlinks require explicit file URLs".into());
+        }
+        self.preparation = Some(Preparation {
+            run: self.preparation.and_then(|plan| plan.run),
+            links,
+            list,
+        });
+        self.package = None;
+        Ok(self)
     }
 
     pub fn checkout_mismatch(&self) -> Option<&modpkg_git::CommitMismatch> {

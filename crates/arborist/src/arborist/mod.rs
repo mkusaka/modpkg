@@ -90,6 +90,12 @@ pub struct Arborist {
     overlays: Overlays,
 }
 
+impl Default for Arborist {
+    fn default() -> Self {
+        Self::new(".")
+    }
+}
+
 impl Arborist {
     /// Supply the resolved CLI policy for preflight and rebuild without
     /// persisting environment or npmrc values in the project or its lock.

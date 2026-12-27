@@ -1,0 +1,6 @@
+[
+  ["arborist","test/arborist/load-actual.js",148,"looking outside of cwd","tests/actual_snapshots.rs::looking_outside_of_cwd"],
+  ["arborist","test/arborist/load-actual.js",157,"cwd is default root","tests/actual_snapshots.rs::cwd_is_default_root"],
+  ["arborist","test/arborist/load-actual.js",206,"load a global space","tests/actual_snapshots.rs::global_space"],
+  ["arborist","test/arborist/load-actual.js",214,"load a global space with a filter","tests/actual_snapshots.rs::global_filtered"]
+]

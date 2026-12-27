@@ -1,0 +1,5 @@
+[
+  ["pacote", "test/git.js", 102, "create repo", "tests/git.rs::local_repository_snapshots"],
+  ["pacote", "test/git.js", 233, "create a repo with a submodule", "tests/git.rs::local_repository_gitlink"],
+  ["pacote", "test/git.js", 387, "basic stuff", "tests/git.rs::prepare_and_extract_local_repository"]
+]
