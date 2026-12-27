@@ -37,3 +37,39 @@ fn cli_750_fresh() {
         format!("{expected:#}\n")
     );
 }
+
+#[test]
+fn direct_root_extensions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("package.json");
+    let mut pkg = json!({
+        "name":"project",
+        "packageExtensions":{"foo@1":{"dependencies":{"bar":"^1"}}}
+    });
+    fs::write(&path, pkg.to_string()).unwrap();
+    let rules = &pkg["packageExtensions"];
+    let hash = modpkg_arborist::package_extensions::canonical_hash(rules).unwrap();
+    let lock = json!({
+        "name":"project","lockfileVersion":4,"requires":true,
+        "packages":{"":{"name":"project","packageExtensionsHash":hash}}
+    });
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["ci", "--offline", "--ignore-scripts", "--no-audit"])
+            .output()
+            .unwrap()
+    };
+    let ok = run();
+    assert!(ok.status.success(), "{ok:?}");
+    pkg["packageExtensions"]["foo@1"]["dependencies"]["bar"] = json!("^2");
+    fs::write(&path, pkg.to_string()).unwrap();
+    let bad = run();
+    assert!(!bad.status.success());
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("packageExtensions in package.json do not match the lock file"));
+}

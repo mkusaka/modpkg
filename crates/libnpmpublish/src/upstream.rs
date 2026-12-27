@@ -98,3 +98,73 @@ fn legacy_metadata_keeps_registry_transport() {
     assert_eq!(target.as_str(), "https://mock.reg/team/pkg/-/pkg-1.0.0.tgz");
     assert!(super::unpublish::tarball("https://another.reg/team/", "pkg", "1.0.0", &doc).is_err());
 }
+
+#[path = "../../cli/tests/support/registry.rs"]
+mod registry;
+
+#[test]
+fn other_error_code() {
+    use modpkg_npm_registry_fetch::errors::HttpError;
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let target = base.join("libnpmpublish").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::load_from(
+        root.path(),
+        &Default::default(),
+        &[
+            ("registry".into(), base.to_string()),
+            (
+                "userconfig".into(),
+                root.path().join("npmrc").display().to_string(),
+            ),
+        ]
+        .into(),
+        None,
+    )
+    .unwrap();
+    let data = include_bytes!("../tests/npmcli-libnpmpublish-test-1.0.0.tgz");
+    let name = "libnpmpublish";
+    let archive = Archive {
+        manifest: json!({"name":name,"version":"1.0.0","description":"some stuff"}),
+        data: data.to_vec(),
+        contents: json!({"shasum":"76b0bde442de8b240e3daec08cc6e6bcb7033875","integrity":"sha512-ul0uz6ZnJOH6/kc0iTOUZKhu9LXGlxitlHMfMRstYFeKgxNLM5OvmCiu+D3F7bGRJqiu2lUlPDHsGQnL/Uj2bw=="}),
+    };
+    let opts = Options {
+        npm_version: Some("1.0.0-test".into()),
+        node_version: Some("24.24.0".into()),
+        ..Default::default()
+    };
+    let body = build_metadata(&base, &archive, &opts, "latest", "default").unwrap();
+    let server = registry::serve(
+        listener,
+        vec![("500 Internal Server Error", json!({"error":"go away"}))],
+    );
+    let err = upload_metadata(&target, &cfg, &body, false).unwrap_err();
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "PUT /libnpmpublish");
+    let tarball = format!("{base}libnpmpublish/-/libnpmpublish-1.0.0.tgz");
+    assert_eq!(
+        calls[0].1,
+        json!({
+            "name":name,"_id":name,"description":"some stuff","access":null,
+            "dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{
+                "name":name,"version":"1.0.0","_id":"libnpmpublish@1.0.0","description":"some stuff",
+                "_nodeVersion":"24.24.0","_npmVersion":"1.0.0-test","dist":{
+                    "shasum":archive.contents["shasum"],"integrity":archive.contents["integrity"],
+                    "tarball":tarball
+                }
+            }},
+            "_attachments":{"libnpmpublish-1.0.0.tgz":{
+                "content_type":"application/octet-stream","data":STANDARD.encode(data),"length":data.len()
+            }}
+        })
+    );
+    let http = err.get_ref().unwrap().downcast_ref::<HttpError>().unwrap();
+    assert_eq!(http.code, "E500");
+    assert!(http.message().contains("go away"));
+    assert!(!err.to_string().contains("go away"));
+}

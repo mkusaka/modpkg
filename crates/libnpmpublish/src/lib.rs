@@ -452,6 +452,20 @@ fn check_registry_versions(
     Ok(())
 }
 
+// Keep the typed registry error available until the CLI display boundary.
+fn upload_metadata(
+    target: &Url,
+    config: &Config,
+    payload: &[u8],
+    stage: bool,
+) -> std::io::Result<Vec<u8>> {
+    if stage {
+        post_json(target.as_str(), config, payload)
+    } else {
+        put_json(target.as_str(), config, payload)
+    }
+}
+
 fn upload(
     archive: &mut Archive,
     opts: &Options,
@@ -470,8 +484,8 @@ fn upload(
             && archive.manifest["publishConfig"]["tag"].is_null(),
     )?;
     let payload = build_metadata(base, archive, opts, tag, access)?;
+    let bytes = upload_metadata(target, config, &payload, opts.stage).map_err(|e| e.to_string())?;
     if opts.stage {
-        let bytes = post_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
         let reply: Value =
             serde_json::from_slice(&bytes).map_err(|_| "Invalid stage response after upload")?;
         if reply.is_object() && reply["stageId"].is_null() {
@@ -486,8 +500,6 @@ fn upload(
             })
             .ok_or("Missing or invalid stage ID after upload")?;
         archive.contents["stageId"] = id.into();
-    } else {
-        put_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

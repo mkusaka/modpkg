@@ -1,4 +1,5 @@
 [
+  ["libnpmpublish", "test/publish.js", 360, "other error code", "src/upstream.rs::other_error_code"],
   ["libnpmpublish", "test/unpublish.js", 13, "basic test with no scope", "tests/unpublish.rs::no_scope"],
   ["libnpmpublish", "test/unpublish.js", 25, "basic test with scope", "tests/unpublish.rs::scoped"],
   ["libnpmpublish", "test/unpublish.js", 37, "unpublish specific, last version", "tests/unpublish.rs::last_version"],

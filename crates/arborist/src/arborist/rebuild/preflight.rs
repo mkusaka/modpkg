@@ -311,3 +311,16 @@ fn collect_excludes_owned_and_bundled() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn new_ideal_skips_orphan() {
+    let (_root, arb, _) = fixture(json!({}));
+    let mut tree = arb
+        .build_ideal_tree_at(json!({"name":"project"}), None, &[], |_| {
+            panic!("unexpected resolution")
+        })
+        .unwrap();
+    add(&mut tree, "orphan");
+    tree.preflight_scripts(&arb, strict()).unwrap();
+    assert!(tree.inventory.get("node_modules/orphan").is_some());
+}

@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 148, "skips orphans in a newly built ideal tree", "arborist:src/arborist/rebuild/preflight.rs::new_ideal_skips_orphan"],
+  ["cli", "test/lib/utils/validate-lockfile.js", 60, "packageExtensions: ideal tree without a target uses the tree itself", "tests/reify_lock_only.rs::direct_root_extensions"]
+]

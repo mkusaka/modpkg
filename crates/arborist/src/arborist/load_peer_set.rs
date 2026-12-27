@@ -659,8 +659,8 @@ impl Tree {
             if !leaf(node)
                 || !top(from)
                 || node.location != format!("{from}/{slot}")
-                || !node.dep_valid(&peer.spec)
-                || node.dep_valid(&owner.spec)
+                || !self.satisfied_by(peer, node)
+                || self.satisfied_by(owner, node)
             {
                 return false;
             }
@@ -689,5 +689,55 @@ impl Tree {
         self.inventory.add(winner);
         self.resolve_edges();
         Some(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn optional_peer_promotes_provider_in_accept_range_only() {
+    use crate::{Arborist, EdgeType, Shrinkwrap};
+    use serde_json::json;
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies":{"a":"1","b":"1","plugin":"1"}},
+            "node_modules/a": {"version":"1.0.0","dependencies":{"util":"^1"}},
+            "node_modules/b": {"version":"1.0.0","dependencies":{"util":"^2"}},
+            "node_modules/plugin": {
+                "version":"1.0.0",
+                "peerDependencies":{"util":"^3"},
+                "peerDependenciesMeta":{"util":{"optional":true}},
+                "acceptDependencies":{"util":"^2"}
+            },
+            "node_modules/util": {"version":"1.0.0"},
+            "node_modules/b/node_modules/util": {"version":"2.0.0"}
+        }
+    }))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+    let peer = plugin.edges_out["util"].clone();
+    let a = tree.inventory.get("node_modules/a").unwrap();
+    let nested = "node_modules/b/node_modules/util";
+    let candidate = tree.inventory.get(nested).unwrap();
+    assert_eq!(peer.kind, EdgeType::PeerOptional);
+    assert!(!tree.edge_valid(&peer));
+    assert!(!candidate.dep_valid(&peer.spec));
+    assert!(tree.satisfied_by(&peer, candidate));
+    assert!(!tree.satisfied_by(&a.edges_out["util"], candidate));
+
+    tree.promote_optional_peer(&peer).unwrap();
+    assert!(tree.inventory.get(nested).is_none());
+    for (source, path, version) in [
+        ("node_modules/a", "node_modules/a/node_modules/util", "1.0.0"),
+        ("node_modules/b", "node_modules/util", "2.0.0"),
+        ("node_modules/plugin", "node_modules/util", "2.0.0"),
+    ] {
+        let node = tree.inventory.get(source).unwrap();
+        let edge = &node.edges_out["util"];
+        assert!(tree.edge_valid(edge));
+        assert_eq!(edge.to.as_deref(), Some(path));
+        assert_eq!(tree.inventory.get(path).unwrap().version(), version);
     }
 }
