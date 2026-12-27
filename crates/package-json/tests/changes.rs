@@ -410,7 +410,12 @@ fn fix_errors() {
         (json!("@npmcli/Test-Package"), true, false, invalid),
         (json!("@npmcli/test-package "), true, false, invalid),
         (json!(".invalid-name"), true, true, invalid),
-        (json!("@npmcli/test-package"), true, false, "Invalid version"),
+        (
+            json!("@npmcli/test-package"),
+            true,
+            false,
+            "Invalid version",
+        ),
     ] {
         let mut input = json!({
             "name":name,"version":"1.0.0","scripts":{},
