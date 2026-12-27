@@ -237,5 +237,13 @@
     "rust": [
       "tests/index.rs::public_api"
     ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/is-windows.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/platform.rs::is_windows"
+    ]
   }
 ]

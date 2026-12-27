@@ -47,9 +47,11 @@ fn usage_if_no_pkg_provided() {
         vec!["."],
         vec![".."],
         vec!["../.."],
-        vec!["missing"],
     ] {
-        assert!(!run(dir, &args).status.success(), "{args:?}")
+        let out = run(dir, &args);
+        assert!(!out.status.success(), "{args:?}");
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(message.contains("EUSAGE"), "{out:?}");
     }
 }
 
@@ -67,4 +69,37 @@ fn refuses_external_link() {
             .success()
     );
     assert!(!tmp.path().join("marker").exists());
+}
+
+#[test]
+fn missing_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(tmp.path(), &["missing", "ls"]);
+    assert!(!out.status.success());
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(message.contains("It doesn't look like missing is installed."));
+}
+
+#[test]
+fn whitespace_uses_shell_without_banner() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("node_modules/demo");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(pkg.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+    let out = run(dir.path(), &["demo", "--shell", "echo custom", "--", " "]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "custom");
+}
+
+#[cfg(unix)]
+#[test]
+fn signal_non_interactive() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("node_modules/demo");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(pkg.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+    let out = run(dir.path(), &["demo", "--", "kill -TERM $$"]);
+    assert_eq!(out.status.code(), Some(143));
+    let interactive = run(dir.path(), &["demo", "--shell", "kill -TERM $$"]);
+    assert_eq!(interactive.status.code(), Some(1));
 }

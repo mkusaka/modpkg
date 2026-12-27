@@ -5,6 +5,7 @@ use serde_json::Map;
 use std::path::Path;
 
 pub fn pack(args: &[String], json: bool) -> Result<(), String> {
+    let mut dry_run = None;
     let mut foreground = None;
     let mut silent = false;
     let mut registry_args = vec![];
@@ -32,7 +33,8 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                 options.global_ignore_file = Some(s["--global-ignore-file=".len()..].into())
             }
             "--ignore-scripts" => options.ignore_scripts = true,
-            "--dry-run" => options.dry_run = true,
+            "--dry-run" | "--dry-run=true" => dry_run = Some(true),
+            "--no-dry-run" | "--dry-run=false" => dry_run = Some(false),
             "--foreground-scripts" | "--foreground-scripts=true" => foreground = Some(true),
             "--no-foreground-scripts" | "--foreground-scripts=false" => foreground = Some(false),
             "-s" | "--silent" | "--loglevel=silent" => silent = true,
@@ -83,7 +85,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         || std::env::var("LANG").is_ok_and(|s| s.to_ascii_lowercase().contains("utf")),
         |s| s == "true",
     );
-    options.dry_run |= config.get("dry-run") == Some("true");
+    options.dry_run = dry_run.unwrap_or_else(|| config.get("dry-run") == Some("true"));
     options.ignore_scripts |= config.get("ignore-scripts") == Some("true");
     if options.global_ignore_file.is_none() {
         options.global_ignore_file = config

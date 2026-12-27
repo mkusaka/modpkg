@@ -29,6 +29,11 @@ fn dry_run_and_pack_destination() {
     )
     .unwrap();
     let filename = "test-package-1.0.0.tgz";
+    for allow in ["none", "root"] {
+        let args = ["--dry-run=true", "--allow-directory", allow];
+        assert_eq!(run(cwd, &args, true).trim(), filename);
+        assert!(!cwd.join(filename).exists());
+    }
     assert_eq!(run(cwd, &["--dry-run"], true).trim(), filename);
     assert!(!cwd.join(filename).exists());
     let destination = cwd.join("tar-destination");

@@ -1,8 +1,13 @@
 //! npm-normalize-package-bin v6.0.0. ISC, Copyright (c) npm, Inc.
+use crate::Platform;
 use serde_json::Value;
 use std::path::PathBuf;
 
 pub fn bins(pkg: &Value) -> Vec<(String, PathBuf)> {
+    bins_for(pkg, Platform::native())
+}
+
+pub(crate) fn bins_for(pkg: &Value, platform: Platform) -> Vec<(String, PathBuf)> {
     let mut bins = Vec::<(String, PathBuf)>::new();
     let mut insert = |key: &str, value: &str| {
         let name = key
@@ -20,7 +25,7 @@ pub fn bins(pkg: &Value) -> Vec<(String, PathBuf)> {
                 ".." => {
                     path.pop();
                 }
-                _ if part.contains(':') && cfg!(windows) => return,
+                _ if part.contains(':') && platform.is_windows() => return,
                 _ => path.push(part),
             }
         }

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn relative(dir: &Path, src: &Path) -> PathBuf {
+pub(crate) fn relative(dir: &Path, src: &Path) -> PathBuf {
     let common = dir
         .components()
         .zip(src.components())
@@ -29,8 +29,7 @@ fn link_stat(result: io::Result<fs::Metadata>) -> io::Result<Option<fs::Metadata
 }
 
 #[cfg(unix)]
-pub fn link_gently(pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Result<bool> {
-    let target = relative(dest.parent().expect("bin target"), src);
+pub fn link_gently(pkg: &Path, target: &Path, dest: &Path, force: bool) -> io::Result<bool> {
     let mut replace = force;
     if let Some(st) = link_stat(fs::symlink_metadata(dest))? {
         if st.is_symlink() && fs::read_link(dest)? == target {
@@ -50,7 +49,7 @@ pub fn link_gently(pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Resu
         fs::remove_file(dest)?;
         replace = true;
     }
-    create_link(&target, dest, replace)?;
+    create_link(target, dest, replace)?;
     Ok(true)
 }
 
@@ -72,8 +71,7 @@ fn create_link(target: &Path, dest: &Path, replace: bool) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub fn link_gently(_pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Result<bool> {
-    let target = relative(dest.parent().expect("bin target"), src);
+pub fn link_gently(_pkg: &Path, target: &Path, dest: &Path, force: bool) -> io::Result<bool> {
     let target = target
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid shim target"))?;

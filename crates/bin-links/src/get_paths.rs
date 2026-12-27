@@ -29,61 +29,153 @@ pub fn get_prefix(path: &Path) -> io::Result<&Path> {
     parent(get_node_modules(path)?)
 }
 
-pub fn bin_target(path: &Path, top: bool) -> io::Result<PathBuf> {
-    if !top {
-        return Ok(get_node_modules(path)?.join(".bin"));
+/// Target convention for link planning. Filesystem writes always use the host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Platform {
+    Posix,
+    Windows,
+}
+
+impl Platform {
+    pub const fn native() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Posix
+        }
     }
-    let prefix = get_prefix(path)?;
-    if cfg!(windows) {
-        Ok(prefix.into())
-    } else {
-        Ok(parent(prefix)?.join("bin"))
+
+    pub fn from_node(platform: &str) -> Self {
+        if platform == "win32" {
+            Self::Windows
+        } else {
+            Self::Posix
+        }
+    }
+
+    pub fn is_windows(self) -> bool {
+        self == Self::Windows
+    }
+
+    pub fn bin_target(self, path: &Path, top: bool) -> io::Result<PathBuf> {
+        if !top {
+            return Ok(get_node_modules(path)?.join(".bin"));
+        }
+        let prefix = get_prefix(path)?;
+        if self.is_windows() {
+            Ok(prefix.into())
+        } else {
+            Ok(parent(prefix)?.join("bin"))
+        }
+    }
+
+    pub fn man_target(self, path: &Path, top: bool) -> io::Result<Option<PathBuf>> {
+        if !top || self.is_windows() {
+            return Ok(None);
+        }
+        Ok(Some(parent(get_prefix(path)?)?.join("share/man")))
+    }
+
+    pub(crate) fn shims(self, dest: &Path) -> Vec<PathBuf> {
+        let mut result = vec![dest.to_owned()];
+        if self.is_windows() {
+            for ext in [".cmd", ".ps1"] {
+                let mut name = dest.as_os_str().to_owned();
+                name.push(ext);
+                result.push(name.into());
+            }
+        }
+        result
+    }
+
+    /// Plan links for another platform using its path separators.
+    /// Accept both slash styles for Windows paths, including scoped packages.
+    pub fn rendered_paths(
+        self,
+        path: &str,
+        pkg: &Value,
+        top: bool,
+        global: bool,
+    ) -> io::Result<Vec<String>> {
+        let normalized;
+        let path = if self.is_windows() {
+            normalized = path.replace('\\', "/");
+            normalized.as_str()
+        } else {
+            path
+        };
+        self.get_paths(Path::new(path), pkg, top, global)?
+            .into_iter()
+            .map(|p| {
+                let Some(path) = p.to_str() else {
+                    return Err(io::Error::other("invalid link path"));
+                };
+                Ok(if self.is_windows() {
+                    path.replace('/', "\\")
+                } else if cfg!(windows) {
+                    path.replace('\\', "/")
+                } else {
+                    path.to_owned()
+                })
+            })
+            .collect()
+    }
+
+    fn get_paths(
+        self,
+        path: &Path,
+        pkg: &Value,
+        top: bool,
+        global: bool,
+    ) -> io::Result<Vec<PathBuf>> {
+        if top && !global {
+            return Ok(vec![]);
+        }
+        let target = self.bin_target(path, top)?;
+        let mut result: Vec<_> = crate::normalize::bins_for(pkg, self)
+            .into_iter()
+            .flat_map(|(key, _)| self.shims(&target.join(key)))
+            .collect();
+        // Legacy man paths are returned for uninstall only.
+        if let Some(root) = self.man_target(path, top)?
+            && let Some(man) = pkg["man"].as_array()
+        {
+            let mut pages = Vec::new();
+            for value in man {
+                let Some(base) = value.as_str().and_then(|s| s.rsplit('/').next()) else {
+                    return Ok(result);
+                };
+                let name = base.strip_suffix(".gz").unwrap_or(base);
+                let Some((stem, section)) = name.rsplit_once('.') else {
+                    return Ok(result);
+                };
+                if stem.is_empty()
+                    || section.is_empty()
+                    || !section.bytes().all(|c| c.is_ascii_digit())
+                {
+                    return Ok(result);
+                }
+                pages.push(root.join(format!("man{section}")).join(base));
+            }
+            result.extend(pages);
+        }
+        Ok(result)
     }
 }
 
+pub fn bin_target(path: &Path, top: bool) -> io::Result<PathBuf> {
+    Platform::native().bin_target(path, top)
+}
+
+pub fn man_target(path: &Path, top: bool) -> io::Result<Option<PathBuf>> {
+    Platform::native().man_target(path, top)
+}
+
+#[cfg(windows)]
 pub(crate) fn shims(dest: &Path) -> Vec<PathBuf> {
-    let mut result = vec![dest.to_owned()];
-    if cfg!(windows) {
-        for ext in [".cmd", ".ps1"] {
-            let mut name = dest.as_os_str().to_owned();
-            name.push(ext);
-            result.push(name.into());
-        }
-    }
-    result
+    Platform::native().shims(dest)
 }
 
 pub fn get_paths(path: &Path, pkg: &Value, top: bool, global: bool) -> io::Result<Vec<PathBuf>> {
-    if top && !global {
-        return Ok(vec![]);
-    }
-    let target = bin_target(path, top)?;
-    let mut result: Vec<_> = crate::normalize::bins(pkg)
-        .into_iter()
-        .flat_map(|(key, _)| shims(&target.join(key)))
-        .collect();
-    // Legacy man paths are returned for uninstall only.
-    if top
-        && !cfg!(windows)
-        && let Some(man) = pkg["man"].as_array()
-    {
-        let root = parent(get_prefix(path)?)?.join("share/man");
-        let mut pages = Vec::new();
-        for value in man {
-            let Some(base) = value.as_str().and_then(|s| s.rsplit('/').next()) else {
-                return Ok(result);
-            };
-            let name = base.strip_suffix(".gz").unwrap_or(base);
-            let Some((stem, section)) = name.rsplit_once('.') else {
-                return Ok(result);
-            };
-            if stem.is_empty() || section.is_empty() || !section.bytes().all(|c| c.is_ascii_digit())
-            {
-                return Ok(result);
-            }
-            pages.push(root.join(format!("man{section}")).join(base));
-        }
-        result.extend(pages);
-    }
-    Ok(result)
+    Platform::native().get_paths(path, pkg, top, global)
 }

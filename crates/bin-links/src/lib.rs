@@ -1,11 +1,13 @@
 //! Rust port of npm/bin-links. See LICENSE.
 mod fix_bin;
 mod get_paths;
+mod link_bins;
 mod link_gently;
 mod normalize;
 
 pub use fix_bin::{fix_bin, fix_bin_with_mode};
-pub use get_paths::{bin_target, get_node_modules, get_paths, get_prefix};
+pub use get_paths::{Platform, bin_target, get_node_modules, get_paths, get_prefix, man_target};
+pub use link_bins::{LinkPlan, LinkRequest};
 pub use link_gently::{owned_local_paths, owned_paths};
 pub use normalize::bins;
 use serde_json::Value;
@@ -34,14 +36,13 @@ impl BinLinks {
         force: bool,
     ) -> io::Result<Vec<PathBuf>> {
         let mut linked = Vec::new();
-        if top && !global {
+        let Some(request) = LinkRequest::new(path, pkg, top, global, force) else {
             return Ok(linked);
-        }
-        let target = bin_target(path, top)?;
-        for (key, relative) in normalize::bins(pkg) {
-            let dest = target.join(key);
-            let src = path.join(relative);
-            let shims = get_paths::shims(&dest);
+        };
+        for plan in request.link_bins(Platform::native())? {
+            let dest = plan.to;
+            let src = plan.source;
+            let shims = plan.files;
             if shims.iter().any(|p| self.seen.contains(p)) {
                 continue;
             }
@@ -56,14 +57,15 @@ impl BinLinks {
                     "invalid package executable",
                 ));
             }
+            let target = dest.parent().expect("bin target");
             if !top && target.is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "unexpected .bin symlink",
                 ));
             }
-            std::fs::create_dir_all(&target)?;
-            if link_gently::link_gently(path, &src, &dest, force || !top)? {
+            std::fs::create_dir_all(target)?;
+            if link_gently::link_gently(path, &plan.from, &dest, request.force)? {
                 fix_bin(&actual)?;
                 linked.extend(shims);
             }

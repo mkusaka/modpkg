@@ -45,11 +45,13 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
     let mut opts = RunOptions::new(&dir, "_explore");
     opts.inherit = true;
     let script = command.join(" ");
-    opts.cmd = Some(if script.trim().is_empty() {
+    if command.is_empty() {
         println!(
             "\nExploring {}\nType 'exit' or ^D when finished\n",
             dir.display()
         );
+    }
+    opts.cmd = Some(if script.trim().is_empty() {
         shell
             .or_else(|| std::env::var(if cfg!(windows) { "ComSpec" } else { "SHELL" }).ok())
             .unwrap_or_else(|| {
@@ -63,6 +65,12 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
         script.trim().into()
     });
     run_script_pkg(&opts, &pkg.content)
-        .map(|out| out.code)
+        .map(|out| {
+            if out.signal.is_some() && command.is_empty() {
+                1
+            } else {
+                out.code
+            }
+        })
         .map_err(|e| e.to_string())
 }

@@ -3922,5 +3922,594 @@
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "increments",
     "rust": "tests/raw_semver.rs::incrementing"
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/bin-target.js",
+    "line": 5,
+    "expression": "isWindows ? 'win32' : 'posix'",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
+    "cases": [
+      {
+        "name": "win32",
+        "rust": "tests/platform.rs::bin_target"
+      },
+      {
+        "name": "posix",
+        "rust": "tests/platform.rs::bin_target"
+      }
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/man-target.js",
+    "line": 5,
+    "expression": "isWindows ? 'win32' : 'posix'",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
+    "cases": [
+      {
+        "name": "win32",
+        "rust": "tests/platform.rs::man_target"
+      },
+      {
+        "name": "posix",
+        "rust": "tests/platform.rs::man_target"
+      }
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/get-paths.js",
+    "line": 56,
+    "expression": "pkg.name",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
+    "cases": [
+      {
+        "name": "both",
+        "inputs": [
+          "win32",
+          false,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "both",
+        "inputs": [
+          "win32",
+          false,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "both",
+        "inputs": [
+          "win32",
+          true,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "both",
+        "inputs": [
+          "win32",
+          true,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "win32",
+          false,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "win32",
+          false,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "win32",
+          true,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "win32",
+          true,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "win32",
+          false,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "win32",
+          false,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "win32",
+          true,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "win32",
+          true,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "both",
+        "inputs": [
+          "posix",
+          false,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "both",
+        "inputs": [
+          "posix",
+          false,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "both",
+        "inputs": [
+          "posix",
+          true,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "both",
+        "inputs": [
+          "posix",
+          true,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "posix",
+          false,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "posix",
+          false,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "posix",
+          true,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "nobin",
+        "inputs": [
+          "posix",
+          true,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "posix",
+          false,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "posix",
+          false,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "posix",
+          true,
+          false
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      },
+      {
+        "name": "badman",
+        "inputs": [
+          "posix",
+          true,
+          true
+        ],
+        "rust": "tests/platform.rs::get_paths"
+      }
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/get-paths.js",
+    "line": 82,
+    "expression": "`${isWindows ? 'win32' : 'posix'} normalizes bin keys`",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
+    "cases": [
+      {
+        "name": "win32 normalizes bin keys",
+        "rust": "tests/platform.rs::normalizes_bin_keys"
+      },
+      {
+        "name": "posix normalizes bin keys",
+        "rust": "tests/platform.rs::normalizes_bin_keys"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/explore.js",
+    "line": 173,
+    "expression": "JSON.stringify(args)",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "[]",
+        "rust": "tests/explore.rs::usage_if_no_pkg_provided"
+      },
+      {
+        "name": "[\"foo/../..\"]",
+        "rust": "tests/explore.rs::usage_if_no_pkg_provided"
+      },
+      {
+        "name": "[\"asdf/..\"]",
+        "rust": "tests/explore.rs::usage_if_no_pkg_provided"
+      },
+      {
+        "name": "[\".\"]",
+        "rust": "tests/explore.rs::usage_if_no_pkg_provided"
+      },
+      {
+        "name": "[\"..\"]",
+        "rust": "tests/explore.rs::usage_if_no_pkg_provided"
+      },
+      {
+        "name": "[\"../..\"]",
+        "rust": "tests/explore.rs::usage_if_no_pkg_provided"
+      }
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/index.js",
+    "line": 25,
+    "expression": "`force=${force}`",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
+    "cases": [
+      {
+        "name": "force=false",
+        "inputs": [
+          "win32",
+          false,
+          false,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "win32",
+          false,
+          false,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=false",
+        "inputs": [
+          "win32",
+          false,
+          true,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "win32",
+          false,
+          true,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=false",
+        "inputs": [
+          "win32",
+          true,
+          false,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "win32",
+          true,
+          false,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=false",
+        "inputs": [
+          "win32",
+          true,
+          true,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "win32",
+          true,
+          true,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=false",
+        "inputs": [
+          "posix",
+          false,
+          false,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "posix",
+          false,
+          false,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=false",
+        "inputs": [
+          "posix",
+          false,
+          true,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "posix",
+          false,
+          true,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=false",
+        "inputs": [
+          "posix",
+          true,
+          false,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "posix",
+          true,
+          false,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=false",
+        "inputs": [
+          "posix",
+          true,
+          true,
+          false
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      },
+      {
+        "name": "force=true",
+        "inputs": [
+          "posix",
+          true,
+          true,
+          true
+        ],
+        "rust": "tests/index.rs::dispatch",
+        "also": [
+          "tests/index.rs::global_link_matches_plan"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/link-bins.js",
+    "line": 20,
+    "expression": "link bins",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
+    "cases": [
+      {
+        "name": "link bins",
+        "inputs": [
+          "win32"
+        ],
+        "rust": "tests/index.rs::link_bins"
+      },
+      {
+        "name": "link bins",
+        "inputs": [
+          "posix"
+        ],
+        "rust": "tests/index.rs::link_bins"
+      }
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/link-bins.js",
+    "line": 29,
+    "expression": "no bins to link",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
+    "cases": [
+      {
+        "name": "no bins to link",
+        "inputs": [
+          "win32"
+        ],
+        "rust": "tests/index.rs::no_bins_to_link"
+      },
+      {
+        "name": "no bins to link",
+        "inputs": [
+          "posix"
+        ],
+        "rust": "tests/index.rs::no_bins_to_link"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/pack.js",
+    "line": 116,
+    "expression": "`dry run with allow-directory=${allowDirectory}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "dry run with allow-directory=none",
+        "rust": "tests/pack.rs::dry_run_and_pack_destination"
+      },
+      {
+        "name": "dry run with allow-directory=root",
+        "rust": "tests/pack.rs::dry_run_and_pack_destination"
+      }
+    ]
   }
 ]
