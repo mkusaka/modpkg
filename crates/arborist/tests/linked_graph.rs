@@ -209,3 +209,74 @@ fn registry_requests_do_not_gain_access_to_local_links() {
     });
     assert_eq!(result.unwrap_err().code, "ERESOLVE");
 }
+
+// npm/cli test/arborist/reify.js, link metadep. Both targets are siblings
+// inside the project. Exercise incremental install with and without a lock.
+fn install_link_metadep(existing: bool) {
+    use std::fs;
+    let (_dir, arb, root) = linked_fixture("file:../lib");
+    let previous = existing.then(|| {
+        let modules = arb.path.join("node_modules");
+        fs::create_dir(&modules).unwrap();
+        for name in ["app", "lib"] {
+            let target = std::path::Path::new("..").join(name);
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, modules.join(name)).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(target, modules.join(name)).unwrap();
+        }
+        let lock = json!({
+            "name":"monorepo","lockfileVersion":2,"requires":true,
+            "packages":{
+                "":root,
+                "app":{"name":"app","dependencies":{"lib":"file:../lib"}},
+                "lib":{"name":"lib"},
+                "node_modules/app":{"resolved":"app","link":true},
+                "node_modules/lib":{"resolved":"lib","link":true}
+            },
+            "dependencies":{"app":{"version":"file:app"},"lib":{"version":"file:lib"}}
+        });
+        fs::write(arb.path.join("package-lock.json"), lock.to_string()).unwrap();
+        arb.load_virtual().unwrap()
+    });
+    let ideal = arb
+        .build_ideal_tree_at(root, previous.as_ref(), &[], |_| panic!("no registry"))
+        .unwrap();
+    let (tree, _) = arb
+        .reify_incremental(ideal, Default::default(), |_, _| panic!("no archives"))
+        .unwrap();
+    assert_eq!(tree.inventory.iter().len(), 5);
+    assert_eq!(tree.root().unwrap().package_name(), "monorepo");
+    for (from, name, spec) in [("", "app", "file:./app"), ("app", "lib", "file:../lib")] {
+        let parent = tree.inventory.get(from).unwrap();
+        assert_eq!(parent.edges_out.len(), 1);
+        let edge = &parent.edges_out[name];
+        let loc = format!("node_modules/{name}");
+        assert_eq!(edge.kind, modpkg_arborist::EdgeType::Prod);
+        assert_eq!(edge.spec, spec);
+        assert_eq!(edge.raw_spec, spec);
+        assert_eq!(edge.to.as_deref(), Some(loc.as_str()));
+        assert!(tree.edge_valid(edge));
+        let link = tree.inventory.get(&loc).unwrap();
+        assert_eq!(link.target.as_deref(), Some(name));
+        let target = tree.inventory.get(name).unwrap();
+        assert_eq!(target.package_name(), name);
+        assert!(target.is_top());
+        let path = arb.path.join(loc);
+        assert!(path.is_symlink());
+        assert_eq!(
+            path.canonicalize().unwrap(),
+            arb.path.join(name).canonicalize().unwrap()
+        );
+    }
+}
+
+#[test]
+fn cli_750() {
+    install_link_metadep(true);
+}
+
+#[test]
+fn cli_750_fresh() {
+    install_link_metadep(false);
+}

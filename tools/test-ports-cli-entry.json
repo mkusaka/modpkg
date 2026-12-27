@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/cli/entry.js", 109, "print usage if no params provided", "tests/entry.rs::no_params"],
+  ["cli", "test/lib/cli/entry.js", 179, "non-ascii dash", "tests/entry.rs::non_ascii_dash"],
+  ["cli", "test/lib/cli/entry.js", 192, "exit early for --version", "tests/entry.rs::version_skips_cache"]
+]

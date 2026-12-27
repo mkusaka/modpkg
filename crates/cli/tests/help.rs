@@ -52,7 +52,7 @@ fn search_multiple_terms_long_output_and_misses() {
 
 #[test]
 fn startup_shortcuts_preserve_aliases_and_exact_output() {
-    let help = invoke(&[], true);
+    let help = invoke(&[], false);
     for flag in ["-h", "--help", "help"] {
         assert_eq!(invoke(&[flag], true), help);
     }

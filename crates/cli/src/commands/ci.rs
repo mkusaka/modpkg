@@ -394,6 +394,20 @@ pub fn reify_quiet(
     reify_selected(cfg, ideal, run_root_scripts, quiet, command, None, None).map(drop)
 }
 
+// npm emits the warning after a successful extraction. Never print control
+// characters from registry metadata or warn for an unchanged package.
+fn warn_if_deprecated(node: &modpkg_arborist::Node) {
+    let message = match &node.package["deprecated"] {
+        serde_json::Value::String(text) if !text.is_empty() => text.as_str(),
+        serde_json::Value::Bool(true) => "true",
+        _ => return,
+    };
+    let mut line = format!("{}@{}: {message}", node.package_name(), node.version());
+    line.retain(|c| !c.is_control());
+    let clean = crate::utils::error_message::redact(&line);
+    eprintln!("mod warn deprecated {clean}");
+}
+
 pub(super) fn reify_selected(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
@@ -415,8 +429,13 @@ pub(super) fn reify_selected(
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();
+    let warn_deprecated = !quiet && !matches!(cfg.get("loglevel"), Some("silent" | "error"));
     let extract = |node: &modpkg_arborist::Node, dest: &Path, reuse: bool| {
-        extract_with_cache(cfg, &root, node, dest, reuse.then_some(&cache))
+        extract_with_cache(cfg, &root, node, dest, reuse.then_some(&cache))?;
+        if warn_deprecated {
+            warn_if_deprecated(node);
+        }
+        Ok(())
     };
     let mut arb = script_arborist(cfg, command)?
         .with_install_strategy(strategy(cfg)?)

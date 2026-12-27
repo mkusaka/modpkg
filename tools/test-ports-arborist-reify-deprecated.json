@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 775, "warn on reifying deprecated dependency", "cli:tests/reify_deprecated.rs::warn_deprecated"]
+]

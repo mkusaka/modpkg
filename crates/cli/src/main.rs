@@ -67,6 +67,29 @@ mod utils {
     pub mod validate_lockfile;
 }
 
+fn warn_non_ascii_dash(args: &[String]) {
+    let mut invalid = Vec::new();
+    for pair in args.windows(2) {
+        if pair[0].starts_with('-') {
+            continue;
+        }
+        let arg = pair[1].as_str();
+        let first = arg.chars().next();
+        if matches!(
+            first,
+            Some('\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}')
+        ) {
+            invalid.push(arg);
+        }
+    }
+    if !invalid.is_empty() {
+        let values = invalid.join(", ");
+        let safe = utils::error_message::terminal(&values);
+        let message = "Argument starts with non-ascii dash, this is probably invalid:";
+        eprintln!("mod error arg {message} {safe}");
+    }
+}
+
 fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let normalized = utils::cmd_list::normalize(&mut args);
@@ -82,9 +105,15 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         exit.silent = false;
     }
     normalized?;
+    if !exit.silent {
+        warn_non_ascii_dash(&args[..end]);
+    }
     exit.configure(&mut args, end)?;
     match args.as_slice() {
-        [] => return commands::help::help(&[]),
+        [] => {
+            exit.status = 1;
+            return commands::help::help(&[]);
+        }
         [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
             return commands::help::help(rest);
         }

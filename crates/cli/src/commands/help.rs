@@ -350,7 +350,7 @@ pub fn help(args: &[String]) -> Result<(), String> {
             )
             .unwrap();
             text.push_str(
-                "\nUsage\n  mod <command> [options]\n  mod help <command>\n  mod --version\n",
+                "\nUsage:\n  mod <command> [options]\n  mod help <command>\n  mod --version\n",
             );
             text.push_str("\nCommon commands\n  mod install [package...]\n  mod ci [--offline]\n  mod run <script> [-- args...]\n  mod pkg get [field...] [--json]\n");
             text.push_str("\nCommands\n");

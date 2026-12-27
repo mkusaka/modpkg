@@ -720,5 +720,22 @@
         "rust": "../cli/tests/reify_failures.rs::prod_dep_allinstall_fail_ignore"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 769,
+    "expression": "c",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "cli-750",
+        "rust": "tests/linked_graph.rs::cli_750"
+      },
+      {
+        "name": "cli-750-fresh",
+        "rust": "tests/linked_graph.rs::cli_750_fresh"
+      }
+    ]
   }
 ]
