@@ -47,6 +47,7 @@ jobs:
       - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace
+        id: build
       - name: Measure serial and default loopback installs
         shell: bash
         run: |
@@ -62,11 +63,19 @@ jobs:
             echo "::notice::Skipping syscall counts because child tracing is unavailable"
           fi
       - run: cargo nextest run --locked --workspace --no-fail-fast
+      # Report independent compatibility failures together. Each check is required.
       - run: cargo test --locked --workspace --doc
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - name: Prepare the pinned npm reference
+        id: oracle
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
+        run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Compare USTAR, GNU and PAX installations under two umasks
+        if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
+        run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Compare native CLI with npm 12.2.3
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
         run: |
-          npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Check alias downloads and offline cache reuse against npm
         if: runner.os == 'Linux'

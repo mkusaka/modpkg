@@ -286,7 +286,9 @@ fn relative_path(base: &Path, path: &Path, fold_case: bool) -> PathBuf {
     let common = base
         .components()
         .zip(path.components())
-        .take_while(|(a, b)| a == b || fold_case && a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+        .take_while(|(a, b)| {
+            a == b || fold_case && a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+        })
         .count();
     let mut rel = PathBuf::new();
     for _ in base.components().skip(common) {
@@ -318,7 +320,10 @@ fn home_save(path: &Path, source: &str) -> PathBuf {
         }
     }
     if source.ends_with(std::path::is_separator)
-        || matches!(source.rsplit(std::path::is_separator).next(), Some("." | ".."))
+        || matches!(
+            source.rsplit(std::path::is_separator).next(),
+            Some("." | "..")
+        )
     {
         save.push("");
     }

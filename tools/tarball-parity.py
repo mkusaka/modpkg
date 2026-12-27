@@ -1,0 +1,85 @@
+"""Compare offline extraction of ordinary tar formats, file modes and ignore rules."""
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+
+
+def archive(fmt):
+    files = [
+        ("package.json", b'{"name":"sample","version":"1.0.0"}', 0o644),
+        ("lib/empty", b"", 0o600),
+        ("lib/binary", bytes(range(256)), 0o444),
+        ("lib/hello world", b"line\r\n", 0o755),
+        ("lib/public", b"public", 0o775),
+        ("src/.gitignore", b"renamed", 0o644),
+        ("first/.npmignore", b"native", 0o644),
+        ("first/.gitignore", b"unused", 0o644),
+        ("second/.gitignore", b"unused", 0o644),
+        ("second/.npmignore", b"native", 0o644),
+        ("docs/café.txt", "text 日本語".encode(), 0o644),
+    ]
+    if fmt != tarfile.USTAR_FORMAT:
+        files.append(("lib/" + "nested/" * 18 + "index.js", b"module.exports=1", 0o640))
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=fmt) as tar:
+        empty = tarfile.TarInfo("package/unused/")
+        empty.type = tarfile.DIRTYPE
+        tar.addfile(empty)
+        for path, data, mode in files:
+            entry = tarfile.TarInfo("package/" + path)
+            entry.size = len(data)
+            entry.mode = mode
+            tar.addfile(entry, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def install(root, command, payload, mask):
+    root.mkdir()
+    (root / "sample.tgz").write_bytes(payload)
+    manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:sample.tgz"}}
+    digest = base64.b64encode(hashlib.sha512(payload).digest()).decode()
+    dep = {"version": "1.0.0", "resolved": "file:sample.tgz", "integrity": "sha512-" + digest}
+    lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
+            "packages": {"": manifest, "node_modules/sample": dep}}
+    (root / "package.json").write_text(json.dumps(manifest))
+    (root / "package-lock.json").write_text(json.dumps(lock))
+    env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8"}
+    subprocess.run([*command, "ci", "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
+                    "--cache", str(root / "cache")], env=env, cwd=root, check=True, umask=mask,
+                   stdout=subprocess.DEVNULL, timeout=40)
+    base = root / "node_modules/sample"
+    for folder, content in (("src", b"renamed"), ("first", b"native"), ("second", b"native")):
+        if (base / folder / ".npmignore").read_bytes() != content:
+            raise AssertionError(f"Wrong ignore file in {folder}")
+    return snapshot(root)
+
+
+def replay(mod, npm):
+    for kind, fmt in (("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
+                      ("pax", tarfile.PAX_FORMAT)):
+        payload = archive(fmt)
+        for mask in (0o022, 0o077):
+            with tempfile.TemporaryDirectory() as tmp:
+                ref = install(Path(tmp) / "npm", npm, payload, mask)
+                actual = install(Path(tmp) / "mod", mod, payload, mask)
+                for name in sorted(ref.keys() | actual.keys()):
+                    if ref.get(name) != actual.get(name):
+                        raise AssertionError((kind, oct(mask), name, ref.get(name), actual.get(name)))
+                print(kind, oct(mask), len(ref), "entries match including hidden lock")
+
+
+if __name__ == "__main__":
+    oracle = ["node", str(Path(sys.argv[2]).resolve())]
+    if subprocess.check_output([*oracle, "--version"], text=True).strip() != "12.2.3":
+        raise RuntimeError("Expected npm 12.2.3")
+    replay([str(Path(sys.argv[1]).resolve())], oracle)

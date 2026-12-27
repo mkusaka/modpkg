@@ -227,7 +227,13 @@ fn dry_run_operands_never_become_package_requests() {
         &["--prefer-dedupe", "false", "install", "--dry-run", "true"],
     ] {
         let mut args = flags.to_vec();
-        args.extend(["--ignore-scripts", "--fund", "false", "--no-audit", "--json"]);
+        args.extend([
+            "--ignore-scripts",
+            "--fund",
+            "false",
+            "--no-audit",
+            "--json",
+        ]);
         let result = run(root, &args);
         assert!(result.status.success(), "{flags:?}: {result:?}");
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();

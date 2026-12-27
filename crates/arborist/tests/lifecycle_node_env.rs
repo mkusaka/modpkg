@@ -1,7 +1,7 @@
 //! npm/cli workspaces/config/lib/definitions/definitions.js buildOmitList:
 //! omitting dev sets NODE_ENV for every lifecycle child of this invocation.
 use modpkg_arborist::{Arborist, Flags, ReifyOptions};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
 fn write_package(dir: &Path, pkg: &Value) {

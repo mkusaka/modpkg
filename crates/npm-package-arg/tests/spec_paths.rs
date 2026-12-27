@@ -4,17 +4,36 @@ use modpkg_npm_package_arg::{Kind, npa};
 use std::path::Path;
 
 fn base() -> &'static Path {
-    Path::new(if cfg!(windows) { r"C:\test\path" } else { "/test/path" })
+    Path::new(if cfg!(windows) {
+        r"C:\test\path"
+    } else {
+        "/test/path"
+    })
 }
 
 #[test]
 fn aliases_preserve_the_raw_request_and_trim_only_the_target_selector() {
     for (input, kind, selector, fetch) in [
-        ("@tools/alias@npm:@org/pkg@^1.2 || ^2", Kind::Range, "^1.2 || ^2", "^1.2 || ^2"),
+        (
+            "@tools/alias@npm:@org/pkg@^1.2 || ^2",
+            Kind::Range,
+            "^1.2 || ^2",
+            "^1.2 || ^2",
+        ),
         ("npm:@org/pkg@", Kind::Range, "*", "*"),
-        ("alias@NPM:@org/pkg@ 1.2.3 ", Kind::Version, " 1.2.3 ", "1.2.3"),
+        (
+            "alias@NPM:@org/pkg@ 1.2.3 ",
+            Kind::Version,
+            " 1.2.3 ",
+            "1.2.3",
+        ),
         ("alias@npm:@org/pkg@ next ", Kind::Tag, " next ", "next"),
-        ("alias@npm:@org/pkg@~1.2.3-beta.2", Kind::Range, "~1.2.3-beta.2", "~1.2.3-beta.2"),
+        (
+            "alias@npm:@org/pkg@~1.2.3-beta.2",
+            Kind::Range,
+            "~1.2.3-beta.2",
+            "~1.2.3-beta.2",
+        ),
     ] {
         let outer = npa(input, base()).unwrap();
         assert_eq!(outer.kind, Kind::Alias);
@@ -50,18 +69,36 @@ fn aliases_preserve_the_raw_request_and_trim_only_the_target_selector() {
 fn home_paths_keep_the_tilde_and_normalize_interior_segments() {
     let home = std::env::home_dir().unwrap();
     for (input, saved, tail, kind) in [
-        ("file:~/dir/./sub", "file:~/dir/sub", "dir/sub", Kind::Directory),
+        (
+            "file:~/dir/./sub",
+            "file:~/dir/sub",
+            "dir/sub",
+            Kind::Directory,
+        ),
         ("file:~/dir/../lib", "file:~/lib", "lib", Kind::Directory),
         ("file:~/dir/..", "file:~/", "", Kind::Directory),
         ("file:~/dir/../lib/", "file:~/lib/", "lib", Kind::Directory),
-        ("file:~/lib/./pkg.tar.zst", "file:~/lib/pkg.tar.zst", "lib/pkg.tar.zst", Kind::File),
-        ("file:~/bin/cache/../pkg.tgz", "file:~/bin/pkg.tgz", "bin/pkg.tgz", Kind::File),
+        (
+            "file:~/lib/./pkg.tar.zst",
+            "file:~/lib/pkg.tar.zst",
+            "lib/pkg.tar.zst",
+            Kind::File,
+        ),
+        (
+            "file:~/bin/cache/../pkg.tgz",
+            "file:~/bin/pkg.tgz",
+            "bin/pkg.tgz",
+            Kind::File,
+        ),
     ] {
         let parsed = npa(input, base()).unwrap();
         assert_eq!(parsed.kind, kind);
         assert_eq!(parsed.raw_spec, input);
         assert_eq!(parsed.save_spec.as_deref(), Some(saved));
-        assert_eq!(Path::new(parsed.fetch_spec.as_deref().unwrap()), home.join(tail));
+        assert_eq!(
+            Path::new(parsed.fetch_spec.as_deref().unwrap()),
+            home.join(tail)
+        );
         assert_eq!(npa(saved, base()).unwrap().fetch_spec, parsed.fetch_spec);
     }
 }
@@ -72,33 +109,53 @@ fn local_urls_and_relative_saves_use_native_path_rules() {
     // directory as well as the explicit resolution base.
     for (input, posix, windows, saved_posix, saved_windows) in [
         (
-            "file:../PATH/dep", "/test/PATH/dep", r"C:\test\PATH\dep",
-            "file:../PATH/dep", "file:dep",
+            "file:../PATH/dep",
+            "/test/PATH/dep",
+            r"C:\test\PATH\dep",
+            "file:../PATH/dep",
+            "file:dep",
         ),
         (
-            "file://local/share/pkg.tar.zst", "/local/share/pkg.tar.zst",
-            r"C:\local\share\pkg.tar.zst", "file:/local/share/pkg.tar.zst",
+            "file://local/share/pkg.tar.zst",
+            "/local/share/pkg.tar.zst",
+            r"C:\local\share\pkg.tar.zst",
+            "file:/local/share/pkg.tar.zst",
             "file:C:/local/share/pkg.tar.zst",
         ),
         (
-            "file:./lib #1/pkg%20.tgz", "/test/path/lib #1/pkg%20.tgz",
-            r"C:\test\path\lib #1\pkg%20.tgz", "file:lib #1/pkg%20.tgz", "file:lib #1/pkg%20.tgz",
+            "file:./lib #1/pkg%20.tgz",
+            "/test/path/lib #1/pkg%20.tgz",
+            r"C:\test\path\lib #1\pkg%20.tgz",
+            "file:lib #1/pkg%20.tgz",
+            "file:lib #1/pkg%20.tgz",
         ),
         (
-            r"file:./lib\pkg.tgz", r"/test/path/lib\pkg.tgz", r"C:\test\path\lib\pkg.tgz",
-            "file:lib/pkg.tgz", "file:lib/pkg.tgz",
+            r"file:./lib\pkg.tgz",
+            r"/test/path/lib\pkg.tgz",
+            r"C:\test\path\lib\pkg.tgz",
+            "file:lib/pkg.tgz",
+            "file:lib/pkg.tgz",
         ),
         (
-            "file://C:/dir/pkg.tgz", "/C:/dir/pkg.tgz", r"C:\dir\pkg.tgz",
-            "file:/C:/dir/pkg.tgz", "file:C:/dir/pkg.tgz",
+            "file://C:/dir/pkg.tgz",
+            "/C:/dir/pkg.tgz",
+            r"C:\dir\pkg.tgz",
+            "file:/C:/dir/pkg.tgz",
+            "file:C:/dir/pkg.tgz",
         ),
         (
-            "file:///D:/dir/pkg.tgz", "/D:/dir/pkg.tgz", r"D:\dir\pkg.tgz",
-            "file:/D:/dir/pkg.tgz", "file:D:/dir/pkg.tgz",
+            "file:///D:/dir/pkg.tgz",
+            "/D:/dir/pkg.tgz",
+            r"D:\dir\pkg.tgz",
+            "file:/D:/dir/pkg.tgz",
+            "file:D:/dir/pkg.tgz",
         ),
         (
-            "file:/../src/pkg.tgz", "/test/src/pkg.tgz", r"C:\test\src\pkg.tgz",
-            "file:../src/pkg.tgz", "file:../src/pkg.tgz",
+            "file:/../src/pkg.tgz",
+            "/test/src/pkg.tgz",
+            r"C:\test\src\pkg.tgz",
+            "file:../src/pkg.tgz",
+            "file:../src/pkg.tgz",
         ),
     ] {
         let spec = npa(input, base()).unwrap();
@@ -110,7 +167,11 @@ fn local_urls_and_relative_saves_use_native_path_rules() {
         assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{input}");
         assert_eq!(spec.save_spec.as_deref(), Some(save), "{input}");
         assert_eq!(spec.base.as_deref(), Some(base()));
-        let kind = if input.ends_with("dep") { Kind::Directory } else { Kind::File };
+        let kind = if input.ends_with("dep") {
+            Kind::Directory
+        } else {
+            Kind::File
+        };
         assert_eq!(spec.kind, kind);
     }
 }

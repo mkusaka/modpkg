@@ -1067,12 +1067,7 @@ impl Arborist {
         self.check_ideal(tree, options, true)
     }
 
-    fn check_ideal(
-        &self,
-        tree: &Tree,
-        options: ReifyOptions,
-        preview: bool,
-    ) -> Result<(), Error> {
+    fn check_ideal(&self, tree: &Tree, options: ReifyOptions, preview: bool) -> Result<(), Error> {
         let lock = Shrinkwrap {
             ancient: false,
             header: Default::default(),

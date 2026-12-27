@@ -289,3 +289,22 @@ The Linux trace counted 658 cold and 606 offline pathname syscalls by
 default, versus 634 and 598 in serial mode. Concurrent execution saved
 elapsed time here despite extra filesystem work. Both native modes made
 three cold requests, npm made twelve, and all offline trials made zero.
+
+### Offline project replay
+
+The Linux release profile fetches only the pinned package manifests and
+locks for lowdb and actions/checkout from Git. A separate npm ci seeds a
+dedicated cache with scripts disabled. The harness checks both input hashes,
+copies the cache for each runner and performs one unmeasured pair followed
+by alternating timed pairs in empty directories. Each install must match
+the first npm tree, including hidden lock bytes, before timing is reported.
+Setup, cache copies and tree hashing are outside the timed subprocess.
+
+```sh
+python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.js \
+  typicode/lowdb /checkout /seed-cache --runs 3
+```
+
+The input directory must contain the two pinned files. The cache directory
+must contain the corresponding npm _cacache. Use a fresh dedicated cache.
+These measurements exclude lifecycle scripts and build steps.

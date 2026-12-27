@@ -404,6 +404,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut i = 0;
     let mut prefixes = Vec::new();
     let mut first_value = None;
+    let mut selectors_only = true;
     while let Some(a) = args.get_mut(i) {
         expand_prefix(a);
         modpkg_config::normalize_cli_flag(a)?;
@@ -414,6 +415,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 .is_some_and(|v| matches!(v.as_str(), "true" | "false"))
             {
                 first_value.get_or_insert(i);
+                let flag = args[i - 1].as_str();
+                selectors_only &= matches!(
+                    flag.strip_prefix("--no-").or_else(|| flag.strip_prefix("--")),
+                    Some("production" | "optional" | "dev")
+                );
                 i += 1;
             }
             continue;
@@ -469,9 +475,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let install = matches!(family, Some("install" | "update" | "uninstall" | "ci"));
     let pkg = family == Some("pkg");
+    // ls and explain consume selector operands directly. Leave the pair
+    // intact and keep unrelated boolean flags on their prior path.
+    let selectors = selectors_only && matches!(family, Some("ls" | "ll" | "explain"));
     if !run
         && !install
         && !pkg
+        && !selectors
         && let Some(value) = first_value
     {
         family = None;

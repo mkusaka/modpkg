@@ -127,10 +127,9 @@ try {
     let stdout = String::from_utf8(output.stdout)
         .unwrap()
         .replace("\r\n", "\n");
-    let usage = concat!(
-        "Inspect the local dependency tree.\n\nUsage\n",
-        "  mod ls [package...] [--all] [--depth n] [--package-lock-only] ",
-        "[--omit type] [--link] [-w name] [--json]"
-    );
-    assert!(stdout.contains(usage), "{stdout}");
+    let usage = "List installed packages\n\nUsage:\nmod ls <package-spec>\n";
+    assert!(stdout.starts_with(usage), "{stdout}");
+    for flag in ["--omit", "--workspace", "--package-lock-only", "--json"] {
+        assert!(stdout.contains(flag), "{stdout}");
+    }
 }

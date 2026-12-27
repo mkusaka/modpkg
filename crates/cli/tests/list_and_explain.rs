@@ -500,11 +500,29 @@ fn dependency_selection_filters_ls_root_edges_but_keeps_explanations() {
         let mut names: Vec<_> = entries.keys().map(String::as_str).collect();
         names.sort_unstable();
         assert_eq!(names.join(" "), expected, "{flags:?}");
-        assert_eq!(deps["prod"]["dependencies"]["transitive"]["version"], "1.0.0");
+        assert_eq!(
+            deps["prod"]["dependencies"]["transitive"]["version"],
+            "1.0.0"
+        );
         let reason = query(&["explain", "dev"], flags, "development");
         assert_eq!(reason[0]["name"], "dev");
         assert_eq!(reason[0]["dev"], true);
     }
+    let before = query(
+        &["--production", "true", "--optional", "false", "list"],
+        &[],
+        "development",
+    );
+    let after = query(&["ls"], &["--production", "--no-optional"], "development");
+    assert_eq!(before, after);
+    let dev = query(&["--production", "false", "ls"], &[], "production");
+    assert_eq!(dev["dependencies"]["dev"]["version"], "1.0.0");
+    let why = query(
+        &["--only", "prod", "--dev", "true", "why", "dev"],
+        &[],
+        "development",
+    );
+    assert_eq!(why[0]["name"], "dev");
     let production = query(&["ls"], &[], "production");
     assert!(production["dependencies"].get("dev").is_none());
     fs::write(root.join(".npmrc"), "omit[]=dev\nomit[]=peer\n").unwrap();

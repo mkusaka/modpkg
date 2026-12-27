@@ -111,6 +111,12 @@ unselected owners. An exact incoming pin protects only its own provider.
 
 ## Compatibility backlog
 
+The Linux [tarball replay](tools/tarball-parity.py) constructs USTAR, GNU
+and PAX packages and compares npm and mod under umasks 022 and 077. It
+checks binary bytes, Unicode and long paths, file and directory modes,
+empty directories, .gitignore and .npmignore ordering, and both lockfiles.
+The comparison uses offline local archives with installation scripts disabled.
+
 Checked items have a repeatable test for the stated scope. They do not certify
 all npm inputs. At [39e0326](https://github.com/mkusaka/modpkg/actions/runs/52132565574)
 all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden

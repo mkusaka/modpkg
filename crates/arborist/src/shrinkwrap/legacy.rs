@@ -168,10 +168,9 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             }
             // Legacy Git pins live in "version", though they are requests
             // rather than package versions. Preserve the pin as provenance.
-            if let Some(raw) = dep["version"]
-                .as_str()
-                .filter(|s| s.starts_with("git+") || s.starts_with("github:"))
-            {
+            if let Some(raw) = dep["version"].as_str().filter(|s| {
+                s.starts_with("git+") || s.starts_with("git://") || s.starts_with("github:")
+            }) {
                 let resolved = if raw.starts_with("github:") {
                     modpkg_hosted_git_info::from_url(raw)
                         .map(|host| host.render("sshurl", false, false))
@@ -523,11 +522,15 @@ impl Tree {
                 // buildLegacyLockfile selects the nearest incoming declaration.
                 // A direct tarball stores its URL in version even if its path
                 // also looks like a registry distribution URL.
+                let git = meta["resolved"]
+                    .as_str()
+                    .filter(|url| crate::dep_valid::is_git(url));
                 let request = node
                     .edges_in
                     .iter()
-                    .min_by_key(|(from, _)| (from.matches("node_modules/").count(), from))
-                    .and_then(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
+                    .filter_map(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
+                    .filter(|edge| git.is_none() || self.edge_valid(edge))
+                    .min_by_key(|edge| (edge.from.matches("node_modules/").count(), &edge.from))
                     .and_then(|edge| {
                         resolve(
                             Some(&edge.name),
@@ -546,6 +549,11 @@ impl Tree {
                     .and_then(|r| r.save_spec.as_deref());
                 if let Some(url) = archive {
                     legacy["version"] = url.into();
+                } else if let Some(pin) = git {
+                    // npm v6 recorded the immutable Git source as the version.
+                    // "from" is descriptive only, never a replacement for the pin.
+                    legacy["version"] = pin.into();
+                    legacy["from"] = request.as_ref().map_or(pin, |r| r.raw.as_str()).into();
                 } else if node.name != node.package_name() {
                     let version = node
                         .version
@@ -555,7 +563,7 @@ impl Tree {
                 } else if let Some(v) = meta.get("version") {
                     legacy["version"] = v.clone();
                 }
-                if archive.is_none() {
+                if archive.is_none() && git.is_none() {
                     if let Some(resolved) = meta.get("resolved") {
                         legacy["resolved"] = resolved.clone();
                     }
