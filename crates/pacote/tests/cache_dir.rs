@@ -18,7 +18,14 @@ fn cache_directories() {
         (true, None, app, uid, "/%LOCALAPPDATA%/npm-cache"),
         (false, None, app, None, fallback.as_str()),
     ] {
-        let dirs = resolve(win, home, Some(Path::new(local)), Path::new("/tmp"), id, pid);
+        let dirs = resolve(
+            win,
+            home,
+            Some(Path::new(local)),
+            Path::new("/tmp"),
+            id,
+            pid,
+        );
         assert_eq!(dirs.cacache, Path::new(want).join("_cacache"));
         assert_eq!(dirs.tufcache, Path::new(want).join("_tuf"));
     }

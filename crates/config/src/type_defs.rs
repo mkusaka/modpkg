@@ -14,7 +14,11 @@ pub fn validate_path(field: &mut Value, home: &Path, cwd: &Path) -> bool {
     let Some(value) = field.as_str() else {
         return false;
     };
-    *field = Value::String(resolve_path(value, home, cwd).to_string_lossy().into_owned());
+    *field = Value::String(
+        resolve_path(value, home, cwd)
+            .to_string_lossy()
+            .into_owned(),
+    );
     true
 }
 
