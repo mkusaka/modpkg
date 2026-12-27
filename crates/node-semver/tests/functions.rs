@@ -192,6 +192,8 @@ fn comparisons_and_predicates() {
                 (b, b, Equal),
             ] {
                 assert_eq!(compare_with(x, y, options(m)), Ok(expected));
+                let parsed = |v| SemVer::parse_with(v, options(m)).unwrap();
+                assert_eq!(parsed(x).cmp(&parsed(y)), expected);
                 for (op, ok) in [
                     ("=", expected.is_eq()),
                     ("!=", expected.is_ne()),

@@ -24,6 +24,23 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--dry-run" | "--dry-run=true" => preview = true,
+            "--provenance" | "--provenance=true" | "--no-provenance" | "--provenance=false" => {
+                cli.insert(
+                    "provenance".into(),
+                    matches!(arg.as_str(), "--provenance" | "--provenance=true").to_string(),
+                );
+            }
+            "--provenance-file" => {
+                opts.provenance_file = Some(
+                    iter.next()
+                        .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                        .ok_or("EUSAGE: missing provenance file")?
+                        .into(),
+                );
+            }
+            s if s.starts_with("--provenance-file=") && s.len() > "--provenance-file=".len() => {
+                opts.provenance_file = Some(s["--provenance-file=".len()..].into());
+            }
             "--otp" if !stage => {
                 let otp = iter
                     .next()
@@ -139,6 +156,10 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
         Some("false") | None => (),
         _ => return Err("EUSAGE: invalid dry-run setting".into()),
     }
+    opts.provenance = config.get("provenance") == Some("true");
+    if opts.provenance && opts.provenance_file.is_some() {
+        return Err("EUSAGE: provenance and provenance-file cannot be used together".into());
+    }
     if !preview {
         if registry.is_none() {
             return Err("ENOTSUP: use --dry-run or specify --registry explicitly".into());
@@ -230,6 +251,9 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             out => out?,
         };
         if !silent && !stage {
+            for warning in data.config_warnings {
+                eprintln!("mod warn {label} {warning}");
+            }
             if !data.changes.is_empty() {
                 eprintln!(
                     "mod warn {label} mod auto-corrected some errors in your package.json when publishing.  Please run \"mod pkg fix\" to address these errors."
@@ -248,9 +272,12 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             if !json {
                 super::pack::notices::report(&data.contents, unicode);
             }
-            let raw = registry.as_deref().unwrap_or_else(|| {
-                config.registry_for(data.contents["name"].as_str().unwrap_or_default())
-            });
+            let raw = registry
+                .as_deref()
+                .or(data.publish_registry.as_deref())
+                .unwrap_or_else(|| {
+                    config.registry_for(data.contents["name"].as_str().unwrap_or_default())
+                });
             let origin = url::Url::parse(raw)
                 .ok()
                 .filter(|url| matches!(url.scheme(), "http" | "https"))

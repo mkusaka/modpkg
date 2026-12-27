@@ -190,6 +190,7 @@ impl Package {
                 }
             }
             let source = report.source(&self.root, &path)?;
+            #[cfg(unix)]
             let meta = source.symlink_metadata()?;
             let data = if path == "package.json" && strip {
                 current.render().map_err(io::Error::other)?.into_bytes()

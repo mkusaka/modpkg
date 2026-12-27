@@ -25,7 +25,7 @@ fn printable(name: &str, pkg: &Value) -> String {
 }
 // Never execute a browser configured by the checked-out project. Pass the
 // validated URL as a single argument without interpreting a shell command.
-fn open(cfg: &Config, url: &str) -> Result<bool, String> {
+pub(super) fn open(cfg: &Config, url: &str) -> Result<bool, String> {
     if cfg.get("no-browser") == Some("true")
         || !matches!(
             cfg.source("browser"),

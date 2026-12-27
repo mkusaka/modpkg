@@ -39,6 +39,10 @@ impl PartialEq for Context {
 impl Eq for Context {}
 
 impl Context {
+    pub(crate) fn conflicts_with(&self, other: &Self) -> bool {
+        self.rules.conflicts_with(self.id, &other.rules, other.id)
+    }
+
     pub(crate) fn child(&self, edge: &crate::Edge) -> Self {
         Self {
             rules: self.rules.clone(),
@@ -305,19 +309,23 @@ impl Tree {
         };
         let rules = std::sync::Arc::new(OverrideSet::new(overrides)?);
         let pkg = root.package.clone();
+        // Rebuild context assignments from the live graph. Old contexts
+        // must not influence propagation after an incoming edge disappears.
+        for node in self.inventory.nodes.values_mut() {
+            node.override_context = None;
+        }
         let mut queue = VecDeque::from([(String::new(), OverrideSet::ROOT)]);
         let mut seen = HashSet::new();
         let mut assigned = IndexMap::new();
         while let Some((location, context)) = queue.pop_front() {
             let context = if let Some(existing) = assigned.get(&location) {
-                rules
-                    .find_specific_override_set(*existing, context)
-                    .ok_or_else(|| {
-                        Error::new(
-                            "ERESOLVE",
-                            format!("Conflicting override sets at {location}"),
-                        )
-                    })?
+                // Keep the first consumer's context on incompatible shared
+                // providers. The other edge is invalid and can be nested
+                // separately during placement. Leaf nodes need no overrides.
+                let Some(merged) = rules.find_specific_override_set(*existing, context) else {
+                    continue;
+                };
+                merged
             } else {
                 context
             };

@@ -1,0 +1,12 @@
+[
+  ["libnpmpublish", "test/publish.js", 748, "automatic provenance in unsupported environment", "src/provenance.rs::unsupported_environment"],
+  ["libnpmpublish", "test/publish.js", 775, "automatic provenance with incorrect permissions", "src/provenance.rs::insufficient_permissions"],
+  ["libnpmpublish", "test/publish.js", 865, "provenance and provenanceFile together throws", "tests/provenance.rs::incompatible_options"],
+  ["libnpmpublish", "test/publish.js", 907, "user-supplied provenance - failure", "tests/provenance.rs::malformed_bundle"],
+  ["libnpmpublish", "test/publish.js", 923, "user-supplied provenance - bundle missing DSSE envelope", "tests/provenance.rs::missing_envelope"],
+  ["libnpmpublish", "test/publish.js", 939, "user-supplied provenance - bundle with invalid DSSE payload", "tests/provenance.rs::malformed_payload"],
+  ["libnpmpublish", "test/publish.js", 955, "user-supplied provenance - provenance with missing subject", "tests/provenance.rs::missing_subject"],
+  ["libnpmpublish", "test/publish.js", 971, "user-supplied provenance - provenance w/ multiple subjects", "tests/provenance.rs::multiple_subjects"],
+  ["libnpmpublish", "test/publish.js", 987, "user-supplied provenance - provenance w/ mismatched subject name", "tests/provenance.rs::mismatch_name"],
+  ["libnpmpublish", "test/publish.js", 1003, "user-supplied provenance - provenance w/ mismatched package digest", "tests/provenance.rs::mismatch_digest"]
+]

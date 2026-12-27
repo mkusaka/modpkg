@@ -27,7 +27,10 @@ fn single_topic_and_alias() {
     assert_eq!(invoke(&["help", "run-script"], true), out);
     assert_eq!(invoke(&["run", "--help"], true), out);
     assert!(invoke(&["help", "exec"], true).contains("No automatic package downloads"));
-    invoke(&["help", "unknown"], false);
+    assert_eq!(
+        invoke(&["help", "unknown"], true).trim(),
+        "No matches in help for: unknown"
+    );
 }
 
 #[test]
@@ -66,4 +69,55 @@ fn startup_shortcuts_preserve_aliases_and_exact_output() {
         invoke(&["i", "--help"], true),
         invoke(&["install", "--help"], true)
     );
+}
+#[test]
+fn multiple_args_use_help_search() {
+    assert_eq!(
+        invoke(&["help", "run", "script"], true),
+        invoke(&["help-search", "run", "script"], true)
+    );
+}
+#[test]
+fn missing_topic_uses_help_search() {
+    assert_eq!(
+        invoke(&["help", "asdfasdf"], true).trim(),
+        "No matches in help for: asdfasdf"
+    );
+}
+#[test]
+fn sections_and_wildcards() {
+    assert_eq!(
+        invoke(&["help", "1", "un*"], true),
+        invoke(&["help", "undeprecate"], true)
+    );
+    assert_eq!(
+        invoke(&["help", "1", "i"], true),
+        invoke(&["help", "install"], true)
+    );
+}
+
+#[test]
+fn help_completion_takes_one_topic() {
+    for (index, line, words) in [
+        ("2", "mod help ", vec!["mod", "help", ""]),
+        ("3", "mod help whoami ", vec!["mod", "help", "whoami", ""]),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .env("COMP_CWORD", index)
+            .env("COMP_LINE", line)
+            .env("COMP_POINT", line.len().to_string())
+            .args(["completion", "--"])
+            .args(words)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        if index == "2" {
+            assert_eq!(text.lines().next(), Some("help"));
+            assert!(text.lines().any(|line| line == "whoami"));
+            assert_eq!(text.lines().filter(|line| *line == "install").count(), 1);
+        } else {
+            assert!(text.is_empty())
+        }
+    }
 }

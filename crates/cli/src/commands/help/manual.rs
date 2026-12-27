@@ -1,0 +1,293 @@
+//! Optional installed manuals, following npm/cli lib/commands/help.js.
+//! Never consult a project's man directory, shell or viewer configuration.
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Debug)]
+struct Page {
+    path: PathBuf,
+    section: u8,
+    name: String,
+}
+impl Page {
+    fn topic(&self) -> &str {
+        self.name.strip_prefix("npm-").unwrap_or(&self.name)
+    }
+    fn html(&self, root: &Path) -> Result<String, String> {
+        let section = match self.section {
+            1 => "commands",
+            5 => "configuring-npm",
+            7 => "using-npm",
+            _ => return Err("No HTML documentation for this section".into()),
+        };
+        let html = root
+            .join("docs/output")
+            .join(section)
+            .join(format!("{}.html", self.name));
+        url::Url::from_file_path(html)
+            .map(String::from)
+            .map_err(|_| "Invalid documentation path".into())
+    }
+    fn command(&self, viewer: &str) -> Command {
+        if viewer == "woman" {
+            let mut cmd = Command::new("emacsclient");
+            // Serialize the path as a string literal, never as Lisp syntax.
+            let path = serde_json::to_string(&self.path.to_string_lossy()).unwrap();
+            cmd.arg("-e").arg(format!("(woman-find-file {path})"));
+            cmd
+        } else {
+            let mut cmd = Command::new("man");
+            cmd.arg(&self.path);
+            cmd
+        }
+    }
+}
+
+fn root() -> Option<PathBuf> {
+    let bin = std::env::current_exe().ok()?;
+    let dir = bin.parent()?;
+    let root = dir.parent()?.join("share/mod");
+    root.join("man").is_dir().then_some(root)
+}
+
+fn pages(root: &Path) -> Vec<Page> {
+    let mut result = vec![];
+    for section in 0..=9 {
+        let dir = root.join(format!("man/man{section}"));
+        if dir.is_symlink() {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(dir) else {
+            continue;
+        };
+        for file in files.flatten() {
+            if !file.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let Ok(filename) = file.file_name().into_string() else {
+                continue;
+            };
+            let stem = filename.strip_suffix(".gz").unwrap_or(&filename);
+            let Some((title, number)) = stem.rsplit_once('.') else {
+                continue;
+            };
+            if number != section.to_string()
+                || title.is_empty()
+                || !title
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                continue;
+            }
+            result.push(Page {
+                path: file.path(),
+                section,
+                name: title.to_owned(),
+            });
+        }
+    }
+    result.sort_by(|a, b| (a.section, &a.name).cmp(&(b.section, &b.name)));
+    result
+}
+
+fn topics(pages: &[Page]) -> Vec<String> {
+    let mut topics = vec!["help".to_owned()];
+    for page in pages {
+        if !topics.iter().any(|s| s == page.topic()) {
+            topics.push(page.topic().to_owned());
+        }
+    }
+    topics
+}
+
+pub(crate) fn completion() -> Vec<String> {
+    if let Some(path) = root() {
+        return topics(&pages(&path));
+    }
+    let mut names = super::COMMANDS
+        .iter()
+        .map(|r| r.0.to_owned())
+        .filter(|name| name != "help")
+        .collect::<Vec<_>>();
+    names.sort();
+    names.insert(0, "help".into());
+    names
+}
+
+pub(super) fn matcher(term: &str) -> Option<globset::GlobMatcher> {
+    // Support the optional prefix form used by npm help, e.g. ?(un)publish.
+    let pattern =
+        if let Some((prefix, rest)) = term.strip_prefix("?(").and_then(|s| s.split_once(')')) {
+            format!("{{,{prefix}}}{rest}")
+        } else {
+            term.to_owned()
+        };
+    globset::GlobBuilder::new(&pattern)
+        .empty_alternates(true)
+        .build()
+        .ok()
+        .map(|glob| glob.compile_matcher())
+}
+
+fn find<'a>(list: &'a [Page], section: Option<u8>, topic: &str) -> Option<&'a Page> {
+    let arg = topic.replace(".json", "-json");
+    let pat = matcher(&arg)?;
+    list.iter().find(|page| {
+        section.is_none_or(|n| n == page.section)
+            && (pat.is_match(page.topic()) || pat.is_match(&page.name))
+    })
+}
+
+fn error(code: Option<i32>, message: String) -> String {
+    code.map_or(message, |n| format!("help process exited with code: {n}"))
+}
+
+pub(super) fn show(topic: &str, section: Option<u8>, viewer: &str) -> Result<bool, String> {
+    let Some(root) = root() else { return Ok(false) };
+    let list = pages(&root);
+    let Some(page) = find(&list, section, topic) else {
+        return Ok(false);
+    };
+    if viewer == "browser" {
+        let url = page.html(&root)?;
+        let cfg = modpkg_config::Config::load(Path::new(".")).map_err(|e| e.to_string())?;
+        if !super::super::fund::open(&cfg, &url)? {
+            println!("help available at the following URL\n{url}")
+        }
+    } else {
+        let status = page
+            .command(viewer)
+            .status()
+            .map_err(|e| error(e.raw_os_error(), e.to_string()))?;
+        if !status.success() {
+            return Err(error(status.code(), status.to_string()));
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(entries: &[(u8, &str)]) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        for (section, title) in entries {
+            let dir = tmp.path().join(format!("man/man{section}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(title), format!(".TH {title} {section}")).unwrap();
+        }
+        tmp
+    }
+    fn manuals() -> tempfile::TempDir {
+        fixture(&[
+            (5, "npmrc.5"),
+            (5, "install.5"),
+            (5, "package-json.5"),
+            (1, "npm-whoami.1"),
+            (1, "npm-install.1"),
+            (1, "npm-uninstall.1"),
+            (1, "npm-unpublish.1"),
+            (7, "disputes.7"),
+            (7, "config.7"),
+        ])
+    }
+    #[test]
+    fn complete_pages() {
+        let d = manuals();
+        assert_eq!(
+            topics(&pages(d.path())),
+            [
+                "help",
+                "install",
+                "uninstall",
+                "unpublish",
+                "whoami",
+                "npmrc",
+                "package-json",
+                "config",
+                "disputes"
+            ]
+        );
+    }
+    #[test]
+    fn man_command() {
+        let d = manuals();
+        let list = pages(d.path());
+        for (topic, name) in [
+            ("whoami", "npm-whoami.1"),
+            ("package.json", "package-json.5"),
+            ("un*", "npm-uninstall.1"),
+        ] {
+            let cmd = find(&list, None, topic).unwrap().command("man");
+            assert_eq!(cmd.get_program(), "man");
+            assert_eq!(cmd.get_args().len(), 1);
+            assert!(Path::new(cmd.get_args().next().unwrap()).ends_with(name));
+        }
+    }
+    #[test]
+    fn browser_urls() {
+        let d = manuals();
+        let list = pages(d.path());
+        for (section, topic, suffix) in [
+            (1, "install", "commands/npm-install.html"),
+            (5, "install", "configuring-npm/install.html"),
+            (7, "config", "using-npm/config.html"),
+        ] {
+            let url = find(&list, Some(section), topic)
+                .unwrap()
+                .html(d.path())
+                .unwrap();
+            assert!(
+                url.starts_with("file:///") && url.ends_with(suffix),
+                "{url}"
+            );
+        }
+    }
+    #[test]
+    fn optional_prefix() {
+        let d = manuals();
+        let list = pages(d.path());
+        let cmd = find(&list, None, "?(un)publish").unwrap().command("woman");
+        assert_eq!(cmd.get_program(), "emacsclient");
+        assert_eq!(cmd.get_args().len(), 2);
+        let expr = cmd.get_args().nth(1).unwrap().to_string_lossy();
+        assert!(expr.starts_with("(woman-find-file \"") && expr.ends_with("npm-unpublish.1\")"));
+    }
+    #[test]
+    fn lower_section() {
+        let d = fixture(&[
+            (6, "npm-install.6"),
+            (1, "npm-install.1"),
+            (5, "install.5"),
+            (7, "npm-install.7"),
+        ]);
+        assert!(
+            find(&pages(d.path()), None, "install")
+                .unwrap()
+                .path
+                .ends_with("npm-install.1")
+        );
+    }
+    #[test]
+    fn strange_extensions() {
+        let d = fixture(&[(1, "config.1strange"), (5, "config.5"), (6, "config.6ssl")]);
+        assert!(
+            find(&pages(d.path()), None, "config")
+                .unwrap()
+                .path
+                .ends_with("config.5")
+        );
+    }
+    #[test]
+    fn process_errors() {
+        assert_eq!(
+            error(Some(7), "ignored".into()),
+            "help process exited with code: 7"
+        );
+        assert_eq!(error(None, "errrrr".into()), "errrrr");
+    }
+}

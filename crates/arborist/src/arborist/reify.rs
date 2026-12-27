@@ -118,7 +118,9 @@ pub struct EnginePolicy {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct ReifyOptions {
+pub struct ReifyOptions<'a> {
+    /// The install target can differ from the host running the CLI.
+    pub platform: Option<Environment<'a>>,
     pub dependency_engines: Option<EnginePolicy>,
     pub ignore_scripts: bool,
     pub strict_allow_scripts: bool,
@@ -189,7 +191,10 @@ impl Tree {
         options: ReifyOptions,
         flags: &indexmap::IndexMap<&str, Flags>,
     ) -> Result<IndexSet<String>, Error> {
-        let environment = Environment::current();
+        let environment = match options.platform {
+            Some(platform) => platform,
+            None => Environment::current(),
+        };
         let mut inert = IndexSet::new();
         for (location, node) in self.inventory.iter() {
             if node.inert() {
@@ -690,7 +695,7 @@ impl Arborist {
                 {
                     continue;
                 }
-                if !tree.edge_valid(edge) && !self.check_peer_override(tree, edge)? {
+                if !tree.edge_installable(edge) && !self.check_peer_override(tree, edge)? {
                     return Err(Error::new(
                         "EUSAGE",
                         format!(

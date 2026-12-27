@@ -193,6 +193,57 @@ impl Tree {
     }
 
     pub fn edge_valid(&self, edge: &Edge) -> bool {
+        if !self.edge_satisfied(edge) {
+            return false;
+        }
+        let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return true;
+        };
+        if target.override_context.is_none() || target.edges_out.is_empty() {
+            return true;
+        }
+        !target.override_conflict(
+            self.inventory
+                .get(&edge.from)
+                .and_then(|n| n.override_context.as_ref())
+                .map(|context| context.child(edge))
+                .as_ref(),
+        )
+    }
+
+    // CanPlaceDep can keep an already satisfying provider even when an
+    // incoming override context conflicts with its other consumers. npm
+    // reports INVALID for the edge while keeping the same locked version.
+    pub(crate) fn edge_installable(&self, edge: &Edge) -> bool {
+        if self.edge_valid(edge) {
+            return true;
+        }
+        if edge.kind != crate::EdgeType::Prod
+            || edge.from.is_empty()
+            || edge.spec != edge.raw_spec
+            || !self.edge_satisfied(edge)
+        {
+            return false;
+        }
+        let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return false;
+        };
+        target.target.is_none()
+            && target.package_name() == edge.name
+            && modpkg_node_semver::satisfies(target.version(), &edge.spec)
+            && target.edges_in.iter().any(|(from, name)| {
+                let owner = &self.inventory.nodes[from];
+                let other = &owner.edges_out[name];
+                from != &edge.from
+                    && !owner.is_top()
+                    && other.kind == crate::EdgeType::Prod
+                    && other.spec == edge.spec
+                    && other.raw_spec == edge.raw_spec
+                    && self.edge_valid(other)
+            })
+    }
+
+    fn edge_satisfied(&self, edge: &Edge) -> bool {
         let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
             return edge.optional();
         };

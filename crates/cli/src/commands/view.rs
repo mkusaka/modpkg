@@ -321,8 +321,8 @@ fn fetch_packument(cfg: &modpkg_config::Config, n: &PackageSpec) -> Result<Value
             )?;
             modpkg_pacote::registry::packument(url.as_str(), cfg)
         }
-        Fetcher::Remote(_) => {
-            Err("ENOTSUP: expected a registry, file, directory or Git package".into())
+        Fetcher::Remote(spec) => {
+            modpkg_pacote::remote::RemoteFetcher::new(cfg, spec).packument(tag)
         }
     }
 }

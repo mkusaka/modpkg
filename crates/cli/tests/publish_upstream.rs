@@ -575,3 +575,61 @@ fn foreground_scripts() {
         );
     }
 }
+
+#[test]
+fn provenance_preflight_never_uploads_or_runs_scripts() {
+    let d = tempfile::tempdir().unwrap();
+    let mut pkg = package("1.0.0");
+    pkg["scripts"]["prepublishOnly"] = "echo ran > ran".into();
+    write(d.path(), &pkg);
+    fs::write(d.path().join("bad.json"), "fixture-private-content").unwrap();
+    for (args, message) in [
+        (
+            vec!["--provenance", "--provenance-file", "bad.json"],
+            "cannot be used together",
+        ),
+        (
+            vec!["--provenance-file=bad.json"],
+            "Invalid provenance provided",
+        ),
+    ] {
+        let (_, log, requests) = Mock::new().run(d.path(), &args, vec![], false);
+        assert!(requests.is_empty());
+        assert!(
+            log.contains(message) && !log.contains("fixture-private-content"),
+            "{log}"
+        );
+        assert!(!d.path().join("ran").exists());
+    }
+}
+
+#[test]
+fn preview_uses_publish_config_registry_and_warns_on_unknown_keys() {
+    let d = tempfile::tempdir().unwrap();
+    let mut pkg = package("1.0.0");
+    let registry = Mock::new();
+    pkg["publishConfig"] = json!({"other":"fixture-private-content","registry":registry.1});
+    for event in ["prepublishOnly", "prepublish", "publish", "postpublish"] {
+        pkg["scripts"][event] = format!("echo ran > scripts-{event}").into();
+    }
+    write(d.path(), &pkg);
+    let (out, log) = invoke(d.path(), &["--dry-run", "--offline"], true);
+    assert_eq!(out, "+ @npmcli/test-package@1.0.0\n");
+    assert!(
+        log.contains(&format!("Publishing to {}", registry.1))
+            && log.contains(r#"Unknown publishConfig config "other""#)
+            && !log.contains("fixture-private-content"),
+        "{log}"
+    );
+    for event in ["prepublishOnly", "publish", "postpublish"] {
+        assert!(d.path().join(format!("scripts-{event}")).exists());
+    }
+    assert!(!d.path().join("scripts-prepublish").exists());
+    let override_registry = Mock::new();
+    let (_, log) = invoke(
+        d.path(),
+        &["--dry-run", "--offline", "--registry", &override_registry.1],
+        true,
+    );
+    assert!(log.contains(&format!("Publishing to {}", override_registry.1)));
+}

@@ -18,7 +18,7 @@ fn fixture(mut manifest: Value) -> tempfile::TempDir {
     temp
 }
 
-fn strict() -> ReifyOptions {
+fn strict() -> ReifyOptions<'static> {
     ReifyOptions {
         strict_allow_scripts: true,
         ..Default::default()

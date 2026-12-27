@@ -76,8 +76,16 @@ sites remain visible and do not fail this workflow.
 Rust tests for parameterized leaf sites. Each group pins the crate, path,
 line, exact title expression and upstream commit. Review the entire input
 matrix before adding a group. The checker validates the target functions
-and rejects duplicate titles, stale revisions and changed registrations.
+and rejects duplicate case identities, stale revisions and changed registrations.
 The JSON report annotates those sites with their cases and reports
 `dynamic_review` separately. These cases never increase the literal count.
 The inventory does not execute upstream JavaScript or infer unreviewed
 parameter combinations.
+
+The SemVer comparison, equality and intersection groups share [dynamic-matrices.json](dynamic-matrices.json).
+Each row records the two inputs, any expected intersection result, the Rust option bits and the exact
+upstream JavaScript title. The checker compares row order, values and option
+bits against the tuple arrays included by the Rust tests.
+When upstream repeats the same title with different prerelease options,
+the report disambiguates by input tuple. An optional `also` list names the
+additional Rust tests needed to cover typed objects alongside string inputs.

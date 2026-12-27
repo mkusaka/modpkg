@@ -85,23 +85,89 @@ pub(super) fn place(
     Ok(name.to_owned())
 }
 
+fn global_base(prefix: &Path) -> PathBuf {
+    if cfg!(windows) {
+        prefix.to_path_buf()
+    } else {
+        prefix.join("lib")
+    }
+}
+
+pub(super) fn completion() -> Result<Vec<String>, String> {
+    let cfg = Config::load(Path::new(".")).map_err(|e| e.to_string())?;
+    let Some(prefix) = cfg
+        .get("prefix")
+        .filter(|s| cfg.source("prefix") != Some(Source::Project) && Path::new(s).is_absolute())
+    else {
+        return Ok(vec![]);
+    };
+    super::global::installed_names(&global_base(Path::new(prefix)).join("node_modules"), false)
+}
+
+fn file_spec(root: &Path, source: &Path) -> Result<String, String> {
+    let base = root.canonicalize().map_err(|e| e.to_string())?;
+    let target = source.canonicalize().map_err(|e| e.to_string())?;
+    let common = base
+        .components()
+        .zip(target.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if common == 0 || target == base {
+        return Err("EINVALIDLOCATION: expected another package on the same volume".into());
+    }
+    let mut relative = PathBuf::new();
+    for _ in base.components().skip(common) {
+        relative.push("..")
+    }
+    relative.extend(target.components().skip(common));
+    let spec = relative
+        .to_str()
+        .ok_or("Invalid dependency path")?
+        .replace('\\', "/");
+    Ok(format!("file:{spec}"))
+}
+
 pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let cfg = Config::load(Path::new(".")).map_err(|e| e.to_string())?;
+    let selected = super::workspaces::select_implicit(args)?;
+    let mut save = false;
+    let mut section = None;
+    let mut is_global = cfg.get("global") == Some("true");
     let mut prefix = None;
     let mut bins = cfg.get("bin-links") != Some("false");
     let mut dry = cfg.get("dry-run") == Some("true");
     let mut specs = vec![];
-    let mut it = args.iter();
+    let mut it = selected.args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
             "--no-bin-links" => bins = false,
             "--dry-run" => dry = true,
-            "--ignore-scripts" | "--no-save" | "--offline" => {}
+            "--ignore-scripts" | "--offline" => {}
+            "--global" | "-g" | "--global=true" => is_global = true,
+            "--local" | "--no-global" | "--global=false" => is_global = false,
+            "--save" | "--save=true" | "-S" => save = true,
+            "--no-save" | "--save=false" => save = false,
+            "-D" | "--save-dev" | "-P" | "--save-prod" | "-O" | "--save-optional"
+            | "--save-peer" => {
+                save = true;
+                section = Some(match arg.as_str() {
+                    "-D" | "--save-dev" => "devDependencies",
+                    "-O" | "--save-optional" => "optionalDependencies",
+                    "--save-peer" => "peerDependencies",
+                    _ => "dependencies",
+                });
+            }
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported link option {s}")),
             s => specs.push(s),
         }
+    }
+    if is_global {
+        return Err(
+            "ELINKGLOBAL: link should never be --global.\nPlease re-run this command with --local"
+                .into(),
+        );
     }
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
         return Err("Project-defined global prefix is not supported".into());
@@ -114,35 +180,91 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     if !prefix.is_absolute() {
         return Err("Expected absolute prefix".into());
     }
-    let base = if cfg!(windows) {
-        prefix.clone()
-    } else {
-        prefix.join("lib")
-    };
-    if prefix.is_symlink() || base.is_symlink() {
+    let base = global_base(&prefix);
+    let global = base.join("node_modules");
+    let project = selected
+        .workspace_prefix
+        .as_deref()
+        .unwrap_or(&selected.targets[0].1);
+    let local = project.join("node_modules");
+    let path_arg =
+        |s: &str| Path::new(s).is_absolute() || s.starts_with('.') || s.starts_with("file:");
+    specs.retain(|s| {
+        !path_arg(s) || Path::new(s).canonicalize().ok() != project.canonicalize().ok()
+    });
+    let register = specs.is_empty() || specs.iter().any(|s| path_arg(s));
+    if register && (prefix.is_symlink() || base.is_symlink()) {
         return Err("EINVALIDLOCATION: symlink prefix".into());
     }
-    let global = base.join("node_modules");
-    let local = super::prefix::local_prefix()?.join("node_modules");
     let mut linked = vec![];
     if specs.is_empty() {
-        linked.push(place(Path::new("."), &global, true, bins, dry)?);
-    }
-    for arg in specs {
-        let path = Path::new(arg);
-        let source = if path.is_absolute() || arg.starts_with('.') || arg.starts_with("file:") {
-            let source = PathBuf::from(arg.strip_prefix("file:").unwrap_or(arg));
-            place(&source, &global, true, bins, dry)?;
-            source
-        } else {
-            check(arg)?;
-            let path = global.join(arg);
-            if PackageJson::load(&path)?.content["name"] != arg {
-                return Err("Package name mismatch".into());
+        for (_, dir) in &selected.targets {
+            linked.push(place(dir, &global, true, bins, dry)?);
+        }
+    } else {
+        let mut edits = vec![];
+        for (_, dir) in &selected.targets {
+            if save {
+                if dir.join("package.json").is_symlink() {
+                    return Err("Refusing symlinked package.json".into());
+                }
+                edits.push((dir, PackageJson::load(dir)?));
             }
-            path
-        };
-        linked.push(place(&source, &local, false, bins, dry)?);
+        }
+        let mut sources = vec![];
+        for arg in specs {
+            let is_path = path_arg(arg);
+            let source = if is_path {
+                PathBuf::from(arg.strip_prefix("file:").unwrap_or(arg))
+            } else {
+                check(arg)?;
+                let path = global.join(arg);
+                if PackageJson::load(&path)?.content["name"] != arg {
+                    return Err("Package name mismatch".into());
+                }
+                path
+            };
+            let name = place(&source, &local, false, bins, true)?;
+            if is_path {
+                place(&source, &global, true, bins, true)?;
+            }
+            for (dir, pkg) in &mut edits {
+                for key in [
+                    "dependencies",
+                    "devDependencies",
+                    "optionalDependencies",
+                    "peerDependencies",
+                ] {
+                    if pkg.content.get(key).is_some_and(|v| !v.is_object()) {
+                        return Err(format!("Invalid {key}"));
+                    }
+                }
+                super::install::save_dep(
+                    &mut pkg.content,
+                    &name,
+                    file_spec(dir, &source)?.into(),
+                    section,
+                    false,
+                );
+            }
+            sources.push((source, is_path));
+        }
+        for (_, dir) in &selected.targets {
+            if dir != project {
+                place(dir, &local, false, bins, dry)?;
+            }
+        }
+        for (source, is_path) in sources {
+            if is_path {
+                place(&source, &global, true, bins, dry)?;
+            }
+            linked.push(place(&source, &local, false, bins, dry)?);
+        }
+        if !dry {
+            for (_, mut pkg) in edits {
+                pkg.save().map_err(|e| e.to_string())?;
+            }
+        }
     }
     if json {
         println!("{}", serde_json::json!({"linked":linked}));

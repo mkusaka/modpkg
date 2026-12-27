@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/node.js", 3272, "updateOverridesEdgeInRemoved calls recalculateOutEdgesOverrides when new override set exists", "tests/node_context.rs::removing_a_consumer_recalculates_outgoing_edges"],
+  ["arborist", "test/node.js", 3312, "should propagate the new override set to the target node", "tests/node_context.rs::reload_restores_override_from_parent"],
+  ["arborist", "test/node.js", 3360, "non-conflicting different override sets should be valid", "tests/node_context.rs::different_packages_do_not_conflict"],
+  ["arborist", "test/node.js", 3431, "conflicting override sets should be detected as invalid", "tests/node_context.rs::incompatible_ranges_invalidate_the_otherwise_satisfied_edge"],
+  ["arborist", "test/node.js", 3500, "reference overrides should not cause false positives", "tests/node_context.rs::references_do_not_force_conflicts"]
+]

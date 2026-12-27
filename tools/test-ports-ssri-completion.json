@@ -1,0 +1,4 @@
+[
+  ["ssri", "test/integrity-stream.js", 56, "re-emits for late listeners", "tests/integrity_stream.rs::observe_finished_stream"],
+  ["ssri", "test/integrity.js", 135, "isIntegrity and isHash", "tests/metadata.rs::typed_integrity_and_hash"]
+]

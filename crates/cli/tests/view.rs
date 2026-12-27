@@ -573,3 +573,53 @@ fn local_file_view_applies_npm_version_projection() {
         );
     }
 }
+
+#[test]
+fn direct_archive_metadata_requires_explicit_permission() {
+    let d = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let url = format!("http://{address}/abbrev.tgz");
+    fs::write(d.path().join(".npmrc"),format!("registry=http://{address}/\n//{address}/:_authToken=fixture-secret\nfetch-retries=0\nfetch-timeout=1500\n")).unwrap();
+    let denied = invoke(d.path(), &["view", &url, "version"]);
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("EALLOWREMOTE"),
+        "{denied:?}"
+    );
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut bytes = [0; 4096];
+        let mut pos = 0;
+        while !bytes[..pos].ends_with(b"\r\n\r\n") {
+            let n = stream.read(&mut bytes[pos..]).unwrap();
+            assert_ne!(n, 0);
+            pos += n;
+        }
+        let request = String::from_utf8_lossy(&bytes[..pos]).to_ascii_lowercase();
+        assert!(request.starts_with("get /abbrev.tgz "));
+        assert!(request.contains("pacote-req-type: tarball"));
+        assert!(request.contains(&format!(
+            "pacote-pkg-id: remote:http://{address}/abbrev.tgz"
+        )));
+        assert!(!request.contains("authorization") && !request.contains("fixture-secret"));
+        let data = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            data.len()
+        )
+        .unwrap();
+        stream.write_all(data).unwrap();
+    });
+    let out = invoke(
+        d.path(),
+        &["view", &url, "version", "--allow-remote=root", "--json"],
+    );
+    // npm 12.2.3 fetches the archive, then uses the URL as a version
+    // selector, exactly as it does for a local tarball.
+    assert!(!out.status.success(), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("E404") && error.contains(&url), "{out:?}");
+    server.join().unwrap();
+}

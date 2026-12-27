@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/arborist/reify.js", 500, "do not report failed optional deps as installed", "tests/reify_platform.rs::skipped_optional_is_not_installed"],
+  ["arborist", "test/arborist/reify.js", 508, "still do not install optional deps with mismatched platform specifications even when forced", "tests/reify_platform.rs::force_cannot_install_incompatible_optional"],
+  ["arborist", "test/arborist/reify.js", 520, "success to install optional deps with matched platform specifications with os and cpu and libc options", "tests/reify_platform.rs::matched_target_platform"],
+  ["arborist", "test/arborist/reify.js", 527, "fail to install optional deps with matched os and mismatched cpu with os and cpu and libc options", "tests/reify_platform.rs::target_cpu_mismatch"],
+  ["arborist", "test/arborist/reify.js", 534, "fail to install optional deps with mismatched os and matched cpu with os and cpu and libc options", "tests/reify_platform.rs::target_os_mismatch"],
+  ["arborist", "test/arborist/reify.js", 541, "fail to install optional deps with matched os and matched cpu and mismatched libc with os and cpu and libc options", "tests/reify_platform.rs::target_libc_mismatch"]
+]

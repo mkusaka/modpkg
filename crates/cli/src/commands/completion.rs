@@ -119,6 +119,16 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         } else {
             candidates.extend(modes.map(String::from));
         }
+    } else if previous.get(1).is_some_and(|s| s == "help") {
+        if index == 2 {
+            for topic in super::help::completion()
+                .into_iter()
+                .filter(|name| name.starts_with(prefix))
+            {
+                println!("{topic}")
+            }
+        }
+        return Ok(());
     } else if index >= 3
         && previous
             .get(1)
@@ -131,9 +141,14 @@ pub fn completion(args: &[String]) -> Result<(), String> {
     } else if index >= 2
         && previous
             .get(1)
-            .is_some_and(|s| matches!(s.as_str(), "access" | "team" | "org"))
+            .is_some_and(|s| matches!(s.as_str(), "access" | "team" | "org" | "token"))
     {
         let options: &[&str] = match previous {
+            [_, command] if command == "token" => &["list", "revoke", "create"],
+            [_, command, sub, ..] if command == "token" => match sub.as_str() {
+                "list" | "revoke" | "create" => &[],
+                _ => return Err(super::token::unknown(sub, "not recognized")),
+            },
             [_, command] if command == "org" => &["set", "rm", "ls"],
             [_, command, sub] if command == "org" => match sub.as_str() {
                 "add" | "set" | "rm" | "ls" => &[],
@@ -202,6 +217,9 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let cmd = previous
             .get(1)
             .and_then(|s| crate::utils::cmd_list::deref(s));
+        if cmd == Some("link") {
+            candidates.extend(super::link::completion()?);
+        }
         if cmd == Some("dist-tag") {
             for word in ["add", "rm", "ls"] {
                 if word.starts_with(prefix) {
@@ -291,7 +309,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                     .map(|(_, node)| node.name.clone()),
             );
         }
-        if cmd == Some("uninstall") {
+        if matches!(cmd, Some("uninstall" | "edit")) {
             let modules = super::prefix::local_prefix()?.join("node_modules");
             candidates.extend(super::global::installed_names(&modules, false)?);
         }

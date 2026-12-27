@@ -254,5 +254,208 @@
         "rust": "tests/approvals.rs::list_extraneous"
       }
     ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/cmp.js",
+    "line": 18,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::operators"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/cmp.js",
+    "line": 33,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::equality"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/compare.js",
+    "line": 11,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/compare.js",
+    "line": 24,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/eq.js",
+    "line": 10,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/eq.js",
+    "line": 21,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/gt.js",
+    "line": 10,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/gt.js",
+    "line": 21,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/gte.js",
+    "line": 10,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/gte.js",
+    "line": 21,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/lt.js",
+    "line": 10,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/lt.js",
+    "line": 21,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/lte.js",
+    "line": 10,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/lte.js",
+    "line": 21,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/neq.js",
+    "line": 10,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/functions/neq.js",
+    "line": 21,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/functions.rs::comparisons_and_predicates"
+  },
+  {
+    "crate": "arborist",
+    "file": "test/install-scripts.js",
+    "line": 118,
+    "expression": "label",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "missing manifest",
+        "rust": "tests/install_script_cases.rs::upstream_install_scripts"
+      },
+      {
+        "name": "missing version",
+        "rust": "tests/install_script_cases.rs::upstream_install_scripts"
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/classes/comparator.js",
+    "line": 28,
+    "expression": "`${c0} ${c1} ${expect}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparator-intersection",
+    "rust": "tests/upstream.rs::comparator_intersection"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/classes/range.js",
+    "line": 142,
+    "expression": "`${r0} <~> ${r1}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "range-intersection",
+    "rust": "tests/upstream.rs::range_intersection"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/ranges/intersects.js",
+    "line": 13,
+    "expression": "`${c0} ${c1} ${expect}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparator-intersection",
+    "rust": "tests/upstream.rs::intersects_in_both_directions_and_modes",
+    "also": [
+      "tests/ranges.rs::intersects_with_comparator_and_range_objects"
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/ranges/intersects.js",
+    "line": 34,
+    "expression": "`${r0} <~> ${r1}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "range-intersection",
+    "rust": "tests/upstream.rs::intersects_in_both_directions_and_modes",
+    "also": [
+      "tests/ranges.rs::intersects_with_comparator_and_range_objects"
+    ]
   }
 ]

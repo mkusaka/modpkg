@@ -79,7 +79,7 @@ pub struct RegistryCache<'a> {
     pub path: Option<&'a Path>,
     pub prompt: Prompt,
     pub policy: Policy,
-    pub reify: ReifyOptions,
+    pub reify: ReifyOptions<'a>,
 }
 impl RegistryCache<'_> {
     /// Install a registry request set into its own npm-compatible directory.

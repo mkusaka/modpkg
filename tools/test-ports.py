@@ -1,5 +1,6 @@
 """Report audited Rust test mappings against pinned TAP registration sites."""
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
@@ -47,13 +48,32 @@ def validate_target(crate, target):
 
 def dynamic_mappings():
     groups = {}
+    matrices = json.loads((tools / "dynamic-matrices.json").read_text())
+    for name, rows in matrices.items():
+        fixture = root / "crates/node-semver/tests/fixtures" / f"{name}.in"
+        source = fixture.read_text().split("\n", 1)[1]
+        if name.endswith("-intersection"):
+            source = source.replace(", true, ", ", True, ").replace(", false, ", ", False, ")
+        actual = ast.literal_eval(source)
+        if [list(row) for row in actual] != [row[:-1] for row in rows]:
+            raise ValueError(f"SemVer fixture changed: {name}")
     for group in json.loads((tools / "dynamic-ports.json").read_text()):
         key = tuple(group[k] for k in ("crate", "file", "line", "expression", "revision"))
-        cases = group["cases"]
-        if key in groups or not cases or len({c["name"] for c in cases}) != len(cases):
+        if "matrix" in group:
+            if "cases" in group or group["crate"] != "node-semver":
+                raise ValueError(f"Invalid matrix registration: {key}")
+            cases = [{"name": title, "rust": group["rust"], "inputs": inputs,
+                      "also": group.get("also", [])}
+                     for *inputs, title in matrices[group["matrix"]]]
+        else:
+            cases = group["cases"]
+        identities = {(c["name"], tuple(c.get("inputs", []))) for c in cases}
+        if key in groups or not cases or len(identities) != len(cases):
             raise ValueError(f"Duplicate or empty dynamic group: {key}")
         for case in cases:
             validate_target(group["crate"], case["rust"])
+            for target in case.get("also", []):
+                validate_target(group["crate"], target)
         groups[key] = cases
     return groups
 

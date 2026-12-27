@@ -1,0 +1,14 @@
+[
+  ["cli", "test/lib/commands/help.js", 84, "npm help completion", "tests/help.rs::help_completion_takes_one_topic"],
+  ["cli", "test/lib/commands/help.js", 93, "npm help multiple args calls search", "tests/help.rs::multiple_args_use_help_search"],
+  ["cli", "test/lib/commands/help.js", 99, "npm help no matches calls search", "tests/help.rs::missing_topic_uses_help_search"],
+  ["cli", "test/lib/commands/help.js", 105, "npm help whoami", "src/commands/help/manual.rs::man_command"],
+  ["cli", "test/lib/commands/help.js", 114, "npm help 1 install", "src/commands/help/manual.rs::browser_urls"],
+  ["cli", "test/lib/commands/help.js", 125, "npm help 5 install", "src/commands/help/manual.rs::browser_urls"],
+  ["cli", "test/lib/commands/help.js", 135, "npm help 7 config", "src/commands/help/manual.rs::browser_urls"],
+  ["cli", "test/lib/commands/help.js", 145, "npm help package.json redirects to package-json", "src/commands/help/manual.rs::man_command"],
+  ["cli", "test/lib/commands/help.js", 169, "npm help un*", "src/commands/help/manual.rs::man_command"],
+  ["cli", "test/lib/commands/help.js", 180, "npm help - prefers lowest numbered npm prefixed help pages", "src/commands/help/manual.rs::lower_section"],
+  ["cli", "test/lib/commands/help.js", 197, "npm help - works in the presence of strange man pages", "src/commands/help/manual.rs::strange_extensions"],
+  ["cli", "test/lib/commands/help.js", 221, "rejects with no code", "src/commands/help/manual.rs::process_errors"]
+]

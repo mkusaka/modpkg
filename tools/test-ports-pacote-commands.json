@@ -1,0 +1,21 @@
+[
+  ["pacote", "test/bin.js", 42, "parseArg", "tests/bin.rs::parse_one"],
+  ["pacote", "test/bin.js", 51, "parse", "tests/bin.rs::parse_options"],
+  ["pacote", "test/bin.js", 72, "run", "tests/bin.rs::file_commands"],
+  ["pacote", "test/bin.js", 118, "--help", "tests/bin.rs::help"],
+  ["pacote", "test/bin.js", 119, "resolve", "tests/bin.rs::main_commands"],
+  ["pacote", "test/bin.js", 120, "resolve", "tests/bin.rs::main_commands"],
+  ["pacote", "test/bin.js", 121, "resolve", "tests/bin.rs::resolved_strings"],
+  ["pacote", "test/bin.js", 122, "resolve", "tests/bin.rs::resolved_strings"],
+  ["pacote", "test/bin.js", 123, "manifest", "tests/bin.rs::main_commands"],
+  ["pacote", "test/bin.js", 124, "packument", "tests/bin.rs::main_commands"],
+  ["pacote", "test/bin.js", 125, "tarball", "tests/bin.rs::main_commands"],
+  ["pacote", "test/bin.js", 126, "extract", "tests/bin.rs::main_commands"],
+  ["pacote", "test/bin.js", 127, "extract", "tests/bin.rs::main_commands"],
+  ["pacote", "test/bin.js", 128, "blerg", "tests/bin.rs::errors"],
+  ["pacote", "test/bin.js", 129, "resolve", "tests/bin.rs::errors"],
+  ["pacote", "test/fetcher.js", 118, "fs read stream error", "src/file.rs::fs_read_error"],
+  ["pacote", "test/fetcher.js", 160, "file not found", "tests/file_fetcher.rs::file_not_found"],
+  ["pacote", "test/registry.js", 539, "verifySignatures accepts matching manifest with nothing to verify", "tests/registry.rs::unsigned_metadata_without_a_tarball"],
+  ["pacote", "test/registry.js", 773, "disable verifyAttestations when package has attestations", "tests/registry.rs::unverified_attestations_have_no_bundles"]
+]

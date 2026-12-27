@@ -71,6 +71,9 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
             "--lockfile-version"
+            | "--os"
+            | "--cpu"
+            | "--libc"
             | "--tag"
             | "--depth"
             | "--script-shell"
@@ -662,7 +665,7 @@ pub(super) fn reify_selected(
 pub fn options(
     cfg: &modpkg_config::Config,
     run_root_scripts: bool,
-) -> modpkg_arborist::ReifyOptions {
+) -> modpkg_arborist::ReifyOptions<'_> {
     let contains = |key: &str, kind: &str| {
         cfg.get_all(key)
             .iter()
@@ -682,7 +685,14 @@ pub fn options(
                     || (kind == "dev" && production && cfg.get_all("omit").is_empty())
             })
     };
+    let host = modpkg_npm_install_checks::Environment::current();
+    let os = cfg.get("os").unwrap_or(host.os);
     modpkg_arborist::ReifyOptions {
+        platform: Some(modpkg_npm_install_checks::Environment {
+            os,
+            cpu: cfg.get("cpu").unwrap_or(host.cpu),
+            libc: cfg.get("libc").or(host.libc.filter(|_| os == "linux")),
+        }),
         dependency_engines: Some(modpkg_arborist::arborist::EnginePolicy {
             node_version: super::run_script::engines::node_runtime,
             npm_version: super::script_env::NPM_VERSION,

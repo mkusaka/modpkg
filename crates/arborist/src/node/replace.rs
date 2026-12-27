@@ -2,6 +2,22 @@
 use crate::{Node, Tree};
 use indexmap::IndexSet;
 
+impl Node {
+    // npm/cli #8688. Peer groups may arrive through different override
+    // branches. Only disjoint constraints on a common package conflict.
+    pub(crate) fn override_conflict(
+        &self,
+        incoming: Option<&crate::override_set::Context>,
+    ) -> bool {
+        !self.edges_out.is_empty()
+            && self
+                .override_context
+                .as_ref()
+                .zip(incoming)
+                .is_some_and(|(current, other)| current.conflicts_with(other))
+    }
+}
+
 impl Tree {
     /// A replacement must satisfy all consumers left in the tree. Members of
     /// a peer group being replaced together may ignore one another's peers.

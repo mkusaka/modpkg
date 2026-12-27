@@ -398,7 +398,15 @@ fn request_with<T>(
                     "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*",
                 );
             }
-            if hop == 0 && !remote {
+            if remote {
+                // Direct tarballs never receive credentials or caller-defined
+                // headers. Report only this request's public, validated URL.
+                request = request
+                    .header("pacote-req-type", "tarball")
+                    .header("pacote-version", env!("CARGO_PKG_VERSION"))
+                    .header("pacote-pkg-id", format!("remote:{current}"))
+                    .header("accept", "*/*");
+            } else if hop == 0 {
                 for (name, value) in request::headers(&current, c) {
                     request = request.header(name, value);
                 }

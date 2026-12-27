@@ -80,7 +80,13 @@ fn save_type(flag: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>, bundle: bool) {
+pub(super) fn save_dep(
+    root: &mut Value,
+    name: &str,
+    value: Value,
+    requested: Option<&str>,
+    bundle: bool,
+) {
     let section = save_section(root, name, requested);
     for key in SAVE_PRIORITY {
         if key == section
@@ -253,6 +259,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "-E" | "--save-exact" => exact = true,
             "--lockfile-version"
             | "--save-prefix"
+            | "--os"
+            | "--cpu"
+            | "--libc"
             | "--tag"
             | "--script-shell"
             | "--node-gyp"

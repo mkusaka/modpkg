@@ -1,0 +1,4 @@
+[
+  ["cacache", "test/content/read.js", 219, "read: opening large files", "src/content/read.rs::large_file_window"],
+  ["cacache", "test/content/write.js", 145, "does not overwrite content if already on disk", "tests/write.rs::existing_content_is_not_replaced"]
+]

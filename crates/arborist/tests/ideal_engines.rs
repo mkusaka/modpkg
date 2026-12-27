@@ -18,7 +18,7 @@ fn tree(section: &str, pkg: &str, platform: bool) -> Tree {
     .unwrap()
 }
 
-fn options(omit: Flags) -> ReifyOptions {
+fn options(omit: Flags) -> ReifyOptions<'static> {
     ReifyOptions {
         omit,
         dependency_engines: Some(EnginePolicy {

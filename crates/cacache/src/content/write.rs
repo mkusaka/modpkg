@@ -15,7 +15,18 @@ pub fn write_stream(
     size: Option<u64>,
 ) -> Result<StreamResult> {
     let algorithm = expected.map_or("sha512", |s| s.preferred().algorithm.as_str());
-    write_stream_observed(cache, input, expected, size, &[algorithm], |_| {})
+    // Like content.write.stream, return the digest of the supplied input.
+    // A raw content write never replaces an existing regular object.
+    // Indexed writes additionally verify the winner before indexing it.
+    stage(
+        cache,
+        input,
+        expected,
+        size,
+        IntegrityStream::new(&[algorithm])?,
+        |_| {},
+        false,
+    )
 }
 
 pub(crate) fn write_stream_observed(
@@ -44,6 +55,7 @@ pub(crate) fn write_stream_observed(
         size,
         IntegrityStream::new(&requested)?,
         observe,
+        true,
     )
 }
 
@@ -54,7 +66,7 @@ pub fn write_with_stream(
     input: impl Read,
     stream: IntegrityStream,
 ) -> Result<StreamResult> {
-    stage(cache, input, None, None, stream, |_| {})
+    stage(cache, input, None, None, stream, |_| {}, true)
 }
 
 fn stage(
@@ -64,6 +76,7 @@ fn stage(
     size: Option<u64>,
     mut stream: IntegrityStream,
     mut observe: impl FnMut(&[u8]),
+    verify_existing: bool,
 ) -> Result<StreamResult> {
     let temporary = crate::util::staging(cache)?;
     let mut staged = tempfile::NamedTempFile::new_in(&temporary)?;
@@ -99,6 +112,9 @@ fn stage(
     match staged.into_temp_path().persist_noclobber(&path) {
         Ok(_) => {}
         Err(err) if crate::publication_conflict(&err.error, &path) => {
+            if !verify_existing {
+                return Ok(result);
+            }
             // A competing writer must have published verified content.
             result
                 .integrity

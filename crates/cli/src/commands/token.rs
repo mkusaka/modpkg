@@ -1,13 +1,13 @@
-//! Read-only npm/cli lib/commands/token.js. Do not emit token material.
+//! npm/cli lib/commands/token.js. Do not emit token material.
 use super::access::{endpoint, read};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 fn public_id(key: &str, keys: &[&str]) -> Option<String> {
-    if key.len() < 12 || !key.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+    if key.len() < 8 || !key.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return None;
     }
-    (6..=10)
+    (6..=10.min(key.len() - 1))
         .map(|i| &key[..i])
         .find(|prefix| {
             keys.iter()
@@ -35,11 +35,42 @@ fn public_text<'a>(entry: &'a Value, key: &str) -> &'a str {
     }
 }
 pub fn token(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, fields) = super::config::parse_options(args)?;
-    if !fields.is_empty() && !matches!(fields.as_slice(),[cmd] if cmd=="list"||cmd=="ls") {
-        return Err("EUSAGE: mod token list".into());
+    if args.first().is_some_and(|s| s == "create") {
+        return validate_create(&args[1..]);
     }
+    let (cfg, fields, _) = super::access::membership_options(args)?;
+    let (command, ids) = fields
+        .split_first()
+        .map_or(("list", &[][..]), |(cmd, ids)| (cmd.as_str(), ids));
+    let revoke = match command {
+        "list" | "ls" if ids.is_empty() => false,
+        "rm" | "delete" | "revoke" | "remove" => {
+            if ids.is_empty() {
+                return Err("EUSAGE: `<tokenKey>` argument is required.".into());
+            }
+            if ids.iter().any(|id| {
+                id.is_empty()
+                    || id.len() > 128
+                    || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            }) {
+                return Err(
+                    "Unknown token id. Supply the public ID shown by mod token list.".into(),
+                );
+            }
+            true
+        }
+        "create" => return Err("ENOTSUP: token creation is unavailable".into()),
+        _ => {
+            return Err(format!(
+                "EUSAGE: {}",
+                unknown(command, "is not a recognized subcommand.")
+            ));
+        }
+    };
     let base = endpoint(&cfg, "-/npm/v1/tokens")?;
+    if revoke {
+        super::deprecate::check_registry(&cfg, &base)?;
+    }
     let mut page = base.clone();
     let mut seen = HashSet::new();
     let mut entries = vec![];
@@ -71,6 +102,9 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         .iter()
         .filter_map(|entry| entry["key"].as_str())
         .collect::<Vec<_>>();
+    if revoke {
+        return revoke_ids(&cfg, &keys, ids, json);
+    }
     let mut rows = vec![];
     for entry in &entries {
         if !entry.is_object() {
@@ -107,4 +141,108 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(super) fn unknown(word: &str, suffix: &str) -> String {
+    let public = if word.len() <= 12 && word.chars().all(|c| c.is_ascii_lowercase()) {
+        word
+    } else {
+        "[redacted]"
+    };
+    format!("{public} {suffix}")
+}
+
+fn revoke_ids(
+    cfg: &modpkg_config::Config,
+    keys: &[&str],
+    ids: &[String],
+    json: bool,
+) -> Result<(), String> {
+    // Resolve the entire batch before sending any destructive request.
+    // Only public key prefixes are accepted, never the credential value.
+    let mut selected = HashSet::new();
+    let mut targets = vec![];
+    let mut output = vec![];
+    for id in ids {
+        let mut matches = keys.iter().copied().filter(|key| key.starts_with(id));
+        let key = matches.next().ok_or("Unknown token id.")?;
+        if matches.next().is_some() {
+            if id.len() <= 10 {
+                return Err(format!(
+                    "Token ID \"{id}\" was ambiguous, a new token may have been created since you last ran `npm token list`."
+                ));
+            }
+            return Err("Token ID was ambiguous".into());
+        }
+        if id.len() < 6 || !selected.insert(key) {
+            return Err("Invalid or duplicate token id".into());
+        }
+        output.push(public_id(key, keys).ok_or("Invalid token id")?);
+        let url = endpoint(cfg, &format!("-/npm/v1/tokens/token/{key}"))?;
+        super::deprecate::check_registry(cfg, &url)?;
+        targets.push(url);
+    }
+    let dry = cfg.get("dry-run") == Some("true");
+    if !dry {
+        for url in targets {
+            modpkg_npm_registry_fetch::delete(url.as_str(), cfg)
+                .map_err(|_| "Token revocation failed")?;
+        }
+    }
+    if json {
+        println!("{}", json!(output));
+    } else if cfg.get("parseable") == Some("true") {
+        println!("{}", output.join("\t"));
+    } else {
+        let verb = if dry { "Would remove" } else { "Removed" };
+        let count = output.len();
+        let suffix = if count == 1 { "" } else { "s" };
+        println!("{verb} {count} token{suffix}");
+    }
+    Ok(())
+}
+
+// Validate the public CIDR options before reporting unsupported creation.
+// No password is collected and no new credentials are requested.
+fn validate_create(args: &[String]) -> Result<(), String> {
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let value = if arg == "--cidr" {
+            it.next()
+                .map(String::as_str)
+                .ok_or("EINVALIDCIDR: missing CIDR")?
+        } else if let Some(cidr) = arg.strip_prefix("--cidr=") {
+            cidr
+        } else {
+            continue;
+        };
+        for cidr in value.split(',').map(str::trim) {
+            if let Some((ip, mask)) = cidr.split_once('/')
+                && let Ok(ip) = ip.parse::<std::net::IpAddr>()
+                && let Ok(mask) = mask.parse::<u8>()
+            {
+                if ip.is_ipv6() && mask <= 128 {
+                    return Err(format!(
+                        "EINVALIDCIDR: CIDR whitelist can only contain IPv4 addresses, {ip}/{mask} is IPv6"
+                    ));
+                }
+                if ip.is_ipv4() && mask <= 32 {
+                    continue;
+                }
+            }
+            let public = if cidr.len() <= 32
+                && cidr
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ":./".contains(c))
+            {
+                cidr
+            } else {
+                "[redacted]"
+            };
+            return Err(format!(
+                "EINVALIDCIDR: CIDR whitelist contains invalid CIDR entry: {public}"
+            ));
+        }
+    }
+    Err("ENOTSUP: token creation is unavailable".into())
 }

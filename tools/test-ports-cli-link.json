@@ -1,0 +1,15 @@
+[
+  ["cli", "test/lib/commands/link.js", 44, "link to globalDir when in current working dir of pkg and no args", "tests/link_upstream.rs::global_registration"],
+  ["cli", "test/lib/commands/link.js", 68, "link ws to globalDir when workspace specified and no args", "tests/link_upstream.rs::global_registration"],
+  ["cli", "test/lib/commands/link.js", 102, "link global linked pkg to local nm when using args", "tests/link_upstream.rs::mixed_packages"],
+  ["cli", "test/lib/commands/link.js", 192, "link global linked pkg to local workspace using args", "tests/link_upstream.rs::mixed_packages"],
+  ["cli", "test/lib/commands/link.js", 292, "link --workspace --save targets the workspace manifest, not the root", "tests/link_upstream.rs::workspace_save"],
+  ["cli", "test/lib/commands/link.js", 330, "link pkg already in global space", "tests/link_upstream.rs::global_to_local"],
+  ["cli", "test/lib/commands/link.js", 369, "link pkg already in global space when prefix is a symlink", "tests/link_upstream.rs::global_to_local"],
+  ["cli", "test/lib/commands/link.js", 410, "should not save link to package file", "tests/link_upstream.rs::global_to_local"],
+  ["cli", "test/lib/commands/link.js", 444, "should not prune dependencies when linking packages", "tests/link_upstream.rs::no_prune"],
+  ["cli", "test/lib/commands/link.js", 480, "completion", "tests/link_upstream.rs::completion"],
+  ["cli", "test/lib/commands/link.js", 501, "--global option", "tests/link_upstream.rs::global_flag"],
+  ["cli", "test/lib/commands/link.js", 512, "hash character in working directory path", "tests/link_upstream.rs::hash_path"],
+  ["cli", "test/lib/commands/link.js", 542, "test linked installed as symlinks", "tests/link_upstream.rs::file_dependency"]
+]

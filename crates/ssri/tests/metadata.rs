@@ -317,3 +317,14 @@ fn check_stream() {
             .contains("EBADSIZE")
     );
 }
+
+// npm/ssri test/integrity.js:135. Metadata and an individual hash are
+// distinguished by the return types rather than runtime marker fields.
+#[test]
+fn typed_integrity_and_hash() {
+    let sri: Metadata<'_> = Metadata::parse("sha512-bar", false).unwrap();
+    let hash: &Entry<'_> = sri.hashes("sha512").next().unwrap();
+    assert_eq!(hash.algorithm, "sha512");
+    assert_eq!(hash.digest, "bar");
+    assert_eq!(sri.stringify(false, " "), "sha512-bar");
+}

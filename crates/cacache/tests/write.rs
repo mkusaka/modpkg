@@ -90,3 +90,28 @@ fn verify_multiple_chunks_and_strongest_digest() {
     assert_eq!(verified.verified.as_ref(), Some(sri.preferred()));
     assert_eq!(read(tmp.path(), &sri).unwrap(), data);
 }
+
+#[test]
+fn existing_content_is_not_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let data = &b"foobarbaz"[..];
+    let sri = key(data);
+    modpkg_cacache::write(cache, &sri, data).unwrap();
+    let hash = sri.preferred();
+    let hex = hash.hex_digest();
+    let path = cache
+        .join("content-v2")
+        .join(&hash.algorithm)
+        .join(&hex[..2])
+        .join(&hex[2..4])
+        .join(&hex[4..]);
+    std::fs::write(&path, b"nope").unwrap();
+    for expected in [Some(&sri), None] {
+        let result = write_stream(cache, data, expected, None).unwrap();
+        assert_eq!(result.integrity.to_string(), sri.to_string());
+        assert_eq!(std::fs::read(&path).unwrap(), b"nope");
+        assert!(read(cache, &sri).is_err());
+        clean(cache);
+    }
+}

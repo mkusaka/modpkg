@@ -96,6 +96,9 @@ impl CanPlaceDep {
                 Keep
             };
         }
+        if current.override_conflict(dep.override_context.as_ref()) {
+            return Conflict;
+        }
         let try_replace = dep
             .version
             .as_deref()

@@ -45,6 +45,61 @@ pub fn manifest(config: &Config, spec: &PackageSpec) -> Result<Value, String> {
     modpkg_cacache::write(&config.cache(), &sri, &data).map_err(|e| e.to_string())?;
     Ok(pkg)
 }
+/// A direct tarball has no registry packument. Build metadata from its
+/// validated package.json and bind it to a single request, never to a
+/// persistent URL without an independent pin.
+pub struct RemoteFetcher<'a> {
+    config: &'a Config,
+    spec: &'a PackageSpec,
+    metadata: Option<Value>,
+}
+
+impl<'a> RemoteFetcher<'a> {
+    pub fn new(config: &'a Config, spec: &'a PackageSpec) -> Self {
+        Self {
+            config,
+            spec,
+            metadata: None,
+        }
+    }
+
+    pub fn manifest(&mut self) -> Result<&Value, String> {
+        if self.metadata.is_none() {
+            let mut doc = manifest(self.config, self.spec)?;
+            doc["_id"] = format!(
+                "{}@{}",
+                doc["name"].as_str().unwrap(),
+                doc["version"].as_str().unwrap()
+            )
+            .into();
+            doc["_resolved"] = doc["resolved"].take();
+            doc["_integrity"] = doc["integrity"].take();
+            doc["_from"] = self.spec.raw_spec.clone().into();
+            let fields = doc.as_object_mut().unwrap();
+            for key in [
+                "resolved",
+                "integrity",
+                "_signatures",
+                "_attestations",
+                "dist",
+            ] {
+                fields.shift_remove(key);
+            }
+            self.metadata = Some(doc);
+        }
+        Ok(self.metadata.as_ref().unwrap())
+    }
+
+    pub fn packument(&mut self, tag: &str) -> Result<Value, String> {
+        let mut doc = self.manifest()?.clone();
+        let version = doc["version"].as_str().unwrap().to_owned();
+        doc["dist"] = serde_json::json!({"tarball":doc["_resolved"],"integrity":doc["_integrity"]});
+        Ok(
+            serde_json::json!({"name":doc["name"],"dist-tags":{(tag):&version},"versions":{(version):doc}}),
+        )
+    }
+}
+
 /// Reification always requires an integrity value, even for an offline cache hit.
 pub fn tarball(config: &Config, resolved: &str, sri: &str) -> io::Result<Vec<u8>> {
     verified_remote(config, resolved, sri)?.into_bytes()

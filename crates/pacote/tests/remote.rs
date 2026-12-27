@@ -271,3 +271,39 @@ fn replace_registry_host_always() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn packument_is_built_from_one_anonymous_archive() {
+    use modpkg_pacote::remote::RemoteFetcher;
+    let temp = tempfile::tempdir().unwrap();
+    let (url, server) = serve(ABBREV.to_vec(), "200 OK");
+    let cfg = config(temp.path(), &url, "root", false);
+    let spec = resolve(Some("abbrev"), &url, temp.path()).unwrap();
+    let mut source = RemoteFetcher::new(&cfg, &spec);
+    let first = source.packument("latest").unwrap();
+    server.join().unwrap();
+    assert_eq!(first["name"], "abbrev");
+    assert_eq!(first["dist-tags"]["latest"], "1.1.1");
+    let manifest = source.manifest().unwrap();
+    assert_eq!(manifest["_from"], url);
+    assert_eq!(manifest["_resolved"], url);
+    assert_eq!(manifest["_id"], "abbrev@1.1.1");
+    let actual = modpkg_ssri::from_data(ABBREV, "sha512")
+        .unwrap()
+        .to_string();
+    assert_eq!(manifest["_integrity"], actual);
+    assert_eq!(
+        first["versions"]["1.1.1"]["dist"],
+        json!({"integrity":actual,"tarball":url})
+    );
+    let second = source.packument("other").unwrap();
+    assert_eq!(second["versions"], first["versions"]);
+    assert_eq!(second["dist-tags"], json!({"other":"1.1.1"}));
+    let denied = config(temp.path(), &url, "none", false);
+    assert!(
+        RemoteFetcher::new(&denied, &spec)
+            .packument("latest")
+            .unwrap_err()
+            .contains("EALLOWREMOTE")
+    );
+}

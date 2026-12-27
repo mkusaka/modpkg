@@ -65,3 +65,21 @@ fn hex() {
         assert!(Integrity::from_hex("123", algorithm).is_err());
     }
 }
+
+// npm/ssri test/integrity-stream.js:56. Rust consumers can observe each
+// completion property after EOF without retaining or replaying input bytes.
+#[test]
+fn observe_finished_stream() {
+    let input = &b"foo"[..];
+    let target = from_stream(input, &[]).unwrap();
+    let mut collected = Vec::new();
+    let mut stream = IntegrityStream::new(&[]).unwrap();
+    stream.copy_to(input, &mut collected).unwrap();
+    let completed = stream.finish(Some(&target), None).unwrap();
+    assert_eq!(collected, input);
+    for result in [&completed, &completed] {
+        assert_eq!(result.integrity, target);
+        assert_eq!(result.size, 3);
+        assert_eq!(result.verified.as_ref(), Some(target.preferred()));
+    }
+}

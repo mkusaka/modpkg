@@ -1,5 +1,6 @@
 //! Directory and tarball publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
 //! and lib/commands/publish.js.
+mod provenance;
 mod unpublish;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use modpkg_config::Config;
@@ -17,6 +18,8 @@ use url::Url;
 #[derive(Default)]
 pub struct Options {
     pub stage: bool,
+    pub provenance: bool,
+    pub provenance_file: Option<PathBuf>,
     pub npm_version: Option<String>,
     pub node_version: Option<String>,
     pub default_tag: Option<String>,
@@ -36,6 +39,27 @@ pub struct Report {
     pub tag: String,
     pub access: String,
     pub contents: Value,
+    pub publish_registry: Option<String>,
+    pub config_warnings: Vec<String>,
+}
+
+fn publish_config(manifest: &Value) -> (Option<String>, Vec<String>) {
+    let config = &manifest["publishConfig"];
+    let mut diagnostics = modpkg_config::Diagnostics::default();
+    if let Some(settings) = config.as_object() {
+        for key in settings
+            .keys()
+            .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        {
+            diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
+        }
+    }
+    // Only credential-free HTTP(S) destinations may be used for preview notices.
+    let registry = config["registry"]
+        .as_str()
+        .filter(|s| validate_remote_url(s).is_ok())
+        .map(str::to_owned);
+    (registry, diagnostics.take_warnings())
 }
 
 fn check_manifest(root: &Path, opts: &Options) -> Result<(Value, String, String), String> {
@@ -153,6 +177,38 @@ pub fn publish(
     workspaces: &[PathBuf],
     registry: Option<(&str, &Config)>,
 ) -> Result<Report, String> {
+    if opts.provenance {
+        if opts.provenance_file.is_some() {
+            return Err("EUSAGE: provenance and provenance-file cannot be used together".into());
+        }
+        return Err(provenance::automatic_error(|key| {
+            std::env::var_os(key).is_some_and(|value| !value.is_empty())
+        }));
+    }
+    if let Some(path) = &opts.provenance_file {
+        let subject = provenance::subject(path)?;
+        // Build a local candidate without running any publish hooks or contacting the registry.
+        let preview = Options {
+            ignore_scripts: true,
+            global_ignore_file: opts.global_ignore_file.clone(),
+            workspace_prefix: opts.workspace_prefix.clone(),
+            tag: opts.tag.clone(),
+            access: opts.access.clone(),
+            ..Default::default()
+        };
+        let package = publish_package(root, &preview, workspaces, None)?;
+        provenance::check_subject(&subject, &package.contents)?;
+        return Err("ENOTSUP: provenance signature verification is unavailable".into());
+    }
+    publish_package(root, opts, workspaces, registry)
+}
+
+fn publish_package(
+    root: &Path,
+    opts: &Options,
+    workspaces: &[PathBuf],
+    registry: Option<(&str, &Config)>,
+) -> Result<Report, String> {
     if root.is_file() {
         return publish_tarball(root, opts, registry);
     }
@@ -207,7 +263,10 @@ pub fn publish(
     }
     lifecycle(root, &manifest, "publish", opts, dry)?;
     lifecycle(root, &manifest, "postpublish", opts, dry)?;
+    let (publish_registry, config_warnings) = publish_config(&archive.manifest);
     Ok(Report {
+        publish_registry,
+        config_warnings,
         changes,
         tag,
         access,
@@ -465,7 +524,10 @@ fn publish_tarball(
         let (base, target) = endpoint(raw, config, &archive.manifest, opts.stage)?;
         upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
     }
+    let (publish_registry, config_warnings) = publish_config(&archive.manifest);
     Ok(Report {
+        publish_registry,
+        config_warnings,
         changes: Vec::new(),
         tag,
         access,

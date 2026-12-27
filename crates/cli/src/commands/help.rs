@@ -1,9 +1,11 @@
 //! Terminal help for the implemented portion of npm/cli lib/commands/help.js.
-//! No network access, external documentation readers or project scripts.
+//! An installed manual tree takes precedence over the embedded usage text.
+mod manual;
+pub(super) use manual::completion;
 pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "link",
-        "[package-or-directory] [--prefix path]",
+        "[package-or-directory...] [--prefix path] [--save] [-w workspace]",
         "Link a directory or an existing global package. No install scripts are run.",
     ),
     (
@@ -211,7 +213,11 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
         "ls <org>[:team] | create|destroy <org:team> | add|rm <org:team> <user>",
         "List or update teams and members. Writes require an explicit registry.",
     ),
-    ("token", "list", "List registry token metadata."),
+    (
+        "token",
+        "list\n  mod token revoke <id...> --registry url [--dry-run]",
+        "List redacted token metadata or revoke by public ID.",
+    ),
     (
         "deprecate",
         "<package-spec> <message>",
@@ -312,7 +318,25 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
 ];
 
 pub fn help(args: &[String]) -> Result<(), String> {
-    match args {
+    let mut viewer = std::env::var("npm_config_viewer").unwrap_or_else(|_| "man".to_owned());
+    let mut terms = vec![];
+    let mut iter = args.iter();
+    let mut section = None;
+    while let Some(term) = iter.next() {
+        match term.as_str() {
+            "--viewer" => viewer = iter.next().ok_or("EUSAGE: missing viewer")?.clone(),
+            s if s.starts_with("--viewer=") => viewer = s["--viewer=".len()..].to_owned(),
+            s if terms.is_empty()
+                && section.is_none()
+                && !s.is_empty()
+                && s.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                section = Some(s.parse::<u8>().unwrap_or(u8::MAX))
+            }
+            _ => terms.push(term.clone()),
+        }
+    }
+    match terms.as_slice() {
         [] => {
             use std::fmt::Write;
 
@@ -343,10 +367,21 @@ pub fn help(args: &[String]) -> Result<(), String> {
         [name] => {
             let key = crate::utils::cmd_list::deref(name).unwrap_or(name);
             let key = if key == "homepage" { "docs" } else { key };
-            let Some((cmd, usage, description)) = COMMANDS.iter().find(|(cmd, _, _)| *cmd == key)
+            if manual::show(key, section, &viewer)? {
+                return Ok(());
+            }
+            let matcher = manual::matcher(key);
+            let Some((cmd, usage, description)) = COMMANDS
+                .iter()
+                .filter(|(cmd, _, _)| {
+                    section.is_none_or(|n| n == 1)
+                        && (*cmd == key || matcher.as_ref().is_some_and(|m| m.is_match(cmd)))
+                })
+                .min_by_key(|row| row.0)
             else {
-                return Err(format!("No help available for {}", name.escape_default()));
+                return help_search(&terms);
             };
+            let key = *cmd;
             println!(
                 "{description}\n\nUsage\n  mod {}",
                 format!("{cmd} {usage}").trim_end()
@@ -370,7 +405,7 @@ pub fn help(args: &[String]) -> Result<(), String> {
                 );
             }
         }
-        _ => return Err("EUSAGE: mod help [command]".into()),
+        _ => return help_search(&terms),
     }
     Ok(())
 }

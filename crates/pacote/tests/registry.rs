@@ -628,3 +628,104 @@ fn before_implies_full_metadata() {
     let f = RegistryFetcher::new(&cfg, "foo", "", None).unwrap();
     assert!(f.full_metadata());
 }
+
+#[test]
+fn unsigned_metadata_without_a_tarball() {
+    let f = fixture("no-tarball", "1.2.3", ABBREV, false, &[], |p| {
+        let package = &mut p["versions"]["1.2.3"];
+        package.as_object_mut().unwrap().remove("dist");
+        for field in [
+            "resolved",
+            "integrity",
+            "_resolved",
+            "_integrity",
+            "_signatures",
+        ] {
+            package[field] = "ignored".into();
+        }
+    });
+    let mut fetcher = RegistryFetcher::new(&f.config, "no-tarball", "", None)
+        .unwrap()
+        .with_verification(&[]);
+    let package = fetcher.manifest().unwrap();
+    assert_eq!(package["_id"], "no-tarball@1.2.3");
+    for field in [
+        "resolved",
+        "integrity",
+        "_resolved",
+        "_integrity",
+        "_signatures",
+    ] {
+        assert!(package.get(field).is_none());
+    }
+    assert!(fetcher.tarball().unwrap_err().contains("no `dist.tarball`"));
+    assert!(
+        modpkg_pacote::registry::from_packument(
+            fetcher.packument().unwrap(),
+            "no-tarball",
+            "*",
+            &Default::default()
+        )
+        .unwrap_err()
+        .contains("no `dist.tarball`")
+    );
+    f.server.join().unwrap();
+}
+
+#[test]
+fn unverified_attestations_have_no_bundles() {
+    let attestations = json!({"url":"https://registry.npmjs.org/-/npm/v1/attestations/sigstore@0.4.0","provenance":{"predicateType":"https://slsa.dev/provenance/v0.2"}});
+    let f = fixture("sigstore", "0.4.0", ABBREV, false, &[], |pack| {
+        let record = &mut pack["versions"]["0.4.0"];
+        let integrity = record["dist"]["integrity"].clone();
+        record["dist"] = json!({"integrity":integrity,"attestations":attestations});
+        record["_attestationBundles"] = json!(["untrusted"]);
+        record["_attestations"] = "untrusted".into();
+        record["_resolved"] = "untrusted".into();
+    });
+    let mut source = RegistryFetcher::new(&f.config, "sigstore", "0.4.0", None).unwrap();
+    let package = source.manifest().unwrap();
+    assert_eq!(package["_attestations"], attestations);
+    assert!(package.get("_attestationBundles").is_none());
+    assert!(package.get("_resolved").is_none());
+    assert_eq!(package["_integrity"], f.sri);
+    assert!(source.resolve().unwrap_err().contains("no `dist.tarball`"));
+    f.server.join().unwrap();
+}
+
+#[test]
+fn standalone_pacote_registry_download_respects_caller_pin() {
+    use modpkg_pacote::bin::{fetch, parse, run};
+    for pin in [None, Some(ZERO)] {
+        let f = fixture("abbrev", "1.1.1", ABBREV, pin.is_none(), &[], |_| {});
+        let root = f._temp.path();
+        let home = root.display().to_string();
+        let env = BTreeMap::from([
+            ("HOME".to_owned(), home.clone()),
+            ("PREFIX".to_owned(), home.clone()),
+        ]);
+        let mut conf = parse(
+            &[
+                "tarball".to_owned(),
+                "abbrev@1.1.1".to_owned(),
+                format!("--registry={}", f.config.registry_for("abbrev")),
+            ],
+            &home,
+        );
+        if let Some(pin) = pin {
+            conf["integrity"] = pin.into();
+        }
+        let mut bytes = Vec::new();
+        let result = run(&conf, false, |command, spec| {
+            fetch(root, &conf, &env, command, spec, &mut bytes)
+        });
+        if pin.is_some() {
+            assert!(result.unwrap_err().contains("EINTEGRITY"));
+            assert!(bytes.is_empty());
+        } else {
+            assert!(result.unwrap().is_none());
+            assert_eq!(bytes, ABBREV);
+        }
+        f.server.join().unwrap();
+    }
+}

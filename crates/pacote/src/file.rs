@@ -187,15 +187,35 @@ impl FileFetcher {
         cache: &Path,
         options: &FileOptions<'_>,
     ) -> Result<Self, String> {
-        let (path, from) = local_path(root, raw).map_err(|e| e.to_string())?;
+        Self::open_with_reader(root, raw, cache, options, |path| fs::read(path))
+    }
+
+    fn open_with_reader(
+        root: &Path,
+        raw: &str,
+        cache: &Path,
+        options: &FileOptions<'_>,
+        read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
+    ) -> Result<Self, String> {
+        let (path, from) = local_path(root, raw).map_err(|e| {
+            if e.kind() == ErrorKind::NotFound {
+                let file = root.join(raw.strip_prefix("file:").unwrap_or(raw));
+                format!(
+                    "ENOENT: no such file or directory, open '{}' ({e})",
+                    file.display()
+                )
+            } else {
+                e.to_string()
+            }
+        })?;
         let (data, integrity) = if let Some(sri) = options.integrity {
             // Keep the original path validation even on a verified cache hit.
-            let data = super::cached_tarball(sri, cache, false, || fs::read(&path))
+            let data = super::cached_tarball(sri, cache, false, || read(&path))
                 .map_err(|e| e.to_string())?;
             let pin = Integrity::parse(sri).map_err(|e| e.to_string())?;
             (data, pin)
         } else {
-            let data = fs::read(&path).map_err(|e| e.to_string())?;
+            let data = read(&path).map_err(|e| e.to_string())?;
             let digest = from_data(
                 &data,
                 options.default_integrity_algorithm.unwrap_or("sha512"),
@@ -320,4 +340,44 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
         "dist-tags":{(tag):number},
         "versions":{(number):version}
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // FileFetcher reads eagerly. Inject the final read failure before
+    // exposing either a stream of bytes or its on-disk destination.
+    #[test]
+    fn fs_read_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let target = root.join("err.tgz");
+        let cache = root.join("cache");
+        fs::write(
+            root.join("abbrev.tgz"),
+            include_bytes!("../tests/fixtures/abbrev-1.1.1.tgz"),
+        )
+        .unwrap();
+        for copy in [true, false] {
+            let result = FileFetcher::open_with_reader(
+                root,
+                "file:abbrev.tgz",
+                &cache,
+                &FileOptions::default(),
+                |path| {
+                    fs::read(path)?;
+                    Err(Error::other("failed at end of archive"))
+                },
+            )
+            .and_then(|fetcher| {
+                if copy {
+                    fetcher.tarball_file(&target).map_err(|e| e.to_string())?;
+                }
+                Ok(fetcher.tarball().to_owned())
+            });
+            assert_eq!(result.unwrap_err(), "failed at end of archive");
+            assert!(!target.exists());
+            assert!(!cache.exists());
+        }
+    }
 }

@@ -2189,3 +2189,55 @@ fn complete_build_does_not_exempt_remote_tarballs() {
         fs::read(tmp.path().join("package-lock.json")).unwrap()
     );
 }
+
+#[test]
+fn platform_options_apply_to_install_and_ci_without_rewriting_the_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"root","optionalDependencies":{"target":"1"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let target = cached_package(
+        root,
+        "target",
+        json!({"version":"1.0.0","cpu":["target-cpu"],"os":["target-os"],"libc":["target-libc"]}),
+    );
+    seed_peer_packument(root, "target", &[target]);
+    let registry = "--registry=https://registry.npmjs.org/";
+    invoke(
+        root,
+        &[
+            "install",
+            "--os",
+            "target-os",
+            "--cpu",
+            "target-cpu",
+            "--libc",
+            "target-libc",
+            "--no-audit",
+            registry,
+        ],
+    );
+    let installed = root.join("node_modules/target/package.json");
+    assert!(installed.is_file());
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    for (cmd, libc, expected) in [
+        ("ci", "--libc=other", false),
+        ("ci", "--libc=target-libc", true),
+        ("install", "--libc=other", false),
+        ("install", "--libc=target-libc", true),
+    ] {
+        invoke(
+            root,
+            &[
+                cmd,
+                "--os=target-os",
+                "--cpu=target-cpu",
+                libc,
+                "--no-audit",
+                registry,
+            ],
+        );
+        assert_eq!(installed.is_file(), expected, "{cmd} {libc}");
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    }
+}

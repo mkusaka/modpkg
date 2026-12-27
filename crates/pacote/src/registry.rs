@@ -87,7 +87,7 @@ pub fn manifest(config: &Config, name: &str, spec: &str) -> Result<Value, String
     // commands can reuse the same record for selection and display.
     RegistryFetcher::new(config, name, spec, None)?
         .with_full_metadata()
-        .select()
+        .select(true)
 }
 
 /// Resolve a version using the same metadata snapshot that was audited.
@@ -97,7 +97,7 @@ pub fn from_packument(
     spec: &str,
     opts: &Options,
 ) -> Result<Value, String> {
-    select_manifest(pack, name, spec, opts, &mut None)
+    select_manifest(pack, name, spec, opts, &mut None, true)
 }
 
 /// Error context for callers inspecting a rejected package. These fields
@@ -114,6 +114,7 @@ fn select_manifest(
     spec: &str,
     opts: &Options,
     mismatch: &mut Option<ManifestMismatch>,
+    require_archive: bool,
 ) -> Result<Value, String> {
     let (key, mut selected) = pick_manifest_with_key(pack, spec, opts)
         .map_err(|e| format!("{}: {}", e.code, e.message))?;
@@ -157,6 +158,17 @@ fn select_manifest(
             && pack["stagedVersions"]["versions"][v]["dist"] == selected["dist"])
     {
         return Err(format!("EMANIFESTMISMATCH: {name}"));
+    }
+    // A metadata-only inspection can succeed even when nothing was
+    // published. Never accept archive references from the manifest root.
+    if !require_archive && selected["dist"]["tarball"].is_null() {
+        for field in ["resolved", "integrity", "_resolved", "_integrity"] {
+            selected.as_object_mut().unwrap().shift_remove(field);
+        }
+        if !selected["dist"].is_null() {
+            selected["integrity"] = integrity(&selected["dist"])?.into();
+        }
+        return Ok(selected);
     }
     let dist = &selected["dist"];
     let resolved = dist["tarball"]
@@ -360,7 +372,7 @@ impl<'a> RegistryFetcher<'a> {
         }
         Ok(self.metadata.as_deref().unwrap())
     }
-    fn select(&mut self) -> Result<Value, String> {
+    fn select(&mut self, require_archive: bool) -> Result<Value, String> {
         self.packument()?;
         self.signature_failure = None;
         self.mismatch = None;
@@ -370,6 +382,7 @@ impl<'a> RegistryFetcher<'a> {
             &self.spec,
             &self.options,
             &mut self.mismatch,
+            require_archive || self.expected.is_some(),
         )?;
         if let Some(keys) = self.verification_keys {
             let published = self.metadata.as_ref().unwrap()["time"]
@@ -380,7 +393,7 @@ impl<'a> RegistryFetcher<'a> {
                 let reason = format!("{}: registry signature verification failed", error.code);
                 self.signature_failure = Some(SignatureFailure {
                     error,
-                    resolved: selected["resolved"].as_str().unwrap().into(),
+                    resolved: selected["resolved"].as_str().unwrap_or_default().into(),
                     integrity: selected["integrity"].as_str().unwrap().into(),
                 });
                 return Err(reason);
@@ -398,12 +411,21 @@ impl<'a> RegistryFetcher<'a> {
     }
     pub fn manifest(&mut self) -> Result<&Value, String> {
         if self.package.is_none() {
-            let mut pkg = self.select()?;
+            let mut pkg = self.select(false)?;
             pkg["_id"] = format!("{}@{}", self.name, pkg["version"].as_str().unwrap()).into();
-            pkg["_integrity"] = pkg["integrity"].clone();
-            pkg["_resolved"] = pkg["resolved"].clone();
+            if pkg["integrity"].is_string() {
+                pkg["_integrity"] = pkg["integrity"].clone();
+            }
+            if pkg["resolved"].is_string() {
+                pkg["_resolved"] = pkg["resolved"].clone();
+            }
             // Expose registry metadata without claiming it was verified.
-            pkg.as_object_mut().unwrap().remove("_signatures");
+            for key in ["_signatures", "_attestations", "_attestationBundles"] {
+                pkg.as_object_mut().unwrap().shift_remove(key);
+            }
+            if pkg["dist"]["attestations"].is_object() {
+                pkg["_attestations"] = pkg["dist"]["attestations"].clone();
+            }
             if pkg["dist"]["signatures"].is_array() {
                 pkg["_signatures"] = pkg["dist"]["signatures"].clone();
             }
@@ -412,12 +434,14 @@ impl<'a> RegistryFetcher<'a> {
         Ok(self.package.as_ref().unwrap())
     }
     pub fn resolve(&mut self) -> Result<&str, String> {
-        Ok(self.manifest()?["resolved"].as_str().unwrap())
+        let name = self.name.clone();
+        self.manifest()?["resolved"]
+            .as_str()
+            .ok_or_else(|| format!("Invalid package manifest: no `dist.tarball` field ({name})"))
     }
     pub fn tarball(&mut self) -> Result<Vec<u8>, String> {
-        let package = self.manifest()?;
-        let original = package["resolved"].as_str().unwrap().to_owned();
-        let sri = integrity(&package["dist"])?;
+        let original = self.resolve()?.to_owned();
+        let sri = integrity(&self.package.as_ref().unwrap()["dist"])?;
         let registry = self.config.registry_for(&self.name);
         let data = super::remote::registry_archive(self.config, registry, &original, &sri)
             .map_err(|e| e.to_string())?;

@@ -356,3 +356,20 @@ fn non_retriable_cache_error() {
     );
     assert_eq!(result.err().unwrap(), error.to_string());
 }
+
+#[test]
+fn file_not_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let name = "abbrev-not-found.tgz";
+    let target = root.join("not-found.tgz");
+    let result = FileFetcher::open(root, name, &root.join("cache"), false)
+        .and_then(|fetcher| fetcher.tarball_file(&target).map_err(|e| e.to_string()));
+    let error = result.unwrap_err();
+    assert!(error.starts_with(&format!(
+        "ENOENT: no such file or directory, open '{}'",
+        root.join(name).display()
+    )));
+    assert!(error.contains("os error"));
+    assert!(!target.exists());
+}

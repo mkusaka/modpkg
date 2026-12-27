@@ -3,7 +3,7 @@ use crate::content_path;
 use modpkg_ssri::{Hash, Integrity};
 use std::{
     fs,
-    io::{Error, ErrorKind, Result},
+    io::{Error, ErrorKind, Read, Result},
     path::Path,
 };
 
@@ -33,12 +33,46 @@ pub fn has_content(cache: &Path, sri: &Integrity) -> Result<Option<(Hash, u64)>>
     }
 }
 
+const MAX_SINGLE_READ_SIZE: u64 = 64 * 1024 * 1024;
+
+// Never reserve a Vec based on an unbounded stat result. Keep the exact
+// file length for the stream and cap the size of each read window.
+fn read_window(file: impl Read, remaining: u64) -> std::io::Take<impl Read> {
+    file.take(remaining.min(MAX_SINGLE_READ_SIZE))
+}
+fn read_content(mut file: impl Read, size: u64) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut remaining = size;
+    loop {
+        let mut chunk = read_window(file.by_ref(), remaining);
+        let window = chunk.limit();
+        let read = chunk.read_to_end(&mut data)? as u64;
+        if read < window || remaining <= window {
+            break;
+        }
+        remaining -= read;
+    }
+    // Include bytes appended concurrently so a valid prefix cannot mask a
+    // corrupt object. Read from the same open file for the entire operation.
+    file.read_to_end(&mut data)?;
+    Ok(data)
+}
+
 pub fn read(cache: &Path, sri: &Integrity) -> Result<Vec<u8>> {
     read_with_size(cache, sri, None)
 }
 pub fn read_with_size(cache: &Path, sri: &Integrity, size: Option<u64>) -> Result<Vec<u8>> {
     with_content_sri(sri, |hash| {
-        let data = fs::read(content_path(cache, hash))?;
+        let file = fs::File::open(content_path(cache, hash))?;
+        let length = file.metadata()?.len();
+        let data = if length > MAX_SINGLE_READ_SIZE {
+            read_content(file, length)?
+        } else {
+            let mut data = Vec::with_capacity(length as usize);
+            let mut file = file;
+            file.read_to_end(&mut data)?;
+            data
+        };
         if let Some(expected) = size
             && expected != data.len() as u64
         {
@@ -137,6 +171,21 @@ mod tests {
             probe_with(&sri, |_| Err(Error::other("unknown")))
                 .unwrap()
                 .is_none()
+        );
+    }
+    #[test]
+    fn large_file_window() {
+        let size = (1u64 << 53) - 1;
+        let reader = std::io::Cursor::new(b"small");
+        assert_eq!(read_content(reader, size).unwrap(), b"small");
+        assert_eq!(
+            read_window(std::io::empty(), size).limit(),
+            64 * 1024 * 1024
+        );
+        assert_eq!(read_window(std::io::empty(), 127).limit(), 127);
+        assert_eq!(
+            read_content(std::io::Cursor::new(b"longer"), 2).unwrap(),
+            b"longer"
         );
     }
 }

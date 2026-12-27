@@ -263,7 +263,7 @@ impl Arborist {
                             && edge.kind == crate::EdgeType::PeerOptional
                             && edge.to.is_none()
                             && tree.has_pending_request(&edge)));
-                if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_valid(&edge) {
+                if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_installable(&edge) {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
                         pending.push_back(next);
@@ -461,7 +461,7 @@ impl Arborist {
                 ));
             }
             if let Some(edge) = node.edges_out.values().find(|edge| {
-                !(tree.edge_valid(edge)
+                !(tree.edge_installable(edge)
                     || tree.workspace_peer_won(edge)
                     || !self.strict_peer_deps && tree.overridden_peer(edge)
                     || tree.locked_optional_peer(edge)

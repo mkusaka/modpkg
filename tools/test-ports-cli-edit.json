@@ -1,0 +1,10 @@
+[
+  ["cli", "test/lib/commands/edit.js", 6, "completion", "tests/edit_upstream.rs::shallow_completion"],
+  ["cli", "test/lib/commands/edit.js", 76, "rebuild failure", "tests/edit_upstream.rs::install_failed"],
+  ["cli", "test/lib/commands/edit.js", 93, "editor failure", "tests/edit_upstream.rs::editor_failed"],
+  ["cli", "test/lib/commands/edit.js", 105, "npm edit editor has flags", "tests/edit_upstream.rs::flags_before_directory"],
+  ["cli", "test/lib/commands/edit.js", 126, "npm edit no args", "tests/edit_upstream.rs::usage"],
+  ["cli", "test/lib/commands/edit.js", 135, "npm edit nonexistent package", "tests/edit_upstream.rs::usage"],
+  ["cli", "test/lib/commands/edit.js", 144, "scoped package", "tests/edit_upstream.rs::scoped_and_nested_packages"],
+  ["cli", "test/lib/commands/edit.js", 151, "subdependency", "tests/edit_upstream.rs::scoped_and_nested_packages"]
+]
