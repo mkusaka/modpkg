@@ -1,5 +1,6 @@
 """Benchmark fresh and warm cache installs from a reproducible loopback registry."""
 import argparse
+import contextlib
 import base64
 import hashlib
 import io
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import ssl
 import statistics
 import subprocess
 import tarfile
@@ -36,6 +38,25 @@ def archive(name):
     return buffer.getvalue()
 
 
+def loopback_tls(tmp):
+    """Use a disposable trust root and a server certificate limited to loopback."""
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=tmp, check=True, capture_output=True, timeout=30)
+
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=mod bench CA", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-keyout", "ca.key", "-out", "ca.pem")
+    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1",
+            "-keyout", "server.key", "-out", "server.csr")
+    (tmp / "extensions").write_text("subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n")
+    openssl("x509", "-req", "-days", "1", "-in", "server.csr", "-CA", "ca.pem",
+            "-CAkey", "ca.key", "-CAcreateserial", "-extfile", "extensions", "-out", "server.pem")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp / "server.pem", tmp / "server.key")
+    context.set_alpn_protocols(["http/1.1"])
+    return context
+
+
 class Server(ThreadingHTTPServer):
     request_queue_size = 128
     requests = 0
@@ -60,22 +81,22 @@ class Registry(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path not in payload:
+        if self.path not in payload or routes[self.path] != self.server.origin:
             self.send_error(404)
             return
         with self.server.guard:
             self.server.requests += 1
-            self.server.pending += 1
-            self.server.peak_pending = max(self.server.peak_pending, self.server.pending)
+            server.pending += 1
+            server.peak_pending = max(server.peak_pending, server.pending)
         try:
             body = payload[self.path]
-            if args.delay_ms and int(self.path.removeprefix("/fixture-").removesuffix(".tgz")) % args.delay_every == 0:
+            if args.delay_ms and int(self.path.rsplit("-", 1)[-1].removesuffix(".tgz")) % args.delay_every == 0:
                 time.sleep(args.delay_ms / 1000)
         finally:
             # Count requests awaiting headers, not lingering response threads
             # or pooled connections. The client can advance after this point.
             with self.server.guard:
-                self.server.pending -= 1
+                server.pending -= 1
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -100,8 +121,8 @@ def trial(command, base, warm, resources):
     lock = (base / "package-lock.json").read_bytes()
     with server.guard:
         server.peak_pending = 0
-    before = server.requests
-    accepted = server.connections
+    before = [s.requests for s in servers]
+    accepted = [s.connections for s in servers]
     if resources:
         helper = Path(__file__).resolve().with_name("measure-command.py")
         sample = json.loads(subprocess.check_output([sys.executable, helper, *args],
@@ -125,7 +146,13 @@ def trial(command, base, warm, resources):
         if tree != reference:
             changes = [key for key in reference.keys() | tree.keys() if tree.get(key) != reference.get(key)]
             raise RuntimeError(f"{base.name} installation differs at {sorted(changes)[:5]}")
-    return elapsed, server.requests - before, server.connections - accepted, sample, server.peak_pending
+    gets = [s.requests - n for s, n in zip(servers, before)]
+    sockets = [s.connections - n for s, n in zip(servers, accepted)]
+    if warm and (any(gets) or any(sockets)):
+        raise RuntimeError(f"Offline network activity from {base.name}: {gets}, {sockets}")
+    if args.keep_alive and base.name == "mod-serial" and not warm and any(n != 1 for n in sockets):
+        raise RuntimeError(f"Expected one serial connection per origin: {sockets}")
+    return elapsed, sum(gets), sum(sockets), sample, server.peak_pending, gets, sockets
 
 
 parser = argparse.ArgumentParser()
@@ -133,6 +160,9 @@ parser.add_argument("binary", type=Path)
 parser.add_argument("oracle", type=Path, nargs="?", help="npm CLI script for parity checks")
 parser.add_argument("--bun", type=Path, help="Also compare Bun importing the npm lock")
 parser.add_argument("--resources", action="store_true", help="Collect per-child RSS, CPU and platform-specific I/O counters")
+parser.add_argument("--tls", action="store_true", help="Use HTTPS and trust only the temporary test CA")
+parser.add_argument("--origins", type=int, choices=(1, 2), default=1,
+                    help="Split downloads across independently scoped loopback registries")
 parser.add_argument("--keep-alive", action="store_true", help="Use persistent HTTP/1.1 registry connections")
 parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--extra-files", type=int, default=0, help="Additional files per package")
@@ -161,17 +191,41 @@ if min(args.count, args.runs, args.delay_every) < 1:
 unique = args.count if args.unique is None else args.unique
 if not 1 <= unique <= args.count:
     parser.error("unique must be between 1 and count")
-targets = {f"fixture-{i}": f"fixture-{i % unique}" for i in range(args.count)}
+if unique < args.origins:
+    parser.error("each origin needs at least one distinct archive")
+if args.bun and (args.tls or args.origins > 1):
+    parser.error("the Bun import trial uses one HTTP registry")
+
+
+def fixture(index):
+    scope = f"@pool{index % args.origins}/" if args.origins > 1 else ""
+    return f"{scope}fixture-{index}"
+
+
+targets = {fixture(i): fixture(i % unique) for i in range(args.count)}
+routes = {f"/{fixture(i)}.tgz": i % args.origins for i in range(unique)}
 deps = {name: "1.0.0" if name == target else f"npm:{target}@1.0.0"
         for name, target in targets.items()}
 payload = {f"/{name}.tgz": archive(name) for name in set(targets.values())}
 expected = {}
-with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as server:
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    registry = f"http://127.0.0.1:{server.server_port}"
+with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+    tls = loopback_tls(Path(tmp)) if args.tls else None
+    servers = [stack.enter_context(Server(("127.0.0.1", 0), Registry)) for _ in range(args.origins)]
+    server = servers[0]  # The first listener also holds the aggregate concurrency counter.
+    origins = []
+    for i, listener in enumerate(servers):
+        listener.origin = i
+        if tls:
+            listener.socket = tls.wrap_socket(listener.socket, server_side=True)
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        stack.callback(listener.shutdown)
+        origins.append(f"{'https' if tls else 'http'}://127.0.0.1:{listener.server_port}")
+    registry = origins[0]
     env = dict(os.environ, npm_config_registry=registry + "/", npm_config_audit="false",
                npm_config_fund="false", npm_config_update_notifier="false",
                NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    if tls:
+        env["npm_config_cafile"] = str(Path(tmp) / "ca.pem")
     manifest = {"name": "bench", "version": "1.0.0", "dependencies": deps}
     packages = {"": manifest}
     for index, name in enumerate(deps):
@@ -180,7 +234,7 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
         if args.mixed_integrity and index // unique % 2:
             weaker = base64.b64encode(hashlib.sha256(payload[path]).digest()).decode()
             integrity = f"sha256-{weaker} {integrity}"
-        packages["node_modules/" + name] = dict(version="1.0.0", resolved=registry + path,
+        packages["node_modules/" + name] = dict(version="1.0.0", resolved=origins[routes[path]] + path,
                                                 integrity=integrity)
         if targets[name] != name:
             packages["node_modules/" + name]["name"] = targets[name]
@@ -198,6 +252,9 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
     for label, _ in cases:
         base = Path(tmp) / label
         base.mkdir()
+        if args.origins > 1:
+            (base / ".npmrc").write_text("".join(
+                f"@pool{i}:registry={url}/\n" for i, url in enumerate(origins)))
         (base / "package.json").write_text(json.dumps(manifest))
         (base / "package-lock.json").write_text(json.dumps(dict(lockfileVersion=3, packages=packages)))
     # Rotate tool order between rounds so a change in host load does not
@@ -208,16 +265,16 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
             for warm in (False, True):
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
     for (label, warm), observations in samples.items():
-        times, requests, connections, resources, peaks = zip(*observations)
+        times, requests, connections, resources, peaks, gets, sockets = zip(*observations)
         if label in ("mod", "mod-serial"):
             bound = 1 if label == "mod-serial" else 16
             if any(n > bound for n in peaks):
                 raise RuntimeError(f"{label} more than {bound} concurrent requests: {peaks}")
-        if args.keep_alive and label == "mod-serial" and any(n != int(not warm) for n in connections):
-            raise RuntimeError(f"serial connection pool did not reuse one socket: {connections}")
         if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(platform=sys.platform, cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
+                              tls=args.tls, origins=args.origins, requests_per_origin=gets,
+                              connections_per_origin=sockets,
                               archive_bytes=sum(map(len, payload.values())),
                               extra_files=args.extra_files, file_bytes=args.file_bytes,
                               connections=connections, peak_pending=peaks, keep_alive=args.keep_alive,
@@ -225,4 +282,3 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
                               requests=requests, delay_every=args.delay_every,
                               resources=resources if args.resources else None,
                               median_ms=statistics.median(times), samples_ms=times)))
-    server.shutdown()

@@ -28,10 +28,18 @@ impl Drop for Guard {
     }
 }
 
-pub(crate) struct Span {
+/// Finishes an observed operation on drop, including on early error returns.
+#[must_use]
+pub struct Span {
     name: Cow<'static, str>,
     start: Instant,
     listener: Listener,
+}
+
+/// The CLI prepares workspace edits before handing an updated manifest to
+/// Arborist. Use the same timer as the native disk request entry point.
+pub fn start_user_requests() -> Option<Span> {
+    start("idealTree:userRequests")
 }
 
 /// The innermost invocation owns its spans. Skip the clock when timing is off.

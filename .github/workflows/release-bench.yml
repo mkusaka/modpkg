@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/release-bench.yml'
       - 'tools/bench-release.py'
+      - 'tools/bench.py'
       - 'tools/bench-project.py'
       - 'tools/test-bench-project.py'
       - 'tools/bench-syscalls.py'
@@ -78,6 +79,17 @@ jobs:
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           python3 tools/bench-release.py "$binary" --oracle "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --runs "$REPEATS" "${options[@]}"
+      - name: Measure TLS reuse across one and two loopback origins
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          set -euo pipefail
+          for origins in 1 2; do
+            python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+              --tls --origins "$origins" --count 24 --keep-alive --compare-serial --resources --runs "$REPEATS"
+          done
       - name: Compare large on-disk snapshots with npm
         if: runner.os == 'Linux'
         shell: bash

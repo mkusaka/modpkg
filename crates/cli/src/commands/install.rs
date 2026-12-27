@@ -586,6 +586,11 @@ pub(super) fn install_with_config(
     } else if cfg.get("allow-directory") == Some("root") {
         arb = arb.with_root_directories(lock.as_ref());
     }
+    let preparing = if run_root {
+        None
+    } else {
+        modpkg_arborist::timing::start_user_requests()
+    };
     let mut updates = Vec::new();
     let mut selected = std::collections::HashMap::new();
     let mut edits = Vec::new();
@@ -862,6 +867,7 @@ pub(super) fn install_with_config(
             }
         }
     }
+    drop(preparing);
     // As in build-ideal-tree.js, a project-wide update starts from the
     // project declarations. A named update considers the current graph,
     // including constraints from consumers that were not explicitly named.

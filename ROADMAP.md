@@ -308,7 +308,10 @@ loopback server counted 24 cold GETs per run and 0 warm GETs. The serial
 mod process used one TCP connection per cold run, parallel mod used 6, 8
 and 8, and npm used 15 in each run. Warm offline installs accepted no
 connections. The Linux CI alias benchmark checks serial reuse on HTTP/1.1.
-TLS and mixed-origin measurements are still open.
+Linux release CI additionally exercises one and two HTTPS origins using
+a short-lived local CA and scoped registry configuration. Each origin
+serves only its assigned paths. The serial case requires one connection
+per origin, and offline runs reject connections as well as requests.
 
 ### Incremental scans and verified downloads
 
@@ -469,9 +472,10 @@ and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global
 package is absent. An installed name is reused, matching the pinned npm
-link implementation. Identical requests collapse. Conflicting explicit
-selectors for a missing name are rejected before installation rather than
-ordered by tag resolution. Atomic rollback across multiple global sources
+link implementation. Identical requests collapse. For a missing name, a tag takes priority
+over version and range requests. Otherwise the last non-wildcard request
+wins. Conflicting distinct tags are rejected before installation since
+upstream order depends on asynchronous resolution. Atomic rollback across multiple global sources
 remains open. The Emacs viewer uses an
 escaped Lisp string and the upstream literal spelling remains unmapped.
 

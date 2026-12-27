@@ -406,3 +406,23 @@ three samples, with peak memory calculated separately per process.
 The fixture favors request coalescing and includes startup time. Use these
 numbers to compare modes on each host. They cannot predict registry
 latency, large dependency graphs or a Bun comparison.
+
+### TLS and scoped registry pools
+
+Use Python 3.12+, OpenSSL 3 and the pinned npm CLI. The test creates a
+temporary CA and a server certificate for the IPv4 loopback address.
+The isolated child processes receive the CA via npm_config_cafile.
+Neither system trust nor user configuration is modified.
+
+```sh
+for origins in 1 2; do
+  python3 tools/bench.py target/release/mod "$oracle" --count 24 \
+    --origins "$origins" --keep-alive --tls --compare-serial --resources --runs 3
+done
+```
+
+Two origins use separate ports for @pool0 and @pool1. The server counts
+each accepted connection and each correctly routed GET. Serial mod must
+reuse one connection per origin. All warm runs, including the npm oracle,
+must make no connections. The wall time includes process startup, archive
+fetch, extraction and lock handling, excluding certificate generation.

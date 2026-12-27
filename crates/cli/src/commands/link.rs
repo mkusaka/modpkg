@@ -269,29 +269,33 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
         }
         let mut plan = Vec::new();
-        let mut requests = HashMap::<String, (&str, bool)>::new();
+        let mut requests = HashMap::<String, Option<PackageSpec>>::new();
         for arg in specs {
             let is_path = path_arg(arg);
             let source = if is_path {
                 PathBuf::from(arg.strip_prefix("file:").unwrap_or(arg))
             } else {
                 let spec = npa(arg, project).map_err(|e| e.to_string())?;
-                let name = registry_name(&spec)?;
-                // Arborist add-rm-pkg-deps.js stores one edge per name.
-                // A bare request never overrides an explicit selector.
-                let wildcard = spec.raw_spec == "*";
-                if let Some((previous, was_wildcard)) = requests.get_mut(name) {
-                    if *previous != arg && !wildcard {
-                        if !*was_wildcard {
-                            return Err(format!("EUSAGE: conflicting link requests for {name}"));
+                let name = registry_name(&spec)?.to_owned();
+                if let Some(slot) = requests.get_mut(&name) {
+                    // Existing globals satisfy all requests by name.
+                    let Some(previous) = slot else {
+                        continue;
+                    };
+                    // Arborist #add queues named versions and ranges in
+                    // order, then resolved tags. add-rm-pkg-deps.js keeps
+                    // the last selector other than "*". Different tags
+                    // finish in network order, so reject that ambiguity.
+                    if previous.kind == Kind::Tag {
+                        if spec.kind == Kind::Tag && previous.fetch_spec != spec.fetch_spec {
+                            return Err(format!("EUSAGE: conflicting link tags for {name}"));
                         }
-                        *previous = arg;
-                        *was_wildcard = false;
+                    } else if spec.raw_spec != "*" {
+                        *previous = spec;
                     }
                     continue;
                 }
-                requests.insert(name.to_owned(), (arg, wildcard));
-                let path = global.join(name);
+                let path = global.join(&name);
                 if path
                     .symlink_metadata()
                     .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
@@ -299,14 +303,15 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     if prefix.is_symlink() || base.is_symlink() {
                         return Err("EINVALIDLOCATION: symlink prefix".into());
                     }
-                    let dest = local.join(name);
+                    let dest = local.join(&name);
                     if local.is_symlink()
                         || dest.parent().is_some_and(Path::is_symlink)
                         || dest.symlink_metadata().is_ok()
                     {
                         return Err(format!("EEXIST: {}", dest.display()));
                     }
-                    plan.push((name.to_owned(), path, false, true));
+                    requests.insert(name.clone(), Some(spec));
+                    plan.push((name, path, false));
                     continue;
                 }
                 // npm link reuses an existing global by name. A selector
@@ -314,6 +319,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 if PackageJson::load(&path)?.content["name"] != name {
                     return Err("Package name mismatch".into());
                 }
+                requests.insert(name, None);
                 path
             };
             if is_path {
@@ -324,16 +330,15 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             if is_path {
                 place(&source, &global, true, bins, true)?;
             }
-            plan.push((name, source, is_path, false));
+            plan.push((name, source, is_path));
         }
 
         // Resolve all existing inputs and check save targets before allowing
         // a missing registry name to publish anything under the prefix.
         let mut sources = Vec::new();
-        for (name, source, is_path, missing) in plan {
-            if missing {
-                let request = requests[&name].0;
-                super::global::install_for(&cfg, &base, request, dry, Some(project))?;
+        for (name, source, is_path) in plan {
+            if !is_path && let Some(Some(request)) = requests.get(&name) {
+                super::global::install_for(&cfg, &base, &request.raw, dry, Some(project))?;
                 if dry {
                     linked.push(name);
                     continue;

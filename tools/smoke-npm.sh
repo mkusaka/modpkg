@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 # Exercise the same npm entry point on Linux, macOS and Windows Git Bash.
 set -euo pipefail
+# Local runs use the installed npm. CI passes its pinned npm-cli.js.
+packer=(npm)
+if (( $# )); then
+  oracle=$(node -p 'require("node:path").resolve(process.argv[1])' -- "$1")
+  packer=(node "$oracle")
+  actual=$("${packer[@]}" --version)
+  if [[ "$actual" != 12.2.3 ]]; then
+    echo "Expected npm 12.2.3, got $actual" >&2
+    exit 1
+  fi
+  echo "Packaging smoke test with npm $actual"
+fi
 bin=target/debug/mod
 if [[ "${RUNNER_OS:-}" == Windows || -f "$bin.exe" ]]; then
   bin=target/debug/mod.exe
@@ -18,8 +30,8 @@ trap 'rm -rf -- "$smoke"' EXIT
   mkdir tool
   printf '%s\n' '{"name":"local-tool","version":"1.0.0","bin":"args.cjs"}' > tool/package.json
   cp args.cjs tool/args.cjs
-  npm pack --offline --ignore-scripts ../cli ../native
-  npm install --offline --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
+  "${packer[@]}" pack --offline --ignore-scripts ../cli ../native
+  "${packer[@]}" install --offline --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
   cli=node_modules/.bin/mod
   export npm_config_offline=true npm_config_update_notifier=false
   test -f node_modules/@modpkg/cli/bin/node-gyp-bin/node-gyp

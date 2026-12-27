@@ -97,6 +97,7 @@ fn install_and_ci_time_extracted_packages_without_polluting_json() {
             let message = format!("mod timing {name} Completed in {ms}ms");
             assert_eq!(stderr.matches(&message).count(), 1, "{stderr}");
         }
+        assert!(timers.get("idealTree:userRequests").is_none());
         assert!(timers.get("reifyNode:node_modules/development").is_none());
         assert!(!root.join("node_modules/development").exists());
         if command == "install" {
@@ -148,4 +149,33 @@ fn inherited_timing_obeys_cli_precedence_and_dry_run() {
             assert!(!logs.exists());
         }
     }
+}
+
+#[test]
+fn explicit_local_install_times_request_preparation_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    project(root);
+    fs::write(root.join("package.json"), r#"{"name":"private-project"}"#).unwrap();
+    let logs = root.join("request-logs");
+    let out = cli(root)
+        .args([
+            "install",
+            "./alpha-1.0.0.tgz",
+            "--timing",
+            "--offline",
+            "--ignore-scripts",
+            "--no-audit",
+            "--logs-dir",
+        ])
+        .arg(&logs)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let data = report(&logs);
+    let ms = data["timers"]["idealTree:userRequests"].as_u64().unwrap();
+    let line = format!("mod timing idealTree:userRequests Completed in {ms}ms");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stderr.matches(&line).count(), 1, "{stderr}");
+    assert!(root.join("node_modules/alpha/package.json").is_file());
 }

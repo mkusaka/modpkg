@@ -214,6 +214,15 @@ fn qualified_link_resolves_missing_only_and_preserves_the_global() {
     let marker = local.join("keep");
     fs::write(&marker, "original").unwrap();
     link(root, &cache, &listener, &["abbrev@2.0.0"], true, None);
+    // No global resolution occurs here, even for distinct registry tags.
+    link(
+        root,
+        &cache,
+        &listener,
+        &["abbrev@missing", "abbrev@stable"],
+        true,
+        None,
+    );
     assert_eq!(fs::read_to_string(marker).unwrap(), "original");
 
     // Without the global, resolve the selector from the cached metadata.
@@ -239,21 +248,27 @@ fn repeated_registry_requests_install_once_before_linking() {
     project(dir.path());
     let exact = "abbrev@1.1.1";
     // The online case checks exactly one metadata and one archive request.
-    link(
-        dir.path(),
-        &cache,
-        &listener,
-        &[exact, exact],
-        false,
-        None,
-    );
+    link(dir.path(), &cache, &listener, &[exact, exact], false, None);
 
     for (specs, error) in [
         (["abbrev", exact], None),
         ([exact, "abbrev"], None),
         (["abbrev", "abbrev@2.0.0"], Some("ETARGET")),
         (["abbrev@2.0.0", "abbrev"], Some("ETARGET")),
-        ([exact, "abbrev@stable"], Some("EUSAGE")),
+        // npm/cli Arborist #add and add-rm-pkg-deps.js use the last
+        // non-wildcard version or range, then a resolved tag, if any.
+        (["abbrev@2.0.0", exact], None),
+        ([exact, "abbrev@2.0.0"], Some("ETARGET")),
+        (["abbrev@^2", exact], None),
+        ([exact, "abbrev@^2"], Some("ETARGET")),
+        (["abbrev@^2", "abbrev@*"], Some("ETARGET")),
+        (["abbrev@stable", "abbrev@2.0.0"], None),
+        (["abbrev@2.0.0", "abbrev@stable"], None),
+        (["abbrev@stable", "abbrev@stable"], None),
+        (["abbrev@missing", exact], Some("ETARGET")),
+        ([exact, "abbrev@missing"], Some("ETARGET")),
+        // Reject a network-order tie before creating any global package.
+        (["abbrev@stable", "abbrev@latest"], Some("EUSAGE")),
     ] {
         let fresh = tempfile::tempdir().unwrap();
         project(fresh.path());

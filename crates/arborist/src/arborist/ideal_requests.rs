@@ -30,6 +30,11 @@ impl Arborist {
             Err(e) if e.kind() == io::ErrorKind::NotFound => self.load_actual()?,
             Err(e) => return Err(Error::new("EIO", e.to_string())),
         };
+        let preparing = if add.is_empty() && self.removals.is_empty() {
+            None
+        } else {
+            crate::timing::start_user_requests()
+        };
         let mut requests = indexmap::IndexSet::new();
         let sections = [
             "optionalDependencies",
@@ -91,6 +96,7 @@ impl Arborist {
             requests.insert(name.clone());
             updates.push(name);
         }
+        drop(preparing);
         let mut tree = self.build_ideal_tree_at(manifest, Some(&base), &updates, fetch)?;
         tree.explicit_requests = requests;
         Ok(tree)
@@ -203,6 +209,7 @@ impl Arborist {
         names: &[String],
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
+        let preparing = crate::timing::start_user_requests();
         for name in names {
             let spec = npa(name, &self.path).map_err(|e| Error::new(e.code, e.message))?;
             if spec.name.as_ref() != Some(name) {
@@ -238,6 +245,7 @@ impl Arborist {
             }
         }
 
+        drop(preparing);
         let arb = Self::new_global(&self.path, &[])?
             .with_locked_directories(actual.as_ref())
             .with_legacy_peer_deps(self.legacy_peer_deps)

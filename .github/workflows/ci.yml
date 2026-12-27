@@ -68,16 +68,17 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - name: Prepare the pinned npm reference
         id: oracle
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Compare USTAR, GNU and PAX installations under two umasks
-        if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Compare shared dependency flags and lifecycle order under omission
-        if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: python3 tools/omit-lifecycle.py "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" target/debug/mod
       - name: Compare native CLI with npm 12.2.3
-        if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Check alias downloads and offline cache reuse against npm
@@ -127,8 +128,9 @@ jobs:
         if: runner.os == 'Linux'
         run: node tools/interop.cjs target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Smoke-test locally packed @modpkg/cli
+        if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
         shell: bash
-        run: bash tools/smoke-npm.sh
+        run: bash tools/smoke-npm.sh "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
 
   benchmark:
     if: github.event_name == 'workflow_dispatch'
