@@ -127,6 +127,7 @@ impl Arborist {
         tree.apply_overrides()?;
         tree.prune_for_install(true);
 
+        let mut mutated = !update_names.is_empty();
         let mut peers = super::load_peer_set::PeerSet::default();
         let mut requests = crate::place_dep::Requests::default();
         let mut pending = VecDeque::from([String::new()]);
@@ -228,6 +229,7 @@ impl Arborist {
                     &constraints,
                     self.install_strategy,
                 )?;
+                mutated = true;
                 if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
                     tree.load_bundle(&placed, &mut extract)?;
                     requests = crate::place_dep::Requests::default();
@@ -261,7 +263,10 @@ impl Arborist {
                 pending.push_back(placed);
             }
         }
-        tree.prune_for_install(true);
+        // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous
+        // nodes after mutating a tree loaded from disk. A fresh tree or an
+        // unchanged lock may still contain a nested optional peer provider.
+        tree.prune_for_install(tree.original.is_none() || !mutated);
         for (loc, node) in tree.inventory.iter() {
             if !loc.starts_with("node_modules/")
                 && loc.contains("/node_modules/")
@@ -291,8 +296,8 @@ impl Arborist {
 
 impl Tree {
     // npm tolerates a preexisting transitive peerOptional conflict when an
-    // offline registry cannot provide a nested replacement. Keep edge_valid
-    // accurate for diagnostics and for online resolution on a later install.
+    // offline registry cannot provide a nested replacement or a newly placed
+    // provider was pruned as extraneous. Keep edge_valid accurate for diagnostics.
     pub(super) fn locked_optional_peer(&self, edge: &Edge) -> bool {
         if edge.kind != crate::EdgeType::PeerOptional
             || !edge.from.contains("/node_modules/")

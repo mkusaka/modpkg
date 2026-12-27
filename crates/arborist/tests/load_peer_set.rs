@@ -108,7 +108,7 @@ fn nest_peer_set_of_non_root_dep() {
 fn nested_optional_peer_is_extraneous_during_clean_install() {
     let tree = fixture("nest-peer-optional");
     let mut lock = tree.lockfile_v3().unwrap();
-    let nested="node_modules/@isaacs/test-conflicted-optional-peer-dep-meta-peer-optional/node_modules/@isaacs/test-conflicted-optional-peer-dep-peer";
+    let nested = "node_modules/@isaacs/test-conflicted-optional-peer-dep-meta-peer-optional/node_modules/@isaacs/test-conflicted-optional-peer-dep-peer";
     assert_eq!(
         lock["packages"][nested],
         json!({"version":"2.0.0","extraneous":true})
@@ -184,7 +184,7 @@ fn requeue_optional_peer_after_later_placement() {
 // Reduced from the pinned npm/cli lockfile. The git client has an optional
 // peer that cannot use the filter version installed by the parent project.
 #[test]
-fn offline_install_preserves_nested_optional_peer_conflict() {
+fn install_prunes_new_nested_optional_provider_from_existing_lock() {
     use modpkg_arborist::{Error, Shrinkwrap};
     let root = json!({"name":"demo","dependencies":{"git-raw-commits":"5","conventional-commits-filter":"3"}});
     let mut lock = json!({"name":"demo","lockfileVersion":3,"requires":true,"packages":{
@@ -196,6 +196,21 @@ fn offline_install_preserves_nested_optional_peer_conflict() {
             "peerDependenciesMeta":{"conventional-commits-filter":{"optional":true}}
         }
     }});
+    let current =
+        Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(lock.clone()).unwrap(), None).unwrap();
+    let mut fetched = Vec::new();
+    let ideal = Arborist::build_ideal_tree_with_lock(root.clone(), Some(&current), |edge| {
+        fetched.push(edge.name.clone());
+        Ok(json!({"name":edge.name,"version":"5.0.0"}))
+    })
+    .unwrap();
+    assert_eq!(fetched, ["conventional-commits-filter"]);
+    assert_eq!(ideal.lockfile_v3().unwrap(), lock);
+    assert!(ideal
+        .inventory
+        .get("node_modules/git-raw-commits/node_modules/conventional-commits-filter")
+        .is_none());
+
     let build = |data: &Value, failure: &str| {
         let current =
             Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data.clone()).unwrap(), None)
