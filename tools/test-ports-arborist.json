@@ -21,5 +21,13 @@
   ["arborist", "test/arborist/rebuild.js", 50, "rebuild bin links only for specified node", "tests/rebuild.rs::rebuild_links_selected_bin"],
   ["arborist", "test/arborist/rebuild.js", 63, "rebuild no matching nodes", "tests/rebuild.rs::rebuild_no_matching_nodes"],
   ["arborist", "test/arborist/rebuild.js", 73, "rebuild skip bin links", "tests/rebuild.rs::rebuild_skip_bin_links"],
-  ["arborist", "test/arborist/reify.js", 1563, "root as-a-workspace", "tests/workspace_root.rs::root_as_a_workspace"]
+  ["arborist", "test/arborist/reify.js", 1563, "root as-a-workspace", "tests/workspace_root.rs::root_as_a_workspace"],
+  ["arborist", "test/arborist/load-virtual.js", 161, "load a simple example", "tests/virtual_workspaces.rs::simple_workspace"],
+  ["arborist", "test/arborist/load-virtual.js", 167, "load shared dependencies example", "tests/virtual_workspaces.rs::shared_dependencies"],
+  ["arborist", "test/arborist/load-virtual.js", 173, "load conflicting dep versions example", "tests/virtual_workspaces.rs::conflicting_dependency_versions"],
+  ["arborist", "test/arborist/load-virtual.js", 179, "load prefer linking nested workspaces", "tests/virtual_workspaces.rs::prefer_linking_nested_workspaces"],
+  ["arborist", "test/arborist/load-virtual.js", 185, "load installed from registry on version not satisfied", "tests/virtual_workspaces.rs::use_registry_when_workspace_version_does_not_satisfy"],
+  ["arborist", "test/arborist/load-virtual.js", 191, "load linked top level nested workspaces", "tests/virtual_workspaces.rs::linked_top_level_workspace"],
+  ["arborist", "test/arborist/load-virtual.js", 197, "load installed workspace with transitive dependencies", "tests/virtual_workspaces.rs::transitive_dependencies"],
+  ["arborist", "test/arborist/load-virtual.js", 203, "load installed tree with ignored nested node_modules folders", "tests/virtual_workspaces.rs::ignore_nested_modules"]
 ]

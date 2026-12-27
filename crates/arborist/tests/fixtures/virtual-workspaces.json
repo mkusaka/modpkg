@@ -1,0 +1,296 @@
+{
+  "simple": {
+    "": {
+      "name": "workspace-simple",
+      "workspaces": {
+        "packages": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    "a": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "b": "^1.0.0"
+      }
+    },
+    "b": {
+      "name": "b",
+      "version": "1.0.0"
+    },
+    "node_modules/a": {
+      "resolved": "a",
+      "link": true
+    },
+    "node_modules/b": {
+      "resolved": "b",
+      "link": true
+    }
+  },
+  "shared-deps": {
+    "": {
+      "name": "workspaces-shared-deps",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ],
+      "dependencies": {
+        "once": ""
+      }
+    },
+    "node_modules/a": {
+      "resolved": "packages/a",
+      "link": true
+    },
+    "node_modules/abbrev": {
+      "version": "1.1.1",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "node_modules/b": {
+      "resolved": "packages/b",
+      "link": true
+    },
+    "node_modules/c": {
+      "resolved": "packages/c",
+      "link": true
+    },
+    "node_modules/once": {
+      "version": "1.4.0",
+      "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+      "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E=",
+      "dependencies": {
+        "wrappy": "1"
+      }
+    },
+    "node_modules/uuid": {
+      "version": "3.3.3",
+      "resolved": "https://registry.npmjs.org/uuid/-/uuid-3.3.3.tgz",
+      "integrity": "sha512-pW0No1RGHgzlpHJO1nsVrHKpOEIxkGg1xB+v0ZmdNH5OAeAwzAVrCnI2/6Mtx+Uys6iaylxa+D3g4j63IKKjSQ==",
+      "deprecated": "Please upgrade  to version 7 or higher.  Older versions may use Math.random() in certain circumstances, which is known to be problematic.  See https://v8.dev/blog/math-random for details.",
+      "bin": {
+        "uuid": "bin/uuid"
+      }
+    },
+    "node_modules/wrappy": {
+      "version": "1.0.2",
+      "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+      "integrity": "sha1-tSQ9jz7BqjXxNkYFvA0QNuMKtp8="
+    },
+    "packages/a": {
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "^1.1.1"
+      }
+    },
+    "packages/b": {
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "^1.1.1"
+      }
+    },
+    "packages/c": {
+      "version": "1.0.0",
+      "dependencies": {
+        "uuid": "=3.3.3"
+      }
+    }
+  },
+  "conflicting-versions": {
+    "": {
+      "name": "workspaces-conflicting-deps",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "^1.1.1"
+      },
+      "workspaces": {
+        "packages": [
+          "packages/*"
+        ]
+      }
+    },
+    "node_modules/a": {
+      "resolved": "packages/a",
+      "link": true
+    },
+    "node_modules/abbrev": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "node_modules/b": {
+      "resolved": "packages/b",
+      "link": true
+    },
+    "packages/a": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.0.4"
+      }
+    },
+    "packages/a/node_modules/abbrev": {
+      "name": "abbrev",
+      "version": "1.0.4",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.0.4.tgz",
+      "integrity": "sha1-vVWuXkE7oXIu5Mq6H26hBBSlns0="
+    },
+    "packages/b": {
+      "name": "b",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.1.0"
+      }
+    },
+    "packages/b/node_modules/abbrev": {
+      "name": "abbrev",
+      "version": "1.1.0",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.0.tgz",
+      "integrity": "sha1-0FVMIlZjbi9W58LlrRg/hZQo2B8="
+    }
+  },
+  "prefer-linking": {
+    "": {
+      "name": "workspaces-prefer-linking",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "node_modules/a": {
+      "resolved": "packages/a",
+      "link": true
+    },
+    "node_modules/abbrev": {
+      "resolved": "packages/abbrev",
+      "link": true
+    },
+    "packages/a": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "*"
+      }
+    },
+    "packages/abbrev": {
+      "name": "abbrev",
+      "version": "2.0.0"
+    }
+  },
+  "version-unsatisfied": {
+    "": {
+      "name": "workspaces-version-unsatisfied",
+      "version": "1.0.0",
+      "workspaces": {
+        "packages": [
+          "packages/*"
+        ]
+      }
+    },
+    "node_modules/a": {
+      "resolved": "packages/a",
+      "link": true
+    },
+    "node_modules/abbrev": {
+      "resolved": "packages/abbrev",
+      "link": true
+    },
+    "packages/a": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.1.1"
+      }
+    },
+    "packages/a/node_modules/abbrev": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "packages/abbrev": {
+      "name": "abbrev",
+      "version": "2.0.0"
+    }
+  },
+  "top-level-link": {
+    "": {
+      "name": "workspaces-top-level-link",
+      "version": "1.0.0",
+      "dependencies": {
+        "a": "^1.0.0"
+      },
+      "workspaces": {
+        "packages": [
+          "packages/*"
+        ]
+      }
+    },
+    "node_modules/a": {
+      "resolved": "packages/a",
+      "link": true
+    },
+    "packages/a": {
+      "name": "a",
+      "version": "1.0.0"
+    }
+  },
+  "transitive-deps": {
+    "": {
+      "name": "workspaces-transitive-deps",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "node_modules/a": {
+      "resolved": "packages/a",
+      "link": true
+    },
+    "node_modules/once": {
+      "name": "once",
+      "version": "1.4.0",
+      "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+      "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E=",
+      "dev": true,
+      "dependencies": {
+        "wrappy": "1"
+      }
+    },
+    "node_modules/wrappy": {
+      "name": "wrappy",
+      "version": "1.0.2",
+      "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+      "integrity": "sha1-tSQ9jz7BqjXxNkYFvA0QNuMKtp8=",
+      "dev": true
+    },
+    "packages/a": {
+      "name": "a",
+      "version": "1.0.0",
+      "devDependencies": {
+        "once": "^1.4.0"
+      }
+    }
+  },
+  "ignore-nm": {
+    "": {
+      "name": "workspace-ignore-nm",
+      "workspaces": {
+        "packages": [
+          "packages/**"
+        ]
+      }
+    },
+    "node_modules/a": {
+      "resolved": "packages/a",
+      "link": true
+    },
+    "packages/a": {
+      "name": "a",
+      "version": "1.0.0"
+    }
+  }
+}

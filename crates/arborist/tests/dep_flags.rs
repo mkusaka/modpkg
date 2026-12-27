@@ -22,7 +22,13 @@ fn no_reset() {
         assert!(flags[loc].dev);
         assert!(!flags[loc].optional);
         assert!(!flags[loc].extraneous);
+        assert!(flags[loc].peer);
     }
+    assert!(flags[""].dev_optional);
+    assert!(!flags["node_modules/foo"].dev_optional);
+    let reset = tree.calc_dep_flags(Flags::default());
+    assert_eq!(reset[""], Flags::default());
+    assert_eq!(reset["node_modules/foo"], Flags::default());
 }
 
 #[test]
@@ -78,12 +84,16 @@ fn inert_external_dependents() {
 #[test]
 fn overlap_propagates_through_shared_children_and_links() {
     let tree = graph(json!({
-        "":{"dependencies":{"prod":"*"},"devDependencies":{"dev":"*"},"optionalDependencies":{"optional":"*"},"peerDependencies":{"peer":"*"}},
-        "node_modules/prod":{"dependencies":{"proddep":"*"}},
+        "":{"dependencies":{"prod":"*"},"devDependencies":{"dev":"*"},"optionalDependencies":{"optional":"*"},"peerDependencies":{"peer":"*","peeroptional":"*"},"peerDependenciesMeta":{"peeroptional":{"optional":true}}},
+        "node_modules/prod":{"dependencies":{"proddep":"*"},"peerDependencies":{"metapeer":"*"}},
+        "node_modules/metapeer":{"dependencies":{"metapeerdep":"*"}},
+        "node_modules/metapeerdep":{},
+        "node_modules/extraneous":{},
+        "node_modules/peeroptional":{"dependencies":{"optional":"*"}},
         "node_modules/proddep":{"dependencies":{"proddep":"*"}},
         "node_modules/dev":{"dependencies":{"devdep":"*"}},
         "node_modules/devdep":{"dependencies":{"devoptional":"*","proddep":"*","linky":"*"},"optionalDependencies":{"devandoptional":"*"}},
-        "node_modules/optional":{"dependencies":{"devoptional":"*"}},
+        "node_modules/optional":{"dependencies":{"devoptional":"*","missing":"*"}},
         "node_modules/devoptional":{"dependencies":{"shared":"*"}},
         "node_modules/shared":{},
         "node_modules/devandoptional":{},
@@ -96,6 +106,45 @@ fn overlap_propagates_through_shared_children_and_links() {
     }));
     let flags = tree.calc_dep_flags(Flags::default());
     assert_eq!(flags["node_modules/proddep"], Flags::default());
+    assert_eq!(flags["node_modules/prod"], Flags::default());
+    assert!(flags["node_modules/extraneous"].extraneous);
+    assert!(tree
+        .inventory
+        .get("node_modules/optional")
+        .unwrap()
+        .edges_out["missing"]
+        .missing());
+    assert_eq!(
+        flags["node_modules/optional"],
+        Flags {
+            optional: true,
+            ..Default::default()
+        }
+    );
+    for path in [
+        "node_modules/peer",
+        "node_modules/peerdep",
+        "node_modules/metapeer",
+        "node_modules/metapeerdep",
+    ] {
+        assert_eq!(
+            flags[path],
+            Flags {
+                peer: true,
+                ..Default::default()
+            },
+            "{path}"
+        );
+    }
+    assert_eq!(
+        flags["node_modules/peeroptional"],
+        Flags {
+            peer: true,
+            optional: true,
+            extraneous: true,
+            ..Default::default()
+        }
+    );
     for path in ["node_modules/devoptional", "node_modules/shared"] {
         assert_eq!(
             flags[path],
@@ -106,6 +155,8 @@ fn overlap_propagates_through_shared_children_and_links() {
         );
     }
     for path in [
+        "node_modules/dev",
+        "node_modules/devdep",
         "node_modules/linky",
         "y/z",
         "node_modules/linklink",
@@ -127,7 +178,18 @@ fn overlap_propagates_through_shared_children_and_links() {
             ..Default::default()
         }
     );
-    assert!(flags["node_modules/peerdep"].peer);
+    let hidden = tree.hidden_lockfile().unwrap();
+    let packages = &hidden["packages"];
+    assert_eq!(
+        packages["node_modules/peeroptional"],
+        json!({"dependencies":{"optional":"*"},"extraneous":true})
+    );
+    assert_eq!(packages["node_modules/shared"], json!({"devOptional":true}));
+    assert_eq!(
+        packages["node_modules/devandoptional"],
+        json!({"dev":true,"optional":true})
+    );
+    assert_eq!(packages["node_modules/metapeerdep"], json!({"peer":true}));
 }
 
 // test/calc-dep-flags.js: set parents to not extraneous when visiting.
@@ -163,5 +225,34 @@ fn multiple_links_to_one_workspace_only_unset_flags() {
         assert_eq!(flags["tools"], Flags::default());
         assert_eq!(flags["app"], Flags::default());
         assert!(flags["app/node_modules/tools"].dev);
+    }
+}
+
+// test/calc-dep-flags.js: check null target in link. In a filesystem
+// inventory a dangling link is an error node with no target.
+#[cfg(unix)]
+#[test]
+fn missing_link_target_with_and_without_reset() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"dependencies":{"foo":"file:missing"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("../missing", root.join("node_modules/foo")).unwrap();
+    let tree = Arborist::new(root).load_actual().unwrap();
+    let link = tree.inventory.get("node_modules/foo").unwrap();
+    assert!(link.target.is_none());
+    assert_eq!(link.errors[0].code, "ENOENT");
+    for dev in [false, true] {
+        let initial = Flags {
+            dev,
+            ..Default::default()
+        };
+        let flags = tree.calc_dep_flags(initial);
+        assert_eq!(flags[""], initial);
+        assert_eq!(flags["node_modules/foo"], initial);
     }
 }

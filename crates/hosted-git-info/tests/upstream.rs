@@ -55,3 +55,35 @@ fn parse_url_protocols() {
         "foobar"
     );
 }
+
+#[test]
+fn to_string_respects_defaults() {
+    // test/{github,gitlab,gist,bitbucket,sourcehut}.js
+    for (path, shortcut) in [
+        ("github.com/foo/bar", "github:foo/bar"),
+        ("gitlab.com/foo/bar", "gitlab:foo/bar"),
+        ("gist.github.com/foo/feedbeef", "gist:feedbeef"),
+        ("bitbucket.org/foo/bar", "bitbucket:foo/bar"),
+        ("git.sr.ht/~foo/bar", "sourcehut:~foo/bar"),
+    ] {
+        for (url, default) in [
+            (format!("git+ssh://{path}"), "sshurl"),
+            (format!("https://{path}"), "https"),
+            (shortcut.to_owned(), "shortcut"),
+        ] {
+            let host = from_url(&url).unwrap();
+            assert_eq!(host.representation, default, "{url}");
+            assert_eq!(
+                host.to_string(),
+                host.render(default, false, false),
+                "{url}"
+            );
+        }
+    }
+    let http = from_url("http://github.com/foo/bar").unwrap();
+    assert_eq!(http.representation, "http");
+    assert_eq!(http.to_string(), http.render("sshurl", false, false));
+    let git = from_url("git://github.com/foo/bar").unwrap();
+    assert_eq!(git.representation, "git");
+    assert_eq!(git.to_string(), git.render("git", false, false));
+}
