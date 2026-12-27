@@ -4,11 +4,13 @@ pub mod opts;
 mod revs;
 mod which;
 pub use lines_to_revs::{RevDoc, Revs, lines_to_revs, valid_sha};
-pub use revs::{revs, spawn, validate_remote};
+pub use revs::{SpawnOptions, revs, spawn, spawn_with_options, validate_remote};
 pub use which::{GitBinary, NoGit, which, which_in};
 mod archive;
 pub use archive::checkout as clone;
-pub use archive::{CommitMismatch, archive, archive_tree, checkout, first_parent};
+pub use archive::{
+    CommitMismatch, archive, archive_tree, checkout, checkout_local_ancestor, first_parent,
+};
 mod errors;
 mod local;
 pub use errors::{GitError, GitFailure};

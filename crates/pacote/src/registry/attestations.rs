@@ -108,14 +108,9 @@ impl Verification<'_> {
             .ok_or_else(Failure::malformed)?;
         let request =
             resolve(Some(name), spec, Path::new(".")).map_err(|_| Failure::malformed())?;
-        let purl = to_purl(&request, None).map_err(|_| {
-            Failure::new(
-                "EATTESTATIONSUBJECT",
-                format!(
-                    "{id} package name and version (PURL): {name}@{spec} requires an exact version"
-                ),
-            )
-        })?;
+        // Non-version requests have no PURL. Keep the original spec for the
+        // diagnostic, but never accept it as a signed package identity.
+        let purl = to_purl(&request, None);
         let sri = Integrity::parse(
             manifest["dist"]["integrity"]
                 .as_str()
@@ -213,10 +208,19 @@ impl Verification<'_> {
                 .as_array()
                 .filter(|s| s.len() == 1)
                 .ok_or_else(Failure::malformed)?;
+            let purl = purl.as_ref().map_err(|_| {
+                let signed = subjects[0]["name"].as_str().unwrap_or_default();
+                Failure::new(
+                    "EATTESTATIONSUBJECT",
+                    format!(
+                        "{id} package name and version (PURL): {name}@{spec} doesn't match what was signed: {signed} (requires an exact version)"
+                    ),
+                )
+            })?;
             for (field, expected, actual) in [
                 (
                     "package name and version (PURL)",
-                    &purl,
+                    purl,
                     &subjects[0]["name"],
                 ),
                 (

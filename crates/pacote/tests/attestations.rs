@@ -358,3 +358,16 @@ fn malformed_attestation_endpoint_is_rejected_before_fetch() {
     assert!(provider.0.lock().unwrap().is_empty());
     f.server.join().unwrap();
 }
+
+#[test]
+fn attestation_without_version() {
+    // The upstream rejection matches this message. The implementation uses
+    // EATTESTATIONSUBJECT for a PURL mismatch, even with a valid key.
+    rejected(
+        "",
+        &[key()],
+        valid(),
+        "EATTESTATIONSUBJECT",
+        "sigstore@0.4.0 package name and version (PURL): sigstore@* doesn't match what was signed: pkg:npm/sigstore@0.4.0",
+    );
+}

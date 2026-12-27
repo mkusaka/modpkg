@@ -195,3 +195,53 @@ fn spawn_errors() {
         assert_eq!(format!("{failure:?}"), format!("EGIT: {message}"));
     }
 }
+
+#[test]
+fn allow_replace_arguments() {
+    use modpkg_git::SpawnOptions;
+    let allow = SpawnOptions {
+        allow_replace: true,
+    };
+    let default = SpawnOptions::default();
+    let plain = ["a", "b", "c"];
+    let explicit = ["--no-replace-objects", "a", "b", "c"];
+    assert_eq!(allow.arguments(&plain), plain);
+    assert_eq!(default.arguments(&plain), explicit);
+    assert_eq!(allow.arguments(&explicit), explicit);
+    assert_eq!(default.arguments(&explicit), explicit);
+}
+
+#[test]
+fn local_replacement_history() {
+    use modpkg_git::{SpawnOptions, checkout_local_ancestor};
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    init(root);
+    commit(root, "base", "original");
+    commit(root, "second", "original");
+    let original = git(root, &["rev-parse", "HEAD"]);
+    git(root, &["checkout", "-b", "replacement-branch"]);
+    commit(root, "replacement-file", "replacement contents");
+    let replacement = git(root, &["rev-parse", "HEAD"]);
+    git(root, &["checkout", "main"]);
+    commit(root, "post-replacement", "after replacement");
+    git(root, &["replace", &original, &replacement]);
+
+    let stage = tempfile::tempdir().unwrap();
+    let url = Url::from_directory_path(root).unwrap();
+    let parent = stage.path();
+    let plain = checkout_local_ancestor(url.as_str(), 2, parent, SpawnOptions::default()).unwrap();
+    assert!(!plain.path().join("replacement-file").exists());
+    let allow = SpawnOptions {
+        allow_replace: true,
+    };
+    let changed = checkout_local_ancestor(url.as_str(), 2, parent, allow).unwrap();
+    assert_eq!(
+        fs::read_to_string(changed.path().join("replacement-file")).unwrap(),
+        "replacement contents"
+    );
+    assert_eq!(git(changed.path(), &["rev-parse", "HEAD"]), replacement);
+    let pinned = checkout(url.as_str(), &original, parent, true).unwrap();
+    assert_eq!(git(pinned.path(), &["rev-parse", "HEAD"]), original);
+    assert!(!pinned.path().join("replacement-file").exists());
+}

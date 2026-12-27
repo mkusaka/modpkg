@@ -1216,6 +1216,10 @@ impl Arborist {
             return Ok((tree, true));
         }
         let mut staged = Vec::new();
+        let mut archive_peers = Vec::new();
+        let recover_peers = mode != InstallMode::Frozen
+            && !tree.legacy_peer_deps
+            && tree.original.as_ref().is_some_and(|lock| lock.version == 2);
 
         let path = self
             .path
@@ -1366,12 +1370,27 @@ impl Arborist {
                         None
                     };
                     let effective = extended.as_ref().unwrap_or(transformed);
+                    let missing_peers = recover_peers
+                        && effective["peerDependencies"].is_object()
+                        && node.package.get("peerDependencies").is_none()
+                        && node.package.get("peerDependenciesMeta").is_none()
+                        && tree.is_archive_member(node);
+                    if missing_peers {
+                        archive_peers.push((
+                            location.to_owned(),
+                            effective["peerDependencies"].clone(),
+                            effective["peerDependenciesMeta"].clone(),
+                        ));
+                    }
                     for (field, description) in [
                         ("optionalDependencies", "optional dependencies"),
                         ("peerDependencies", "peer declarations"),
                         ("peerDependenciesMeta", "peer declarations"),
                         ("dependencies", "dependency declarations"),
                     ] {
+                        if missing_peers && field.starts_with("peerDependencies") {
+                            continue;
+                        }
                         if !crate::diff::same_declarations(&effective[field], &node.package[field])
                         {
                             return Err(Error::new(
@@ -1470,7 +1489,19 @@ impl Arborist {
         }
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
-        let mut hidden = tree.hidden_lockfile_for(&flags, &inert)?;
+        let mut hidden = if archive_peers.is_empty() {
+            tree.hidden_lockfile_for(&flags, &inert)?
+        } else {
+            tree.restore_archive_peers(archive_peers)?;
+            self.validate_graph(&tree, false)?;
+            let updated = tree.calc_dep_flags(Flags::default());
+            for task in &staged {
+                if updated[task.location.as_str()] != task.flags {
+                    return Err(Error::new("EINVALIDPACKAGEDATA", &task.location));
+                }
+            }
+            tree.hidden_lockfile_for(&updated, &inert)?
+        };
         if let Some(run) = &self.extension_run {
             run.annotate(&mut hidden, false);
         }

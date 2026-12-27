@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/commands/rebuild.js", 6, "no args", "tests/rebuild.rs::no_args"]
+]

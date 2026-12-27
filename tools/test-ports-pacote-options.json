@@ -1,0 +1,4 @@
+[
+  ["pacote", "test/fetcher.js", 61, "snapshot the npmInstallCmd and npmInstallConfig", "tests/fetcher.rs::installation_arguments"],
+  ["pacote", "test/registry.js", 1248, "verifyAttestations fetching without version", "tests/attestations.rs::attestation_without_version"]
+]

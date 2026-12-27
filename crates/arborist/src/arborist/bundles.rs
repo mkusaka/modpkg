@@ -253,6 +253,42 @@ impl Tree {
         Ok(reached)
     }
 
+    // Some v2 locks lack the peer declarations that Arborist discovers
+    // when unpacking bundled dependencies. Only complete missing peer maps;
+    // never replace existing edges or trigger resolution of new packages.
+    pub(super) fn restore_archive_peers(
+        &mut self,
+        peers: Vec<(String, Value, Value)>,
+    ) -> Result<(), Error> {
+        let mut added = Vec::new();
+        for (location, deps, meta) in peers {
+            let node = &mut self.inventory.nodes[&location];
+            node.package["peerDependencies"] = deps;
+            if !meta.is_null() {
+                node.package["peerDependenciesMeta"] = meta;
+            }
+            let hydrated = Node::new(&location, node.package.clone())?;
+            for (name, edge) in hydrated.edges_out {
+                if !edge.peer() || node.edges_out.contains_key(&name) {
+                    continue;
+                }
+                if modpkg_node_semver::Range::parse(&edge.spec).is_err() {
+                    return Err(invalid(location));
+                }
+                added.push((location.clone(), name.clone()));
+                node.edges_out.insert(name, edge);
+            }
+        }
+        self.reload_edges()?;
+        for (location, name) in added {
+            let edge = &self.inventory.nodes[&location].edges_out[&name];
+            if !(edge.optional() && edge.to.is_none() || self.edge_valid(edge)) {
+                return Err(invalid(location));
+            }
+        }
+        Ok(())
+    }
+
     // npm v1 sometimes retained the original registry tarball metadata on
     // embedded packages. It describes an identity, never a source to fetch.
     // Only accept unmodified pins at the same location in the input lock.

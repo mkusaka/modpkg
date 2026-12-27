@@ -50,6 +50,10 @@ pub(crate) fn remote_url(remote: &str, offline: bool) -> Result<Url> {
     Ok(url)
 }
 pub(crate) fn git(path: &std::path::Path, url: &Url) -> Result<Command> {
+    command_for(path, url, &["--no-replace-objects"])
+}
+
+fn command_for(path: &std::path::Path, url: &Url, args: &[&str]) -> Result<Command> {
     // Run outside the caller's repository and disallow URL rewrites, prompts,
     // redirects and arbitrary transport helpers from ambient configuration.
     let exe = crate::which(crate::GitBinary::Auto)
@@ -74,8 +78,13 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Result<Command> {
             }
         }
     }
+    let rest = if let Some(rest) = args.strip_prefix(&["--no-replace-objects"]) {
+        command.arg("--no-replace-objects");
+        rest
+    } else {
+        args
+    };
     command
-        .arg("--no-replace-objects")
         .env("HOME", path)
         .env("GIT_CONFIG_GLOBAL", path.join("empty-config"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -96,6 +105,7 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Result<Command> {
             "-c",
             "transfer.fsckObjects=true",
         ])
+        .args(rest)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     Ok(command)
@@ -104,12 +114,32 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Result<Command> {
 /// Run trusted, application-supplied Git arguments in a disposable directory.
 /// Never pass package data as command options. Remote operations use revs and checkout.
 pub fn spawn(args: &[&str]) -> Result<Vec<u8>> {
+    spawn_with_options(args, SpawnOptions::default())
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct SpawnOptions {
+    pub allow_replace: bool,
+}
+
+impl SpawnOptions {
+    pub fn arguments<'a>(self, args: &[&'a str]) -> Vec<&'a str> {
+        let mut result = Vec::with_capacity(args.len() + 1);
+        if !self.allow_replace && !args.starts_with(&["--no-replace-objects"]) {
+            result.push("--no-replace-objects");
+        }
+        result.extend_from_slice(args);
+        result
+    }
+}
+
+/// Only for application-supplied arguments. Pin verification never opts in.
+pub fn spawn_with_options(args: &[&str], options: SpawnOptions) -> Result<Vec<u8>> {
     let dir = tempfile::tempdir()?;
     let url =
         Url::from_directory_path(dir.path()).map_err(|_| Error::other("EGIT: invalid path"))?;
-    let mut command = git(dir.path(), &url)?;
-    let rest = args.strip_prefix(&["--no-replace-objects"]).unwrap_or(args);
-    command.env("GIT_ALLOW_PROTOCOL", "").args(rest);
+    let mut command = command_for(dir.path(), &url, &options.arguments(args))?;
+    command.env("GIT_ALLOW_PROTOCOL", "");
     run_git(command)
 }
 

@@ -218,3 +218,51 @@ pub fn checkout(
     }
     Ok(dir)
 }
+
+/// Resolve HEAD~offset in a trusted local repository. Replacement refs are
+/// opt-in for this symbolic lookup only. Resolve them explicitly so checkout
+/// still verifies the selected commit and validates its tree without rewrites.
+pub fn checkout_local_ancestor(
+    remote: &str,
+    offset: u16,
+    parent: &std::path::Path,
+    options: crate::SpawnOptions,
+) -> Result<tempfile::TempDir> {
+    if offset > 128 {
+        return Err(Error::other("EGITPATHSPEC: git ancestry limit exceeded"));
+    }
+    let refs = crate::revs(remote, true)?;
+    let mut sha = refs
+        .refs
+        .get("HEAD")
+        .filter(|doc| doc.raw_ref == "HEAD")
+        .ok_or_else(|| Error::other("EGITPATHSPEC: missing HEAD"))?
+        .sha
+        .clone();
+    let replacements = refs
+        .refs
+        .values()
+        .any(|r| r.raw_ref.starts_with("refs/replace/"));
+    if options.allow_replace && replacements {
+        for step in 0..=offset {
+            let mut depth = 0;
+            loop {
+                let key = format!("refs/replace/{sha}");
+                let Some(doc) = refs.refs.get(&key).filter(|doc| doc.raw_ref == key) else {
+                    break;
+                };
+                if depth == 5 {
+                    return Err(Error::other("EGITPATHSPEC: replacement depth exceeded"));
+                }
+                sha.clone_from(&doc.sha);
+                depth += 1;
+            }
+            if step < offset {
+                sha = first_parent(remote, &sha, 1, true)?;
+            }
+        }
+    } else if offset > 0 {
+        sha = first_parent(remote, &sha, offset, true)?;
+    }
+    checkout(remote, &sha, parent, true)
+}

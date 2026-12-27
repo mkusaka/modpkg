@@ -156,3 +156,55 @@ fn approved_install_without_advisory() {
     assert!(!String::from_utf8_lossy(&out.stderr).contains("warn rebuild"));
     assert!(root.join("node_modules/canvas/ran").is_file());
 }
+
+// npm/cli test/lib/commands/rebuild.js:6. Check the actual files rather
+// than the truthiness of callbacks. Exercise both script policy outcomes.
+#[test]
+fn no_args() {
+    for approved in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let modules = root.join("node_modules");
+        let mut host = serde_json::json!({});
+        let mut packages = serde_json::json!({});
+        for name in ["a", "b"] {
+            let dir = modules.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let package = serde_json::json!({
+                "name":name,"version":"1.0.0","bin":"cwd",
+                "scripts":{"preinstall":"node -e \"require('fs').writeFileSync('cwd', '')\""}
+            });
+            fs::write(dir.join("package.json"), package.to_string()).unwrap();
+            assert!(!dir.join("cwd").exists());
+            assert!(!modules.join(".bin").join(name).exists());
+            if approved {
+                host["dependencies"][name] = "1.0.0".into();
+                host["allowScripts"][name] = true.into();
+                packages[format!("node_modules/{name}")] = serde_json::json!({
+                    "version":"1.0.0","hasInstallScript":true,
+                    "resolved":format!("https://registry.npmjs.org/{name}/-/{name}-1.0.0.tgz")
+                });
+            }
+        }
+        if approved {
+            packages[""] = host.clone();
+            let lock = serde_json::json!({"lockfileVersion":3,"packages":packages});
+            fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        }
+        fs::write(root.join("package.json"), host.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .arg("rebuild")
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            "rebuilt dependencies successfully"
+        );
+        for name in ["a", "b"] {
+            assert_eq!(modules.join(name).join("cwd").is_file(), approved);
+            assert_eq!(modules.join(".bin").join(name).is_file(), approved);
+        }
+    }
+}

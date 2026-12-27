@@ -1,0 +1,4 @@
+[
+  ["git", "test/clone.js", 311, "get the replaced thing if allowReplace:true", "tests/clone.rs::local_replacement_history"],
+  ["git", "test/spawn.js", 24, "argument test for allowReplace", "tests/clone.rs::allow_replace_arguments"]
+]

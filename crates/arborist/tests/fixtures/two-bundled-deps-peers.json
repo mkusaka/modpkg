@@ -1,0 +1,53 @@
+{
+  "node_modules/tap/node_modules/ink": {
+    "peerDependencies": {
+      "react": ">=16.8.0",
+      "@types/react": ">=16.8.0"
+    }
+  },
+  "node_modules/tap/node_modules/react-reconciler": {
+    "peerDependencies": {
+      "react": "^16.0.0"
+    }
+  },
+  "node_modules/tap/node_modules/treport": {
+    "peerDependencies": {
+      "react": "^16.8.6"
+    }
+  },
+  "node_modules/tap/node_modules/@babel/plugin-proposal-object-rest-spread": {
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "node_modules/tap/node_modules/@babel/plugin-syntax-jsx": {
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "node_modules/tap/node_modules/@babel/plugin-syntax-object-rest-spread": {
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "node_modules/tap/node_modules/@babel/plugin-transform-destructuring": {
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "node_modules/tap/node_modules/@babel/plugin-transform-react-jsx": {
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "node_modules/tap/node_modules/auto-bind": {
+    "peerDependencies": {
+      "@types/react": ">=16.8.0"
+    },
+    "peerDependenciesMeta": {
+      "@types/react": {
+        "optional": true
+      }
+    }
+  }
+}

@@ -1,6 +1,10 @@
 //! Dispatch from pacote/lib/fetcher.js. Selection is pure. Callers apply
 //! source permissions in context before opening any local or remote source.
 use modpkg_npm_package_arg::{Kind, PackageSpec};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 pub enum Fetcher<'a> {
     Registry(&'a PackageSpec),
@@ -19,6 +23,77 @@ impl<'a> Fetcher<'a> {
             Kind::Alias | Kind::Range | Kind::Tag | Kind::Version => {
                 Self::Registry(spec.sub_spec.as_deref().unwrap_or(spec))
             }
+        }
+    }
+}
+
+/// Compatibility metadata for consumers inspecting pacote preparation
+/// options. Mod never spawns a package manager from these values.
+#[derive(Default)]
+pub struct InstallOptions<'a> {
+    pub npm_bin: Option<&'a str>,
+    pub npm_install_cmd: Option<&'a [&'a str]>,
+    pub npm_cli_config: Option<&'a [&'a str]>,
+    pub before: Option<&'a str>,
+    pub prefer_offline: bool,
+    pub prefer_online: bool,
+    pub offline: bool,
+}
+
+pub struct InstallConfig {
+    pub cache: PathBuf,
+    pub npm_bin: String,
+    pub npm_install_cmd: Vec<String>,
+    pub npm_cli_config: Vec<String>,
+}
+
+pub(crate) fn cache_path(cache: &Path) -> Cow<'_, Path> {
+    if cache.as_os_str().is_empty() {
+        Cow::Owned(crate::cache_dir::cache_dir().cacache)
+    } else {
+        Cow::Borrowed(cache)
+    }
+}
+
+impl InstallConfig {
+    pub fn new(cache: &Path, options: InstallOptions<'_>) -> Self {
+        let cache = cache_path(cache).into_owned();
+        let strings = |args: &[&str]| args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let npm_cli_config = if let Some(args) = options.npm_cli_config {
+            strings(args)
+        } else {
+            let root = cache.parent().filter(|p| !p.as_os_str().is_empty());
+            let mut args = vec![
+                format!("--cache={}", root.unwrap_or(Path::new(".")).display()),
+                format!("--prefer-offline={}", options.prefer_offline),
+                format!("--prefer-online={}", options.prefer_online),
+                format!("--offline={}", options.offline),
+            ];
+            if let Some(before) = options.before {
+                args.push(format!("--before={before}"));
+            }
+            args.extend(strings(&[
+                "--no-progress",
+                "--no-save",
+                "--no-audit",
+                "--include=dev",
+                "--include=peer",
+                "--include=optional",
+                "--no-package-lock-only",
+                "--no-dry-run",
+                "--global=false",
+            ]));
+            args
+        };
+        Self {
+            cache,
+            npm_bin: options
+                .npm_bin
+                .filter(|s| !s.is_empty())
+                .unwrap_or("npm")
+                .into(),
+            npm_install_cmd: strings(options.npm_install_cmd.unwrap_or(&["install", "--force"])),
+            npm_cli_config,
         }
     }
 }
