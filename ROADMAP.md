@@ -44,9 +44,12 @@ options and workspace behavior. Use isolated registries for writes.
 ## Compatibility backlog
 
 Checked items have a repeatable test for the stated scope. They do not certify
-all npm inputs. At [870685c](https://github.com/mkusaka/modpkg/actions/runs/52094545431)
+all npm inputs. At [ee40af2](https://github.com/mkusaka/modpkg/actions/runs/52101571138)
 all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden
 locks and five production installations created no module tree on either side.
+The 87 projects contributed 1,279,575 entries for ci, 1,278,580 for install
+and 322,751 for ci --omit=dev. The comparison checks paths, types, byte
+digests, permissions and link targets. It excludes timestamps and ownership.
 
 - [ ] COMPAT-P0 — finish tarball extraction parity, including platform-specific and malformed archives
 - [x] COMPAT-P0 — compare complete module trees in CI, including types, bytes, modes and literal link targets
@@ -113,12 +116,38 @@ Three independent cold samples with the header omitted recorded a median
 development machine during compilation. They are not release benchmarks.
 The test gates request counts and output equality, not wall time.
 
+### PERF-001 and PERF-002 experiments
+
+The extraction cache lives for one install and only handles repeated
+verified registry archives. SRI selects a candidate. A byte comparison
+rejects distinct archives sharing an SRI hint. Eight slots retain at most
+4 MiB of compressed bytes, 32 MiB of file contents and 4,096 files each.
+Independent destination files use Linux FICLONE when available and ordinary
+copies otherwise. The tests check mutation isolation and mismatched bytes.
+Persistent reuse, direct measurement of reflink hits and release measurements
+on different filesystems remain open.
+
+Run tools/bench.py with --count 16 --unique 2 --runs 5 --extra-files 64
+--file-bytes 8192 --resources and --baseline pointing to the pre-cache
+debug executable. The original extra SHA-512 pass regressed warm median
+time from 1,797 to 3,411 ms. Replacing that pass with byte comparison gave
+the following paired medians on a shared Linux host during compilation.
+Every run compared the installation with npm, including hidden locks.
+
+| Cache | Pre-cache ms | Reuse ms | Pre-cache peak RSS bytes | Reuse peak RSS bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 936.5 | 753.6 | 20,029,440 | 18,812,928 |
+| Warm | 2,274.0 | 1,288.5 | 16,736,256 | 15,568,896 |
+
+Both implementations made two cold requests and zero warm requests per
+trial. Scheduling noise and the debug build preclude a release speed claim.
+
 ## Upstream inventory
 
-The first graph and Git validation batches raise the reviewed literal
-count from 1,329 at 870685c to 1,462 of 4,727. The two dynamic sites in
-CLI ci.js have ten reviewed cases tracked separately. The
-310 dynamic sites, 420 suites and 35 files without recognized registrations
+The registry transport, cache, unpublish, edit and Arborist batches bring
+the reviewed literal count to 1,617 of 4,727, leaving 3,110 unmapped.
+Four dynamic sites have 32 reviewed cases tracked separately. The
+310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.

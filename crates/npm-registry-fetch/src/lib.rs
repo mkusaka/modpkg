@@ -1,5 +1,7 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
+mod options;
+pub use options::{GetOptions, get_with_options};
 pub mod errors;
 pub mod json_stream;
 mod request;
@@ -75,6 +77,10 @@ pub fn in_registry(registry: &str, raw: &str) -> bool {
         && !raw.chars().any(char::is_control)
         && candidate.origin() == base.origin()
         && candidate.path().starts_with(base.path())
+}
+/// Resolve a sensitive HTTPS authorization header for this exact URL.
+pub fn get_auth(raw: &str, c: &Config) -> io::Result<Option<ureq::http::HeaderValue>> {
+    auth::authorization(&checked_url(raw)?, c)
 }
 pub fn basic_username(raw: &str, c: &Config) -> io::Result<Option<String>> {
     auth::username(&checked_url(raw)?, c)
@@ -174,7 +180,30 @@ pub fn delete(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
 pub fn delete_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
     submit(raw, c, Submission::DeleteJson(body))
 }
+/// Stream a single, non-replayable request. Compression is applied as the
+/// transport pulls data from the reader, without buffering the entire input.
+pub fn post_stream(
+    raw: &str,
+    c: &Config,
+    mut input: impl io::Read,
+    gzip: bool,
+) -> io::Result<Vec<u8>> {
+    submit(
+        raw,
+        c,
+        Submission::Stream(&mut input, "application/octet-stream", gzip),
+    )
+}
+
+pub fn post_gzip_json(raw: &str, c: &Config, mut body: &[u8]) -> io::Result<Vec<u8>> {
+    submit(
+        raw,
+        c,
+        Submission::Stream(&mut body, "application/json", true),
+    )
+}
 enum Submission<'a> {
+    Stream(&'a mut dyn io::Read, &'static str, bool),
     DeleteJson(&'a [u8]),
     Post(&'a [u8], &'static str),
     Put(&'a [u8]),
@@ -186,7 +215,7 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
     }
     let url = checked_url(raw)?;
     let agent = agent_for(&url, c)?;
-    if !matches!(method, Submission::Post(..)) {
+    if !matches!(method, Submission::Post(..) | Submission::Stream(..)) {
         validate_remote_url(raw)?;
     }
     let auth = auth::authorization(&url, c)?;
@@ -197,17 +226,20 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
     };
     let verb = match method {
         Submission::Put(_) => "PUT",
-        Submission::Post(..) => "POST",
+        Submission::Post(..) | Submission::Stream(..) => "POST",
         _ => "DELETE",
     };
     let content_type = match method {
-        Submission::Post(_, content_type) => content_type,
+        Submission::Post(_, content_type) | Submission::Stream(_, content_type, _) => content_type,
         _ => "application/json",
     };
     let mut response = match method {
-        Submission::Post(body, _) | Submission::Put(body) | Submission::DeleteJson(body) => {
+        Submission::Post(..)
+        | Submission::Stream(..)
+        | Submission::Put(_)
+        | Submission::DeleteJson(_) => {
             let mut request = match method {
-                Submission::Post(..) => agent.post(url.as_str()),
+                Submission::Post(..) | Submission::Stream(..) => agent.post(url.as_str()),
                 Submission::DeleteJson(_) => agent.delete(url.as_str()).force_send_body(),
                 _ => agent.put(url.as_str()),
             };
@@ -223,7 +255,22 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
             if let Some(code) = otp {
                 request = request.header("npm-otp", code);
             }
-            request.send(body)
+            match method {
+                Submission::Stream(input, _, true) => {
+                    let mut gzip =
+                        flate2::read::GzEncoder::new(input, flate2::Compression::default());
+                    request
+                        .header("content-encoding", "gzip")
+                        .send(ureq::SendBody::from_reader(&mut gzip))
+                }
+                Submission::Stream(input, _, false) => {
+                    request.send(ureq::SendBody::from_reader(input))
+                }
+                Submission::Post(body, _)
+                | Submission::Put(body)
+                | Submission::DeleteJson(body) => request.send(body),
+                Submission::Delete => unreachable!(),
+            }
         }
         Submission::Delete => {
             let mut request = agent
@@ -304,13 +351,18 @@ fn get_buffered(
     remote: bool,
     spec: Option<&str>,
 ) -> io::Result<(Vec<u8>, bool)> {
-    request_with(raw, c, remote, spec, |body| {
-        match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
+    request_with(
+        raw,
+        c,
+        remote,
+        spec,
+        &GetOptions::default(),
+        |body| match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
             Ok(bytes) => Ok(Some(bytes)),
             Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) => Ok(None),
             Err(_) => Err(Error::other("failed to read registry response")),
-        }
-    })
+        },
+    )
 }
 // None requests a retry after a buffered body read failed. A streaming
 // consumer may already have emitted values, so it must never request replay.
@@ -319,12 +371,15 @@ fn request_with<T>(
     c: &Config,
     remote: bool,
     spec: Option<&str>,
+    options: &GetOptions<'_>,
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, bool)> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
     let url = checked_url(raw)?;
+    options.check()?;
+    let start = std::time::Instant::now();
     let auth = if remote {
         None
     } else {
@@ -339,6 +394,7 @@ fn request_with<T>(
     for attempt in 0..=retries {
         let mut current = url.clone();
         for hop in 0..=5 {
+            options.check()?;
             let mut request = agent.get(current.as_str());
             if hop == 0 && !remote {
                 for (name, value) in request::headers(&current, c) {
@@ -375,7 +431,9 @@ fn request_with<T>(
                     });
                 }
             };
+            options.check()?;
             let status = response.status();
+            options.observe(&current, status.as_u16(), response.headers(), start);
             if status.is_client_error() || status.is_server_error() {
                 if matches!(status.as_u16(), 408 | 420 | 429 | 500..=599) && attempt < retries {
                     break;

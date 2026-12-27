@@ -1,0 +1,98 @@
+//! Node.canDedupe fixtures from npm/cli workspaces/arborist/test/node.js.
+use modpkg_arborist::{Arborist, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+
+fn graph(packages: Value) -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn can_dedupe() {
+    let tree = graph(json!({
+    "":{"name":"root","version":"1.2.3","dependencies":{"bundler":"","wrapper":"","a":"1","b":"2","c":"3"}},
+    "node_modules/bundler":{"version":"1.2.3","bundleDependencies":["a"],"dependencies":{"a":"1"}},
+    "node_modules/bundler/node_modules/a":{"version":"1.2.3","inBundle":true,"integrity":"a123"},
+    "node_modules/wrapper":{"version":"1.2.3","dependencies":{"a":"1"}},
+    "node_modules/wrapper/node_modules/a":{"version":"1.2.3","integrity":"a123"},
+    "node_modules/a":{"version":"1.2.3","integrity":"a123"},
+    "node_modules/c":{"version":"3.4.5","dependencies":{"a":"1"}},
+    "node_modules/c/node_modules/a":{"version":"1.2.3","integrity":"a123"},
+    "node_modules/b":{"version":"2.3.4","dependencies":{"a":"1","c":"2","d":"3"}},
+    "node_modules/b/node_modules/a":{"version":"1.9.99"},
+    "node_modules/b/node_modules/e":{"version":"2.3.4","integrity":"y"},
+    "node_modules/b/node_modules/c":{"version":"2.3.4","dependencies":{"a":"2"}},
+    "node_modules/b/node_modules/c/node_modules/a":{"version":"2.3.99","dependencies":{"e":"2"},"integrity":"a2399"},
+    "node_modules/b/node_modules/c/node_modules/a/node_modules/e":{"version":"2.0.1","integrity":"x"},
+    "node_modules/b/node_modules/d":{"version":"3.4.5","dependencies":{"a":"3"}},
+    "node_modules/b/node_modules/d/node_modules/a":{"version":"3.4.5"},
+    "node_modules/extraneous":{"version":"1.2.3"},
+    "packages/top":{"name":"top","version":"1.2.3","dependencies":{"a":"1"}},
+    "packages/top/node_modules/a":{"version":"1.0.0"}
+    }));
+    let mut expected = vec![
+        "node_modules/wrapper/node_modules/a",
+        "node_modules/c/node_modules/a",
+        "node_modules/b/node_modules/e",
+        "node_modules/b/node_modules/c/node_modules/a/node_modules/e",
+        "packages/top/node_modules/a",
+    ];
+    for prefer in [false, true] {
+        if prefer {
+            expected.push("node_modules/b/node_modules/a");
+        }
+        expected.sort_unstable();
+        let mut actual = tree
+            .inventory
+            .iter()
+            .filter(|(loc, _)| tree.can_dedupe(loc, prefer, false))
+            .map(|(loc, _)| loc)
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn explicit_request_accepts_compatible_older_provider() {
+    let tree = graph(json!({
+    "":{"name":"root","version":"1.0.0"},
+    "node_modules/dup":{"version":"1.0.0","dependencies":{"dup":"*"}},
+    "node_modules/dup/node_modules/dup":{"version":"2.0.0"}
+    }));
+    let loc = "node_modules/dup/node_modules/dup";
+    assert!(!tree.can_dedupe(loc, false, false));
+    assert!(tree.can_dedupe(loc, false, true));
+}
+
+#[test]
+fn dedupe_workspace_copies_preserves_links_and_incompatible_versions() {
+    let mut tree = graph(json!({
+    "":{"workspaces":["packages/*"],"dependencies":{"a":"1"}},
+    "node_modules/a":{"version":"1.1.2"},
+    "node_modules/x":{"link":true,"resolved":"packages/x"},
+    "node_modules/z":{"link":true,"resolved":"packages/z"},
+    "packages/x":{"name":"x","version":"1.0.0","dependencies":{"a":"1.1"}},
+    "packages/x/node_modules/a":{"version":"1.1.0"},
+    "packages/z":{"name":"z","version":"1.2.3","dependencies":{"a":"2"}},
+    "packages/z/node_modules/a":{"version":"2.0.0"}
+    }));
+    assert_eq!(tree.dedupe().unwrap(), 1);
+    assert_eq!(
+        tree.inventory.get("packages/x").unwrap().edges_out["a"]
+            .to
+            .as_deref(),
+        Some("node_modules/a")
+    );
+    assert_eq!(
+        tree.inventory.get("packages/z").unwrap().edges_out["a"]
+            .to
+            .as_deref(),
+        Some("packages/z/node_modules/a")
+    );
+    for name in ["x", "z"] {
+        let link = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+        assert_eq!(link.target.as_ref(), Some(&format!("packages/{name}")));
+    }
+    assert_eq!(tree.dedupe().unwrap(), 0);
+}

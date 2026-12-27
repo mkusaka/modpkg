@@ -93,21 +93,34 @@ impl Shrinkwrap {
         {
             return Ok(text.to_owned());
         }
-        let indent = stripped
-            .lines()
-            .find_map(|line| {
-                let trimmed = line.trim_start_matches([' ', '\t']);
-                (trimmed.starts_with('"') && trimmed.len() < line.len())
-                    .then(|| &line[..(line.len() - trimmed.len()).min(10)])
-            })
-            .unwrap_or("  ");
+        let indent = Self::detect_indent(stripped).unwrap_or("  ");
         let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        Self::stringify(data, indent, newline, stripped.len() != text.len())
+    }
+
+    pub(super) fn detect_indent(text: &str) -> Option<&str> {
+        text.lines().find_map(|line| {
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            (trimmed.starts_with('"') && trimmed.len() < line.len())
+                .then(|| &line[..(line.len() - trimmed.len()).min(10)])
+        })
+    }
+
+    pub(super) fn stringify(
+        data: &Value,
+        indent: &str,
+        newline: &str,
+        bom: bool,
+    ) -> Result<String, Error> {
         let mut ordered = data.clone();
         sort(&mut ordered);
+        if indent.is_empty() {
+            return serde_json::to_string(&ordered).map_err(|e| Error::new("EJSON", e.to_string()));
+        }
         let pretty = serde_json::to_string_pretty(&ordered)
             .map_err(|e| Error::new("EJSON", e.to_string()))?;
         let mut rendered = String::with_capacity(pretty.len() + 1);
-        if stripped.len() != text.len() {
+        if bom {
             rendered.push('\u{feff}');
         }
         for line in pretty.lines() {

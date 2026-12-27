@@ -235,6 +235,11 @@ fn array_selectors() {
     );
     check(r#"{"a":{"b":1}}"#, &[Recursive, Key("a")], json!([{"b":1}]));
     check("[10,11]", &[Index(1)], json!([11]));
+    check(
+        r#"{"a":{"b":{"c":1},"d":2}}"#,
+        &[Key("a"), Recursive, Undefined],
+        json!([]),
+    );
 }
 #[test]
 fn streaming_arrives_before_end() {
@@ -302,4 +307,120 @@ fn streaming_auth_failure_emits_no_values() {
     })
     .unwrap_err();
     assert_eq!(details(&e).code, "EOTP");
+}
+
+#[test]
+fn exported_auth() {
+    use modpkg_npm_registry_fetch::get_auth;
+    assert!(
+        get_auth("https://example.org/", &Config::default())
+            .unwrap()
+            .is_none()
+    );
+    assert!(get_auth("", &Config::default()).is_err());
+}
+
+#[test]
+fn ignore_body_and_errors() {
+    use modpkg_npm_registry_fetch::{GetOptions, get_with_options};
+    let options = GetOptions {
+        ignore_body: true,
+        ..Default::default()
+    };
+    let c = Config::default();
+    let u = response("/hello", "200 OK", "", r#"{"hello":"world"}"#);
+    assert!(get_with_options(&u, &c, &options).unwrap().is_none());
+    let u = serve("/bad", |s| {
+        write!(
+            s,
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 200\r\nConnection: close\r\n\r\npartial"
+        )
+        .unwrap()
+    });
+    let err = get_with_options(&u, &c, &options).unwrap_err();
+    assert_eq!(details(&err).code, "E400");
+    assert!(details(&err).body.is_empty());
+    let err = get_error(&response("/bad", "400 Bad Request", "", "ok"));
+    assert_eq!(details(&err).body, b"ok");
+    assert_eq!(details(&err).code, "E400");
+}
+
+#[test]
+fn pre_aborted_get() {
+    use modpkg_npm_registry_fetch::{GetOptions, get_with_options};
+    let signal = std::sync::atomic::AtomicBool::new(true);
+    let options = GetOptions {
+        signal: Some(&signal),
+        ..Default::default()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let err = get_with_options(
+        &format!("http://{}/hello", listener.local_addr().unwrap()),
+        &Config::default(),
+        &options,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(err.to_string(), "AbortError");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn response_events() {
+    use modpkg_npm_registry_fetch::{GetOptions, get_with_options};
+    let logs = std::cell::RefCell::new(Vec::new());
+    let record = |level: &str, title: &str, msg: &str| {
+        logs.borrow_mut().push(format!("{level} {title} {msg}"))
+    };
+    let options = GetOptions {
+        log: Some(&record),
+        ..Default::default()
+    };
+    let u = serve("/foo/bar/baz", |s| {
+        write!(s,"HTTP/1.1 200 OK\r\nnpm-notice: npm <3 u\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap()
+    });
+    assert_eq!(
+        get_with_options(&u, &Config::default(), &options)
+            .unwrap()
+            .unwrap(),
+        b"ok"
+    );
+    let bad = serve("/oops", |s| {
+        write!(s,"HTTP/1.1 400 Bad Request\r\nx-fetch-attempts: 3\r\na: 1\r\nset-cookie: hidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap()
+    });
+    let err = get_with_options(&bad, &Config::default(), &options).unwrap_err();
+    assert_eq!(details(&err).status, 400);
+    assert_eq!(details(&err).headers["a"], "1");
+    assert!(!details(&err).headers.contains_key("missing"));
+    assert!(!format!("{err:?}").contains("hidden"));
+    let logs = logs.borrow();
+    assert_eq!(logs[0], "notice  npm <3 u");
+    assert!(logs[1].starts_with(&format!("http fetch GET 200 {u} ")));
+    assert!(logs[1].ends_with("ms"));
+    assert!(logs[2].ends_with("attempt #3"));
+    assert!(logs.iter().all(|s| !s.contains("hidden")));
+}
+
+#[test]
+fn json_stream_error() {
+    use json_stream::JsonStreamError;
+    let e = JsonStreamError::new(io::Error::other("error"));
+    assert_eq!(e.name(), "JSONStreamError");
+    assert_eq!(e.to_string(), "error");
+    let u = response("/hello", "200 OK", "", "not json");
+    let err = json_stream::stream(&u, &Config::default(), Some("*"), |_, _| {
+        panic!("unexpected item")
+    })
+    .unwrap_err();
+    let parse = err
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<JsonStreamError>()
+        .unwrap();
+    assert_eq!(parse.name(), "JSONStreamError");
+    assert!(parse.to_string().contains("line 1, column 2"));
 }

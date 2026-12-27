@@ -22,3 +22,6 @@ modpkg-config = { path = "../config" }
 modpkg-npm-registry-fetch = { path = "../npm-registry-fetch" }
 base64 = "0.22"
 url = "2"
+
+[dev-dependencies]
+tempfile = "3"

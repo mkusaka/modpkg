@@ -12,6 +12,8 @@ pub struct HttpError {
     pub method: &'static str,
     pub package: Option<String>,
     pub body: Vec<u8>,
+    /// Untrusted response headers. Excluded from Debug and Display.
+    pub headers: ureq::http::HeaderMap,
     uri: String,
 }
 
@@ -118,6 +120,7 @@ pub(super) fn response(
         code,
         package: spec.map(str::to_owned).or_else(|| package(url)),
         body,
+        headers: std::mem::take(res.headers_mut()),
         uri: uri.into(),
     })
 }

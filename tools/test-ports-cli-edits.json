@@ -1,0 +1,15 @@
+[
+  ["cli", "test/lib/commands/uninstall.js", 21, "remove single installed lib", "tests/edits.rs::remove_single_library"],
+  ["cli", "test/lib/commands/uninstall.js", 86, "remove multiple installed libs", "tests/edits.rs::remove_multiple_libraries_without_manifest"],
+  ["cli", "test/lib/commands/uninstall.js", 146, "rejects an arg with a version spec", "tests/edits.rs::reject_versioned_edit_args_before_removing_any_package"],
+  ["cli", "test/lib/commands/uninstall.js", 174, "no args local", "tests/edits.rs::local_removal_requires_name"],
+  ["cli", "test/lib/commands/uninstall.js", 184, "no args global", "tests/edits.rs::global_removal_infers_local_project"],
+  ["cli", "test/lib/commands/uninstall.js", 208, "no args global but no package.json", "tests/edits.rs::missing_global_project_reports_usage"],
+  ["cli", "test/lib/commands/uninstall.js", 219, "non ENOENT error reading from localPrefix package.json", "tests/edits.rs::malformed_global_project_reports_parse_error"],
+  ["cli", "test/lib/commands/uninstall.js", 232, "completion", "tests/edits.rs::uninstall_completion_lists_installed_directories"],
+  ["cli", "test/lib/commands/uninstall.js", 246, "uninstall threads allowScripts policy through to arborist", "tests/edits.rs::uninstall_threads_allow_scripts"],
+  ["cli", "test/lib/commands/update.js", 40, "no args", "tests/edits.rs::update_all_by_default_without_changing_manifest"],
+  ["cli", "test/lib/commands/update.js", 52, "with args", "tests/edits.rs::update_selected_name_and_save"],
+  ["cli", "test/lib/commands/update.js", 83, "completion", "tests/edits.rs::update_completion_lists_installed_packages"],
+  ["cli", "test/lib/commands/update.js", 99, "update threads allowScripts policy through to arborist", "tests/edits.rs::update_threads_allow_scripts"]
+]

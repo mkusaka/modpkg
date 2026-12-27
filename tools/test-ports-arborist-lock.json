@@ -1,0 +1,21 @@
+[
+  ["arborist", "test/shrinkwrap.js", 34, "path defaults to .", "tests/lock_ports.rs::default_path"],
+  ["arborist", "test/shrinkwrap.js", 39, "load and change lockfileVersion", "tests/lock_ports.rs::load_and_change_version"],
+  ["arborist", "test/shrinkwrap.js", 55, "load and then reset gets empty lockfile", "tests/lock_ports.rs::reset_preserves_disk_state"],
+  ["arborist", "test/shrinkwrap.js", 68, "starting out with a reset lockfile is an empty lockfile", "tests/lock_ports.rs::reset_preserves_disk_state"],
+  ["arborist", "test/shrinkwrap.js", 95, "reset in a bad dir gets an empty lockfile with no lockfile version", "tests/lock_ports.rs::missing_and_null_files"],
+  ["arborist", "test/shrinkwrap.js", 124, "loading in bad dir gets empty lockfile", "tests/lock_ports.rs::missing_and_null_files"],
+  ["arborist", "test/shrinkwrap.js", 135, "failure to parse json gets empty lockfile", "tests/lock_ports.rs::invalid_json_only_resets_editor"],
+  ["arborist", "test/shrinkwrap.js", 147, "loading in empty dir gets empty lockfile", "tests/lock_ports.rs::empty_root_uses_directory_name"],
+  ["arborist", "test/shrinkwrap.js", 600, "if save fails, it does throw, if not a hidden lockfile", "tests/lock_ports.rs::missing_and_null_files"],
+  ["arborist", "test/shrinkwrap.js", 607, "save lockfile to root directory", "tests/lock_ports.rs::dependency_free_save_formats"],
+  ["arborist", "test/shrinkwrap.js", 619, "load the unindented file, and generate expected contents", "tests/lock_ports.rs::dependency_free_save_formats"],
+  ["arborist", "test/shrinkwrap.js", 634, "load the unindented file, and save it back default", "tests/lock_ports.rs::dependency_free_save_formats"],
+  ["arborist", "test/shrinkwrap.js", 646, "load file, and save it with a custom format", "tests/lock_ports.rs::dependency_free_save_formats"],
+  ["arborist", "test/shrinkwrap.js", 662, "just read and write back", "tests/lock_ports.rs::load_and_change_version"],
+  ["arborist", "test/shrinkwrap.js", 669, "write back with pending changes", "tests/lock_ports.rs::pending_changes"],
+  ["arborist", "test/shrinkwrap.js", 694, "ignore npm-shrinkwrap.json at the project root", "tests/lock_ports.rs::ignore_npm_shrinkwrap"],
+  ["arborist", "test/shrinkwrap.js", 833, "handle missing dependencies object without borking", "tests/lock_ports.rs::delete_without_legacy_dependencies"],
+  ["arborist", "test/shrinkwrap.js", 1015, "load a fresh hidden lockfile", "tests/lock_ports.rs::reset_fresh_hidden_lock"],
+  ["arborist", "test/shrinkwrap.js", 1702, "load an ancient lockfile", "tests/lock_ports.rs::ancient_lockfile"]
+]

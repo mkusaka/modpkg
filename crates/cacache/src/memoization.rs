@@ -77,7 +77,13 @@ impl Memo {
         self.items.back()
     }
 
-    fn store(&mut self, cache: &Path, name: &str, entry: Option<Value>, data: Arc<[u8]>) {
+    pub(crate) fn store(
+        &mut self,
+        cache: &Path,
+        name: &str,
+        entry: Option<Value>,
+        data: Arc<[u8]>,
+    ) {
         self.take(cache, name, entry.is_none());
         self.push(Item {
             cache: cache.to_owned(),

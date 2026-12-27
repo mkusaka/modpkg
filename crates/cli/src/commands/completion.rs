@@ -85,8 +85,23 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             }
             return Ok(());
         }
+        if cmd == Some("update")
+            && let Ok(tree) =
+                modpkg_arborist::Arborist::new(super::prefix::local_prefix()?).load_actual()
+        {
+            candidates.extend(
+                tree.inventory
+                    .iter()
+                    .filter(|(path, _)| !path.is_empty())
+                    .map(|(_, node)| node.name.clone()),
+            );
+        }
+        if cmd == Some("uninstall") {
+            let modules = super::prefix::local_prefix()?.join("node_modules");
+            candidates.extend(super::global::installed_names(&modules, false)?);
+        }
         let fields: &[&str] = match cmd {
-            Some("uninstall" | "update" | "explain" | "ls") => &[
+            Some("explain" | "ls") => &[
                 "dependencies",
                 "devDependencies",
                 "optionalDependencies",

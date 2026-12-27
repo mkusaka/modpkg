@@ -27,7 +27,9 @@ def archive(name):
         for filename, data in [
             ("package.json", json.dumps({"name": name, "version": "1.0.0"}).encode()),
             ("index.js", b"module.exports = 42\n"),
-        ]:
+        ] + [(f"lib/part-{i}.js", hashlib.shake_256(f"{name}-{i}".encode()).hexdigest(
+            (args.file_bytes + 1) // 2
+        )[:args.file_bytes].encode()) for i in range(args.extra_files)]:
             info = tarfile.TarInfo("package/" + filename)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
@@ -108,6 +110,8 @@ parser.add_argument("oracle", type=Path)
 parser.add_argument("--bun", type=Path, help="Also compare Bun importing the npm lock")
 parser.add_argument("--resources", action="store_true", help="Collect per-child RSS, CPU and block I/O on Linux or macOS")
 parser.add_argument("--compare-serial", action="store_true")
+parser.add_argument("--extra-files", type=int, default=0, help="Additional files per package")
+parser.add_argument("--file-bytes", type=int, default=4096, help="Bytes per additional file")
 parser.add_argument("--count", type=int, default=50)
 parser.add_argument("--unique", type=int, help="Number of distinct archives shared by aliases")
 parser.add_argument("--runs", type=int, default=5)
@@ -117,6 +121,8 @@ parser.add_argument("--delay-ms", type=int, default=0, help="Loopback response d
 args = parser.parse_args()
 if args.resources and sys.platform not in ("linux", "darwin"):
     parser.error("--resources requires Linux or macOS")
+if args.extra_files < 0 or args.file_bytes < 1:
+    parser.error("extra files must be nonnegative and file size positive")
 if args.delay_ms < 0:
     parser.error("delay must be nonnegative")
 if min(args.count, args.runs, args.delay_every) < 1:
@@ -170,6 +176,7 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
         if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
+                              extra_files=args.extra_files, file_bytes=args.file_bytes,
                               unique=unique, requests=requests, delay_every=args.delay_every,
                               resources=resources if args.resources else None,
                               median_ms=statistics.median(times), samples_ms=times)))

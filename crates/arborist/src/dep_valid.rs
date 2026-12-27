@@ -247,10 +247,10 @@ impl Tree {
         if target.name != edge.name {
             return false;
         }
-        let accept = self
-            .inventory
-            .get(&edge.from)
-            .and_then(|source| source.package["acceptDependencies"][&edge.name].as_str());
+        let Some(source) = self.inventory.get(&edge.from) else {
+            return false;
+        };
+        let accept = source.package["acceptDependencies"][&edge.name].as_str();
         let satisfies = |spec: &str| target.check_dependency(Some(spec), accept).unwrap_or(false);
         let Some(key) = edge.override_key.as_deref() else {
             return satisfies(&edge.spec);
@@ -258,6 +258,6 @@ impl Tree {
         if self.is_archive_member(target) {
             return satisfies(&edge.raw_spec);
         }
-        satisfies(&edge.spec) || (satisfies(&edge.raw_spec) && !target.dep_valid(key))
+        satisfies(&edge.spec) || (satisfies(&edge.raw_spec) && !satisfies(key))
     }
 }

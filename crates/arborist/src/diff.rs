@@ -389,3 +389,182 @@ pub(crate) fn retain_payload(
     }
     Ok(())
 }
+
+/// A version-only registry entry can already be installed even if the
+/// hidden lock is absent. Preserve that payload on incremental edits, while
+/// keeping nested packages under the control of their own Diff entries.
+pub(crate) fn stage_version_only(
+    root: &Path,
+    node: &crate::Node,
+    dest: &Path,
+) -> std::io::Result<bool> {
+    if node.version.is_none()
+        || node.target.is_some()
+        || node.registry_names.as_slice() != [node.package_name()]
+        || node.has_install_script()
+        || [
+            "integrity",
+            "resolved",
+            "patched",
+            "inBundle",
+            "bundleDependencies",
+            "bundledDependencies",
+        ]
+        .iter()
+        .any(|key| node.package.get(*key).is_some())
+    {
+        return Ok(false);
+    }
+    let mut source = root.to_path_buf();
+    for part in node.location.split('/') {
+        source.push(part);
+        if !source.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Ok(false);
+        }
+    }
+    let manifest = source.join("package.json");
+    if !manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Ok(false);
+    }
+    let Some(pkg) = fs::read(manifest)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        return Ok(false);
+    };
+    if pkg["name"] != node.package_name()
+        || pkg["version"] != node.package["version"]
+        || !same_source(&pkg, &node.package)
+        || [
+            "bin",
+            "scripts",
+            "bundleDependencies",
+            "bundledDependencies",
+            "_resolved",
+        ]
+        .iter()
+        .any(|key| pkg.get(*key).is_some())
+        || pkg["directories"]["bin"].is_string()
+        || source.join("binding.gyp").try_exists()?
+        || [
+            "dependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "peerDependenciesMeta",
+        ]
+        .iter()
+        .any(|key| !same_declarations(&pkg[key], &node.package[key]))
+    {
+        return Ok(false);
+    }
+
+    // Check the entire candidate before writing to the empty stage. Never
+    // follow a local link or copy a socket, device, pipe or nested installation.
+    let mut pending = vec![std::path::PathBuf::new()];
+    let mut files = Vec::new();
+    let mut directories = Vec::new();
+    while let Some(rel) = pending.pop() {
+        for entry in fs::read_dir(source.join(&rel))? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.eq_ignore_ascii_case(std::ffi::OsStr::new("node_modules")) {
+                if !rel.as_os_str().is_empty() {
+                    return Ok(false);
+                }
+                continue;
+            }
+            let path = rel.join(name);
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(path.clone());
+                directories.push(path);
+            } else if kind.is_file() {
+                files.push(path);
+            } else {
+                return Ok(false);
+            }
+        }
+    }
+    for path in &directories {
+        fs::create_dir(dest.join(path))?;
+    }
+    for path in files {
+        let mut input = fs::File::open(source.join(&path))?;
+        let mut output = fs::File::create_new(dest.join(path))?;
+        std::io::copy(&mut input, &mut output)?;
+        output.set_permissions(ordinary_permissions(input.metadata()?))?;
+    }
+    for path in directories.iter().rev() {
+        fs::set_permissions(
+            dest.join(path),
+            ordinary_permissions(source.join(path).metadata()?),
+        )?;
+    }
+    Ok(true)
+}
+
+fn ordinary_permissions(meta: fs::Metadata) -> fs::Permissions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(meta.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    meta.permissions()
+}
+
+#[cfg(test)]
+mod version_only {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_retain_unpinned_plain_registry_payloads() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("node_modules/a");
+        fs::create_dir_all(source.join("node_modules/b")).unwrap();
+        fs::create_dir(source.join("lib")).unwrap();
+        fs::write(source.join("lib/index.js"), "original").unwrap();
+        let pkg = json!({"name":"a", "version":"1.0.0"});
+        let mut node = crate::Node::new("node_modules/a", pkg.clone()).unwrap();
+        node.registry_names.push("a".into());
+        let dest = tempfile::tempdir().unwrap();
+        let stage =
+            |node: &crate::Node| stage_version_only(root.path(), node, dest.path()).unwrap();
+        for bad in [
+            json!({"version":"2.0.0"}),
+            json!({"name":"alias"}),
+            json!({"bin":"cli.js"}),
+            json!({"scripts":{"postinstall":"exit 1"}}),
+            json!({"dependencies":{"b":"1"}}),
+        ] {
+            let mut actual = pkg.clone();
+            actual
+                .as_object_mut()
+                .unwrap()
+                .extend(bad.as_object().unwrap().clone());
+            fs::write(source.join("package.json"), actual.to_string()).unwrap();
+            assert!(!stage(&node));
+        }
+        fs::write(source.join("package.json"), pkg.to_string()).unwrap();
+        for key in ["integrity", "resolved", "patched", "inBundle"] {
+            node.package[key] = json!("pin");
+            assert!(!stage(&node));
+            node.package.as_object_mut().unwrap().remove(key);
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("package.json", source.join("link")).unwrap();
+            assert!(!stage(&node));
+            fs::remove_file(source.join("link")).unwrap();
+        }
+        assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 0);
+        assert!(stage(&node));
+        assert!(!dest.path().join("node_modules").exists());
+        fs::write(dest.path().join("lib/index.js"), "changed").unwrap();
+        assert_eq!(
+            fs::read_to_string(source.join("lib/index.js")).unwrap(),
+            "original"
+        );
+    }
+}

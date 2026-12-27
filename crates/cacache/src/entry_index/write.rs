@@ -17,7 +17,7 @@ pub struct EntryOptions {
     pub metadata: Option<Value>,
 }
 
-pub(super) fn line(item: &Value) -> Result<String> {
+pub(crate) fn line(item: &Value) -> Result<String> {
     let body = item.to_string();
     let hash = from_data(body.as_bytes(), "sha1")?.hex_digest();
     Ok(format!("\n{hash}\t{body}"))
@@ -60,8 +60,15 @@ pub fn insert(
     if let Some(meta) = options.metadata {
         entry["metadata"] = meta;
     }
-    match append(cache, key, &entry) {
-        Ok(()) => Ok(integrity.map(|_| super::format_entry(cache, entry))),
+    let result = append(cache, key, &entry);
+    inserted(cache, entry, result)
+}
+
+fn inserted(cache: &Path, entry: Value, result: Result<()>) -> Result<Option<Value>> {
+    match result {
+        Ok(()) => Ok(entry["integrity"]
+            .is_string()
+            .then(|| super::format_entry(cache, entry))),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -116,4 +123,25 @@ pub fn compact(
         .into_iter()
         .map(|entry| super::format_entry(cache, entry))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ignore_missing_bucket_on_append() {
+        let entry = json!({"key":"a","integrity":"sha1-foo"});
+        let cache = Path::new("fixture");
+        assert!(
+            inserted(cache, entry.clone(), Err(ErrorKind::NotFound.into()))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            inserted(cache, entry, Err(ErrorKind::PermissionDenied.into()))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::PermissionDenied
+        );
+    }
 }

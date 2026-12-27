@@ -191,6 +191,27 @@ pub(super) fn extract_node(
     node: &modpkg_arborist::Node,
     dest: &Path,
 ) -> Result<(), Error> {
+    extract_with_cache(cfg, root, node, dest, None)
+}
+
+fn extract_with_cache(
+    cfg: &modpkg_config::Config,
+    root: &serde_json::Value,
+    node: &modpkg_arborist::Node,
+    dest: &Path,
+    cache: Option<&modpkg_pacote::extracted::ExtractionCache>,
+) -> Result<(), Error> {
+    let unpack = |data: &[u8]| {
+        match cache {
+            Some(cache) => cache.extract(
+                node.package["integrity"].as_str().unwrap_or_default(),
+                data,
+                dest,
+            ),
+            None => modpkg_pacote::extract(data, dest),
+        }
+        .map_err(|e| Error::new("ETAR", e.to_string()))
+    };
     // Derive the registry from a validated incoming edge. A missing URL
     // never authorizes replacing a digest already pinned in the lock.
     if node.package.get("resolved").is_none() {
@@ -214,8 +235,7 @@ pub(super) fn extract_node(
             // any corresponding packument. This also supports offline ci.
             match modpkg_cacache::read(&cfg.cache(), &key) {
                 Ok(bytes) => {
-                    return modpkg_pacote::extract(&bytes, dest)
-                        .map_err(|e| Error::new("ETAR", e.to_string()));
+                    return unpack(&bytes);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) if e.kind() == std::io::ErrorKind::InvalidData && !cfg.offline() => {}
@@ -249,11 +269,10 @@ pub(super) fn extract_node(
                     .ok_or_else(|| Error::new("EINTEGRITY", name))?;
                 let bytes = modpkg_pacote::remote::version_tarball(cfg, &url, sri)
                     .map_err(|e| Error::new("EFETCH", format!("{name}: {e}")))?;
-                return modpkg_pacote::extract(&bytes, dest)
-                    .map_err(|e| Error::new("ETAR", e.to_string()));
+                return unpack(&bytes);
             }
         }
-        return extract_node(cfg, root, &hydrated, dest);
+        return extract_with_cache(cfg, root, &hydrated, dest, cache);
     }
     let url = node.package["resolved"]
         .as_str()
@@ -325,7 +344,7 @@ pub(super) fn extract_node(
         registry_download(cfg, target, url, sri).map(|(_, data)| data)
     }
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
-    modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
+    unpack(&data)
 }
 pub(super) fn script_arborist(
     cfg: &modpkg_config::Config,
@@ -377,7 +396,10 @@ fn reify_selected(
         )?;
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
-    let extract = |node: &modpkg_arborist::Node, dest: &Path| extract_node(cfg, &root, node, dest);
+    let cache = modpkg_pacote::extracted::ExtractionCache::default();
+    let extract = |node: &modpkg_arborist::Node, dest: &Path, reuse: bool| {
+        extract_with_cache(cfg, &root, node, dest, reuse.then_some(&cache))
+    };
     let mut arb = script_arborist(cfg, command)?
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     if command == "ci" {
@@ -423,7 +445,7 @@ fn reify_selected(
                 .unwrap_or(if cfg.offline() { "1" } else { "8" })
                 .parse::<usize>()
                 .map_err(|_| "Invalid maxsockets")?;
-            arb.reify_parallel_with_metadata(tree, options, limit, extract, |edge| {
+            arb.reify_parallel_with_reuse(tree, options, limit, extract, |edge| {
                 // Arborist only requests verified v1 registry identities and
                 // direct file declarations, never a URL taken from the lock.
                 if edge.spec.starts_with("file:") || edge.spec.starts_with("./") {

@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/node.js", 2429, "canDedupe()", "tests/workspace_dedupe.rs::can_dedupe"],
+  ["arborist", "test/node.js", 2604, "canDedupe returns true when explicitRequest is true regardless of other conditions", "tests/workspace_dedupe.rs::explicit_request_accepts_compatible_older_provider"]
+]

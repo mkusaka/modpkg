@@ -9,6 +9,7 @@ use std::{
     io::{self, Error, ErrorKind, Result, Write},
     path::{Path, PathBuf},
 };
+pub(crate) use write::line;
 pub use write::{EntryOptions, compact, delete, insert};
 pub const HTTP_KEY: &str = "make-fetch-happen:request-cache:";
 
@@ -184,4 +185,29 @@ pub fn listing(cache: &Path) -> Result<impl Iterator<Item = Value> + use<'_>> {
     Ok(ls(cache)?
         .into_values()
         .map(|item| format_entry(cache, item)))
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    #[test]
+    fn listing_file_errors() {
+        let cache = tempfile::tempdir().unwrap();
+        let path = cache.path().join("bucket");
+        // A bucket may disappear after the directory listing.
+        assert!(existing_entries(&path).unwrap().is_empty());
+        fs::create_dir(&path).unwrap();
+        assert_ne!(
+            existing_entries(&path).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+    }
+    #[test]
+    fn listing_directory_errors() {
+        let cache = tempfile::tempdir().unwrap();
+        let path = cache.path().join("unexpected-file");
+        fs::write(&path, "content").unwrap();
+        let err = scan(&path, 0, &mut BTreeMap::new()).unwrap_err();
+        assert_ne!(err.kind(), ErrorKind::NotFound);
+    }
 }

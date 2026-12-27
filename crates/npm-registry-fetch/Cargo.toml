@@ -10,6 +10,7 @@ ureq = "3"
 url = "2"
 modpkg-config = { path = "../config" }
 base64 = "0.22"
+flate2 = "1"
 
 modpkg-cacache = { path = "../cacache" }
 modpkg-ssri = { path = "../ssri" }

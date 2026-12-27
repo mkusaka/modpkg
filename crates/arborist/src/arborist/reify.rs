@@ -689,6 +689,25 @@ impl Arborist {
         options: ReifyOptions,
         limit: usize,
         extract: impl Fn(&Node, &Path) -> Result<(), Error> + Sync,
+        fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
+    ) -> Result<(Tree, bool), Error> {
+        self.reify_parallel_with_reuse(
+            ideal,
+            options,
+            limit,
+            |node, dest, _| extract(node, dest),
+            fetch,
+        )
+    }
+
+    /// The reuse hint describes repeated pins, not permission to bypass
+    /// source policy, digest verification or per-destination patching.
+    pub fn reify_parallel_with_reuse(
+        &self,
+        ideal: Option<Tree>,
+        options: ReifyOptions,
+        limit: usize,
+        extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
         mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
     ) -> Result<(Tree, bool), Error> {
         let incremental = ideal.is_some();
@@ -702,6 +721,24 @@ impl Arborist {
                 tree.inflate_legacy(&[], &mut fetch);
                 tree
             }
+        };
+        let repeated = {
+            let mut seen = std::collections::HashSet::new();
+            let mut repeated = std::collections::HashSet::new();
+            for (_, node) in tree.inventory.iter() {
+                if let Some(pin) = node.package["integrity"].as_str() {
+                    if !seen.insert(pin) && !repeated.contains(pin) {
+                        repeated.insert(pin.to_owned());
+                    }
+                }
+            }
+            repeated
+        };
+        let extract = |node: &Node, dest: &Path| {
+            let reuse = node.package["integrity"]
+                .as_str()
+                .is_some_and(|pin| repeated.contains(pin));
+            extract(node, dest, reuse)
         };
         let workers = limit.clamp(1, 16);
         // Keep the serial path incremental. Parallel batches can queue several
@@ -898,6 +935,7 @@ impl Arborist {
         for level in nodes.chunk_by(|a, b| a.0.matches('/').count() == b.0.matches('/').count()) {
             for batch in level.chunks(limit) {
                 let mut jobs = Vec::new();
+                let mut reused = std::collections::HashSet::new();
                 for &(location, node) in batch {
                     if inert.contains(location) || tree.is_archive_member(node) {
                         continue;
@@ -906,12 +944,40 @@ impl Arborist {
                     fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
                     fs::create_dir(&dest).map_err(io_error)?;
                     attempted_extraction = true;
+                    if uncached
+                        && crate::diff::stage_version_only(&self.path, node, &dest)
+                            .map_err(io_error)?
+                    {
+                        reused.insert(location);
+                    }
                     jobs.push((node, dest));
                 }
                 let results = if jobs.is_empty() {
                     Vec::new()
-                } else {
+                } else if reused.is_empty() {
                     extract(&jobs)
+                } else {
+                    // Publish results in the original order, including retained siblings.
+                    let missing: Vec<_> = jobs
+                        .iter()
+                        .filter(|(node, _)| !reused.contains(node.location.as_str()))
+                        .cloned()
+                        .collect();
+                    let mut fetched = if missing.is_empty() {
+                        Vec::new()
+                    } else {
+                        extract(&missing)
+                    }
+                    .into_iter();
+                    jobs.iter()
+                        .map(|(node, _)| {
+                            if reused.contains(node.location.as_str()) {
+                                Ok(())
+                            } else {
+                                fetched.next().expect("one result per job")
+                            }
+                        })
+                        .collect()
                 };
                 let bundled = batch
                     .iter()
@@ -953,6 +1019,7 @@ impl Arborist {
                         return Err(Error::new("EINVALIDPACKAGEDATA", location));
                     }
                     if uncached
+                        && !reused.contains(location)
                         && !tree.is_archive_member(node)
                         && node.package["patched"].is_null()
                         && (options.ignore_scripts

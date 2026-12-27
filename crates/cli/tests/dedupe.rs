@@ -1,0 +1,103 @@
+//! Formatting and lock-free previews for npm dedupe.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, command: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([command, "--package-lock-only", "--json", "--offline"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn preserve_lock_format_and_extra_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({"name":"fixture","dependencies":{"x":"1","a":"1"}});
+    let lock = json!({"lockfileVersion":3,"extra":{"retain":true},"packages":{
+ "":pkg,"node_modules/x":{"version":"1.0.0"},"node_modules/a":{"version":"1.0.0","dependencies":{"x":"1"}},"node_modules/a/node_modules/x":{"version":"1.1.0"}}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let file = root.join("package-lock.json");
+    let source = format!(
+        "\u{feff}{}\r\n",
+        serde_json::to_string_pretty(&lock)
+            .unwrap()
+            .replace("  ", "\t")
+            .replace('\n', "\r\n")
+    );
+    fs::write(&file, &source).unwrap();
+    let result = run(root, "dedupe");
+    assert!(result.status.success(), "{result:?}");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("\u{feff}{\r\n\t\"name\":"));
+    assert!(text.ends_with("\r\n"));
+    assert!(!text.replace("\r\n", "").contains('\n'));
+    let data: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap();
+    assert_eq!(data["extra"], lock["extra"]);
+    assert!(
+        data["packages"]
+            .get("node_modules/a/node_modules/x")
+            .is_none()
+    );
+    assert!(run(root, "dedupe").status.success());
+    assert_eq!(text, fs::read_to_string(&file).unwrap());
+}
+
+#[test]
+fn missing_lock_preview_does_not_invent_a_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("package-lock.json");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for command in ["dedupe", "find-dupes"] {
+        let result = run(root, command);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()["removed"],
+            0
+        );
+        assert!(!path.exists());
+    }
+    let nested = root.join("node_modules/a/node_modules/x");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(root.join("node_modules/x")).unwrap();
+    for (loc, pkg) in [
+        (
+            "",
+            json!({"name":"project","dependencies":{"a":"1","x":"1"}}),
+        ),
+        (
+            "node_modules/a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"x":"1"}}),
+        ),
+        ("node_modules/x", json!({"name":"x","version":"1.0.0"})),
+        (
+            "node_modules/a/node_modules/x",
+            json!({"name":"x","version":"1.0.0"}),
+        ),
+    ] {
+        fs::write(root.join(loc).join("package.json"), pkg.to_string()).unwrap();
+    }
+    let preview = run(root, "find-dupes");
+    assert!(preview.status.success(), "{preview:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&preview.stdout).unwrap()["removed"],
+        1
+    );
+    let result = run(root, "dedupe");
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("ENOLOCK"));
+    assert!(nested.exists() && !path.exists());
+    fs::write(&path, "bad data").unwrap();
+    assert!(!run(root, "find-dupes").status.success());
+    assert_eq!(fs::read_to_string(path).unwrap(), "bad data");
+}

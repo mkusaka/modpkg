@@ -8,6 +8,26 @@ use serde::de::{
 use serde_json::{Value, json};
 use std::{fmt, io};
 
+/// Parser failures remain distinguishable from transport and HTTP errors.
+#[derive(Debug)]
+pub struct JsonStreamError(String);
+
+impl JsonStreamError {
+    pub fn new(error: impl fmt::Display) -> Self {
+        Self(error.to_string())
+    }
+    pub fn name(&self) -> &'static str {
+        "JSONStreamError"
+    }
+}
+
+impl fmt::Display for JsonStreamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for JsonStreamError {}
+
 #[derive(Clone, Copy)]
 pub enum Selector<'a> {
     Key(&'a str),
@@ -15,6 +35,8 @@ pub enum Selector<'a> {
     Any,
     EmitKey,
     Recursive,
+    /// An absent property name in a dynamically assembled selector.
+    Undefined,
     Test(fn(&str) -> bool),
 }
 
@@ -39,6 +61,7 @@ impl Selection<'_, '_> {
             Selector::Index(n) => Some(*n) == index,
             Selector::Any | Selector::EmitKey => true,
             Selector::Test(test) => test(name),
+            Selector::Undefined => return None,
             Selector::Recursive => unreachable!(),
         };
         if matched {
@@ -147,7 +170,7 @@ pub fn select(
     path: &[Selector<'_>],
     mut emit: impl FnMut(&[String], Value),
 ) -> io::Result<()> {
-    request_with(raw, c, false, None, |body| {
+    request_with(raw, c, false, None, &super::GetOptions::default(), |body| {
         let reader = body.with_config().limit(256 * 1024 * 1024).reader();
         let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(reader));
         let parse = if path.is_empty() {
@@ -162,11 +185,11 @@ pub fn select(
         parse.and_then(|_| de.end()).map_err(|err| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!(
+                JsonStreamError::new(format!(
                     "EJSONPARSE: invalid registry JSON at line {}, column {}",
                     err.line(),
                     err.column()
-                ),
+                )),
             )
         })?;
         Ok(Some(()))

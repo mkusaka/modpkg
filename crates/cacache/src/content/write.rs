@@ -20,11 +20,11 @@ pub fn write_stream(
 
 pub(crate) fn write_stream_observed(
     cache: &Path,
-    mut input: impl Read,
+    input: impl Read,
     expected: Option<&Integrity>,
     size: Option<u64>,
     algorithms: &[&str],
-    mut observe: impl FnMut(&[u8]),
+    observe: impl FnMut(&[u8]),
 ) -> Result<StreamResult> {
     let mut requested = if algorithms.is_empty() {
         vec!["sha512"]
@@ -37,7 +37,34 @@ pub(crate) fn write_stream_observed(
             requested.push(algorithm);
         }
     }
-    let mut stream = IntegrityStream::new(&requested)?;
+    stage(
+        cache,
+        input,
+        expected,
+        size,
+        IntegrityStream::new(&requested)?,
+        observe,
+    )
+}
+
+/// Accept a caller-allocated integrity stream and feed it exactly the bytes
+/// staged for publication. Never accept precomputed, unverified digests.
+pub fn write_with_stream(
+    cache: &Path,
+    input: impl Read,
+    stream: IntegrityStream,
+) -> Result<StreamResult> {
+    stage(cache, input, None, None, stream, |_| {})
+}
+
+fn stage(
+    cache: &Path,
+    mut input: impl Read,
+    expected: Option<&Integrity>,
+    size: Option<u64>,
+    mut stream: IntegrityStream,
+    mut observe: impl FnMut(&[u8]),
+) -> Result<StreamResult> {
     let temporary = crate::util::staging(cache)?;
     let mut staged = tempfile::NamedTempFile::new_in(&temporary)?;
     let mut buffer = [0u8; 16384];
@@ -53,13 +80,20 @@ pub(crate) fn write_stream_observed(
         staged.write_all(&buffer[..n])?;
         observe(&buffer[..n]);
     }
-    if staged.as_file().metadata()?.len() == 0 {
+    let length = staged.as_file().metadata()?.len();
+    if length == 0 {
         return Err(Error::new(
             ErrorKind::UnexpectedEof,
             "ENODATA: empty cache stream",
         ));
     }
     let result = stream.finish(expected, size)?;
+    if length != result.size {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "EBADSIZE: expected a fresh integrity stream",
+        ));
+    }
     let path = content_path(cache, result.integrity.preferred());
     crate::util::check_parent(cache, &path, true)?;
     match staged.into_temp_path().persist_noclobber(&path) {

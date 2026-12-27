@@ -1,4 +1,5 @@
 //! Frozen tarball fetch and extraction subset of pacote/lib/fetcher.js.
+pub mod extracted;
 pub mod file;
 pub mod git;
 mod inflight;

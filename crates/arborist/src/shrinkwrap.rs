@@ -1,4 +1,6 @@
 //! Package table reader for lib/shrinkwrap.js.
+mod edit;
+pub use edit::LockfileEditor;
 mod format;
 mod hidden;
 mod legacy;

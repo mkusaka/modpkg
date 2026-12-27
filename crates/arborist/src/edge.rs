@@ -46,3 +46,72 @@ impl Edge {
         self.to.is_none() && !self.optional()
     }
 }
+
+impl EdgeType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Prod => "prod",
+            Self::Dev => "dev",
+            Self::Optional => "optional",
+            Self::Peer => "peer",
+            Self::PeerOptional => "peerOptional",
+            Self::Workspace => "workspace",
+        }
+    }
+}
+
+impl Edge {
+    pub fn workspace(&self) -> bool {
+        self.kind == EdgeType::Workspace
+    }
+    pub fn prod(&self) -> bool {
+        self.kind == EdgeType::Prod
+    }
+    pub fn dev(&self) -> bool {
+        self.kind == EdgeType::Dev
+    }
+
+    /// The caller controls recursion through the source explanation. This
+    /// keeps cyclic graph walks bounded by the original node traversal.
+    pub fn explain(
+        &self,
+        from: Option<serde_json::Value>,
+        bundled: bool,
+        error: Option<&str>,
+    ) -> serde_json::Value {
+        use serde_json::json;
+        let mut why = json!({"type":self.kind.as_str(),"name":self.name,"spec":self.spec});
+        if self.raw_spec != self.spec {
+            why["rawSpec"] = json!(self.raw_spec);
+            why["overridden"] = true.into();
+        }
+        if bundled {
+            why["bundled"] = true.into();
+        }
+        if let Some(error) = error {
+            why["error"] = error.into();
+        }
+        if let Some(source) = from {
+            why["from"] = source;
+        }
+        why
+    }
+}
+
+impl crate::Tree {
+    pub fn edge_error(&self, edge: &Edge) -> Option<&'static str> {
+        let Some(source) = self.inventory.get(&edge.from) else {
+            return Some("DETACHED");
+        };
+        let Some(target) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
+            return (!edge.optional()).then_some("MISSING");
+        };
+        if edge.peer()
+            && !source.is_top()
+            && target.location == format!("{}/node_modules/{}", source.location, edge.name)
+        {
+            return Some("PEER LOCAL");
+        }
+        (!self.edge_valid(edge)).then_some("INVALID")
+    }
+}

@@ -8,11 +8,24 @@ use modpkg_npm_registry_fetch::{
 use serde_json::Value;
 use url::Url;
 
-fn read(target: &Url, cfg: &Config) -> Result<Value, String> {
+fn read(target: &Url, cfg: &Config) -> Result<Option<Value>, String> {
     let mut url = target.clone();
     url.query_pairs_mut().append_pair("write", "true");
-    let bytes = get_with_config(url.as_str(), cfg).map_err(|e| e.to_string())?;
-    serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid registry response".into())
+    let bytes = match get_with_config(url.as_str(), cfg) {
+        Ok(bytes) => bytes,
+        Err(error)
+            if error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<modpkg_npm_registry_fetch::errors::HttpError>())
+                .is_some_and(|e| e.status.as_u16() == 404) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| "EJSONPARSE: invalid registry response".into())
 }
 
 fn revision<'a>(doc: &'a Value, name: &str) -> Result<&'a str, String> {
@@ -122,7 +135,10 @@ pub fn unpublish(
             return Err("ENEEDAUTH: scoped credentials required for unpublishing".into());
         }
     }
-    let mut doc = read(&target, cfg)?;
+    let Some(mut doc) = read(&target, cfg)? else {
+        // An absent document has no revision to delete.
+        return Ok(0);
+    };
     let versions = doc["versions"].as_object();
     let count = versions.map_or(0, |v| v.len());
     if !all {
@@ -152,7 +168,7 @@ pub fn unpublish(
         put_json(change.as_str(), cfg, &bytes).map_err(|e| e.to_string())?;
         // A concurrent republish must never lose its attachment.
         let cleanup = || -> Result<(), String> {
-            let updated = read(&target, cfg)?;
+            let updated = read(&target, cfg)?.ok_or("Unconfirmed registry revision")?;
             let next = revision(&updated, name)?;
             if rev == next
                 || !updated["versions"]

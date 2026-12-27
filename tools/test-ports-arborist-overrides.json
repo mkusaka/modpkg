@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/override-set.js", 274, "isequal and findspecificoverrideset tests", "tests/override_edges.rs::equality_and_specificity"],
+  ["arborist", "test/override-set.js", 540, "findCommonAncestor", "tests/override_edges.rs::common_ancestor"],
+  ["arborist", "test/override-set.js", 587, "isEqual with null/undefined other", "tests/override_edges.rs::missing_other"],
+  ["arborist", "test/override-set.js", 593, "isEqual when parent != null", "tests/override_edges.rs::child_equality_compares_parents"],
+  ["arborist", "test/edge.js", 657, "convenience type getter flags", "tests/override_edges.rs::convenience_flags"],
+  ["arborist", "test/edge.js", 1012, "overrideset comparison logic", "tests/override_edges.rs::comparison_logic"]
+]

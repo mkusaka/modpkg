@@ -1,0 +1,21 @@
+[
+  ["npm-registry-fetch", "test/auth.js", 249, "globally-configured auth", "src/upstream.rs::global_auth"],
+  ["npm-registry-fetch", "test/auth.js", 619, "getAuth is exported", "tests/responses.rs::exported_auth"],
+  ["npm-registry-fetch", "test/check-response.js", 26, "any response error should be silent", "tests/responses.rs::ignore_body_and_errors"],
+  ["npm-registry-fetch", "test/check-response.js", 43, "all checks are ok, nothing to report", "tests/responses.rs::ignore_body_and_errors"],
+  ["npm-registry-fetch", "test/check-response.js", 58, "log x-fetch-attempts header value", "tests/responses.rs::response_events"],
+  ["npm-registry-fetch", "test/check-response.js", 81, "log the url fetched", "tests/responses.rs::response_events"],
+  ["npm-registry-fetch", "test/check-response.js", 110, "redact password from log", "src/options.rs::redacted_log"],
+  ["npm-registry-fetch", "test/check-response.js", 138, "redact well known token from log", "src/options.rs::redacted_log"],
+  ["npm-registry-fetch", "test/check-response.js", 203, "logs the value of x-local-cache-status when set", "src/options.rs::redacted_log"],
+  ["npm-registry-fetch", "test/errors.js", 327, "error can take headers object", "tests/responses.rs::response_events"],
+  ["npm-registry-fetch", "test/index.js", 98, "stream body param", "src/upstream.rs::stream_bodies"],
+  ["npm-registry-fetch", "test/index.js", 126, "JSON body param", "src/upstream.rs::stream_bodies"],
+  ["npm-registry-fetch", "test/index.js", 149, "gzip + buffer body param", "src/upstream.rs::stream_bodies"],
+  ["npm-registry-fetch", "test/index.js", 185, "gzip + stream body param", "src/upstream.rs::stream_bodies"],
+  ["npm-registry-fetch", "test/index.js", 275, "opts.ignoreBody", "tests/responses.rs::ignore_body_and_errors"],
+  ["npm-registry-fetch", "test/index.js", 295, "npm-notice header logging", "tests/responses.rs::response_events"],
+  ["npm-registry-fetch", "test/index.js", 454, "opts.signal", "tests/responses.rs::pre_aborted_get"],
+  ["npm-registry-fetch", "test/json-stream.js", 5, "JSONStreamError constructor", "tests/responses.rs::json_stream_error"],
+  ["npm-registry-fetch", "test/stream.js", 186, "fetch.json.stream() with path array with recursive and undefined value", "tests/responses.rs::array_selectors"]
+]

@@ -15,17 +15,6 @@ pub(super) fn matches_spec(node: &Node, spec: &str) -> bool {
     })
 }
 
-fn edge_type(kind: EdgeType) -> &'static str {
-    match kind {
-        EdgeType::Prod => "prod",
-        EdgeType::Dev => "dev",
-        EdgeType::Optional => "optional",
-        EdgeType::Peer => "peer",
-        EdgeType::PeerOptional => "peerOptional",
-        EdgeType::Workspace => "workspace",
-    }
-}
-
 fn explain_node(
     tree: &Tree,
     node: &Node,
@@ -70,27 +59,17 @@ fn explain_node(
         let Some(edge) = parent.edges_out.get(key) else {
             continue;
         };
-        let valid = tree.edge_valid(edge);
-        if !valid && !source.is_empty() {
+        let error = tree.edge_error(edge);
+        if error.is_some() && !source.is_empty() {
             continue;
         }
-        let mut why = json!({"type":edge_type(edge.kind),"name":edge.name,"spec":edge.spec});
-        if edge.kind == EdgeType::Workspace
+        let from = explain_node(tree, parent, root, seen, budget)?;
+        let mut why = edge.explain(Some(from), parent.bundles(&edge.name), error);
+        if edge.workspace()
             && let Some(path) = edge.spec.strip_prefix("file:")
         {
             why["spec"] = json!(format!("file:{}", root.join(path).display()));
         }
-        if parent.bundles(&edge.name) {
-            why["bundled"] = json!(true);
-        }
-        if edge.spec != edge.raw_spec {
-            why["rawSpec"] = json!(edge.raw_spec);
-            why["overridden"] = json!(true);
-        }
-        if !valid {
-            why["error"] = json!("INVALID");
-        }
-        why["from"] = explain_node(tree, parent, root, seen, budget)?;
         dependents.push(why);
     }
     result["dependents"] = Value::Array(dependents);

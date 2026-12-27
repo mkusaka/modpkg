@@ -1,6 +1,7 @@
 //! Ancestor replacement path of npm/cli dedupe and find-dupes.
 use super::{ci, install};
-use modpkg_arborist::Arborist;
+use modpkg_arborist::{Arborist, Shrinkwrap};
+use std::{fs, path::Path};
 pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let dry = find || args.iter().any(|a| a == "--dry-run");
     let lock_only = args.iter().any(|a| a == "--package-lock-only");
@@ -10,13 +11,34 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         .cloned()
         .collect();
     let cfg = ci::config(&rest)?;
-    let mut tree = Arborist::new(".")
-        .load_virtual()
-        .map_err(|e| e.to_string())?;
+    let arb = Arborist::new(".");
+    let path = Path::new("package-lock.json");
+    if path.is_symlink() {
+        return Err("Refusing to read a symlinked lockfile".into());
+    }
+    let has_lock = path.try_exists().map_err(|e| e.to_string())?;
+    let mut tree = if has_lock {
+        arb.load_virtual().map_err(|e| e.to_string())?
+    } else {
+        let actual = arb.load_actual().map_err(|e| e.to_string())?;
+        for (_, node) in actual.inventory.iter() {
+            if let Some(error) = node.errors.first() {
+                return Err(error.to_string());
+            }
+            if node.edges_out.values().any(|edge| !actual.edge_valid(edge)) {
+                return Err("ENOLOCK: unresolved dependencies require a package-lock.json".into());
+            }
+        }
+        actual
+    };
     let removed = tree.dedupe().map_err(|e| e.to_string())?;
     if !dry && removed > 0 {
+        if !has_lock {
+            return Err("ENOLOCK: dedupe requires a package-lock.json to reify changes".into());
+        }
         let lock = tree.lockfile().map_err(|e| e.to_string())?;
-        let text = serde_json::to_string_pretty(&lock).map_err(|e| e.to_string())? + "\n";
+        let reference = fs::read(path).map_err(|e| e.to_string())?;
+        let text = Shrinkwrap::render(&lock, &reference).map_err(|e| e.to_string())?;
         let tmp = install::stage("package-lock.json", &text)?;
         if !lock_only {
             ci::reify_quiet(&cfg, Some(tree), false, json, "dedupe")?;

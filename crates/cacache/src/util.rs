@@ -9,7 +9,11 @@ pub const TAG_CONTENT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# Th
 
 pub fn mkdir(cache: &Path) -> io::Result<()> {
     fs::create_dir_all(cache)?;
-    match fs::File::create_new(cache.join("CACHEDIR.TAG")) {
+    write_tag(fs::File::create_new(cache.join("CACHEDIR.TAG")))
+}
+
+fn write_tag(file: io::Result<fs::File>) -> io::Result<()> {
+    match file {
         Ok(mut file) => file.write_all(TAG_CONTENT.as_bytes()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(e),
@@ -67,4 +71,30 @@ pub(crate) fn check_parent(cache: &Path, file: &Path, create: bool) -> io::Resul
         }
     }
     Ok(true)
+}
+
+/// Allocate a unique candidate name. The caller must still use create_new
+/// to reserve the path, since the placeholder is removed before return.
+pub fn tmp_name(cache: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let prefix = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}-")
+    };
+    let tmp = temp_dir(cache, &prefix)?;
+    let path = tmp.path().to_owned();
+    tmp.close()?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tag_permission_error() {
+        let error = std::io::ErrorKind::PermissionDenied;
+        assert_eq!(
+            super::write_tag(Err(error.into())).unwrap_err().kind(),
+            error
+        );
+    }
 }

@@ -4,13 +4,17 @@ mod content {
     pub mod write;
 }
 pub mod entry_index;
+mod get;
+pub use get::{CacheRead, stream, stream_by_digest};
 pub mod memoization;
 mod put;
 pub use put::{PutOptions, put, put_stream, write_data};
+mod maintenance;
 pub mod util;
 mod verify;
-pub use content::read::{copy, has_content, read, read_with_size, remove_content};
-pub use content::write::write_stream;
+pub use content::read::{copy, has_content, probe, read, read_with_size, remove_content};
+pub use content::write::{write_stream, write_with_stream};
+pub use maintenance::{IndexStats, last_run, remove_all, verify_indexed};
 use modpkg_ssri::{Hash, Integrity};
 use std::{
     fs,

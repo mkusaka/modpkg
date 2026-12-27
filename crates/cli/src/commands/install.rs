@@ -5,6 +5,23 @@ use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::Value;
 use std::{fs, io::Write, path::Path};
 
+// Arborist rejects versioned remove and update arguments before editing the tree.
+pub(super) fn check_edit_arg(cmd: &str, raw: &str) -> Result<(), String> {
+    let spec = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
+    if spec.name.as_deref() == Some(raw) {
+        return Ok(());
+    }
+    let name = spec.name.as_deref().unwrap_or("<pkg>");
+    let (code, action) = if cmd == "uninstall" {
+        ("ERMARGS: Remove", "rm")
+    } else {
+        ("EUPDATEARGS: Update", "update")
+    };
+    Err(format!(
+        "{code} arguments must only contain package names, eg:\n    mod {action} {name}"
+    ))
+}
+
 pub(super) fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, String> {
     #[cfg(not(unix))]
     let builder = tempfile::Builder::new();
@@ -59,6 +76,81 @@ fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>)
     }
     root[section][name] = value;
     root[section].as_object_mut().unwrap().sort_keys();
+}
+
+// npm update defaults to saving only the lock. Explicit --save also
+// narrows registry ranges on the selected root or workspace.
+fn save_updates(
+    tree: &mut modpkg_arborist::Tree,
+    location: &str,
+    pkg: &mut modpkg_package_json::PackageJson,
+    names: &[String],
+    prefix: &str,
+) -> bool {
+    use modpkg_arborist::EdgeType;
+    let Some(mut node) = tree.inventory.get(location).cloned() else {
+        return false;
+    };
+    let mut changed = false;
+    let opts = modpkg_node_semver::Options {
+        loose: true,
+        include_prerelease: false,
+    };
+    for edge in node.edges_out.values_mut() {
+        if !names.contains(&edge.name) || edge.override_key.is_some() {
+            continue;
+        }
+        let section = match edge.kind {
+            EdgeType::Prod => "dependencies",
+            EdgeType::Dev => "devDependencies",
+            EdgeType::Optional => "optionalDependencies",
+            EdgeType::Peer | EdgeType::PeerOptional => "peerDependencies",
+            EdgeType::Workspace => continue,
+        };
+        let Some(spec) = pkg.content[section][&edge.name].as_str() else {
+            continue;
+        };
+        let Some(child) = edge.to.as_deref().and_then(|to| tree.inventory.get(to)) else {
+            continue;
+        };
+        let Some(version) = child.version.as_deref().filter(|_| child.target.is_none()) else {
+            continue;
+        };
+        let Ok(arg) = modpkg_npm_package_arg::resolve(Some(&edge.name), spec, Path::new("."))
+        else {
+            continue;
+        };
+        let request = arg.sub_spec.as_deref().unwrap_or(&arg);
+        if !matches!(request.kind, Kind::Tag | Kind::Range) {
+            continue;
+        }
+        let mut range = format!("{prefix}{version}");
+        if request.kind == Kind::Range
+            && request.raw_spec != "*"
+            && (modpkg_node_semver::subset_with(&request.raw_spec, version, opts).unwrap_or(false)
+                || !modpkg_node_semver::subset_with(&range, &request.raw_spec, opts)
+                    .unwrap_or(false))
+        {
+            continue;
+        }
+        if let Some(alias) = &arg.sub_spec
+            && let Some(name) = &alias.name
+        {
+            range = format!("npm:{name}@{range}");
+        }
+        if range == spec {
+            continue;
+        }
+        pkg.content[section][&edge.name] = range.clone().into();
+        node.package[section][&edge.name] = range.clone().into();
+        edge.raw_spec.clone_from(&range);
+        edge.spec = range;
+        changed = true;
+    }
+    if changed {
+        tree.inventory.add(node);
+    }
+    changed
 }
 
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
@@ -125,6 +217,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             _ => specs.push(a.clone()),
         }
     }
+    if cmd == "uninstall" && specs.is_empty() {
+        return Err("EUSAGE: Must provide a package name to remove".into());
+    }
+    if matches!(cmd, "uninstall" | "update") {
+        for spec in &specs {
+            check_edit_arg(cmd, spec)?;
+        }
+    }
     let cfg = config(&flags)?;
     warn_update_depth(cmd, &cfg);
     let lock_version = cfg
@@ -142,7 +242,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let use_lock = lock_only || use_lock.unwrap_or(cfg.get("package-lock") != Some("false"));
     let run_root = cmd == "install" && specs.is_empty();
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
-    let fresh = cmd == "install"
+    let fresh = matches!(cmd, "install" | "uninstall")
         && !specs.is_empty()
         && project
             .join("package.json")
@@ -193,6 +293,12 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         "optionalDependencies",
     ];
     let mut edits = Vec::new();
+    let mut update_targets = Vec::new();
+    let save_update = cmd == "update"
+        && save.unwrap_or_else(|| {
+            cfg.get("save") == Some("true")
+                && cfg.source("save") != Some(modpkg_config::Source::Default)
+        });
     for (member, dir) in selection.targets {
         let dir = if member.is_some() {
             fs::canonicalize(dir).map_err(|e| e.to_string())?
@@ -218,9 +324,6 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             {
                 return Err(format!("EINVALIDPACKAGEDATA: {section}"));
             }
-        }
-        if cmd == "uninstall" && specs.is_empty() {
-            return Err("EUSAGE: missing package name".into());
         }
         if cmd == "update" && specs.is_empty() {
             for section in sections {
@@ -391,14 +494,16 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 .with_workspace_manifest(&dir, root.clone())
                 .map_err(|e| e.to_string())?;
         }
-        if root != original {
+        if save_update {
+            update_targets.push((location, pkg));
+        } else if root != original {
             pkg.replace(root)?;
             edits.push((dir.join("package.json"), pkg.render()?));
         }
     }
     let old_patches = project_manifest.get("patchedDependencies").cloned();
     let bundle_root = project_manifest.clone();
-    let ideal = arb
+    let mut ideal = arb
         .build_ideal_tree_with_bundles(
             project_manifest,
             lock.as_ref(),
@@ -456,11 +561,21 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     if cfg.get("dry-run") == Some("true") {
         return reify(&cfg, Some(ideal), false, cmd);
     }
-    if !persist {
+    if !persist && cmd != "update" {
         if lock_only {
             return Ok(());
         }
         return reify(&cfg, Some(ideal), run_root, cmd);
+    }
+    for (location, mut pkg) in update_targets {
+        let prefix = if exact {
+            ""
+        } else {
+            cfg.get("save-prefix").unwrap_or("^")
+        };
+        if save_updates(&mut ideal, &location, &mut pkg, &updates, prefix) {
+            edits.push((pkg.filename.clone(), pkg.render()?));
+        }
     }
     if cmd == "uninstall"
         && let Some(root) = ideal.root()

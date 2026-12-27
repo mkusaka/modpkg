@@ -140,12 +140,21 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
     }
     Ok(name)
 }
-fn remove_one(base: &Path, name: &str, dry: bool) -> Result<bool, String> {
+fn remove_one(base: &Path, name: &str, dry: bool, local: Option<&Path>) -> Result<bool, String> {
     super::link::check(name)?;
     let modules = base.join("node_modules");
     let path = modules.join(name);
-    if modules.is_symlink() || path.parent().is_some_and(Path::is_symlink) || path.is_symlink() {
+    if modules.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
         return Err("EINVALIDLOCATION: unexpected symlink".into());
+    }
+    // A no-argument uninstall may unlink this project, never an unrelated target.
+    if path.is_symlink() {
+        let project = local.ok_or("EINVALIDLOCATION: unexpected symlink")?;
+        if fs::canonicalize(&path).map_err(io_error)?
+            != fs::canonicalize(project).map_err(io_error)?
+        {
+            return Err("EINVALIDLOCATION: unrelated global link".into());
+        }
     }
     if !path.try_exists().map_err(io_error)? {
         return Ok(false);
@@ -261,7 +270,10 @@ fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
 
 // Discover only direct registry installations. Never follow links into
 // workspaces or interpret a nested dependency as a global package.
-fn installed_names(modules: &Path) -> Result<Vec<String>, String> {
+pub(super) fn installed_names(
+    modules: &Path,
+    verify_manifest: bool,
+) -> Result<Vec<String>, String> {
     if modules.is_symlink() {
         return Err("EINVALIDLOCATION: unexpected symlink".into());
     }
@@ -287,6 +299,10 @@ fn installed_names(modules: &Path) -> Result<Vec<String>, String> {
                 continue;
             }
             let name = format!("{scope}{part}");
+            if !verify_manifest {
+                names.push(name);
+                continue;
+            }
             let manifest = entry.path().join("package.json");
             if !manifest.is_file() || manifest.is_symlink() {
                 continue;
@@ -326,6 +342,35 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             _ => specs.push(arg),
         }
     }
+    let mut local = None;
+    let inferred;
+    if specs.is_empty() && cmd == "uninstall" {
+        let root = super::prefix::local_prefix()?;
+        if root
+            .join("package.json")
+            .symlink_metadata()
+            .is_err_and(|e| {
+                matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                )
+            })
+        {
+            return Err("EUSAGE: mod uninstall -g <package>".into());
+        }
+        let pkg = PackageJson::load(&root)?;
+        inferred = pkg.content["name"]
+            .as_str()
+            .ok_or("EUSAGE: mod uninstall -g <package>")?
+            .to_owned();
+        specs.push(&inferred);
+        local = Some(root);
+    }
+    if matches!(cmd, "uninstall" | "update") {
+        for name in &specs {
+            super::install::check_edit_arg(cmd, name)?;
+        }
+    }
     if specs.is_empty() && cmd != "update" {
         return Err(format!("EUSAGE: mod {cmd} -g <package>"));
     }
@@ -350,7 +395,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if cmd == "update" {
         let mut changed = 0;
         let names = if specs.is_empty() {
-            installed_names(&base.join("node_modules"))?
+            installed_names(&base.join("node_modules"), true)?
         } else {
             specs.into_iter().cloned().collect()
         };
@@ -369,7 +414,12 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if cmd == "uninstall" {
         let mut removed = 0;
         for name in specs {
-            if remove_one(&base, name, cfg.get("dry-run") == Some("true"))? {
+            if remove_one(
+                &base,
+                name,
+                cfg.get("dry-run") == Some("true"),
+                local.as_deref(),
+            )? {
                 removed += 1;
             }
         }

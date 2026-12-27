@@ -218,6 +218,32 @@ fn receive(listener: &TcpListener) -> Received {
             .map_or(0, |s| s.parse().unwrap())
     ];
     reader.read_exact(&mut body).unwrap();
+    if headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v == "chunked")
+    {
+        loop {
+            let mut len = String::new();
+            reader.read_line(&mut len).unwrap();
+            let len = usize::from_str_radix(len.trim(), 16).unwrap();
+            let offset = body.len();
+            body.resize(offset + len, 0);
+            reader.read_exact(&mut body[offset..]).unwrap();
+            let mut crlf = [0; 2];
+            reader.read_exact(&mut crlf).unwrap();
+            assert_eq!(&crlf, b"\r\n");
+            if len == 0 {
+                break;
+            }
+        }
+    }
+    if headers.get("content-encoding").is_some_and(|v| v == "gzip") {
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(body.as_slice())
+            .read_to_end(&mut decoded)
+            .unwrap();
+        body = decoded;
+    }
     let response = if body.is_empty() {
         br#"{"hello":"world"}"#.as_slice()
     } else {
@@ -439,4 +465,96 @@ fn scoped_credentials_never_go_over_plain_http() {
         assert!(!err.to_string().contains("private-token"));
     }
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn stream_bodies() {
+    let (base, worker) = server(4);
+    let c = settings(&[("registry", &base)]);
+    let url = format!("{base}hello");
+    let hello = br#"{"hello":"world"}"#;
+    assert_eq!(
+        post_stream(&url, &c, io::Cursor::new(hello), false).unwrap(),
+        hello
+    );
+    assert_eq!(post_gzip_json(&url, &c, hello).unwrap(), hello);
+    assert_eq!(
+        post_stream(&url, &c, b"hello".as_slice(), true).unwrap(),
+        b"hello"
+    );
+    let parts = hello[..5].chain(&hello[5..]);
+    assert_eq!(post_stream(&url, &c, parts, true).unwrap(), hello);
+    for (index, req) in worker.join().unwrap().iter().enumerate() {
+        assert!(req.line.starts_with("POST /here/hello "));
+        assert_eq!(req.headers["transfer-encoding"], "chunked");
+        assert_eq!(
+            req.headers["content-type"],
+            if index == 1 {
+                "application/json"
+            } else {
+                "application/octet-stream"
+            }
+        );
+        assert_eq!(
+            req.headers.get("content-encoding").map(String::as_str),
+            (index != 0).then_some("gzip")
+        );
+        assert_eq!(
+            req.body,
+            if index == 2 {
+                b"hello".as_slice()
+            } else {
+                hello.as_slice()
+            }
+        );
+    }
+}
+
+#[test]
+fn global_auth() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let registry = "https://different.registry/";
+    let basic = settings(&[
+        ("registry", registry),
+        ("//different.registry/:username", "globaluser"),
+        (
+            "//different.registry/:_password",
+            &STANDARD.encode("globalpass"),
+        ),
+        ("//my.custom.registry/here/:username", "user"),
+        (
+            "//my.custom.registry/here/:_password",
+            &STANDARD.encode("pass"),
+        ),
+    ]);
+    assert_eq!(
+        get_auth(registry, &basic).unwrap().unwrap(),
+        format!("Basic {}", STANDARD.encode("globaluser:globalpass"))
+    );
+    assert_eq!(
+        basic_username(registry, &basic).unwrap().as_deref(),
+        Some("globaluser")
+    );
+    let token = settings(&[
+        ("registry", registry),
+        ("//different.registry/:_authToken", "deadbeef"),
+        ("//my.custom.registry/here/:_authToken", "c0ffee"),
+        ("//my.custom.registry/here/:token", "nope"),
+    ]);
+    assert_eq!(
+        get_auth(registry, &token).unwrap().unwrap(),
+        "Bearer deadbeef"
+    );
+    let encoded = settings(&[
+        ("registry", registry),
+        ("//different.registry:_auth", "deadbeef"),
+        ("//different.registry/bar:_auth", "incorrect"),
+        ("//my.custom.registry/here/:_auth", "c0ffee"),
+    ]);
+    assert_eq!(
+        get_auth(&format!("{registry}/foo"), &encoded)
+            .unwrap()
+            .unwrap(),
+        "Basic deadbeef"
+    );
 }

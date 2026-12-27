@@ -7,7 +7,10 @@ use std::{
     path::Path,
 };
 
-fn with_content_sri<T>(sri: &Integrity, mut find: impl FnMut(&Hash) -> Result<T>) -> Result<T> {
+pub(crate) fn with_content_sri<T>(
+    sri: &Integrity,
+    mut find: impl FnMut(&Hash) -> Result<T>,
+) -> Result<T> {
     let mut error = None;
     for hash in sri.candidates() {
         match find(hash) {
@@ -94,4 +97,46 @@ pub fn remove_content(cache: &Path, sri: &Integrity) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// npm's optional hasContent probe treats a missing integrity or unexpected
+/// stat failure as a miss. Internal verified reads retain strict errors.
+pub fn probe(cache: &Path, integrity: &str) -> Result<Option<(Hash, u64)>> {
+    if integrity.is_empty() {
+        return Ok(None);
+    }
+    probe_with(&Integrity::parse(integrity)?, |hash| {
+        fs::metadata(content_path(cache, hash)).map(|m| m.len())
+    })
+}
+fn probe_with(
+    sri: &Integrity,
+    mut size: impl FnMut(&Hash) -> Result<u64>,
+) -> Result<Option<(Hash, u64)>> {
+    match with_content_sri(sri, |h| size(h).map(|n| (h.clone(), n))) {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if !cfg!(windows) && e.kind() == ErrorKind::PermissionDenied => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn optional_probe() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(probe(d.path(), "").unwrap().is_none());
+        let hash = |data: &[u8]| modpkg_ssri::from_data(data, "sha1").unwrap().to_string();
+        let sri = Integrity::parse(&format!("{} {}", hash(b"a"), hash(b"b"))).unwrap();
+        let denied = probe_with(&sri, |_| Err(ErrorKind::PermissionDenied.into()));
+        #[cfg(not(windows))]
+        assert_eq!(denied.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        #[cfg(windows)]
+        assert!(denied.unwrap().is_none());
+        assert!(
+            probe_with(&sri, |_| Err(Error::other("unknown")))
+                .unwrap()
+                .is_none()
+        );
+    }
 }

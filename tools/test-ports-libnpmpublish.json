@@ -1,0 +1,11 @@
+[
+  ["libnpmpublish", "test/unpublish.js", 13, "basic test with no scope", "tests/unpublish.rs::no_scope"],
+  ["libnpmpublish", "test/unpublish.js", 25, "basic test with scope", "tests/unpublish.rs::scoped"],
+  ["libnpmpublish", "test/unpublish.js", 37, "unpublish specific, last version", "tests/unpublish.rs::last_version"],
+  ["libnpmpublish", "test/unpublish.js", 49, "unpublish specific version", "tests/unpublish.rs::specific"],
+  ["libnpmpublish", "test/unpublish.js", 72, "unpublishing specific version from a registry with a pathname", "tests/unpublish.rs::pathname"],
+  ["libnpmpublish", "test/unpublish.js", 98, "404 considered a success", "tests/unpublish.rs::absent"],
+  ["libnpmpublish", "test/unpublish.js", 110, "non-404 errors", "tests/unpublish.rs::server_error"],
+  ["libnpmpublish", "test/unpublish.js", 139, "packument with missing specific version assumed unpublished", "tests/unpublish.rs::missing_version"],
+  ["libnpmpublish", "test/unpublish.js", 150, "unpublish specific version without dist-tag update", "tests/unpublish.rs::keep_latest"]
+]

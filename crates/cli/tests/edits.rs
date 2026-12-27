@@ -1,0 +1,377 @@
+//! Port of npm/cli test/lib/commands/{update,uninstall}.js. All fixtures are disposable.
+use serde_json::json;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, args: &[&str], ok: bool) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .env("npm_config_offline", "true")
+        .env("npm_config_registry", "https://registry.invalid/")
+        .env("npm_config_cache", root.join("cache"))
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{args:?}: {out:?}");
+    out
+}
+
+fn cache(root: &Path, url: &str, data: &[u8]) -> String {
+    let path = root.join("cache/_cacache");
+    let sri = modpkg_ssri::from_data(data, "sha512").unwrap();
+    let digest = modpkg_ssri::Integrity::parse(&sri.to_string()).unwrap();
+    modpkg_cacache::write(&path, &digest, data).unwrap();
+    modpkg_cacache::entry_index::record(&path, url, &digest, data.len()).unwrap();
+    digest.to_string()
+}
+
+fn manifest(root: &Path, data: serde_json::Value) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("package.json"), data.to_string()).unwrap();
+}
+fn read(root: &Path, path: &str) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+}
+fn removal(with_manifest: bool) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let name = "test-rm-single-lib";
+    if with_manifest {
+        manifest(
+            root,
+            json!({"name":name,"version":"1.0.0","dependencies":{"a":"*","b":"*"}}),
+        );
+    }
+    for package in ["a", "b"] {
+        manifest(
+            &root.join("node_modules").join(package),
+            json!({"name":package,"version":"1.0.0"}),
+        );
+    }
+    fs::write(root.join("package-lock.json"),json!({
+        "name":name,"version":"1.0.0","lockfileVersion":2,"requires":true,
+        "packages":{"":{"name":name,"version":"1.0.0","dependencies":{"a":"*"}},"node_modules/a":{"version":"1.0.0"},"node_modules/b":{"version":"1.0.0"}},
+        "dependencies":{"a":{"version":"1.0.0"},"b":{"version":"1.0.0"}}
+    }).to_string()).unwrap();
+    tmp
+}
+#[test]
+fn remove_single_library() {
+    let tmp = removal(true);
+    let root = tmp.path();
+    run(root, &["uninstall", "b"], true);
+    assert!(!root.join("node_modules/b").exists());
+    assert!(root.join("node_modules/a/package.json").is_file());
+    assert_eq!(read(root, "package.json")["dependencies"], json!({"a":"*"}));
+}
+#[test]
+fn remove_multiple_libraries_without_manifest() {
+    let tmp = removal(false);
+    let root = tmp.path();
+    run(root, &["uninstall", "b"], true);
+    for name in ["a", "b"] {
+        assert!(!root.join("node_modules").join(name).exists());
+    }
+    assert!(!root.join("package.json").exists());
+}
+#[test]
+fn reject_versioned_edit_args_before_removing_any_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(
+        root,
+        json!({"name":"test-rm-version-spec","version":"1.0.0","dependencies":{"foo":"*"}}),
+    );
+    manifest(
+        &root.join("node_modules/foo"),
+        json!({"name":"foo","version":"1.0.0"}),
+    );
+    for (cmd, code, hint) in [
+        ("uninstall", "ERMARGS", "mod rm foo"),
+        ("update", "EUPDATEARGS", "mod update foo"),
+    ] {
+        for args in [vec![cmd, "foo@1"], vec![cmd, "foo", "foo@latest"]] {
+            let out = run(root, &args, false);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains(code) && err.contains(hint), "{err}");
+            assert!(root.join("node_modules/foo").is_dir());
+            assert_eq!(read(root, "package.json")["dependencies"]["foo"], "*");
+        }
+    }
+}
+#[test]
+fn local_removal_requires_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(tmp.path(), &["uninstall"], false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Must provide a package name to remove"),
+        "{out:?}"
+    );
+}
+fn global(root: &Path, ok: bool) -> Output {
+    let prefix = root.join("global");
+    fs::create_dir_all(&prefix).unwrap();
+    run(
+        root,
+        &["uninstall", "-g", "--prefix", prefix.to_str().unwrap()],
+        ok,
+    )
+}
+#[test]
+fn global_removal_infers_local_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"a","version":"1.0.0"}));
+    let modules = root.join(if cfg!(windows) {
+        "global/node_modules"
+    } else {
+        "global/lib/node_modules"
+    });
+    fs::create_dir_all(&modules).unwrap();
+    let link = modules.join("a");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(root, &link).unwrap();
+    assert!(link.is_symlink());
+    global(root, true);
+    assert!(link.symlink_metadata().is_err());
+    assert!(root.join("package.json").is_file());
+}
+#[test]
+fn missing_global_project_reports_usage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = global(tmp.path(), false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("mod uninstall"),
+        "{out:?}"
+    );
+}
+#[test]
+fn malformed_global_project_reports_parse_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), "not[json]").unwrap();
+    let out = global(tmp.path(), false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EJSONPARSE"),
+        "{out:?}"
+    );
+}
+fn complete(root: &Path, cmd: &str) -> Vec<String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["completion", "--", "mod", cmd, ""])
+        .env("COMP_CWORD", "2")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+#[test]
+fn uninstall_completion_lists_installed_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["foo", "bar", ".bin"] {
+        fs::create_dir_all(tmp.path().join("node_modules").join(name)).unwrap();
+    }
+    assert_eq!(complete(tmp.path(), "uninstall"), ["bar", "foo"]);
+}
+#[test]
+fn update_completion_lists_installed_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    manifest(tmp.path(), json!({"name":"project","version":"1.0.0"}));
+    manifest(
+        &tmp.path().join("node_modules/foo"),
+        json!({"name":"foo","version":"1.0.0"}),
+    );
+    assert_eq!(complete(tmp.path(), "update"), ["foo"]);
+    manifest(
+        &tmp.path().join("node_modules/foo/node_modules/bar"),
+        json!({"name":"bar","version":"1.0.0"}),
+    );
+    assert_eq!(complete(tmp.path(), "update"), ["bar", "foo"]);
+    assert_eq!(complete(tmp.path(), "uninstall"), ["foo"]);
+}
+
+fn registry(root: &Path, name: &str) {
+    let mut packument = json!({"name":name,"dist-tags":{"latest":"1.1.0"},"versions":{}});
+    for version in ["1.0.0", "1.1.0"] {
+        let src = root.join("src").join(name).join(version);
+        let mut pkg = json!({"name":name,"version":version});
+        if name == "canvas" {
+            pkg["scripts"] = json!({"postinstall":"node hook.js"});
+        }
+        manifest(&src, pkg.clone());
+        fs::write(
+            src.join("hook.js"),
+            "require('fs').writeFileSync('ran','yes')",
+        )
+        .unwrap();
+        let tgz = modpkg_libnpmpack::Package::load(&src)
+            .unwrap()
+            .archive(
+                &modpkg_libnpmpack::Options {
+                    dry_run: true,
+                    destination: src.clone(),
+                    ignore_scripts: true,
+                    foreground: false,
+                    workspace_prefix: None,
+                    global_ignore_file: None,
+                },
+                &[],
+            )
+            .unwrap();
+        let url = format!("https://registry.invalid/{name}/-/{name}-{version}.tgz");
+        let sri = cache(root, &url, &tgz.data);
+        pkg["dist"] = json!({"tarball":url,"integrity":sri});
+        packument["versions"][version] = pkg;
+    }
+    cache(
+        root,
+        &format!("https://registry.invalid/{name}"),
+        packument.to_string().as_bytes(),
+    );
+}
+fn policy(cmd: &str) {
+    for allowed in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "canvas");
+        let mut pkg = json!({"name":"host","version":"1.0.0","allowScripts":{"canvas":allowed},"dependencies":{"canvas":"^1.0.0"}});
+        let args = if cmd == "uninstall" {
+            pkg["dependencies"]["remove"] = "1.0.0".into();
+            vec![cmd, "remove"]
+        } else {
+            vec![cmd]
+        };
+        manifest(root, pkg);
+        run(root, &args, true);
+        assert!(root.join("node_modules/canvas/package.json").is_file());
+        assert_eq!(root.join("node_modules/canvas/ran").is_file(), allowed);
+    }
+}
+#[test]
+fn uninstall_threads_allow_scripts() {
+    policy("uninstall")
+}
+#[test]
+fn update_threads_allow_scripts() {
+    policy("update")
+}
+
+fn outdated() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg =
+        json!({"name":"host","version":"1.0.0","dependencies":{"ipt":"^1.0.0","other":"^1.0.0"}});
+    manifest(root, pkg.clone());
+    let mut lock = json!({"name":"host","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":pkg}});
+    for name in ["ipt", "other"] {
+        registry(root, name);
+        let path = format!("node_modules/{name}");
+        manifest(&root.join(&path), json!({"name":name,"version":"1.0.0"}));
+        lock["packages"][path] = json!({"version":"1.0.0"});
+    }
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    tmp
+}
+#[test]
+fn update_all_by_default_without_changing_manifest() {
+    let tmp = outdated();
+    let root = tmp.path();
+    let old = fs::read(root.join("package.json")).unwrap();
+    run(root, &["update"], true);
+    assert_eq!(old, fs::read(root.join("package.json")).unwrap());
+    for name in ["ipt", "other"] {
+        assert_eq!(
+            read(root, &format!("node_modules/{name}/package.json"))["version"],
+            "1.1.0"
+        );
+    }
+}
+#[test]
+fn update_selected_name_and_save() {
+    let tmp = outdated();
+    let root = tmp.path();
+    run(root, &["update", "ipt", "--save"], true);
+    assert_eq!(
+        read(root, "node_modules/ipt/package.json")["version"],
+        "1.1.0"
+    );
+    assert_eq!(
+        read(root, "node_modules/other/package.json")["version"],
+        "1.0.0"
+    );
+    let expected = json!({"ipt":"^1.1.0","other":"^1.0.0"});
+    assert_eq!(read(root, "package.json")["dependencies"], expected);
+    assert_eq!(
+        read(root, "package-lock.json")["packages"][""]["dependencies"],
+        expected
+    );
+}
+
+#[test]
+fn update_without_save_refreshes_only_the_lock() {
+    let tmp = outdated();
+    let root = tmp.path();
+    let old = fs::read(root.join("package.json")).unwrap();
+    run(root, &["update", "--no-save", "--package-lock-only"], true);
+    assert_eq!(old, fs::read(root.join("package.json")).unwrap());
+    let lock = read(root, "package-lock.json");
+    assert_eq!(lock["packages"]["node_modules/ipt"]["version"], "1.1.0");
+    assert_eq!(
+        read(root, "node_modules/ipt/package.json")["version"],
+        "1.0.0"
+    );
+}
+
+#[test]
+fn update_save_never_widens_a_range_or_rewrites_exact_versions() {
+    let tmp = outdated();
+    let root = tmp.path();
+    manifest(
+        root,
+        json!({"name":"host","version":"1.0.0","dependencies":{"ipt":"~1.1.0","other":"1.0.0"}}),
+    );
+    let old = fs::read(root.join("package.json")).unwrap();
+    run(root, &["update", "--save", "--package-lock-only"], true);
+    assert_eq!(old, fs::read(root.join("package.json")).unwrap());
+    let lock = read(root, "package-lock.json");
+    assert_eq!(lock["packages"]["node_modules/ipt"]["version"], "1.1.0");
+    assert_eq!(lock["packages"]["node_modules/other"]["version"], "1.0.0");
+}
+
+#[test]
+fn global_removal_leaves_an_unrelated_link_and_project_intact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"a","version":"1.0.0"}));
+    let other = root.join("other");
+    manifest(&other, json!({"name":"a","version":"1.0.0"}));
+    let modules = root.join(if cfg!(windows) {
+        "global/node_modules"
+    } else {
+        "global/lib/node_modules"
+    });
+    fs::create_dir_all(&modules).unwrap();
+    let link = modules.join("a");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&other, &link).unwrap();
+    let out = global(root, false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EINVALIDLOCATION"),
+        "{out:?}"
+    );
+    assert!(link.is_symlink());
+    assert!(other.join("package.json").is_file());
+}

@@ -23,6 +23,13 @@ pub struct OverrideSet {
     rules: Vec<Rule>,
 }
 
+impl PartialEq for OverrideSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_equal(Self::ROOT, Some((other, Self::ROOT)))
+    }
+}
+impl Eq for OverrideSet {}
+
 impl OverrideSet {
     pub const ROOT: usize = 0;
 
@@ -152,17 +159,79 @@ impl OverrideSet {
             .unwrap_or(source)
     }
 
+    /// Node IDs belong to one project arena. Compare paths and the full
+    /// rule hierarchy when checking overrides from separately loaded trees.
+    pub fn is_equal(&self, id: usize, other: Option<(&Self, usize)>) -> bool {
+        let Some((other, other_id)) = other else {
+            return false;
+        };
+        if std::ptr::eq(self, other) {
+            return id == other_id;
+        }
+        if self.rules.len() != other.rules.len()
+            || !self
+                .ancestry(id)
+                .map(|i| &self.rule(i).key)
+                .eq(other.ancestry(other_id).map(|i| &other.rule(i).key))
+        {
+            return false;
+        }
+        let mut pending = vec![(Self::ROOT, Self::ROOT)];
+        while let Some((a, b)) = pending.pop() {
+            let (left, right) = (self.rule(a), other.rule(b));
+            if left.value != right.value || left.children.len() != right.children.len() {
+                return false;
+            }
+            for (key, &child) in &left.children {
+                let Some(&match_id) = right.children.get(key) else {
+                    return false;
+                };
+                pending.push((child, match_id));
+            }
+        }
+        true
+    }
+
+    pub fn find_common_ancestor(&self, a: usize, other: &Self, b: usize) -> Option<usize> {
+        for right in other.ancestry(b) {
+            if let Some(left) = self
+                .ancestry(a)
+                .find(|&left| self.is_equal(left, Some((other, right))))
+            {
+                return Some(left);
+            }
+        }
+        None
+    }
+
+    pub fn conflicts_with(&self, a: usize, other: &Self, b: usize) -> bool {
+        if self
+            .ancestry(a)
+            .any(|id| self.is_equal(id, Some((other, b))))
+            || other
+                .ancestry(b)
+                .any(|id| self.is_equal(a, Some((other, id))))
+        {
+            return false;
+        }
+        self.conflicting_rules(a, other, b)
+    }
+
     pub fn have_conflicting_rules(&self, a: usize, b: usize) -> bool {
-        let other = self.ruleset(b);
+        self.conflicting_rules(a, self, b)
+    }
+
+    fn conflicting_rules(&self, a: usize, rhs: &Self, b: usize) -> bool {
+        let other = rhs.ruleset(b);
         for (key, id) in self.ruleset(a) {
             let Some(&second) = other.get(key) else {
                 continue;
             };
-            if id == second {
+            if std::ptr::eq(self, rhs) && id == second {
                 continue;
             }
             let first = &self.rule(id).value;
-            let second = &self.rule(second).value;
+            let second = &rhs.rule(second).value;
             if first.starts_with('$') || second.starts_with('$') {
                 continue;
             }
@@ -185,8 +254,7 @@ impl OverrideSet {
         if self.have_conflicting_rules(a, b) {
             return None;
         }
-        self.ancestry(b)
-            .find(|id| self.ancestry(a).any(|ancestor| ancestor == *id))
+        self.find_common_ancestor(a, self, b)
     }
 }
 
