@@ -13,6 +13,21 @@ snapshot = harness["snapshot"]
 summary = harness["summary"]
 
 
+class ProjectPins(unittest.TestCase):
+    def test_corpus_is_pinned_and_distinct(self):
+        projects = Path(__file__).with_name("projects.txt").read_text().splitlines()
+        harness["validate_projects"](projects)
+        self.assertGreaterEqual(len(projects), 87)
+
+    def test_reject_ambiguous_or_unpinned_inputs(self):
+        sha = "a" * 40
+        for projects in ([], [""], ["org/name main"], ["org/name abcdef1"],
+                         [f"org/.. {sha}"], [f"org/name {sha} extra"],
+                         [f"org/name {sha}", f"Org/Name {'b' * 40}"]):
+            with self.subTest(projects=projects), self.assertRaises(ValueError):
+                harness["validate_projects"](projects)
+
+
 class TreeComparison(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

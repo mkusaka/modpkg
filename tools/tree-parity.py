@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -208,6 +209,20 @@ def compare(args, project):
         return summary(expected)
 
 
+def validate_projects(projects):
+    if not projects:
+        raise ValueError("Expected at least one pinned project")
+    seen = set()
+    for number, line in enumerate(projects, start=1):
+        match = re.fullmatch(r"([A-Za-z0-9-]+/[A-Za-z0-9_.-]+) +[a-f0-9]{40}", line)
+        if not match or match[1].split("/")[1] in (".", ".."):
+            raise ValueError(f"Line {number}: expected owner/repository and a full commit SHA")
+        key = match[1].lower()
+        if key in seen:
+            raise ValueError(f"Line {number}: duplicate repository {match[1]}")
+        seen.add(key)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path)
@@ -225,8 +240,12 @@ def main():
     projects = args.projects.read_text().splitlines()
     if not args.all:
         projects = projects[:3]
-    if not projects or len(set(line.split()[0] for line in projects)) != len(projects):
-        parser.error("Expected a non-empty list of distinct repositories")
+    if args.jobs < 1:
+        parser.error("Expected a positive job count")
+    try:
+        validate_projects(projects)
+    except ValueError as error:
+        parser.error(str(error))
 
     def check(line):
         try:

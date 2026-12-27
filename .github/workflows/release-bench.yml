@@ -108,7 +108,7 @@ jobs:
           fi
           python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             --count 1 --extra-files 1 --file-bytes 12582912 --runs "$REPEATS" --resources
-      - name: Replay offline installs from pinned project inputs
+      - name: Replay offline and empty-cache installs from pinned project inputs
         if: runner.os == 'Linux'
         env:
           REPEATS: ${{ inputs.repeats || '3' }}
@@ -135,4 +135,6 @@ jobs:
             )
             python3 tools/bench-project.py target/release/mod "$oracle" "$project" \
               "$base/inputs" "$base/cache" --runs "$REPEATS"
+            python3 tools/bench-project.py target/release/mod "$oracle" "$project" \
+              "$base/inputs" "$base/cache" --runs "$REPEATS" --cold
           done

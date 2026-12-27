@@ -312,6 +312,10 @@ Linux release CI additionally exercises one and two HTTPS origins using
 a short-lived local CA and scoped registry configuration. Each origin
 serves only its assigned paths. The serial case requires one connection
 per origin, and offline runs reject connections as well as requests.
+[Linux release job 161383576706](https://github.com/mkusaka/modpkg/actions/runs/52188865173/job/161383576706)
+matched 36 HTTPS trees on 265fb30. Parallel mod used 8 connections with
+one origin and 9, 9 and 8 with two. Serial mod used one per origin.
+All offline trials used zero. See [measurements](tools/optimization-bench.md).
 
 ### Incremental scans and verified downloads
 

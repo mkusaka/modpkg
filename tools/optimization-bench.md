@@ -426,3 +426,28 @@ each accepted connection and each correctly routed GET. Serial mod must
 reuse one connection per origin. All warm runs, including the npm oracle,
 must make no connections. The wall time includes process startup, archive
 fetch, extraction and lock handling, excluding certificate generation.
+
+[Linux job 161383576706](https://github.com/mkusaka/modpkg/actions/runs/52188865173/job/161383576706)
+on 265fb30 matched all 36 installations. Cold trials fetched 24 archives
+each, including 12 from each registry in the two-origin case. There were
+no connections during offline replay. The serial mode used one connection
+per origin on each cold run.
+
+| Origins | CLI | Cold connections per trial | Cold median (ms) | Offline median (ms) |
+| ---: | --- | --- | ---: | ---: |
+| 1 | npm | 15, 15, 15 | 341.91 | 257.23 |
+| 1 | mod-serial | 1, 1, 1 | 46.57 | 4.96 |
+| 1 | mod | 8, 8, 8 | 49.40 | 4.35 |
+| 2 | npm | 24, 24, 24 | 358.04 | 259.29 |
+| 2 | mod-serial | 2, 2, 2 | 48.04 | 5.23 |
+| 2 | mod | 9, 9, 8 | 48.09 | 4.44 |
+
+### Empty-cache registry runs
+
+Add `--cold` to the bench-project.py replay command to allow registry
+requests on the two digest-pinned project inputs. Pair zero still uses
+isolated copies of the seed cache offline. Every measured invocation gets
+a new home, an empty cache and an empty installation directory, and must
+reproduce the offline tree and public and hidden lock bytes. The option
+does not change the default offline replay. The host DNS, OS page cache
+and registry CDN are outside the benchmark's control.

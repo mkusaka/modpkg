@@ -40,8 +40,8 @@ class Replay(unittest.TestCase):
         self.addCleanup(pins.stop)
         self.calls = []
 
-    def replay(self, runs=2):
-        return bench["replay"](self.mod, self.npm, self.project, self.checkout, self.cache, runs)
+    def replay(self, runs=2, **options):
+        return bench["replay"](self.mod, self.npm, self.project, self.checkout, self.cache, runs, **options)
 
     def measure(self, command, *, env, cwd, timeout):
         self.assertEqual(command[0], sys.executable)
@@ -78,6 +78,35 @@ class Replay(unittest.TestCase):
         self.assertEqual(result["tree"]["hidden_sha256"], hashlib.sha256(b"hidden").hexdigest())
         self.assertEqual(self.seed.read_bytes(), b"original")
         self.assertFalse((self.checkout / "node_modules").exists())
+
+    def test_cold_pairs_start_empty_and_compare_to_an_offline_reference(self):
+        caches = set()
+
+        def measure(command, *, env, cwd, timeout):
+            if len(self.calls) < 2:
+                return self.measure(command, env=env, cwd=cwd, timeout=timeout)
+            self.assertNotIn("--offline", command)
+            self.assertEqual(env["npm_config_offline"], "false")
+            for flag in ("--ignore-scripts", "--no-audit", "--no-fund"):
+                self.assertIn(flag, command)
+            cache = Path(command[command.index("--cache") + 1])
+            self.assertNotIn(cache, caches)
+            self.assertEqual(list(cache.iterdir()), [])
+            caches.add(cache)
+            (cache / "marker").touch()
+            self.calls.append("cold")
+            (cwd / "node_modules/dep").mkdir(parents=True)
+            (cwd / "node_modules/dep/index.js").write_bytes(b"fixture")
+            (cwd / bench["TREE"]["HIDDEN"]).write_bytes(b"hidden")
+            return b'{"elapsed_ms":1}'
+
+        with patch("subprocess.check_output", measure):
+            result = self.replay(cold=True)
+        self.assertFalse(result["offline"])
+        self.assertTrue(result["validation_offline"])
+        self.assertEqual(result["cache_state"], "empty")
+        self.assertEqual(len(caches), 4)
+        self.assertEqual(self.seed.read_bytes(), b"original")
 
     def test_refuses_input_and_tree_drift_even_after_warmup(self):
         for name in ("package.json", "package-lock.json", "node_modules/.package-lock.json",

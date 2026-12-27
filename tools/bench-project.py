@@ -1,4 +1,4 @@
-"""Compare offline npm and mod ci in fresh directories from two pinned projects.
+"""Compare npm and mod ci in fresh directories from two pinned projects.
 
 Example: python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.js \
     typicode/lowdb /checkout /seed-cache --runs 3
@@ -6,7 +6,8 @@ Example: python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.j
 Supply a local checkout and an npm cache previously populated for this lock
 and platform. Only the two pinned registry-only input files are copied.
 Install scripts are disabled. The seed and checkout are never used as output
-directories. Times include command startup and exclude snapshots and staging.
+directories. With --cold, measured runs use fresh empty caches and permit
+registry requests after an offline parity check. Times include command startup and exclude snapshots and staging.
 """
 import argparse
 import hashlib
@@ -59,15 +60,18 @@ def inputs(project, checkout):
 
 def isolated(base, seed):
     cache = base / "cache"
-    shutil.copytree(seed, cache / "_cacache", symlinks=True)
-    if any(p.is_symlink() for p in cache.rglob("*")):
-        raise ValueError("Expected a dedicated cache without symlinks")
+    if seed is None:
+        cache.mkdir(parents=True)
+    else:
+        shutil.copytree(seed, cache / "_cacache", symlinks=True)
+        if any(p.is_symlink() for p in cache.rglob("*")):
+            raise ValueError("Expected a dedicated cache without symlinks")
     home = base / "home"
     home.mkdir()
     env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "COMSPEC", "PATHEXT")
            if key in os.environ}
     env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=str(home), TEMP=str(home),
-               TMP=str(home), npm_config_offline="true", npm_config_ignore_scripts="true",
+               TMP=str(home), npm_config_offline="false" if seed is None else "true", npm_config_ignore_scripts="true",
                npm_config_update_notifier="false", npm_config_fetch_retries="0")
     for key in ("userconfig", "globalconfig"):
         path = home / key
@@ -80,8 +84,9 @@ def trial(command, files, state, project):
     cache, env = state
     for name, data in files.items():
         (project / name).write_bytes(data)
-    args = [*command, "ci", "--cache", str(cache), "--offline", "--ignore-scripts",
-            "--no-audit", "--no-fund"]
+    args = [*command, "ci", "--cache", str(cache), "--ignore-scripts", "--no-audit", "--no-fund"]
+    if env["npm_config_offline"] == "true":
+        args.append("--offline")
     sample = json.loads(subprocess.check_output(
         [sys.executable, HERE / "measure-command.py", *args],
         cwd=project, env=env, timeout=195))
@@ -94,7 +99,7 @@ def trial(command, files, state, project):
     return sample, entries
 
 
-def replay(mod, npm, project, checkout, cache, runs):
+def replay(mod, npm, project, checkout, cache, runs, *, cold=False):
     if not 1 <= runs <= 10:
         raise ValueError("Expected 1 to 10 measured pairs")
     pkg = json.loads((npm.parent.parent / "package.json").read_text(encoding="utf-8"))
@@ -115,7 +120,10 @@ def replay(mod, npm, project, checkout, cache, runs):
             order = ("mod", "npm") if pair and pair % 2 == 0 else ("npm", "mod")
             for name in order:
                 with tempfile.TemporaryDirectory(dir=root) as directory:
-                    sample, entries = trial(commands[name], files, states[name], Path(directory))
+                    # Establish the same offline reference in both modes. For
+                    # measured cold pairs do not reuse any home, cache or install.
+                    state = isolated(root / f"{name}-{pair}", None) if cold and pair else states[name]
+                    sample, entries = trial(commands[name], files, state, Path(directory))
                 if expected is None:
                     expected = entries
                 if entries != expected:
@@ -129,7 +137,8 @@ def replay(mod, npm, project, checkout, cache, runs):
     with mod.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return dict(project=project, revision=PINS[project][0], platform=sys.platform,
-                arch=platform.machine(), command="ci", offline=True, ignore_scripts=True,
+                arch=platform.machine(), command="ci", offline=not cold, ignore_scripts=True,
+                cache_state="empty" if cold else "seeded", validation_offline=True,
                 npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
                 tree=TREE["summary"](expected), median_ms=medians, samples=samples)
 
@@ -142,9 +151,11 @@ def main():
     parser.add_argument("checkout", type=Path)
     parser.add_argument("cache", type=Path, help="Dedicated warm npm cache")
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
+    parser.add_argument("--cold", action="store_true",
+                        help="Allow registry requests with an empty cache per measured command")
     args = parser.parse_args()
     result = replay(args.mod.resolve(strict=True), args.npm.resolve(strict=True),
-                    args.project, args.checkout, args.cache, args.runs)
+                    args.project, args.checkout, args.cache, args.runs, cold=args.cold)
     print(json.dumps(result, sort_keys=True))
 
 
