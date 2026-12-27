@@ -138,7 +138,10 @@ Use Linux, Python 3.12+, Node 24.24.0 and npm 12.2.3. Set `oracle` as above.
 Each entry in [projects.txt](tools/projects.txt) pins a repository and commit.
 The default selection is Axios, jQuery and npm CLI. The full set contains
 87 projects. The Rust workflow runs the default set on every push and the
-full set on manual dispatch.
+full set on manual dispatch. The **Full installation comparison** workflow
+also runs the full set in four shards when the list, comparator or that
+workflow changes. Each shard records the hidden lock digest and entry count
+per project in its job summary.
 
 ```sh
 python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2

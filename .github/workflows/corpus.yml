@@ -1,0 +1,41 @@
+name: Full installation comparison
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/corpus.yml'
+      - 'tools/projects.txt'
+      - 'tools/tree-parity.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: corpus-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+      - run: cargo build --locked --bin mod
+      - name: Compare all installation entries with npm
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+          awk -v shard="$SHARD" '(NR - 1) % 4 == shard' tools/projects.txt > "$RUNNER_TEMP/projects.txt"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          trap 'echo "~~~" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            --projects "$RUNNER_TEMP/projects.txt" --all --jobs 2 | tee -a "$GITHUB_STEP_SUMMARY"
