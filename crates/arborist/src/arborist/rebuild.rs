@@ -473,6 +473,12 @@ impl Tree {
         cleanup: Option<(&mut IndexSet<String>, &mut Value)>,
         dispatch: Dispatch<'_>,
     ) -> Result<RebuildReport, Error> {
+        // npm skips rebuild entirely when neither scripts nor bins are enabled.
+        let build = if options.ignore_scripts && options.no_bin_links {
+            None
+        } else {
+            crate::timing::start("build")
+        };
         let global = dispatch.global;
         let mut failed = IndexSet::new();
         let policy = arb.script_policy.as_ref().unwrap_or(policy);
@@ -490,6 +496,11 @@ impl Tree {
                     &b.location,
                 ))
         });
+        // Native rebuild reviews dependencies and links in one queue before
+        // executing either group. Report that shared review only once.
+        let child = |name| build.as_ref().and_then(|_| crate::timing::start(name));
+        let mut deps = child("build:deps");
+        let queue = child("build:queue");
         let mut reviewed = Vec::new();
         for mut task in tasks {
             // npm's build queue checks node.target.package.gypfile. During
@@ -611,11 +622,34 @@ impl Tree {
             }
             return Err(Error::new("ESTRICTALLOWSCRIPTS", message));
         }
+        drop(queue);
         for link in [false, true] {
-            for event in ["preinstall", "prepare", "bin", "install", "postinstall"] {
+            let _group = if !link {
+                deps.take()
+            } else if reviewed.last().is_some_and(|(task, _, _)| task.link) {
+                child("build:links")
+            } else {
+                break;
+            };
+            for (event, phase) in [
+                ("preinstall", "build:run:preinstall"),
+                ("prepare", "build:run:prepare"),
+                ("bin", "build:link"),
+                ("install", "build:run:install"),
+                ("postinstall", "build:run:postinstall"),
+            ] {
                 if event == "prepare" && !link {
                     continue;
                 }
+                // Only nonempty event queues produce timing events.
+                let mut batch = None;
+                let mut begin = |location: &str| {
+                    build.as_ref()?;
+                    if batch.is_none() {
+                        batch = crate::timing::start(phase);
+                    }
+                    crate::timing::start_node(phase, location)
+                };
                 for (task, run, top) in &reviewed {
                     if task.link != link
                         || failed.contains(&task.location)
@@ -637,6 +671,7 @@ impl Tree {
                         {
                             continue;
                         }
+                        let _timer = begin(&task.location);
                         let linked = if let (Some(global), Some(path)) = (global, top) {
                             let force = global.check(path, task)?;
                             bins.link(path, &task.manifest, true, true, force)
@@ -645,6 +680,14 @@ impl Tree {
                         };
                         report.linked.extend(linked.map_err(io_error)?);
                     } else if *run && task.has_script(event) {
+                        let _timer = begin(if task.link && build.is_some() {
+                            self.inventory
+                                .get(&task.location)
+                                .and_then(|node| node.target.as_deref())
+                                .unwrap_or(&task.location)
+                        } else {
+                            &task.location
+                        });
                         let capture = dispatch.direct.then_some(&mut report);
                         if let Err(err) = task.run(arb, event, options, capture) {
                             if (cleanup.is_none() && !dispatch.handle_optional)

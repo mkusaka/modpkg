@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
 const { readFileSync } = require('node:fs')
+const { resolve } = require('node:path')
 
 assert.equal(process.platform, 'win32')
 // mod has one launcher. Check that npm generated all three entry points
@@ -34,26 +35,42 @@ const cases = [
 ]
 
 for (const shell of ['cmd.exe', 'powershell.exe', 'pwsh.exe']) {
-  for (const [args, stdout, status] of cases) {
-    // All inputs are fixed literals. Keep them independent of the user's
-    // account profile, global package directory and installation path.
-    const cmd = shell === 'cmd.exe'
-    const words = args.map(arg => '"' + arg + '"').join(' ')
+  const cmd = shell === 'cmd.exe'
+  const shim = cmd ? 'mod.cmd' : 'mod.ps1'
+  const direct = '.\\node_modules\\.bin\\' + shim
+  const run = command => {
     const invocation = cmd
-      ? ['/d', '/s', '/c', '.\\node_modules\\.bin\\mod.cmd ' + words]
-      : ['-NoProfile', '-NonInteractive', '-Command',
-        '& ".\\node_modules\\.bin\\mod.ps1" ' + words + '; exit $LASTEXITCODE']
+      ? ['/d', '/s', '/c', command]
+      : ['-NoProfile', '-NonInteractive', '-Command', command]
     const result = spawnSync(shell, invocation, {
       encoding: 'utf8',
       timeout: 30000,
       windowsVerbatimArguments: cmd,
       env: { ...process.env, npm_config_offline: 'true', npm_config_update_notifier: 'false' },
     })
-    const context = shell + ' ' + args.join(' ')
     if (result.error) throw result.error
-    assert.equal(result.signal, null, context)
-    assert.equal(result.status, status, context + '\n' + result.stderr)
-    assert.equal(result.stdout.trim(), stdout, context)
-    assert.equal(result.stderr.trim(), '', context)
+    assert.equal(result.signal, null, shell)
+    return result
+  }
+
+  // smoke-npm.sh prepends the disposable .bin directory to PATH. Check
+  // shell lookup before invoking a short name so a global shim cannot pass.
+  const lookup = run(cmd ? 'where.exe mod.cmd' : '(Get-Command mod.ps1 -ErrorAction Stop).Path')
+  assert.equal(lookup.status, 0, shell + '\n' + lookup.stderr)
+  const first = lookup.stdout.trim().split(/\r?\n/)[0]
+  assert.equal(first.toLowerCase(), resolve(direct).toLowerCase(), shell)
+
+  for (const entry of [shim, direct]) {
+    for (const [args, stdout, status] of cases) {
+      // All inputs are fixed literals. No user path enters the shell command.
+      const words = args.map(arg => '"' + arg + '"').join(' ')
+      const result = run(cmd
+        ? entry + ' ' + words
+        : '& "' + entry + '" ' + words + '; exit $LASTEXITCODE')
+      const context = shell + ' ' + entry + ' ' + args.join(' ')
+      assert.equal(result.status, status, context + '\n' + result.stderr)
+      assert.equal(result.stdout.trim(), stdout, context)
+      assert.equal(result.stderr.trim(), '', context)
+    }
   }
 }

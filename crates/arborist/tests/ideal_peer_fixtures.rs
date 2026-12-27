@@ -212,6 +212,9 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
     assert_eq!(
         events,
         [
+            "build",
+            "build:deps",
+            "build:queue",
             "idealTree",
             "idealTree:#root",
             "idealTree:buildDeps",

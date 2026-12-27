@@ -9,6 +9,7 @@ on:
       - 'tools/dynamic-ports.json'
       - 'tools/dynamic-matrices.json'
       - 'tools/porting.py'
+      - 'tools/port-differences.json'
       - '.github/workflows/ports.yml'
   workflow_dispatch:
 concurrency:
@@ -37,7 +38,7 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
         shell: bash
       - name: List outstanding literal and dynamic tests and unclassified files
-        run: python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" --pending
+        run: python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" --pending-details
       - name: Validate SBOM snapshots against the pinned npm schemas
         run: |
           python3 -m venv "$RUNNER_TEMP/schema-venv"

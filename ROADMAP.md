@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Same-revision verification at f2011e4
+
+All five workflows completed successfully at [f2011e4](https://github.com/mkusaka/modpkg/commit/f2011e44a295d0720d0d93db79ac69f53a8bd1c402337da6631f979c26a1fe76).
+Use these counts only for that revision.
+
+| Workflow | Observed result |
+| --- | --- |
+| [Rust](https://github.com/mkusaka/modpkg/actions/runs/52183221703) | Nextest passed 3,913 Linux, 3,911 macOS and 3,791 Windows tests with zero skips. Formatting, Clippy and doctests passed. |
+| [Case inventory](https://github.com/mkusaka/modpkg/actions/runs/52183221785) | 4,546 of 4,730 literal sites mapped. The 184 remaining sites were in CLI (128), Arborist (43), registry fetch (7), pacote (4) and libnpmpublish (2). |
+| [Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52183221743) | All 87 projects in each of three modes matched npm across 2,880,906 entries. All 261 public and 256 existing hidden locks matched. Five production installs had no node_modules on either side. Scripts were disabled. |
+| [Platform corpus](https://github.com/mkusaka/modpkg/actions/runs/52183221771) | 18 Windows and macOS installs matched across 165,546 entries, with 14 hidden locks and four matching absences. Both plain and gzip archives passed. |
+| [Real projects](https://github.com/mkusaka/modpkg/actions/runs/52183221700) | 50,999 entries matched. Checkout and lowdb ran install scripts and passed 128 and 27 tests respectively. Homebridge installed with scripts disabled, then passed lint, build and registration checks and matched all 12 output files. |
+
+### Earlier runs
+
 [Run 52181529573](https://github.com/mkusaka/modpkg/actions/runs/52181529573)
 on 2d10958 passed 3,913 Linux and 3,791 Windows Nextest cases without
 skips, including registry link installation and offline replay, missing
@@ -421,11 +436,26 @@ Registered patches are tested for byte-exact rollback, including non-UTF-8 data.
 The config matrix covers 14 of 15 fixtures, including user-layer round trips
 with synthetic values. Placeholder migration remains excluded. The empty
 config case uses an HTTPS test scope for in-memory validation.
+The inventory job uses `--pending-details` to report each outstanding site
+with its source revision, registration kind, line, column and partial cases.
+[Known differences](tools/port-differences.json) can point to related Rust
+assertions without treating them as equivalent. The inventory rejects
+stale exceptions when a pin, title, location or registration kind changes,
+or when a full mapping replaces them. The compact `--pending` format is
+unchanged.
+
 Direct TAP skip and todo sites are also reported separately without subtracting
 them from either denominator. Of the 32 files, 28 exercise direct assertions
 and 4 are helpers in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
+
+For the peer omission fixture in Arborist reify.js at line 268, the
+installed nodes and lock metadata are checked alongside 21 of 31 upstream
+timer entries. The remaining entries are two constructor timings,
+idealTree:userRequests and the reify subphases diffTrees, loadBundles,
+loadTrees, retireShallow, save, trash and unretire. The inventory keeps
+the site open until the timing behavior also matches.
 
 Some ports cover library behavior before CLI integration. The notification
 renderer has no startup network hook. The event adapter can now interrupt
@@ -437,8 +467,12 @@ planning supports nested repairs in the Arborist API, while the CLI still
 updates selected top-level packages. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
-policy. Version-qualified link requests and atomic rollback across multiple
-global sources remain open. The Emacs viewer uses an
+policy. Registry versions, ranges and tags apply when the named global
+package is absent. An installed name is reused, matching the pinned npm
+link implementation. Identical requests collapse. Conflicting explicit
+selectors for a missing name are rejected before installation rather than
+ordered by tag resolution. Atomic rollback across multiple global sources
+remains open. The Emacs viewer uses an
 escaped Lisp string and the upstream literal spelling remains unmapped.
 
 The inventory workflow separately validates 26 CycloneDX and 16 SPDX

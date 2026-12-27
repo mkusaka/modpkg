@@ -1,8 +1,10 @@
 //! Local directory, global registration and registry sources for npm link.
 mod review;
 use modpkg_config::{Config, Source};
+use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use modpkg_package_json::PackageJson;
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -19,6 +21,17 @@ pub(super) fn check(name: &str) -> Result<(), String> {
         return Err("EINVALIDPACKAGENAME".into());
     }
     Ok(())
+}
+
+// Only named registry requests may reach the implicit global install.
+// The selector belongs to resolution, never to a filesystem component.
+pub(super) fn registry_name(spec: &PackageSpec) -> Result<&str, String> {
+    if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag) {
+        return Err("EINVALIDPACKAGENAME".into());
+    }
+    let name = spec.name.as_deref().ok_or("EINVALIDPACKAGENAME")?;
+    check(name)?;
+    Ok(name)
 }
 
 pub(super) fn directory(path: &Path) -> Result<(), String> {
@@ -256,13 +269,29 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
         }
         let mut plan = Vec::new();
+        let mut requests = HashMap::<String, (&str, bool)>::new();
         for arg in specs {
             let is_path = path_arg(arg);
             let source = if is_path {
                 PathBuf::from(arg.strip_prefix("file:").unwrap_or(arg))
             } else {
-                check(arg)?;
-                let path = global.join(arg);
+                let spec = npa(arg, project).map_err(|e| e.to_string())?;
+                let name = registry_name(&spec)?;
+                // Arborist add-rm-pkg-deps.js stores one edge per name.
+                // A bare request never overrides an explicit selector.
+                let wildcard = spec.raw_spec == "*";
+                if let Some((previous, was_wildcard)) = requests.get_mut(name) {
+                    if *previous != arg && !wildcard {
+                        if !*was_wildcard {
+                            return Err(format!("EUSAGE: conflicting link requests for {name}"));
+                        }
+                        *previous = arg;
+                        *was_wildcard = false;
+                    }
+                    continue;
+                }
+                requests.insert(name.to_owned(), (arg, wildcard));
+                let path = global.join(name);
                 if path
                     .symlink_metadata()
                     .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
@@ -270,17 +299,19 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     if prefix.is_symlink() || base.is_symlink() {
                         return Err("EINVALIDLOCATION: symlink prefix".into());
                     }
-                    let dest = local.join(arg);
+                    let dest = local.join(name);
                     if local.is_symlink()
                         || dest.parent().is_some_and(Path::is_symlink)
                         || dest.symlink_metadata().is_ok()
                     {
                         return Err(format!("EEXIST: {}", dest.display()));
                     }
-                    plan.push((arg.to_owned(), path, false, true));
+                    plan.push((name.to_owned(), path, false, true));
                     continue;
                 }
-                if PackageJson::load(&path)?.content["name"] != arg {
+                // npm link reuses an existing global by name. A selector
+                // must not upgrade it or displace a registered symlink.
+                if PackageJson::load(&path)?.content["name"] != name {
                     return Err("Package name mismatch".into());
                 }
                 path
@@ -301,7 +332,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         let mut sources = Vec::new();
         for (name, source, is_path, missing) in plan {
             if missing {
-                super::global::install_for(&cfg, &base, &name, dry, Some(project))?;
+                let request = requests[&name].0;
+                super::global::install_for(&cfg, &base, request, dry, Some(project))?;
                 if dry {
                     linked.push(name);
                     continue;

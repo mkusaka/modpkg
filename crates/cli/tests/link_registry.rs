@@ -15,14 +15,21 @@ const ARCHIVE: &str = "/abbrev/-/abbrev-1.1.1.tgz";
 const PACKAGE: &str = r#"{"name":"app","version":"1.0.0","private":true}"#;
 const LOCK: &str = r#"{"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"app","version":"1.0.0"}}}"#;
 
-fn link(root: &Path, cache: &Path, listener: &TcpListener, offline: bool, success: bool) {
+fn link(
+    root: &Path,
+    cache: &Path,
+    listener: &TcpListener,
+    specs: &[&str],
+    offline: bool,
+    error: Option<&str>,
+) {
     let registry = format!("http://{}", listener.local_addr().unwrap());
     let integrity = modpkg_ssri::from_data(ABBREV, "sha512")
         .unwrap()
         .to_string();
     let metadata = json!({
         "name": "abbrev",
-        "dist-tags": {"latest": "1.1.1"},
+        "dist-tags": {"latest": "1.1.1", "stable": "1.1.1"},
         "versions": {"1.1.1": {
             "name": "abbrev", "version": "1.1.1",
             "dist": {"tarball": format!("{registry}{ARCHIVE}"), "integrity": integrity}
@@ -48,7 +55,9 @@ fn link(root: &Path, cache: &Path, listener: &TcpListener, offline: bool, succes
         .env("npm_config_registry", &registry)
         .env("npm_config_fetch_retries", "0")
         .env("npm_config_fetch_timeout", "5000")
-        .args(["link", "abbrev", "--prefix"])
+        .arg("link")
+        .args(specs)
+        .arg("--prefix")
         .arg(&prefix)
         .args(["--registry", &registry, "--cache"])
         .arg(cache)
@@ -104,7 +113,11 @@ fn link(root: &Path, cache: &Path, listener: &TcpListener, offline: bool, succes
         }
         child.join().unwrap()
     });
-    assert_eq!(output.status.success(), success, "{output:?}");
+    assert_eq!(
+        output.status.success(),
+        error.is_none(),
+        "{specs:?}: {output:?}"
+    );
     if offline {
         assert!(paths.is_empty(), "{paths:?}");
     } else {
@@ -124,7 +137,14 @@ fn link(root: &Path, cache: &Path, listener: &TcpListener, offline: bool, succes
     } else {
         "lib/node_modules/abbrev"
     });
-    if success {
+    if let Some(code) = error {
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(code),
+            "{specs:?}: {output:?}"
+        );
+        assert!(local.symlink_metadata().is_err());
+        assert!(global.symlink_metadata().is_err());
+    } else {
         assert!(global.is_dir() && !global.is_symlink());
         assert!(local.is_symlink());
         assert_eq!(
@@ -136,13 +156,6 @@ fn link(root: &Path, cache: &Path, listener: &TcpListener, offline: bool, succes
         assert_eq!(pkg["name"], "abbrev");
         assert_eq!(pkg["version"], "1.1.1");
         assert!(local.join("abbrev.js").is_file());
-    } else {
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("ENOTCACHED"),
-            "{output:?}"
-        );
-        assert!(local.symlink_metadata().is_err());
-        assert!(global.symlink_metadata().is_err());
     }
 }
 
@@ -160,14 +173,14 @@ fn install_missing_global_then_link_and_repeat_offline() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let cache = root.join("cache");
     project(root);
-    link(root, &cache, &listener, false, true);
-    link(root, &cache, &listener, true, true);
+    link(root, &cache, &listener, &["abbrev"], false, None);
+    link(root, &cache, &listener, &["abbrev"], true, None);
 
     // Start again with only the warmed cache, without an existing link
     // or global install that could hide a missing metadata or archive entry.
     let replay = tempfile::tempdir().unwrap();
     project(replay.path());
-    link(replay.path(), &cache, &listener, true, true);
+    link(replay.path(), &cache, &listener, &["abbrev"], true, None);
 }
 
 #[test]
@@ -176,5 +189,74 @@ fn offline_missing_global_and_empty_cache_never_fetches() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     project(dir.path());
     let cache = dir.path().join("cache");
-    link(dir.path(), &cache, &listener, true, false);
+    link(
+        dir.path(),
+        &cache,
+        &listener,
+        &["abbrev"],
+        true,
+        Some("ENOTCACHED"),
+    );
+}
+
+#[test]
+fn qualified_link_resolves_missing_only_and_preserves_the_global() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let cache = root.join("cache");
+    project(root);
+    link(root, &cache, &listener, &["abbrev@1.1.1"], false, None);
+
+    // npm/cli lib/commands/link.js missingArgsFromTree matches by name:
+    // npm-package-arg exposes rawSpec, not a version field on its Result.
+    let local = root.join("project/node_modules/abbrev");
+    let marker = local.join("keep");
+    fs::write(&marker, "original").unwrap();
+    link(root, &cache, &listener, &["abbrev@2.0.0"], true, None);
+    assert_eq!(fs::read_to_string(marker).unwrap(), "original");
+
+    // Without the global, resolve the selector from the cached metadata.
+    // Falling back to latest would erroneously install all three misses.
+    for (spec, error) in [
+        ("abbrev@^1.1.0", None),
+        ("abbrev@stable", None),
+        ("abbrev@2.0.0", Some("ETARGET")),
+        ("abbrev@^2", Some("ETARGET")),
+        ("abbrev@missing", Some("ETARGET")),
+    ] {
+        let fresh = tempfile::tempdir().unwrap();
+        project(fresh.path());
+        link(fresh.path(), &cache, &listener, &[spec], true, error);
+    }
+}
+
+#[test]
+fn repeated_registry_requests_install_once_before_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let cache = dir.path().join("cache");
+    project(dir.path());
+    let exact = "abbrev@1.1.1";
+    // The online case checks exactly one metadata and one archive request.
+    link(
+        dir.path(),
+        &cache,
+        &listener,
+        &[exact, exact],
+        false,
+        None,
+    );
+
+    for (specs, error) in [
+        (["abbrev", exact], None),
+        ([exact, "abbrev"], None),
+        (["abbrev", "abbrev@2.0.0"], Some("ETARGET")),
+        (["abbrev@2.0.0", "abbrev"], Some("ETARGET")),
+        ([exact, "abbrev@stable"], Some("EUSAGE")),
+    ] {
+        let fresh = tempfile::tempdir().unwrap();
+        project(fresh.path());
+        link(fresh.path(), &cache, &listener, &specs, true, error);
+    }
 }

@@ -1,0 +1,129 @@
+[
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 631,
+    "name": "handles esm modules",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "kind": "skip",
+    "rust": [
+      "tests/prepare.rs::declaration_inference_ignores_esm_exports"
+    ],
+    "difference": "Upstream skips the expected types path. Rust checks that adding the adjacent JSON file leaves prepared metadata unchanged."
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 648,
+    "name": "handles esm modules with sugared exports",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "kind": "skip",
+    "rust": [
+      "tests/prepare.rs::declaration_inference_ignores_sugared_exports"
+    ],
+    "difference": "Upstream skips the expected types path. Rust checks that adding the adjacent JSON file leaves prepared metadata unchanged."
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1039,
+    "name": "approved ? 'approved' : 'unreviewed'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/arborist/rebuild/native_policy.rs::invalid_extracted_manifest_rolls_back_before_native_build",
+      "src/arborist/rebuild/native_policy.rs::strict_native_after_manifest_damage"
+    ],
+    "difference": "Fresh invalid manifests roll back before script approval. Only a previously validated tree can supply package identity for native build inference."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/help.js",
+    "line": 156,
+    "name": "npm help ?(un)publish with woman",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/help/manual.rs::optional_prefix",
+      "src/commands/help/manual.rs::woman_path_is_one_quoted_argument"
+    ],
+    "difference": "The Emacs expression quotes the filename as an escaped Lisp string. Upstream asserts a single-quoted argument."
+  },
+  {
+    "crate": "pacote",
+    "file": "test/remote.js",
+    "line": 53,
+    "name": "packument",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "kind": "test",
+    "rust": [
+      "tests/remote.rs::pinned_npm_mirror_retains_source_and_request_metadata"
+    ],
+    "difference": "Mirror reuse requires an explicit integrity pin. The native client also identifies itself in the user agent."
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 3612,
+    "name": "valid custom hosted git url",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
+      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay"
+    ],
+    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 3642,
+    "name": "host should not be replaced replaceRegistryHost=never",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
+      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay"
+    ],
+    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 3682,
+    "name": "host should be replaced replaceRegistryHost=npmjs",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
+      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay"
+    ],
+    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 3722,
+    "name": "host should be always replaceRegistryHost=always",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
+      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay"
+    ],
+    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 268,
+    "name": "omit peer deps",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/ideal_peer_fixtures.rs::omit_peer_keeps_lock_and_installs_non_peer_nodes",
+      "tests/timing.rs::build_reports_only_dispatched_scripts_and_bins"
+    ],
+    "difference": "The installation and lock assertions include peer omission. The set of completed native timer events still differs from the JS snapshot."
+  }
+]

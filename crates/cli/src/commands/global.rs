@@ -90,10 +90,8 @@ pub(super) fn install_for(
         return Err("EUSAGE: Usage: mod install -g <package>".into());
     }
     let arg = npa(spec, Path::new(".")).map_err(|e| e.to_string())?;
-    if link_project.is_some()
-        && (arg.name.as_deref() != Some(spec) || !matches!(arg.kind, Kind::Range | Kind::Tag))
-    {
-        return Err("EINVALIDPACKAGENAME".into());
+    if link_project.is_some() {
+        super::link::registry_name(&arg)?;
     }
     let mut versionless = false;
     let (name, request, file) = match arg.kind {

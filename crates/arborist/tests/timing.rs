@@ -1,4 +1,4 @@
-use modpkg_arborist::{timing::listen, Arborist, Error};
+use modpkg_arborist::{timing::listen, Arborist, Error, ReifyOptions};
 use serde_json::json;
 
 #[test]
@@ -17,6 +17,59 @@ fn failed_resolution_finishes_all_active_phases() {
             "idealTree:#root",
             "idealTree:buildDeps",
             "idealTree"
+        ]
+    );
+}
+
+// npm/cli workspaces/arborist/lib/arborist/rebuild.js only starts a batch
+// timer for a nonempty queue. A skipped or blocked command has no node span.
+#[test]
+fn build_reports_only_dispatched_scripts_and_bins() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path();
+    let dir = project.join("node_modules/tool");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        project.join("package.json"),
+        r#"{"name":"app","dependencies":{"tool":"1"}}"#,
+    )
+    .unwrap();
+    let package = json!({
+        "name":"tool", "version":"1.0.0",
+        "bin":{"tool":"cli.js"}, "scripts":{"install":"node cli.js"}
+    });
+    fs::write(dir.join("package.json"), package.to_string()).unwrap();
+    fs::write(dir.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
+
+    let run = |approved, ignore_scripts, no_bin_links| {
+        let arb = Arborist::new(project).with_allow_all_scripts(approved);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let guard = listen(move |name, _| tx.send(name.to_owned()).unwrap());
+        let options = ReifyOptions {
+            ignore_scripts,
+            no_bin_links,
+            ..Default::default()
+        };
+        arb.rebuild(options, &[]).unwrap();
+        drop(guard);
+        rx.try_iter().collect::<Vec<_>>()
+    };
+    assert!(run(true, true, true).is_empty());
+    assert_eq!(
+        run(false, false, true),
+        ["build:queue", "build:deps", "build"]
+    );
+    assert_eq!(
+        run(true, false, false),
+        [
+            "build:queue",
+            "build:link:node_modules/tool",
+            "build:link",
+            "build:run:install:node_modules/tool",
+            "build:run:install",
+            "build:deps",
+            "build"
         ]
     );
 }

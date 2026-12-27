@@ -17,6 +17,8 @@ output = parser.add_mutually_exclusive_group()
 output.add_argument("--json", action="store_true")
 output.add_argument("--pending", action="store_true",
                     help="List outstanding upstream sites as JSON lines")
+output.add_argument("--pending-details", action="store_true",
+                    help="Include pins, TAP selectors, reviewed cases and known differences")
 parser.add_argument("--check-roadmap", action="store_true",
                     help="Check the reviewed counts in ROADMAP.md against the pinned sources")
 args = parser.parse_args()
@@ -237,11 +239,24 @@ def top_level_mappings():
     return reviews
 
 
+def known_differences():
+    result = {}
+    for row in json.loads((tools / "port-differences.json").read_text()):
+        key = tuple(row[k] for k in ("crate", "file", "line", "name", "revision", "kind"))
+        if key in result or not row["difference"].strip() or not row["rust"]:
+            raise ValueError(f"Invalid difference record: {key}")
+        for target in row["rust"]:
+            validate_target(row["crate"], target)
+        result[key] = {"reason": row["difference"], "related_tests": row["rust"]}
+    return result
+
+
 rows = json.loads(subprocess.check_output(
     [sys.executable, tools / "porting.py", "--json", "--upstream", args.upstream]))
 files = json.loads(subprocess.check_output(
     ["node", "--expose-internals", tools / "test-ports.cjs"],
     input=json.dumps([source for row in rows for source in sources(row)]).encode()))
+differences = known_differences()
 top_level = top_level_mappings()
 ports = mappings()
 dynamic = dynamic_mappings(rows)
@@ -281,8 +296,14 @@ for file in files:
             inactive["sites"] += 1
             if "rust" in record or "cases" in record:
                 inactive["reviewed"] += 1
+        if status == "unmapped" or (status == "dynamic" and not record.get("cases")):
+            evidence = differences.pop((*key, file["revision"], record["kind"]), None)
+            if evidence:
+                record["difference"] = evidence
         record["status"] = status
         counts[status] += 1
+if differences:
+    raise ValueError(f"Stale or newly mapped differences: {list(differences)}")
 if top_level:
     raise ValueError(f"Stale top-level mappings: {list(top_level)}")
 if dynamic:
@@ -294,7 +315,7 @@ progress = dynamic_progress(files)
 if args.check_roadmap:
     check_inventory_paragraph(total, reviewed_groups, reviewed_cases, progress,
                               (root / "ROADMAP.md").read_text(encoding="utf-8"))
-if args.pending:
+if args.pending or args.pending_details:
     for file in files:
         if "top_level" in file:
             continue
@@ -302,6 +323,10 @@ if args.pending:
             if record["status"] not in ("unmapped", "dynamic", "no_sites"):
                 continue
             if "cases" in record and not record.get("remaining"):
+                continue
+            if args.pending_details:
+                print(json.dumps({"crate": file["crate"], "file": file["file"],
+                                  "revision": file["revision"], **record}))
                 continue
             print(json.dumps([file["crate"], file["file"], record.get("line"),
                               record.get("name"), record["status"]]))

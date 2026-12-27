@@ -257,39 +257,48 @@ fn types() {
     );
 }
 
-// Upstream skips the hypothetical exports-based inference in prepare.js.
-// Verify the active normalize.js behavior with the same files and with
-// exports in the manifest itself. Only main (default index.js) is probed.
+// @npmcli/package-json v8.0.0, test/prepare.js:631 and :648 both skip
+// an expectation of "./a/b/c/d.ts". Keep that inference deferred and
+// unmapped. Today only package.json supplies metadata, not adjacent JSON.
+fn check_export_sidecar(sidecar: &str, manifest: Value, base: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, &format!("{base}.d.ts"), "a file that exists");
+    write(root, &format!("{base}.js"), "another file that exists");
+    let baseline = prepare(root, json!({}));
+    write(root, sidecar, &manifest.to_string());
+    let plain = PackageJson::prepare(root).unwrap().content;
+    assert_eq!(plain, baseline);
+    for field in ["type", "types", "exports"] {
+        assert!(plain.get(field).is_none(), "{field}");
+    }
+
+    // Moving exports into package.json preserves the field, but only
+    // main (default index.js) is probed for declarations.
+    let esm = prepare(root, manifest.clone());
+    assert_eq!(esm["exports"], manifest["exports"]);
+    assert!(esm.get("types").is_none());
+    write(root, "index.d.ts", "export {}");
+    let mut input = manifest;
+    assert_eq!(prepare(root, input.clone())["types"], "./index.d.ts");
+    input["typings"] = "./provided.d.ts".into();
+    let declared = prepare(root, input);
+    assert_eq!(declared["typings"], "./provided.d.ts");
+    assert!(declared.get("types").is_none());
+}
+
 #[test]
 fn declaration_inference_ignores_esm_exports() {
-    for (sidecar, manifest, base) in [
-        (
-            "exports.json",
-            json!({"type":"module","exports":{".":"./a/b/c.js","./a":"./a.mjs"}}),
-            "a/b/c",
-        ),
-        ("sugar.json", json!({"exports":"./a/b.js"}), "a/b"),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        write(root, sidecar, &manifest.to_string());
-        write(root, &format!("{base}.js"), "export {}");
-        write(root, &format!("{base}.d.ts"), "export {}");
-        let plain = prepare(root, json!({}));
-        for field in ["type", "types", "exports"] {
-            assert!(plain.get(field).is_none(), "{field}");
-        }
-        let esm = prepare(root, manifest.clone());
-        assert_eq!(esm["exports"], manifest["exports"]);
-        assert!(esm.get("types").is_none());
-        write(root, "index.d.ts", "export {}");
-        let mut input = manifest;
-        assert_eq!(prepare(root, input.clone())["types"], "./index.d.ts");
-        input["typings"] = "./provided.d.ts".into();
-        let declared = prepare(root, input);
-        assert_eq!(declared["typings"], "./provided.d.ts");
-        assert!(declared.get("types").is_none());
-    }
+    check_export_sidecar(
+        "exports.json",
+        json!({"type":"module","exports":{".":"./a/b/c.js","./a":"./a.mjs"}}),
+        "a/b/c",
+    );
+}
+
+#[test]
+fn declaration_inference_ignores_sugared_exports() {
+    check_export_sidecar("sugar.json", json!({"exports":"./a/b.js"}), "a/b");
 }
 
 #[test]

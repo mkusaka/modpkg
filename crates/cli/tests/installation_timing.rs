@@ -85,6 +85,9 @@ fn install_and_ci_time_extracted_packages_without_polluting_json() {
         let timers = &data["timers"];
         assert!(timers[format!("command:{command}")].is_u64());
         for name in [
+            "build",
+            "build:deps",
+            "build:queue",
             "reify",
             "reify:unpack",
             "reifyNode:node_modules/alpha",

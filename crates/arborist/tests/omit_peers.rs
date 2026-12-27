@@ -60,7 +60,15 @@ fn omit_nested_and_direct_peers() {
         assert_eq!(nodes, expected);
         assert_eq!(
             phases,
-            ["reify:createSparse", "reify:unpack", "reify:build", "reify"]
+            [
+                "reify:createSparse",
+                "reify:unpack",
+                "build:queue",
+                "build:deps",
+                "build",
+                "reify:build",
+                "reify"
+            ]
         );
         let hidden = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
         let hidden: Value = serde_json::from_slice(&hidden).unwrap();
