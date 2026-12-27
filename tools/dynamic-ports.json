@@ -737,5 +737,22 @@
         "rust": "tests/linked_graph.rs::cli_750_fresh"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/consistent-resolve.js",
+    "line": 42,
+    "expression": "`rel=${rel}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "rel=true",
+        "rust": "tests/consistent_resolve.rs::file_and_directory_paths"
+      },
+      {
+        "name": "rel=false",
+        "rust": "tests/consistent_resolve.rs::file_and_directory_paths"
+      }
+    ]
   }
 ]

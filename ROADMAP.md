@@ -77,7 +77,7 @@ establish parity for that case.
 ## Compatibility backlog
 
 Checked items have a repeatable test for the stated scope. They do not certify
-all npm inputs. At [4b02338](https://github.com/mkusaka/modpkg/actions/runs/52124924317)
+all npm inputs. At [39e0326](https://github.com/mkusaka/modpkg/actions/runs/52132565574)
 all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden
 locks and five production installations created no module tree on either side.
 The 87 projects contributed 1,279,575 entries for ci, 1,278,580 for install
@@ -297,8 +297,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,859 of 4,727, leaving 868 unmapped.
-41 dynamic sites have 975 reviewed cases tracked separately. The
+literal count is 3,870 of 4,727, leaving 857 unmapped.
+42 dynamic sites have 977 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

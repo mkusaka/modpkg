@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/deduper.js", 29, "dedupes with actual tree", "tests/ideal_prefer_dedupe.rs::dedupes_with_actual_tree"],
+  ["arborist", "test/arborist/deduper.js", 41, "dedupes with lockfile", "tests/ideal_prefer_dedupe.rs::dedupes_with_lockfile"]
+]

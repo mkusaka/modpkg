@@ -101,3 +101,11 @@ fn reject_unsuitable_candidate() {
     });
     assert_eq!(result.unwrap_err().code, "ETARGET");
 }
+
+// npm/cli test/can-place-dep.js:1484. The check doctests cover the three
+// invalid calls. This signature enforces the non-optional argument types.
+#[test]
+fn constructor_requires_dep_target_and_edge() {
+    use modpkg_arborist::{Edge, Tree};
+    let _: fn(&CanPlaceDep, &Tree, &Node, &Edge, &Node) -> Placement = CanPlaceDep::check;
+}

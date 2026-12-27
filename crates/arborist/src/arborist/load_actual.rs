@@ -1,4 +1,5 @@
 //! Filesystem traversal for lib/arborist/load-actual.js.
+use crate::consistent_resolve::consistent_resolve;
 use crate::{shrinkwrap::InstallReference, Arborist, Error, Inventory, Node, Tree};
 use serde_json::{json, Value};
 use std::{
@@ -115,6 +116,11 @@ fn decorate_actual(
             continue;
         }
         if let Some(url) = resolved {
+            let url = if force_actual && url.starts_with("file:") {
+                consistent_resolve(meta.get("resolved"), root, None, false).unwrap_or(url)
+            } else {
+                url
+            };
             node.package["resolved"] = url.into();
         }
         // Query's forceActual path reports the installed manifest plus a

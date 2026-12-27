@@ -277,7 +277,8 @@ fn normalize(path: &Path) -> PathBuf {
     result
 }
 
-fn relative(base: &Path, path: &Path) -> PathBuf {
+/// Convert an absolute path to a path relative to a normalized base.
+pub fn relative(base: &Path, path: &Path) -> PathBuf {
     let common = base
         .components()
         .zip(path.components())

@@ -57,7 +57,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
             .collect::<BTreeMap<_, _>>()
     });
     let removed = tree.dedupe().map_err(|e| e.to_string())?;
-    let (added, hoisted) = tree.hoist_duplicate_leaves().map_err(|e| e.to_string())?;
+    let (added, hoisted, changed) = tree.hoist_with_changes().map_err(|e| e.to_string())?;
     let removed = removed + hoisted;
     let funding = if !silent && cfg.get("fund") != Some("false") {
         modpkg_libnpmfund::read_tree_with_options(&tree, None, true, None)?["length"]
@@ -68,6 +68,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     };
     let mut lines = Vec::new();
     let (mut add, mut remove) = (Vec::new(), Vec::new());
+    let mut change = Vec::new();
     if let Some(before) = before
         && removed > 0
     {
@@ -86,8 +87,13 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
                 }
             };
         for (loc, node) in tree.inventory.iter() {
-            if !before.contains_key(loc) {
-                record("add", loc, &node.name, node.version.as_deref(), &mut add);
+            let version = node.version.as_deref();
+            match before.get(loc) {
+                None => record("add", loc, &node.name, version, &mut add),
+                Some((_, old)) if *old != node.version => {
+                    record("change", loc, &node.name, version, &mut change);
+                }
+                _ => {}
             }
         }
         for (loc, (name, version)) in before {
@@ -121,7 +127,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     if json {
         println!(
             "{}",
-            reify_output::json_summary(add, remove, vec![], 0, funding, None)
+            reify_output::json_summary(add, remove, change, 0, funding, None)
         );
     } else {
         for line in lines.into_iter().rev() {
@@ -129,7 +135,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         }
         println!(
             "{}",
-            reify_output::summary(added, removed, 0, 0, started.elapsed().as_millis())
+            reify_output::summary(added, removed, changed, 0, started.elapsed().as_millis())
         );
         if let Some(message) = reify_output::funding(funding, false) {
             println!("{message}");

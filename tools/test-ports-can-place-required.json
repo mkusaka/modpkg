@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/can-place-dep.js", 1484, "constructor debug throws", "tests/can_place_dep.rs::constructor_requires_dep_target_and_edge"]
+]

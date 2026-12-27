@@ -1,0 +1,10 @@
+[
+  ["arborist", "test/consistent-resolve.js", 9, "file and directories resolved to toPath", "tests/consistent_resolve.rs::file_and_directory_paths"],
+  ["arborist", "test/consistent-resolve.js", 57, "consistent hosted git info urls", "tests/consistent_resolve.rs::hosted_git"],
+  ["arborist", "test/consistent-resolve.js", 91, "unhosted git returns saveSpec", "tests/consistent_resolve.rs::other_urls"],
+  ["arborist", "test/consistent-resolve.js", 98, "remotes returned as-is", "tests/consistent_resolve.rs::other_urls"],
+  ["arborist", "test/consistent-resolve.js", 105, "falsey resolved returns null", "tests/consistent_resolve.rs::falsey_inputs"],
+  ["arborist", "test/consistent-resolve.js", 113, "tag returns tag", "tests/consistent_resolve.rs::registry_and_invalid_inputs"],
+  ["arborist", "test/consistent-resolve.js", 118, "package name returns package name", "tests/consistent_resolve.rs::registry_and_invalid_inputs"],
+  ["arborist", "test/consistent-resolve.js", 123, "invalid resolved returns as-is", "tests/consistent_resolve.rs::registry_and_invalid_inputs"]
+]

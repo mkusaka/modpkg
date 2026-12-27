@@ -212,10 +212,16 @@ impl Tree {
 }
 
 impl Tree {
-    /// Promote identical registry leaves when no ancestor copy exists.
+    /// Promote identical registry leaves, replacing a compatible root leaf.
     /// Re-resolve every edge before committing the new placement. A root
     /// copy can also affect unrelated peers or optional requests.
     pub fn hoist_duplicate_leaves(&mut self) -> Result<(usize, usize), Error> {
+        let (added, removed, _) = self.hoist_with_changes()?;
+        Ok((added, removed))
+    }
+
+    /// Return added, removed and replaced locations separately for reify output.
+    pub fn hoist_with_changes(&mut self) -> Result<(usize, usize, usize), Error> {
         let mut protected = std::collections::HashSet::new();
         for (location, node) in self.inventory.iter() {
             if let Some((parent, _)) = location.rsplit_once("/node_modules/") {
@@ -234,10 +240,6 @@ impl Tree {
                 && node.version.is_some()
                 && node.name == node.package_name()
                 && self.registry_package_names(node) == [node.name.as_str()]
-                && self
-                    .inventory
-                    .get(&format!("node_modules/{}", node.name))
-                    .is_none()
             {
                 groups
                     .entry(node.name.clone())
@@ -247,10 +249,8 @@ impl Tree {
         }
         let mut added = 0;
         let mut removed = 0;
+        let mut changed = 0;
         for (name, paths) in groups {
-            if paths.len() < 2 {
-                continue;
-            }
             let Some(first) = self.inventory.get(&paths[0]) else {
                 continue;
             };
@@ -262,9 +262,41 @@ impl Tree {
                 continue;
             }
             let target = format!("node_modules/{name}");
+            let replacing = self.inventory.get(&target).is_some();
+            if let Some(current) = self.inventory.get(&target) {
+                if protected.contains(target.as_str())
+                    || current.target.is_some()
+                    || current.package["inBundle"] == true
+                    || !current.edges_out.is_empty()
+                    || current.version.is_none()
+                    || current.version == first.version
+                    || current.name != current.package_name()
+                    || self.registry_package_names(current) != [name.as_str()]
+                    || !self.can_replace_with(&target, first, &[])
+                {
+                    continue;
+                }
+                let valid = |node: &crate::Node| {
+                    let source = &node.package["resolved"];
+                    node.errors.is_empty()
+                        && (source.is_null()
+                            || source.as_str().is_some_and(|url| {
+                                url.starts_with("https://") || url.starts_with("http://")
+                            }))
+                        && node.edges_in.iter().all(|(from, key)| {
+                            self.edge_valid(&self.inventory.nodes[from].edges_out[key])
+                        })
+                };
+                if !valid(current) || paths.iter().any(|path| !valid(&self.inventory.nodes[path])) {
+                    continue;
+                }
+            } else if paths.len() < 2 {
+                continue;
+            }
             let promoted = crate::Node::new(&target, first.package.clone())?;
             let old: Vec<_> = paths
                 .iter()
+                .chain(replacing.then_some(&target))
                 .filter_map(|p| self.inventory.delete(p))
                 .collect();
             self.inventory.add(promoted);
@@ -283,9 +315,10 @@ impl Tree {
                 self.apply_overrides()?;
                 continue;
             }
-            added += 1;
+            added += usize::from(!replacing);
+            changed += usize::from(replacing);
             removed += paths.len();
         }
-        Ok((added, removed))
+        Ok((added, removed, changed))
     }
 }

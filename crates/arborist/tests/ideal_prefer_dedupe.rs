@@ -60,3 +60,83 @@ fn same_version_dedupes_by_default() {
 fn incompatible_direct_range_prevents_downgrade() {
     check("2", true, InstallStrategy::Hoisted, true);
 }
+
+// npm/cli workspaces/arborist/test/arborist/deduper.js.
+fn deduper_fixture(locked: bool, range: &str, shared: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let name = if locked {
+        "dedupe-lockfile"
+    } else {
+        "dedupe-actual"
+    };
+    let a = format!("node_modules/{A}");
+    let b = format!("node_modules/{B}");
+    let nested = format!("{a}/{b}");
+    let root = json!({"name":name,"version":"1.0.0","dependencies":{(A):"1.0.1",(B):range}});
+    let mut packages = json!({
+        "":root,
+        (a.clone()):{"name":A,"version":"1.0.1","dependencies":{(B):"1"}},
+        (b.clone()):{"name":B,"version":"2.0.0"},
+        (nested.clone()):{"name":B,"version":"1.0.0"}
+    });
+    std::fs::write(dir.join("package.json"), root.to_string()).unwrap();
+    let arb = Arborist::new(dir);
+    let mut tree = if locked {
+        for loc in [&a, &b, &nested] {
+            let pkg = &mut packages[loc.as_str()];
+            let id = pkg["name"].as_str().unwrap();
+            let leaf = id.rsplit('/').next().unwrap();
+            let version = pkg["version"].as_str().unwrap();
+            let url = format!("https://registry.npmjs.org/{id}/-/{leaf}-{version}.tgz");
+            pkg["resolved"] = url.into();
+        }
+        let lock = json!({
+            "name":name,"version":"1.0.0","requires":true,"lockfileVersion":2,"packages":packages
+        });
+        std::fs::write(dir.join("package-lock.json"), lock.to_string()).unwrap();
+        arb.load_virtual().unwrap()
+    } else {
+        for loc in [&a, &b, &nested] {
+            let path = dir.join(loc);
+            std::fs::create_dir_all(&path).unwrap();
+            let content = packages[loc.as_str()].to_string();
+            std::fs::write(path.join("package.json"), content).unwrap();
+        }
+        arb.load_actual().unwrap()
+    };
+    assert_eq!(tree.inventory.iter().len(), 4);
+    assert_eq!(tree.dedupe().unwrap(), 0);
+    let count = usize::from(shared);
+    assert_eq!(tree.hoist_with_changes().unwrap(), (0, count, count));
+    let root = tree.root().unwrap();
+    let parent = tree.inventory.get(&a).unwrap();
+    let child = tree.inventory.get(&b).unwrap();
+    assert_eq!(root.package_name(), name);
+    assert_eq!(root.edges_out[A].to.as_deref(), Some(a.as_str()));
+    assert_eq!(root.edges_out[B].to.as_deref(), Some(b.as_str()));
+    assert_eq!(parent.version.as_deref(), Some("1.0.1"));
+    assert_eq!(parent.edges_out[B].spec, "1");
+    let to = if shared { &b } else { &nested };
+    assert_eq!(parent.edges_out[B].to.as_deref(), Some(to.as_str()));
+    assert_eq!(child.edges_in.len(), 1 + count);
+    let expected = if shared { "1.0.0" } else { "2.0.0" };
+    assert_eq!(child.version.as_deref(), Some(expected));
+    assert_eq!(tree.inventory.get(&nested).is_none(), shared);
+    assert_eq!(tree.inventory.iter().len(), 4 - count);
+}
+
+#[test]
+fn dedupes_with_actual_tree() {
+    deduper_fixture(false, "1||2", true);
+}
+
+#[test]
+fn dedupes_with_lockfile() {
+    deduper_fixture(true, "1||2", true);
+}
+
+#[test]
+fn dedupe_keeps_incompatible_root_leaf() {
+    deduper_fixture(true, "2", false);
+}

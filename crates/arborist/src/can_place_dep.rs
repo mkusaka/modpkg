@@ -27,6 +27,28 @@ pub(crate) fn child_location(parent: &str, name: &str) -> String {
 }
 
 impl CanPlaceDep {
+    /// The dependency, target and edge are mandatory in every build.
+    ///
+    /// ```compile_fail,E0061
+    /// use modpkg_arborist::{CanPlaceDep, Tree};
+    /// fn missing_dep(tree: &Tree) {
+    ///     CanPlaceDep::default().check(tree);
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0061
+    /// use modpkg_arborist::{CanPlaceDep, Node, Tree};
+    /// fn missing_target(tree: &Tree, dep: &Node) {
+    ///     CanPlaceDep::default().check(tree, dep);
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0061
+    /// use modpkg_arborist::{CanPlaceDep, Node, Tree};
+    /// fn missing_edge(tree: &Tree, target: &Node, dep: &Node) {
+    ///     CanPlaceDep::default().check(tree, target, dep);
+    /// }
+    /// ```
     pub fn check(&self, tree: &Tree, target: &Node, edge: &Edge, dep: &Node) -> Placement {
         use Placement::*;
         let current = tree
