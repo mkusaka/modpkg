@@ -114,6 +114,19 @@ impl Tree {
         {
             return false;
         }
+        if target.target.as_deref() == Some("") {
+            return source.is_top()
+                && edge.spec == edge.raw_spec
+                && crate::arborist::local::workspace_root_spec(&source.location, &edge.spec)
+                && self.root().is_some_and(|root| {
+                    root.package_name() == edge.name
+                        && root.edges_out.values().any(|member| {
+                            member.kind == crate::EdgeType::Workspace
+                                && member.spec.strip_prefix("file:")
+                                    == Some(source.location.as_str())
+                        })
+                });
+        }
         if edge.from.is_empty()
             && !crate::arborist::local::is_tarball(&edge.spec)
             && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"))

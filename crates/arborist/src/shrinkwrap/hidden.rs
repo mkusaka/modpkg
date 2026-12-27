@@ -17,7 +17,23 @@ impl Tree {
     ) -> Result<Value, Error> {
         let mut lock =
             self.package_table_with_flags(|loc| (!inert.contains(loc)).then(|| flags[loc]))?;
-        lock["packages"].as_object_mut().unwrap().shift_remove("");
+        let packages = lock["packages"].as_object_mut().unwrap();
+        packages.shift_remove("");
+        // npm retains marked orphans as metadata only. Never put them in
+        // the inventory or use their paths for extraction.
+        if let Some(original) = &self.original {
+            for (path, meta) in &original.packages {
+                if meta["extraneous"] == true
+                    && path.starts_with("node_modules/")
+                    && path
+                        .match_indices("/node_modules/")
+                        .any(|(i, _)| !original.packages.contains_key(&path[..i]))
+                    && self.inventory.get(path).is_none()
+                {
+                    packages.insert(path.clone(), meta.clone());
+                }
+            }
+        }
         Ok(lock)
     }
 

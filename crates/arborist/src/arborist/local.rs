@@ -6,6 +6,20 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+// Only permit an exact sequence of parent components from a known
+// workspace to its project. Never normalize a path that leaves the project
+// and subsequently comes back in.
+pub(crate) fn workspace_root_spec(from: &str, spec: &str) -> bool {
+    let Some(raw) = spec.strip_prefix("file:") else {
+        return false;
+    };
+    !from.is_empty()
+        && raw
+            .trim_end_matches('/')
+            .split('/')
+            .eq(from.split('/').map(|_| ".."))
+}
+
 impl Arborist {
     fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
         let raw = spec.strip_prefix("file:").unwrap_or(spec);
@@ -155,7 +169,27 @@ impl Arborist {
             let mut link = Node::new(&location, pkg.clone())?;
             link.target = Some(target.clone());
             link.edges_out.clear();
-            locals.add(Node::new(&target, pkg)?);
+            let member = Node::new(&target, pkg)?;
+            if edge.kind == EdgeType::Workspace
+                && member
+                    .edges_out
+                    .get(root.package_name())
+                    .is_some_and(|request| workspace_root_spec(&target, &request.raw_spec))
+            {
+                let location = format!("node_modules/{}", root.package_name());
+                if root.edges_out.contains_key(root.package_name()) {
+                    return Err(Error::new(
+                        "ERESOLVE",
+                        format!("Conflicting root link: {location}"),
+                    ));
+                }
+                super::reify::validate_parents(&location, |key| key == location)?;
+                let mut link = Node::new(&location, root.package.clone())?;
+                link.target = Some(String::new());
+                link.edges_out.clear();
+                locals.add(link);
+            }
+            locals.add(member);
             locals.add(link);
         }
         if applied.len() != overlays.len() {
@@ -185,7 +219,9 @@ pub(super) fn link_directory(
     if temporary {
         relative.push("..");
     }
-    relative.push(target);
+    if !target.is_empty() {
+        relative.push(target);
+    }
     #[cfg(unix)]
     let result = std::os::unix::fs::symlink(relative, dest);
     #[cfg(windows)]

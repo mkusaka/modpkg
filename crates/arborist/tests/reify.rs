@@ -1483,7 +1483,12 @@ fn frozen_tree_discards_marked_orphans_but_still_checks_paths() {
     let location = "node_modules/removed/node_modules/leftover";
     lock["packages"][location] = json!({"version":"1.0.0","extraneous":true});
     p.write(&lock);
-    assert_eq!(p.0.frozen_tree().unwrap().inventory.iter().len(), 2);
+    let tree = p.0.frozen_tree().unwrap();
+    assert_eq!(tree.inventory.iter().len(), 2);
+    assert_eq!(
+        tree.hidden_lockfile().unwrap()["packages"][location],
+        lock["packages"][location]
+    );
     lock["packages"]["node_modules/removed/node_modules/.."] = json!({"extraneous":true});
     p.write(&lock);
     assert_eq!(p.0.frozen_tree().unwrap_err().code, "EINVALIDLOCATION");

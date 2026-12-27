@@ -219,11 +219,15 @@ impl Arborist {
                 orphans.push(path.clone());
             }
         }
-        for path in orphans {
-            lock.packages.shift_remove(&path);
-        }
+        let orphans: Vec<_> = orphans
+            .into_iter()
+            .filter_map(|path| lock.packages.shift_remove(&path).map(|meta| (path, meta)))
+            .collect();
         self.validate_lock(&lock, options, &Default::default())?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
+        if let Some(original) = &mut tree.original {
+            std::sync::Arc::make_mut(original).packages.extend(orphans);
+        }
         if self.legacy_peer_deps {
             tree.prune_extraneous();
         }
@@ -759,7 +763,15 @@ impl Arborist {
                 if inert.contains(location) {
                     continue;
                 }
-                let (_, manifest) = self.local_package(target)?;
+                let manifest = if target.is_empty() {
+                    let pkg = read_manifest(&self.path)?;
+                    if pkg["name"] != node.name {
+                        return Err(Error::new("EINVALIDLOCATION", location));
+                    }
+                    pkg
+                } else {
+                    self.local_package(target)?.1
+                };
                 super::local::link_directory(location, target, &stage.0, workspaces.is_empty())?;
                 staged.push(super::rebuild::Task {
                     location: location.to_owned(),
