@@ -79,6 +79,14 @@
   },
   {
     "crate": "config",
+    "file": "test/type-description.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/type_description.rs::descriptions"
+    ]
+  },
+  {
+    "crate": "config",
     "file": "test/type-defs.js",
     "kind": "assertions",
     "rust": [

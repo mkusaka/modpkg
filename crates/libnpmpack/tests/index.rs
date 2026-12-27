@@ -53,7 +53,7 @@ fn default_directory_and_silent() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     manifest(root, json!({}));
-    for spec in [".", "file:", "file:."] {
+    for spec in [".", "file:", "file:.", root.to_str().unwrap()] {
         for allow in ["none", "root"] {
             let cfg = config(root, &[("allow-directory", allow)]);
             let result = local(spec, root, &cfg, &options(root)).unwrap();

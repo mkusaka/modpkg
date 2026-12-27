@@ -3773,5 +3773,22 @@
         "rust": "tests/changes.rs::fix_errors"
       }
     ]
+  },
+  {
+    "crate": "libnpmpack",
+    "file": "test/index.js",
+    "line": 40,
+    "expression": "`packs an explicit local directory with allow-directory=${allowDirectory}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "packs an explicit local directory with allow-directory=none",
+        "rust": "tests/index.rs::default_directory_and_silent"
+      },
+      {
+        "name": "packs an explicit local directory with allow-directory=root",
+        "rust": "tests/index.rs::default_directory_and_silent"
+      }
+    ]
   }
 ]

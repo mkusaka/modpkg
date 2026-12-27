@@ -298,10 +298,10 @@ I/O measurements remain open.
 
 After the workspace, extension, peer placement and staged package batches the reviewed
 literal count is 3,905 of 4,730, leaving 825 unmapped.
-162 dynamic sites have 1,287 reviewed cases tracked separately. The
+163 dynamic sites have 1,289 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
-require separate accounting. Of the 32 files, 22 exercise direct assertions,
-4 are helpers and 6 await review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
+require separate accounting. Of the 32 files, 23 exercise direct assertions,
+4 are helpers and 5 await review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
 
