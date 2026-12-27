@@ -331,8 +331,8 @@ fn extract_with_cache(
         {
             return Err(Error::new("EINVALIDLOCATION", url));
         }
-        let data = pack_directory(Path::new(&source))
-            .map_err(|e| Error::new("EPACK", e.to_string()))?;
+        let data =
+            pack_directory(Path::new(&source)).map_err(|e| Error::new("EPACK", e.to_string()))?;
         return modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()));
     }
     if url.starts_with("git+") {

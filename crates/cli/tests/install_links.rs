@@ -40,10 +40,16 @@ fn packed_directory_is_independent_and_uses_packlist() {
     assert!(dest.symlink_metadata().unwrap().is_dir());
     assert!(!dest.join("excluded.txt").exists());
     fs::write(root.join("two/index.js"), "changed").unwrap();
-    assert_eq!(fs::read_to_string(dest.join("index.js")).unwrap(), "original");
+    assert_eq!(
+        fs::read_to_string(dest.join("index.js")).unwrap(),
+        "original"
+    );
     let lock = fs::read(root.join("package-lock.json")).unwrap();
     run(root, &["ci", "--install-links=true"]);
-    assert_eq!(fs::read_to_string(dest.join("index.js")).unwrap(), "changed");
+    assert_eq!(
+        fs::read_to_string(dest.join("index.js")).unwrap(),
+        "changed"
+    );
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
     run(root, &["install", "--no-install-links"]);
     assert!(dest.is_symlink());
@@ -57,8 +63,7 @@ fn updating_link_keeps_declared_request() {
     let tmp = fixture();
     let root = tmp.path();
     run(root, &["update", "--save"]);
-    let pkg: Value =
-        serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    let pkg: Value = serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
     assert_eq!(pkg["dependencies"]["two"], "file:two");
     assert!(root.join("node_modules/two").is_symlink());
 }

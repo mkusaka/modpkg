@@ -1,0 +1,23 @@
+[
+  [
+    "cli",
+    "test/bin/npm-prefix.js",
+    19,
+    "prints the global prefix",
+    "tests/global_prefix.rs::prints_global_prefix"
+  ],
+  [
+    "cli",
+    "test/bin/npm-prefix.js",
+    26,
+    "exits 1 if the global prefix cannot be determined",
+    "tests/global_prefix.rs::prefix_lookup_error_exits_one"
+  ],
+  [
+    "cli",
+    "test/bin/npm-cli.js",
+    4,
+    "loading the bin calls the implementation",
+    "tests/bin_cli.rs::bin_calls_native_implementation"
+  ]
+]

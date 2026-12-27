@@ -373,9 +373,10 @@ pub(super) fn publish(
             return Err(Error::new(
                 "EREIFYROLLBACK",
                 format!(
-                    "Failed to restore the previous installation:\n  {}\nCause ({}): {cause}",
+                    "Failed to restore the previous installation:\n  {}\nCause ({}): {}",
                     failures.join("\n  "),
-                    cause.code
+                    cause.code,
+                    cause.message
                 ),
             ));
         }

@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/arborist/reify.js", 1486, "workspaces only", "../cli/tests/workspace_omit.rs::workspaces_only"],
+  ["arborist", "test/arborist/reify.js", 1494, "workspaces + root", "../cli/tests/workspace_omit.rs::workspaces_plus_root"],
+  ["arborist", "test/arborist/reify.js", 1502, "disable workspaces", "../cli/tests/workspace_omit.rs::disable_workspaces"]
+]

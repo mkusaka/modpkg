@@ -101,6 +101,11 @@ impl Arborist {
             return Ok(None);
         }
         let mut actual = self.load_actual_force()?;
+        let members = actual
+            .root()
+            .map(super::workspace_modules::workspace_paths)
+            .unwrap_or_default();
+        super::workspace_modules::check(&self.path, &members)?;
         let mut excluded = vec![];
         for (location, node) in actual.inventory.iter() {
             if location.is_empty() {
@@ -110,7 +115,8 @@ impl Arborist {
             if node.target.is_some()
                 || !node.errors.is_empty()
                 || node.version.is_none()
-                || !location.starts_with("node_modules/")
+                || (!location.starts_with("node_modules/")
+                    && super::workspace_modules::split(location, &members).is_none())
                 || node.name != node.package_name()
                 || [
                     "_resolved",

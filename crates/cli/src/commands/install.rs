@@ -467,10 +467,18 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             (Some(tree), Some(source))
         }
-        None if run_root && use_lock && !lock_only && members.is_empty() => (
-            arb.unlocked_install_base().map_err(|e| e.to_string())?,
-            None,
-        ),
+        // Omitted workspace dev dependencies still participate in resolution.
+        // Reuse matching installed versions even before workspace links exist.
+        None if run_root
+            && use_lock
+            && !lock_only
+            && (members.is_empty() || super::ci::options(&cfg, false).omit.dev) =>
+        {
+            (
+                arb.unlocked_install_base().map_err(|e| e.to_string())?,
+                None,
+            )
+        }
         None => (None, None),
     };
     let reify = |cfg: &modpkg_config::Config, ideal, run_scripts, command: &str| {

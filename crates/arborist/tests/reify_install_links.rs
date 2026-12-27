@@ -125,7 +125,10 @@ fn rejects_redirected_directory_in_lock_before_extracting() {
     lock["packages"]["node_modules/b"]["resolved"] = "file:../other".into();
     fs::write(file, lock.to_string()).unwrap();
     let arb = Arborist::new(path).with_install_links(true);
-    let err = arb.reify(|_, _| panic!("unexpected extract")).err().unwrap();
+    let err = arb
+        .reify(|_, _| panic!("unexpected extract"))
+        .err()
+        .unwrap();
     assert_eq!(err.code, "EINVALIDLOCATION");
     assert!(path.join("node_modules/b/index.js").is_file());
 }

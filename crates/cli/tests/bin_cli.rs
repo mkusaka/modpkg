@@ -1,0 +1,73 @@
+//! npm/cli test/bin/npm-cli.js. The published mod launcher forwards argv and
+//! stdio to a host-specific executable rather than a JS implementation.
+use std::{fs, process::Command};
+
+const LAUNCHER: &str = include_str!("../../../npm/cli/bin/mod.cjs");
+const METADATA: &str = include_str!("../../../npm/cli/package.json");
+
+#[test]
+fn bin_calls_native_implementation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), METADATA).unwrap();
+    fs::create_dir(root.join("bin")).unwrap();
+    fs::write(root.join("bin/mod.cjs"), LAUNCHER).unwrap();
+    fs::write(
+        root.join("fixture.cjs"),
+        r#"
+const assert = require('node:assert/strict')
+const child = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
+const metadata = require('./package.json')
+const { platform, arch } = process
+const suffix = platform === 'linux'
+  ? (process.report.getReport().header.glibcVersionRuntime ? '-gnu' : '-musl')
+  : platform === 'win32' ? '-msvc' : ''
+const name = '@modpkg/cli-' + platform + '-' + arch + suffix
+const dir = path.resolve('node_modules', name)
+const binary = path.join(dir, platform === 'win32' ? 'mod.exe' : 'mod')
+fs.mkdirSync(dir, { recursive: true })
+fs.writeFileSync(binary, '')
+const args = process.argv.slice(2)
+const spawn = child.spawnSync
+let calls = 0
+child.spawnSync = (file, argv, options) => {
+  calls++
+  assert.equal(fs.realpathSync(file), fs.realpathSync(binary))
+  assert.deepEqual(argv, args)
+  assert.equal(options.stdio, 'inherit')
+  if (args[0] === '--version') {
+    return spawn(process.env.NATIVE_TEST_BIN, argv, options)
+  }
+  return { status: 17 }
+}
+require(path.resolve(metadata.bin.mod))
+assert.equal(calls, 1)
+"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new("node")
+            .current_dir(root)
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .env("NATIVE_TEST_BIN", env!("CARGO_BIN_EXE_mod"))
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .arg("fixture.cjs")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["exec", "--", "one argument", "--flag"]);
+    assert_eq!(out.status.code(), Some(17), "{out:?}");
+    assert!(out.stderr.is_empty() && out.stdout.is_empty(), "{out:?}");
+
+    let out = run(&["--version"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let version = format!("{}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(out.stdout, version.as_bytes());
+}

@@ -305,7 +305,10 @@ mod completion_tests {
         );
         assert!(available("pkg", json!({}), None).is_empty());
         let names = json!({"test-package":"write","test-packagea":"write"});
-        assert_eq!(available("", names, None), ["test-package", "test-packagea"]);
+        assert_eq!(
+            available("", names, None),
+            ["test-package", "test-packagea"]
+        );
     }
 
     #[test]

@@ -105,7 +105,13 @@ fn check(tree: &Tree, spec: &str, parent: &str, child_spec: &str, child: &str) {
 #[test]
 fn repair_within_deprecated_range() {
     let spec = "^0.5.1 <0.5.4";
-    check(&repair(spec, false, false), spec, "0.5.3", "^1.2.5", "1.2.5");
+    check(
+        &repair(spec, false, false),
+        spec,
+        "0.5.3",
+        "^1.2.5",
+        "1.2.5",
+    );
 }
 
 #[test]

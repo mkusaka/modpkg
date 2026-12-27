@@ -77,13 +77,7 @@ fn honors_prefix() {
     env.insert("npm_config_prefix".into(), prefix.as_os_str().to_owned());
     let (_, actual) = global_prefix::load(&cwd, env.clone(), &BTreeMap::new()).unwrap();
     assert_eq!(actual, prefix);
-    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(&cwd)
-        .env_clear()
-        .envs(env)
-        .args(["prefix", "--global"])
-        .output()
-        .unwrap();
+    let output = prefix_output(&cwd, env);
     assert!(output.status.success(), "{output:?}");
     let printed = String::from_utf8(output.stdout).unwrap();
     assert_eq!(Path::new(printed.trim_end()), prefix);
@@ -101,4 +95,46 @@ fn variable_case_follows_platform() {
     } else {
         assert_eq!(actual, cwd.join("${Npm_Test_Global_Prefix}"));
     }
+}
+
+// npm/cli test/bin/npm-prefix.js. Exercise the native global-prefix entry
+// through the shipped executable, without inheriting developer configuration.
+fn prefix_output(cwd: &Path, env: Env) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env)
+        .args(["prefix", "--global"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn prints_global_prefix() {
+    let (dir, cwd, mut env) = isolate("");
+    let prefix = dir.path().join("global prefix");
+    env.insert("npm_config_prefix".into(), prefix.clone().into_os_string());
+    let out = prefix_output(&cwd, env);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    assert_eq!(text, format!("{}\n", prefix.display()));
+    assert!(!prefix.exists());
+}
+
+#[test]
+fn prefix_lookup_error_exits_one() {
+    let (_dir, cwd, mut env) = isolate("");
+    let path = cwd.join("bad config");
+    fs::write(&path, "").unwrap();
+    for key in ["npm_config_globalconfig", "npm_config_userconfig"] {
+        env.insert(key.into(), path.as_os_str().to_owned());
+    }
+    let out = prefix_output(&cwd, env);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(error.contains("double-loading config"), "{error}");
+    assert!(error.contains("bad config"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
 }
