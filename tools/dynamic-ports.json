@@ -4511,5 +4511,163 @@
         "rust": "tests/pack.rs::dry_run_and_pack_destination"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/docs.js",
+    "line": 109,
+    "expression": "`open ${key} url`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "open nodocs url",
+        "rust": "tests/docs.rs::open_docs_urls"
+      },
+      {
+        "name": "open docsurl url",
+        "rust": "tests/docs.rs::open_docs_urls"
+      },
+      {
+        "name": "open repourl url",
+        "rust": "tests/docs.rs::open_docs_urls"
+      },
+      {
+        "name": "open repoobj url",
+        "rust": "tests/docs.rs::open_docs_urls"
+      },
+      {
+        "name": "open repourlobj url",
+        "rust": "tests/docs.rs::open_docs_urls"
+      },
+      {
+        "name": "open . url",
+        "rust": "tests/docs.rs::open_docs_urls"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/can-place-dep.js",
+    "line": 72,
+    "expression": "desc",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "matrix": "can-place-dep",
+    "rust": "tests/can_place_group.rs::placement_matrix"
+  },
+  {
+    "crate": "libnpmexec",
+    "file": "test/local.js",
+    "line": 430,
+    "expression": "`local bin still resolves with allow-directory=${allowDirectory}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "local bin still resolves with allow-directory=none",
+        "rust": "cli:tests/exec.rs::local_bin_with_directory_policy"
+      },
+      {
+        "name": "local bin still resolves with allow-directory=root",
+        "rust": "cli:tests/exec.rs::local_bin_with_directory_policy"
+      }
+    ]
+  },
+  {
+    "crate": "libnpmexec",
+    "file": "test/registry.js",
+    "line": 184,
+    "expression": "`executes normalized bin name literally: ${binName}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "executes normalized bin name literally: two words",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin&echo cli170-injected",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin^name",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin(name)",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin'name",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin;name",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin=name",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: if",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin!name",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin$(echo injected>cli170-marker)",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin`echo injected>cli170-marker`",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      },
+      {
+        "name": "executes normalized bin name literally: bin';echo injected>cli170-marker;#",
+        "rust": "cli:tests/exec.rs::executes_normalized_bin_names_literally"
+      }
+    ]
+  },
+  {
+    "crate": "libnpmexec",
+    "file": "test/registry.js",
+    "line": 209,
+    "expression": "`cache hit ignores registry bin metadata: ${binName}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "cache hit ignores registry bin metadata: renamed-bin",
+        "rust": "cli:tests/exec.rs::verified_cache_ignores_registry_bin_changes"
+      },
+      {
+        "name": "cache hit ignores registry bin metadata: create-index&echo injected>cli170-marker",
+        "rust": "cli:tests/exec.rs::verified_cache_ignores_registry_bin_changes"
+      },
+      {
+        "name": "cache hit ignores registry bin metadata: create-index$(echo injected>cli170-marker)",
+        "rust": "cli:tests/exec.rs::verified_cache_ignores_registry_bin_changes"
+      },
+      {
+        "name": "cache hit ignores registry bin metadata: create-index%CLI170_COMMAND%",
+        "rust": "cli:tests/exec.rs::verified_cache_ignores_registry_bin_changes"
+      }
+    ]
+  },
+  {
+    "crate": "libnpmexec",
+    "file": "test/registry.js",
+    "line": 446,
+    "expression": "flag",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "dryRun",
+        "rust": "cli:tests/exec.rs::project_install_flags_still_populate_exec_cache"
+      },
+      {
+        "name": "packageLockOnly",
+        "rust": "cli:tests/exec.rs::project_install_flags_still_populate_exec_cache"
+      }
+    ]
   }
 ]

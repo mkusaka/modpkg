@@ -1,0 +1,7 @@
+[
+  ["cli", "test/lib/cli/global-prefix.js", 24, "returns the global prefix from config", "tests/global_prefix.rs::from_config"],
+  ["cli", "test/lib/cli/global-prefix.js", 34, "rejects if config cannot be loaded", "tests/global_prefix.rs::rejects_bad_config"],
+  ["cli", "test/lib/cli/global-prefix.js", 44, "leaves process.env alone, but keeps what others set during load", "tests/global_prefix.rs::preserves_environment_changes"],
+  ["cli", "test/lib/cli/global-prefix.js", 57, "honors the prefix config, as npm does", "tests/global_prefix.rs::honors_prefix"],
+  ["cli", "test/lib/cli/global-prefix.js", 65, "expands ${VAR} in an npmrc without regard to case on Windows, as npm does", "tests/global_prefix.rs::variable_case_follows_platform"]
+]

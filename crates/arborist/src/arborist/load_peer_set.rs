@@ -1,6 +1,7 @@
 //! Peer-set lookahead from build-ideal-tree.js. Resolve a peer's own peers
 //! before hoisting the entry package beyond their deepest compatible ancestor.
 mod competing;
+use crate::can_place_dep::PeerConstraint;
 use crate::{Edge, Error, Node, Tree};
 use modpkg_node_semver::Range;
 use serde_json::Value;
@@ -26,24 +27,20 @@ impl PeerSet {
         source: &str,
         entry: &Node,
         fetch: &mut impl FnMut(&Edge) -> Result<Value, Error>,
-    ) -> Result<Vec<Edge>, Error> {
+    ) -> Result<Vec<PeerConstraint>, Error> {
         let mut peers = Vec::new();
         // A root entry cannot move any deeper. Its peers are processed on
         // the main queue, as are peers requiring ancestry-specific overrides.
         if source.is_empty() || !tree.inventory.nodes[""].package["overrides"].is_null() {
             return Ok(peers);
         }
-        let mut queue: VecDeque<_> = entry
-            .edges_out
-            .values()
-            .filter(|e| e.peer())
-            .cloned()
-            .collect();
+        let mut queue: VecDeque<_> = PeerConstraint::for_node(entry).collect();
         if queue.is_empty() {
             return Ok(peers);
         }
         let mut seen = HashSet::from([entry.name.clone()]);
-        while let Some(peer) = queue.pop_front() {
+        while let Some(request) = queue.pop_front() {
+            let peer = &request.edge;
             peer.check_remote()?;
             if seen.insert(peer.name.clone())
                 && !peer.optional()
@@ -52,18 +49,18 @@ impl PeerSet {
                 let existing = tree
                     .resolve(source, &peer.name)
                     .and_then(|loc| tree.inventory.get(&loc));
-                if !existing.is_some_and(|node| node.dep_valid(&peer.spec)) {
+                if !existing.is_some_and(|node| request.satisfied_by(node)) {
                     let key = (peer.name.clone(), peer.spec.clone());
                     let manifest = match self.manifests.entry(key) {
-                        std::collections::hash_map::Entry::Vacant(v) => v.insert(fetch(&peer)?),
+                        std::collections::hash_map::Entry::Vacant(v) => v.insert(fetch(peer)?),
                         std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
                     };
                     let candidate =
                         Node::new(&format!("node_modules/{}", peer.name), manifest.clone())?;
-                    queue.extend(candidate.edges_out.into_values().filter(Edge::peer));
+                    queue.extend(PeerConstraint::for_node(&candidate));
                 }
             }
-            peers.push(peer);
+            peers.push(request);
         }
         Ok(peers)
     }
@@ -525,7 +522,7 @@ impl PeerSet {
                 continue;
             };
             let current = &tree.inventory.nodes[location];
-            if current.dep_valid(&edge.spec) {
+            if dep.accepts_peer(edge, current) {
                 continue;
             }
             let Some(pkg) = self.manifests.get(&(edge.name.clone(), edge.spec.clone())) else {

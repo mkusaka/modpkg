@@ -1,5 +1,7 @@
-//! Ordinary dependency placement checks, from lib/can-place-dep.js.
-//! Peer-group replacement and audit-driven downgrades are not yet modeled.
+//! Placement checks for a candidate or a virtual peer group, from lib/can-place-dep.js.
+mod group;
+pub use group::{PeerConflict, PlacementReport};
+
 use crate::{Edge, Node, Tree};
 use modpkg_node_semver::compare;
 
@@ -23,6 +25,41 @@ pub(crate) fn child_location(parent: &str, name: &str) -> String {
         format!("node_modules/{name}")
     } else {
         format!("{parent}/node_modules/{name}")
+    }
+}
+
+// A virtual peer's source is not necessarily in the ideal inventory yet.
+// Carry its accepted range with the request, including for peers of peers.
+pub(crate) struct PeerConstraint {
+    pub edge: Edge,
+    accept: Option<String>,
+}
+
+impl PeerConstraint {
+    pub fn for_node(node: &Node) -> impl Iterator<Item = Self> + '_ {
+        let peers = node.edges_out.values().filter(|e| e.peer());
+        peers.map(move |edge| {
+            let accept = node.package["acceptDependencies"][&edge.name].as_str();
+            Self {
+                edge: edge.clone(),
+                accept: accept.map(str::to_owned),
+            }
+        })
+    }
+
+    pub fn satisfied_by(&self, provider: &Node) -> bool {
+        provider
+            .check_dependency(Some(&self.edge.spec), self.accept.as_deref())
+            .unwrap_or(false)
+    }
+}
+
+impl Node {
+    pub(crate) fn accepts_peer(&self, edge: &Edge, provider: &Node) -> bool {
+        let accept = self.package["acceptDependencies"][&edge.name].as_str();
+        provider
+            .check_dependency(Some(&edge.spec), accept)
+            .unwrap_or(false)
     }
 }
 
@@ -61,7 +98,10 @@ impl CanPlaceDep {
             if declared.peer() && !target.is_top() {
                 return Conflict;
             }
-            if current.is_none() && declared.from != edge.from && !dep.dep_valid(&declared.spec) {
+            if current.is_none()
+                && declared.from != edge.from
+                && !tree.satisfied_by(declared, dep)
+            {
                 return Conflict;
             }
         }
@@ -72,7 +112,7 @@ impl CanPlaceDep {
                 .inventory
                 .get(&child_location(&target.location, &peer.name))
             {
-                if !provider.dep_valid(&peer.spec) {
+                if !dep.accepts_peer(peer, provider) {
                     // A direct project dependency can constrain a broad
                     // provider request. Keep the peer pending so the ideal
                     // queue can select a version satisfying every consumer.
@@ -97,7 +137,7 @@ impl CanPlaceDep {
         if let Some(current) = current {
             self.check_current(tree, target, edge, dep, current)
         } else {
-            self.check_no_current(tree, target, edge, dep)
+            self.check_no_current(tree, target, &edge.from, &edge.name, dep)
         }
     }
 
@@ -146,15 +186,22 @@ impl CanPlaceDep {
         Conflict
     }
 
-    fn check_no_current(&self, tree: &Tree, target: &Node, edge: &Edge, dep: &Node) -> Placement {
-        if target.location != edge.from {
-            if let Some(current) = tree.resolve(&target.location, &edge.name) {
+    fn check_no_current(
+        &self,
+        tree: &Tree,
+        target: &Node,
+        source: &str,
+        name: &str,
+        dep: &Node,
+    ) -> Placement {
+        if target.location != source {
+            if let Some(current) = tree.resolve(&target.location, name) {
                 let prefix = format!("{}/node_modules/", target.location);
                 for (from, name) in &tree.inventory.nodes[&current].edges_in {
                     let other = &tree.inventory.nodes[from].edges_out[name];
                     if from.starts_with(&prefix)
                         && tree.edge_valid(other)
-                        && !dep.dep_valid(&other.spec)
+                        && !tree.satisfied_by(other, dep)
                     {
                         return Placement::Conflict;
                     }

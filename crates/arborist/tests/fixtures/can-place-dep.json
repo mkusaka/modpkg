@@ -1,0 +1,2721 @@
+[
+  {
+    "name": "basic placement of a dep, no conflicts or issues",
+    "line": 101,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "replace an existing dep",
+    "line": 114,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": []
+  },
+  {
+    "name": "place nested",
+    "line": 126,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "2.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "a",
+    "from": "node_modules/b",
+    "target": "node_modules/b",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "conflict in root for nested dep",
+    "line": 143,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "a",
+    "from": "node_modules/b",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": []
+  },
+  {
+    "name": "conflict in root for nested dep, no current",
+    "line": 158,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "a",
+    "from": "node_modules/b",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": []
+  },
+  {
+    "name": "keep an existing dep that matches",
+    "line": 172,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "KEEP",
+    "conflicts": []
+  },
+  {
+    "name": "do not keep existing dep that matches, but does not satisfy",
+    "line": 186,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "foo/bar"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "resolved": "git+ssh://github.com/foo/bar"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": []
+  },
+  {
+    "name": "keep existing dep that matches, does not satisfy, but peerConflicted",
+    "line": 203,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "2.3.4"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "KEEP",
+    "conflicts": []
+  },
+  {
+    "name": "replace an existing dep that matches, explicit request",
+    "line": 218,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "replace an existing dep that could dedupe, explicit request",
+    "line": 233,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "*",
+          "b": "1.2.3"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.2.3"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "keep an existing dep that could dedupe, explicit request, preferDedupe",
+    "line": 254,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "*",
+          "b": "1.2.3"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.2.3"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "KEEP",
+    "conflicts": [],
+    "explicit": true,
+    "dedupe": true
+  },
+  {
+    "name": "keep an existing dep that is older, but also works",
+    "line": 276,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1",
+          "c": "2.0.0"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "dependencies": {
+          "b": "2.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/a",
+    "target": "",
+    "expect": "KEEP",
+    "conflicts": []
+  },
+  {
+    "name": "replace an existing dep that is newer, because preferDedupe",
+    "line": 292,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1",
+          "c": "2.0.0"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.3.4"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "dependencies": {
+          "b": "2.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0"
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/c",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "dedupe": true
+  },
+  {
+    "name": "replace a vulnerable dep with an older safe audit candidate",
+    "line": 309,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "^1.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.0"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.1.0"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "vulnerable": [
+      "a@1.2.0"
+    ]
+  },
+  {
+    "name": "keep a newer dep when an older candidate is not an audit remediation",
+    "line": 328,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "^1.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.0"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.1.0"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "KEEP",
+    "conflicts": []
+  },
+  {
+    "name": "keep a vulnerable dep when the older audit candidate is also vulnerable",
+    "line": 344,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "^1.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.0"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.1.0"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "KEEP",
+    "conflicts": [],
+    "vulnerable": [
+      "a@1.2.0",
+      "a@1.1.0"
+    ]
+  },
+  {
+    "name": "audit downgrade still respects peer conflicts",
+    "line": 364,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "1",
+          "c": "2.0.0"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.3.4"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "dependencies": {
+          "b": "2.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "3.0.0"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "a": "3"
+        }
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/c",
+    "target": "",
+    "expect": "CONFLICT",
+    "self": "REPLACE",
+    "conflicts": [
+      [
+        "CONFLICT",
+        "CONFLICT",
+        "a",
+        "3.0.0",
+        "node_modules/b",
+        "peer",
+        "a",
+        "3"
+      ]
+    ],
+    "dedupe": true,
+    "vulnerable": [
+      "b@2.3.4"
+    ]
+  },
+  {
+    "name": "conflict an existing dep that is newer, preferDedupe peerConflict",
+    "line": 398,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1",
+          "c": "2.0.0"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.3.4"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "dependencies": {
+          "b": "2.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "3.0.0"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "a": "3"
+        }
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/c",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": [
+      [
+        "CONFLICT",
+        "CONFLICT",
+        "a",
+        "3.0.0",
+        "node_modules/b",
+        "peer",
+        "a",
+        "3"
+      ]
+    ],
+    "dedupe": true
+  },
+  {
+    "name": "conflict an existing dep that is newer, because no preferDedupe",
+    "line": 420,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1",
+          "c": "2.0.0"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.3.4"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "dependencies": {
+          "b": "2.0.0"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0"
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/c",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": [],
+    "dedupe": false
+  },
+  {
+    "name": "return REPLACE because node had errors",
+    "line": 438,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3"
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "error": true
+  },
+  {
+    "name": "return OK because node had errors",
+    "line": 454,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "2.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "a",
+    "from": "node_modules/b",
+    "target": "",
+    "expect": "OK",
+    "conflicts": [],
+    "error": true
+  },
+  {
+    "name": "cannot place peer inside of dependent",
+    "line": 473,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "1.x"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "2.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.3.4"
+      }
+    },
+    "entry": "a",
+    "from": "node_modules/b",
+    "target": "node_modules/b",
+    "expect": "CONFLICT",
+    "conflicts": []
+  },
+  {
+    "name": "invalid shadowing",
+    "line": 502,
+    "tree": {
+      "": {
+        "dependencies": {
+          "x": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0"
+      },
+      "node_modules/x": {
+        "name": "x",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "1",
+          "b": "1"
+        }
+      },
+      "node_modules/x/node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "dependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/x/node_modules/a/node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "dependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/x/node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0"
+      }
+    },
+    "entry": "c",
+    "from": "node_modules/x/node_modules/a/node_modules/b",
+    "target": "node_modules/x",
+    "expect": "CONFLICT",
+    "conflicts": []
+  },
+  {
+    "name": "totally valid shadowing",
+    "line": 528,
+    "tree": {
+      "": {
+        "dependencies": {
+          "x": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0"
+      },
+      "node_modules/x": {
+        "name": "x",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "1",
+          "b": "1"
+        }
+      },
+      "node_modules/x/node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "dependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/x/node_modules/a/node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "dependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/x/node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "c": "1||2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0"
+      }
+    },
+    "entry": "c",
+    "from": "node_modules/x/node_modules/a/node_modules/b",
+    "target": "node_modules/x",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "basic placement with peers",
+    "line": 556,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3"
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "peer with peers",
+    "line": 572,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3"
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "cycle of peers",
+    "line": 589,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "cycle of peers hanging off entry node",
+    "line": 606,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "d": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "peers with peerConflicted edges in peerSet",
+    "line": 624,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "2",
+          "a": "2"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "peers with peerConflicted edges in peerSet from dependent",
+    "line": 641,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "c": "2.x"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.1",
+        "peerDependencies": {
+          "b": "2",
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.3",
+        "peerDependencies": {
+          "b": "2",
+          "a": "2"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "replacing existing peer set",
+    "line": 668,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "c": "2.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.1",
+        "peerDependencies": {
+          "b": "2",
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.3",
+        "peerDependencies": {
+          "b": "2",
+          "a": "2"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set which can be pushed deeper, no current",
+    "line": 698,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "2.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set which can be pushed deeper, with invalid current",
+    "line": 728,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "2.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.1.1",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set which can be pushed deeper, with valid current",
+    "line": 772,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.1.1",
+        "peerDependencies": {
+          "b": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set which can be pushed deeper, conflict on peer",
+    "line": 803,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "bb": "1"
+        }
+      },
+      "node_modules/bb": {
+        "name": "bb",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.1.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set cannot be pushed deeper, but new dep set can",
+    "line": 834,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "2.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      }
+    },
+    "group": {
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/a",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "nest peer set under dependent node",
+    "line": 864,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "2.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      }
+    },
+    "group": {
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/a",
+    "target": "node_modules/a",
+    "expect": "OK",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set cannot be pushed deeper, neither can new set",
+    "line": 894,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "2.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      }
+    },
+    "group": {
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "entry": "b",
+    "from": "node_modules/a",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on peer",
+    "line": 924,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "bb": "1"
+        },
+        "peerDependencies": {
+          "c": "*"
+        }
+      },
+      "node_modules/bb": {
+        "name": "bb",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.1.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": [
+      [
+        "CONFLICT",
+        "OK",
+        "b",
+        "2.2.2",
+        "node_modules/d",
+        "peer",
+        "b",
+        "2"
+      ],
+      [
+        "CONFLICT",
+        "CONFLICT",
+        "c",
+        "2.2.2",
+        "node_modules/b",
+        "peer",
+        "c",
+        "2"
+      ]
+    ],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on deep peer",
+    "line": 991,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "bb": "1"
+        },
+        "peerDependencies": {
+          "c": "*"
+        }
+      },
+      "node_modules/bb": {
+        "name": "bb",
+        "version": "1.0.1",
+        "dependencies": {
+          "cc": "1"
+        },
+        "peerDependencies": {
+          "c": "*"
+        }
+      },
+      "node_modules/cc": {
+        "name": "cc",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "dd": "1"
+        }
+      },
+      "node_modules/dd": {
+        "name": "dd",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.1.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.2.2"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "",
+    "target": "",
+    "expect": "CONFLICT",
+    "conflicts": [
+      [
+        "CONFLICT",
+        "OK",
+        "b",
+        "2.2.2",
+        "node_modules/d",
+        "peer",
+        "b",
+        "2"
+      ],
+      [
+        "CONFLICT",
+        "CONFLICT",
+        "c",
+        "2.2.2",
+        "node_modules/b",
+        "peer",
+        "c",
+        "2"
+      ]
+    ],
+    "explicit": true
+  },
+  {
+    "name": "existing peer set cannot be pushed deeper, neither can new set, replacement satisfies",
+    "line": 1026,
+    "tree": {
+      "": {
+        "name": "project",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "1.x",
+          "d": "1.x"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.1",
+        "dependencies": {
+          "bb": "1"
+        },
+        "peerDependencies": {
+          "c": "*"
+        }
+      },
+      "node_modules/bb": {
+        "name": "bb",
+        "version": "1.0.1",
+        "dependencies": {
+          "cc": "1"
+        },
+        "peerDependencies": {
+          "c": "*"
+        }
+      },
+      "node_modules/cc": {
+        "name": "cc",
+        "version": "1.0.1",
+        "dependencies": {
+          "dd": "1"
+        },
+        "peerDependencies": {
+          "c": "*"
+        }
+      },
+      "node_modules/dd": {
+        "name": "dd",
+        "version": "1.0.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.1.1",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.2.2",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.2"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.2",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "conflicts": [],
+    "explicit": true
+  },
+  {
+    "name": "peer all the way down, conflict but not ours",
+    "line": 1076,
+    "tree": {
+      "": {
+        "dependencies": {
+          "a": ""
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "dependencies": {
+          "b": "",
+          "c": ""
+        },
+        "peerDependencies": {
+          "p": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "c": "1",
+          "d": "2"
+        },
+        "peerDependencies": {
+          "p": ""
+        }
+      },
+      "node_modules/b/node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "dependencies": {
+          "d": "1"
+        },
+        "peerDependencies": {
+          "p": ""
+        }
+      },
+      "node_modules/p": {
+        "name": "p",
+        "version": "2.0.0"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "p": ""
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "p": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/p": {
+        "name": "p",
+        "version": "1.0.0"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "p": "1"
+        }
+      }
+    },
+    "entry": "d",
+    "from": "node_modules/b/node_modules/c",
+    "target": "node_modules/b/node_modules/c",
+    "expect": "CONFLICT",
+    "self": "OK",
+    "conflicts": [
+      [
+        "CONFLICT",
+        "CONFLICT",
+        "p",
+        "1.0.0",
+        "node_modules/d",
+        "peer",
+        "p",
+        "1"
+      ]
+    ]
+  },
+  {
+    "name": "prod dep directly on conflicted peer, newer",
+    "line": 1140,
+    "tree": {
+      "": {
+        "dependencies": {
+          "a": "1",
+          "b": "2"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "e": "1"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "d": "2"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "e": "2"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "a": "2"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "c": "2"
+        }
+      }
+    },
+    "entry": "b",
+    "from": "",
+    "target": "",
+    "expect": "CONFLICT",
+    "self": "REPLACE",
+    "conflicts": [
+      [
+        "CONFLICT",
+        "CONFLICT",
+        "c",
+        "2.0.0",
+        "node_modules/b",
+        "peer",
+        "c",
+        "2"
+      ]
+    ]
+  },
+  {
+    "name": "prod dep directly on conflicted peer, older",
+    "line": 1167,
+    "tree": {
+      "": {
+        "dependencies": {
+          "a": "2",
+          "b": "1"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "d": "2"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "e": "2"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "e": "1"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "c": "1"
+        }
+      }
+    },
+    "entry": "b",
+    "from": "",
+    "target": "",
+    "expect": "CONFLICT",
+    "self": "REPLACE",
+    "conflicts": [
+      [
+        "CONFLICT",
+        "CONFLICT",
+        "c",
+        "1.0.0",
+        "node_modules/b",
+        "peer",
+        "c",
+        "1"
+      ]
+    ]
+  },
+  {
+    "name": "have replacement for conflicted entry node",
+    "line": 1213,
+    "tree": {
+      "": {
+        "dependencies": {
+          "a": "2",
+          "c": "1||2"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.0.0"
+      }
+    },
+    "group": {
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "d": "2"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.0.0"
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "b": "2"
+        }
+      }
+    },
+    "entry": "a",
+    "from": "",
+    "target": "",
+    "expect": "REPLACE",
+    "self": "REPLACE",
+    "conflicts": []
+  },
+  {
+    "name": "replacing overlapping peer sets",
+    "line": 1260,
+    "tree": {
+      "": {
+        "dependencies": {
+          "v": "4",
+          "y": "1"
+        }
+      },
+      "node_modules/v": {
+        "name": "v",
+        "version": "4.0.0",
+        "peerDependencies": {
+          "a": "1||2",
+          "x": "2"
+        },
+        "peerDependenciesMeta": {
+          "x": {
+            "optional": true
+          }
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "d": "2"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "e": "2"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "e": "1"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      }
+    },
+    "entry": "y",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "replacing partially overlapping peer sets, subset",
+    "line": 1316,
+    "tree": {
+      "": {
+        "dependencies": {
+          "v": "4",
+          "y": "1"
+        }
+      },
+      "node_modules/v": {
+        "name": "v",
+        "version": "4.0.0",
+        "peerDependencies": {
+          "a": "1||2",
+          "x": "2"
+        },
+        "peerDependenciesMeta": {
+          "x": {
+            "optional": true
+          }
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "b": "2"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "d": "2"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "e": "2"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "e": "1"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      }
+    },
+    "entry": "y",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "replacing partially overlapping peer sets, superset",
+    "line": 1368,
+    "tree": {
+      "": {
+        "dependencies": {
+          "v": "4",
+          "y": "1"
+        }
+      },
+      "node_modules/v": {
+        "name": "v",
+        "version": "4.0.0",
+        "peerDependencies": {
+          "a": "1||2",
+          "x": "2"
+        },
+        "peerDependenciesMeta": {
+          "x": {
+            "optional": true
+          }
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "c": "2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "e": "2"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "a": "2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "b": "1"
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "c": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "e": "1"
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1"
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "d": "1"
+        }
+      }
+    },
+    "entry": "y",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "replacing partially overlapping divergent peer sets",
+    "line": 1417,
+    "tree": {
+      "": {
+        "dependencies": {
+          "v": "",
+          "w": ""
+        }
+      },
+      "node_modules/v": {
+        "name": "v",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1||2",
+          "x": "1"
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "c": "2",
+          "e": "1"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "2.0.0"
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.0.0"
+      },
+      "node_modules/x": {
+        "name": "x",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "y": "1"
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1||2"
+        }
+      }
+    },
+    "group": {
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "c": "1",
+          "d": "1"
+        }
+      },
+      "node_modules/j": {
+        "name": "j",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "y": "1"
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1||2"
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.0.0"
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.0.0"
+      },
+      "node_modules/w": {
+        "name": "w",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "a": "1",
+          "j": "1"
+        }
+      }
+    },
+    "entry": "w",
+    "from": "",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  },
+  {
+    "name": "can dedupe, cannot place peer",
+    "line": 1461,
+    "tree": {
+      "": {
+        "dependencies": {
+          "k": "1",
+          "y": "1"
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "version": "1.0.0"
+      },
+      "node_modules/k": {
+        "name": "k",
+        "version": "1.0.0",
+        "dependencies": {
+          "x": ""
+        }
+      }
+    },
+    "group": {
+      "node_modules/y": {
+        "name": "y",
+        "version": "2.0.0"
+      },
+      "node_modules/x": {
+        "name": "x",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "y": "1||2"
+        }
+      }
+    },
+    "entry": "x",
+    "from": "node_modules/k",
+    "target": "",
+    "expect": "OK",
+    "conflicts": []
+  }
+]

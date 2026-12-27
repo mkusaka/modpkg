@@ -148,6 +148,59 @@ impl Arborist {
 }
 
 impl Tree {
+    /// npm's checkRootEdges. A lock reconstructed in memory or an ancient
+    /// shrinkwrap cannot provide a reliable comparison with the manifest.
+    pub fn flags_suspect(&self, loaded_from_disk: bool) -> Result<bool, Error> {
+        if !loaded_from_disk {
+            return Ok(false);
+        }
+        let Some(lock) = self.original.as_ref().filter(|l| !l.ancient) else {
+            return Ok(false);
+        };
+        let Some(root) = self.root() else {
+            return Ok(true);
+        };
+        let package = lock.packages.get("").cloned().unwrap_or_else(|| json!({}));
+        let mut expected = Node::new("", package)?;
+        if !expected.package["workspaces"].is_null() {
+            let base = std::path::Path::new("");
+            let data = json!({"packages":lock.packages});
+            let members = modpkg_map_workspaces::map_virtual(&data, base)
+                .map_err(|e| Error::new(e.code, e.message))?;
+            expected.load_workspaces(members, base)?;
+        }
+        Ok(root.edges_out.len() != expected.edges_out.len()
+            || expected.edges_out.iter().any(|(name, edge)| {
+                root.edges_out
+                    .get(name)
+                    .is_none_or(|live| live.kind != edge.kind || live.spec != edge.spec)
+            }))
+    }
+
+    /// Preserve the lock's flags if its declarations still match. An edited
+    /// manifest invalidates even transitive flags, including optional peers.
+    pub fn virtual_flags(&self) -> Result<indexmap::IndexMap<&str, crate::Flags>, Error> {
+        let Some(lock) = &self.original else {
+            return Ok(self.calc_dep_flags(crate::Flags::default()));
+        };
+        if self.flags_suspect(true)? {
+            return Ok(self.calc_dep_flags(crate::Flags::default()));
+        }
+        let mut flags = indexmap::IndexMap::new();
+        for (loc, _) in self.inventory.iter() {
+            let meta = lock.packages.get(loc).unwrap_or(&Value::Null);
+            let data = crate::Flags {
+                dev: meta["dev"] == true,
+                optional: meta["optional"] == true,
+                peer: meta["peer"] == true,
+                extraneous: meta["extraneous"] == true,
+                dev_optional: meta["devOptional"] == true,
+            };
+            flags.insert(loc, data);
+        }
+        Ok(flags)
+    }
+
     /// Recompute outgoing and incoming edges after a batch of direct inventory
     /// edits. Resolve the graph before propagating root override rules.
     pub fn reload_edges(&mut self) -> Result<(), Error> {

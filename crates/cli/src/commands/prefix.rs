@@ -1,4 +1,5 @@
 //! Resolve the local prefix for the prefix and root commands.
+mod global_prefix;
 use std::path::PathBuf;
 pub fn local_prefix() -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -35,11 +36,7 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
         cli.insert(key.to_owned(), value.to_owned());
     }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let env = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect();
-    let cfg = modpkg_config::Config::discover_from(&cwd, &env, &cli, None, None)
-        .map_err(|e| e.to_string())?;
+    let (cfg, global_prefix) = global_prefix::load(&cwd, std::env::vars_os(), &cli)?;
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     if cfg.get("workspaces") == Some("false") && !cfg.get_all("workspace").is_empty() {
         return Err("Cannot use --no-workspaces and --workspace at the same time".into());
@@ -49,7 +46,11 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     }
     // npm path.resolve is lexical and works for prefixes that do not exist.
     let mut path = PathBuf::new();
-    let prefix = cfg.prefix().ok_or("Missing prefix")?;
+    let prefix = if global {
+        global_prefix.as_path()
+    } else {
+        cfg.prefix().ok_or("Missing prefix")?
+    };
     for component in cwd.join(prefix).components() {
         match component {
             std::path::Component::ParentDir => {

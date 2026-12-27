@@ -43,7 +43,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 cli.insert(arg[2..].into(), "true".into());
             }
             "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
-            | "--min-release-age" | "--allow-scripts" | "--allow-git" => {
+            | "--min-release-age" | "--allow-scripts" | "--allow-git" | "--allow-directory" => {
                 let (value, tail) = rest
                     .split_first()
                     .filter(|(value, _)| !value.starts_with('-'))
@@ -61,6 +61,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                         | "--min-release-age"
                         | "--allow-scripts"
                         | "--allow-git"
+                        | "--allow-directory"
                 )
             }) =>
             {
@@ -125,6 +126,15 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         } else {
             packages.len()
         };
+        // A self bin is project introspection, not a directory dependency.
+        if cfg.get("allow-directory") == Some("none")
+            && local_specs.iter().take(count).any(|raw| {
+                modpkg_npm_package_arg::npa(raw, &path)
+                    .is_ok_and(|spec| spec.kind == modpkg_npm_package_arg::Kind::Directory)
+            })
+        {
+            return Err("EALLOWDIRECTORY: directory package execution disabled".into());
+        }
         if yes.is_some() || cfg.offline() {
             for raw in local_specs.iter_mut().take(count) {
                 if let Some(pin) = modpkg_libnpmexec::installed_tag(&path, raw, |name, tag| {
@@ -190,7 +200,15 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 )?
             }
         } else {
-            modpkg_libnpmexec::exec_with_options(&path, opts, local_packages, call, local_args)?
+            let cache = cfg.cache().with_file_name("_npx");
+            modpkg_libnpmexec::exec_with_directory_cache(
+                &path,
+                opts,
+                local_packages,
+                call,
+                local_args,
+                Some(&cache),
+            )?
         };
         if code != 0 {
             return Ok(code);

@@ -1,5 +1,6 @@
 //! Ancestor search for ordinary dependencies in lib/place-dep.js.
-use crate::{can_place_dep::child_location, CanPlaceDep, Edge, Error, Node, Placement, Tree};
+use crate::can_place_dep::{child_location, PeerConstraint};
+use crate::{CanPlaceDep, Edge, Error, Node, Placement, Tree};
 
 use crate::InstallStrategy;
 use std::collections::HashMap;
@@ -114,7 +115,7 @@ impl Tree {
         dep: &Node,
         policy: CanPlaceDep,
         requests: &mut Requests,
-        peer_constraints: &[Edge],
+        peer_constraints: &[PeerConstraint],
         strategy: InstallStrategy,
     ) -> Result<String, Error> {
         let mut best = None;
@@ -133,8 +134,8 @@ impl Tree {
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
                         self.inventory
-                            .get(&child_location(parent, &peer.name))
-                            .is_some_and(|provider| !provider.dep_valid(&peer.spec))
+                            .get(&child_location(parent, &peer.edge.name))
+                            .is_some_and(|provider| !peer.satisfied_by(provider))
                     })
                 {
                     break;

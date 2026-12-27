@@ -1,0 +1,23 @@
+[
+  [
+    "config",
+    "test/index.js",
+    103,
+    "default some values from process object",
+    "tests/loader.rs::defaults_from_process"
+  ],
+  [
+    "config",
+    "test/index.js",
+    113,
+    "not loaded yet",
+    "tests/loader.rs::not_loaded_yet"
+  ],
+  [
+    "config",
+    "test/index.js",
+    293,
+    "verbose log if config file read is weird error",
+    "tests/loader.rs::verbose_user_read_error"
+  ]
+]

@@ -76,7 +76,15 @@ def dynamic_mappings():
             raise ValueError(f"SemVer fixture changed: {name}")
     for group in json.loads((tools / "dynamic-ports.json").read_text()):
         key = tuple(group[k] for k in ("crate", "file", "line", "expression", "revision"))
-        if group.get("matrix") == "reify-output":
+        if group.get("matrix") == "can-place-dep":
+            if key[:3] != ("arborist", "test/can-place-dep.js", 72) or "cases" in group:
+                raise ValueError(f"Invalid peer placement matrix: {key}")
+            fixture = root / "crates/arborist/tests/fixtures/can-place-dep.json"
+            rows = json.loads(fixture.read_text())
+            if len(rows) != 50:
+                raise ValueError("Unexpected peer placement fixture count")
+            cases = [{"name": row["name"], "rust": group["rust"]} for row in rows]
+        elif group.get("matrix") == "reify-output":
             if key[:3] != ("cli", "test/lib/utils/reify-output.js", 383) or "cases" in group:
                 raise ValueError(f"Invalid change summary registration: {key}")
             rows = json.loads((root / "crates/cli/tests/fixtures/reify-output.json").read_text())

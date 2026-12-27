@@ -297,3 +297,80 @@ fn powershell_executes_inferred_commands() {
     );
     check(root, "argv", "native", &args[1..]);
 }
+
+#[test]
+fn directory_cache_skips_reify_on_second_run() {
+    use modpkg_libnpmexec::{cache::cache_key, exec_with_directory_cache};
+    use modpkg_run_script::RunOptions;
+    use std::time::{Duration, SystemTime};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("a");
+    package(&dir, json!({"name":"a","bin":{"a":"./index.js"}}));
+    script(&dir.join("index.js"), "a", "LOCAL PKG");
+    let cache = root.join("_npx");
+    let spec = format!("file:{}", dir.display());
+    let install = cache.join(cache_key(&[dir.display().to_string()]));
+    let execute = |raw: &str| {
+        exec_with_directory_cache(
+            root,
+            RunOptions::new(root, "npx"),
+            &[],
+            None,
+            &[raw.into(), "resfile".into()],
+            Some(&cache),
+        )
+    };
+    assert_eq!(execute(&spec).unwrap(), 0);
+    check(root, "a", "LOCAL PKG", &["resfile"]);
+    let modules = install.join("node_modules");
+    let link = modules.join("a");
+    assert_eq!(link.canonicalize().unwrap(), dir.canonicalize().unwrap());
+    let filename = if cfg!(windows) { "a.cmd" } else { "a" };
+    let shim = modules.join(".bin").join(filename);
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&shim)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert_eq!(execute(&spec).unwrap(), 0);
+    check(root, "a", "LOCAL PKG", &["resfile"]);
+    assert_eq!(shim.metadata().unwrap().modified().unwrap(), stamp);
+
+    // A relative request uses the same cache entry and the live source.
+    script(&dir.join("index.js"), "a", "UPDATED");
+    assert_eq!(execute("./a").unwrap(), 0);
+    check(root, "a", "UPDATED", &["resfile"]);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+    assert!(!root.join("node_modules").exists());
+    assert!(!dir.join("node_modules").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_cache_rejects_an_unrelated_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("_npx");
+    let dir = root.join("a");
+    package(&dir, json!({"name":"a","bin":{"a":"index.js"}}));
+    script(&dir.join("index.js"), "a", "LOCAL PKG");
+    let key = modpkg_libnpmexec::cache::cache_key(&[dir.display().to_string()]);
+    let modules = cache.join(key).join("node_modules");
+    fs::create_dir_all(&modules).unwrap();
+    std::os::unix::fs::symlink(root, modules.join("a")).unwrap();
+    let result = modpkg_libnpmexec::exec_with_directory_cache(
+        root,
+        modpkg_run_script::RunOptions::new(root, "npx"),
+        &[],
+        None,
+        &["./a".into()],
+        Some(&cache),
+    );
+    let error = result.unwrap_err();
+    assert!(error.contains("Unexpected npm exec directory link"));
+    assert!(!root.join("a.json").exists());
+}

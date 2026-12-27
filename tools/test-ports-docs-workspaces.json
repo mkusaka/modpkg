@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/commands/docs.js", 125, "all workspaces", "tests/docs.rs::workspace_urls"],
+  ["cli", "test/lib/commands/docs.js", 137, "one workspace", "tests/docs.rs::workspace_urls"],
+  ["cli", "test/lib/commands/docs.js", 148, "invalid workspace", "tests/docs.rs::workspace_urls"]
+]

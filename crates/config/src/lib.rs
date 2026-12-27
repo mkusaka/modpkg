@@ -9,6 +9,8 @@ pub use diagnostics::{Diagnostics, Origin, Unknown, normalize_cli_flag};
 mod flatten;
 pub use flatten::flatten;
 mod env_replace;
+mod loader;
+pub use loader::{ConfigLoader, ReadDiagnostic};
 mod save;
 mod set_envs;
 mod sources;
@@ -150,9 +152,7 @@ impl Config {
         Self::load_with_cli(root, &Env::new())
     }
     pub fn load_with_cli(root: &Path, cli: &Env) -> Result<Self, Error> {
-        let env = env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-            .collect();
+        let env = loader::process_env();
         Self::load_from(root, &env, cli, None)
     }
     pub fn load_from(
@@ -208,6 +208,19 @@ impl Config {
         builtin: Option<&Path>,
         discover: Option<workspace::Discovery<'_>>,
     ) -> Result<Self, Error> {
+        Self::load_with_reader(root, env, cli, builtin, discover, &mut |_, path| {
+            fs::read_to_string(path)
+        })
+    }
+
+    fn load_with_reader(
+        root: &Path,
+        env: &Env,
+        cli: &Env,
+        builtin: Option<&Path>,
+        discover: Option<workspace::Discovery<'_>>,
+        read: &mut loader::Reader<'_>,
+    ) -> Result<Self, Error> {
         let cwd = std::path::absolute(root)?;
         let home = env
             .get("HOME")
@@ -219,7 +232,7 @@ impl Config {
         let parse = |k: &str, v: &str| parse_field(k, v, env, &home, &cwd);
         if let Some(path) = builtin {
             config.paths.insert(Source::Builtin, path.to_path_buf());
-            config.load_file(Source::Builtin, path, env, parse)?;
+            config.load_file(Source::Builtin, path, env, parse, read)?;
         }
         for (source, values) in [(Source::Cli, cli), (Source::Environment, &load_env(env))] {
             config.interpolated.extend(
@@ -244,11 +257,11 @@ impl Config {
         } else if config.get("userconfig").map(Path::new) == Some(&project) {
             config.project_skip = Some("(same as \"user\" config, ignored)");
         } else {
-            config.load_file(Source::Project, &project, env, parse)?;
+            config.load_file(Source::Project, &project, env, parse, read)?;
         }
         let user = PathBuf::from(config.get("userconfig").unwrap());
         config.paths.insert(Source::User, user.clone());
-        config.load_file(Source::User, &user, env, parse)?;
+        config.load_file(Source::User, &user, env, parse, read)?;
         let global = if config.source("globalconfig") == Some(Source::Default) {
             PathBuf::from(config.get("prefix").unwrap()).join("etc/npmrc")
         } else {
@@ -260,7 +273,7 @@ impl Config {
             .get_mut(&Source::Default)
             .unwrap()
             .insert("globalconfig".into(), vec![global.display().to_string()]);
-        config.load_file(Source::Global, &global, env, parse)?;
+        config.load_file(Source::Global, &global, env, parse, read)?;
         let ignore_file = Path::new(config.get("prefix").unwrap()).join("etc/npmignore");
         config.layers.get_mut(&Source::Default).unwrap().insert(
             "global-ignore-file".into(),
@@ -279,9 +292,10 @@ impl Config {
         path: &Path,
         env: &Env,
         parse: impl Fn(&str, &str) -> String,
+        read: &mut loader::Reader<'_>,
     ) -> Result<(), Error> {
         self.check_file_source(source, path)?;
-        let raw = match fs::read_to_string(path) {
+        let raw = match read(source, path) {
             Ok(s) => s,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),

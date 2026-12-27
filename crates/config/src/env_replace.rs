@@ -1,5 +1,19 @@
 //! Expansion used on npmrc keys and values. A question mark makes an unresolved value optional.
 use std::collections::BTreeMap;
+
+fn lookup<'a>(env: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> {
+    if let Some(value) = env.get(name) {
+        return Some(value);
+    }
+    if cfg!(windows) {
+        return env
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str());
+    }
+    None
+}
+
 pub fn env_replace(text: &str, env: &BTreeMap<String, String>) -> String {
     let mut out = String::new();
     let mut tail = text;
@@ -23,7 +37,7 @@ pub fn env_replace(text: &str, env: &BTreeMap<String, String>) -> String {
             out.push_str("${");
             out.push_str(key);
             out.push('}');
-        } else if let Some(v) = env.get(name) {
+        } else if let Some(v) = lookup(env, name) {
             out.push_str(v);
         } else if name == key {
             out.push_str("${");

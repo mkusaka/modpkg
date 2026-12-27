@@ -296,8 +296,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,915 of 4,730, leaving 815 unmapped.
-180 dynamic sites have 2,185 reviewed cases tracked separately. The
+literal count is 3,928 of 4,730, leaving 802 unmapped.
+186 dynamic sites have 2,261 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 27 exercise direct assertions,
 4 are helpers and 1 awaits review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
@@ -361,3 +361,8 @@ FilteredDiff exposes package actions across actual and ideal selections.
 The nested diff hierarchy and reify integration are still pending.
 Git dependencies installed from pinned checkouts use the native packlist
 even when scripts are disabled. CLI Git preparation remains separate.
+
+Peer group placement is checked against 50 upstream decisions, including
+conflicting children. This reporting API operates on preloaded trees.
+Directory exec caches the single implicit local spec. Explicit --package
+and --call invocations still use temporary directories.

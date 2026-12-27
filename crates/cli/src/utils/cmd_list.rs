@@ -183,6 +183,7 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--fetch-timeout"
             | "--min-release-age"
             | "--allow-git"
+            | "--allow-directory"
             | "--allow-scripts"
             | "--workspace"
             | "-w"

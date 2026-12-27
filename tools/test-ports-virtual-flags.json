@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/load-virtual.js", 118, "load a tree where package.json edited", "tests/virtual_flags.rs::edited_manifest"]
+]

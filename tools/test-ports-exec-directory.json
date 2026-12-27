@@ -1,0 +1,3 @@
+[
+  ["libnpmexec", "test/local.js", 281, "local file system path - skips reify on subsequent runs", "tests/local.rs::directory_cache_skips_reify_on_second_run"]
+]

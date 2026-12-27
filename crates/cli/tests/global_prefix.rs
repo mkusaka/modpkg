@@ -1,0 +1,104 @@
+//! npm/cli test/lib/cli/global-prefix.js.
+#[path = "../src/commands/prefix/global_prefix.rs"]
+mod global_prefix;
+
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+type Env = BTreeMap<OsString, OsString>;
+
+fn isolate(user_config: &str) -> (tempfile::TempDir, PathBuf, Env) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["project", "user", "global"] {
+        fs::create_dir(root.join(name)).unwrap();
+    }
+    let project = root.join("project");
+    fs::write(project.join("package.json"), "{}").unwrap();
+    let user = root.join("user/npmrc");
+    let global = root.join("global/npmrc");
+    fs::write(&user, user_config).unwrap();
+    fs::write(&global, "").unwrap();
+    let env = Env::from([
+        ("HOME".into(), root.join("user").into_os_string()),
+        ("npm_config_userconfig".into(), user.into_os_string()),
+        ("npm_config_globalconfig".into(), global.into_os_string()),
+    ]);
+    (dir, project, env)
+}
+
+#[test]
+fn from_config() {
+    let (_dir, cwd, env) = isolate("prefix=global/prefix\n");
+    let (config, prefix) = global_prefix::load(&cwd, env, &BTreeMap::new()).unwrap();
+    assert_eq!(config.prefix(), Some(cwd.as_path()));
+    assert_eq!(prefix, cwd.join("global/prefix"));
+    assert!(!prefix.exists());
+}
+
+#[test]
+fn rejects_bad_config() {
+    let (_dir, cwd, mut env) = isolate("");
+    let bad = cwd.join("bad config");
+    fs::write(&bad, "").unwrap();
+    for key in ["npm_config_globalconfig", "npm_config_userconfig"] {
+        env.insert(key.into(), bad.as_os_str().to_owned());
+    }
+    let error = global_prefix::load(&cwd, env, &BTreeMap::new()).unwrap_err();
+    assert!(error.contains("double-loading config"), "{error}");
+    assert!(error.contains("bad config"), "{error}");
+}
+
+#[test]
+fn preserves_environment_changes() {
+    let (_dir, cwd, mut env) = isolate("fund=false\n");
+    let mut expected = env.clone();
+    let key = OsString::from("npm_test_global_prefix_added");
+    expected.insert(key.clone(), "added".into());
+    // Inject an update during iteration without mutating a shared process environment.
+    let snapshot = env.clone().into_iter().chain(std::iter::from_fn(|| {
+        env.insert(key.clone(), "added".into());
+        None
+    }));
+    let (config, _) = global_prefix::load(&cwd, snapshot, &BTreeMap::new()).unwrap();
+    assert_eq!(config.get("fund"), Some("false"));
+    assert_eq!(env, expected);
+}
+
+#[test]
+fn honors_prefix() {
+    let (dir, cwd, mut env) = isolate("prefix=from-user\n");
+    let prefix = dir.path().join("prefix");
+    env.insert("npm_config_prefix".into(), prefix.as_os_str().to_owned());
+    let (_, actual) = global_prefix::load(&cwd, env.clone(), &BTreeMap::new()).unwrap();
+    assert_eq!(actual, prefix);
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&cwd)
+        .env_clear()
+        .envs(env)
+        .args(["prefix", "--global"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(Path::new(printed.trim_end()), prefix);
+}
+
+#[test]
+fn variable_case_follows_platform() {
+    let (dir, cwd, mut env) = isolate("prefix=${Npm_Test_Global_Prefix}\n");
+    let prefix = dir.path().join("prefix");
+    let key = OsString::from("NPM_TEST_GLOBAL_PREFIX");
+    env.insert(key, prefix.as_os_str().to_owned());
+    let (_, actual) = global_prefix::load(&cwd, env, &BTreeMap::new()).unwrap();
+    if cfg!(windows) {
+        assert_eq!(actual, prefix);
+    } else {
+        assert_eq!(actual, cwd.join("${Npm_Test_Global_Prefix}"));
+    }
+}

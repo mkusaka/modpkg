@@ -300,3 +300,228 @@ fn forwarded_prefix_after_binary_is_not_an_exec_option() {
         );
     }
 }
+
+#[test]
+fn local_bin_with_directory_policy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({
+        "name": "@npmcli/local-pkg-allow-directory-test",
+        "version": "1.0.0",
+        "bin": {"a": "local-bin-test.js"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let scope = root.join("node_modules/@npmcli");
+    fs::create_dir_all(scope.join("some-other-pkg-with-same-scope")).unwrap();
+    fs::write(
+        root.join("local-bin-test.js"),
+        "console.log(JSON.stringify(['LOCAL PKG', ...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for policy in ["--allow-directory=none", "--allow-directory=root"] {
+        let out = run(root, &[policy, "--", "a", "argument-a"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!(["LOCAL PKG", "argument-a"])
+        );
+    }
+    let denied = run(root, &["--allow-directory=none", "--", "file:."]);
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+}
+
+#[test]
+fn explicit_directory_uses_the_configured_exec_cache() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let dir = root.join("local");
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"a","bin":"index.js","scripts":{"prepare":"exit 1"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("index.js"), "console.log(process.argv[2])").unwrap();
+    for arg in ["first", "second"] {
+        let out = run(root, &["--cache=cache", "--", "file:./local", arg]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), arg);
+    }
+    let cache = root.join("cache/_npx");
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+    let mut entries = fs::read_dir(cache).unwrap();
+    let entry = entries.next().unwrap().unwrap().path();
+    assert_eq!(
+        entry.join("node_modules/a").canonicalize().unwrap(),
+        dir.canonicalize().unwrap()
+    );
+}
+
+// npm/cli workspaces/libnpmexec/test/registry.js. Seed the real offline cache,
+// including the URL index, so no registry access or downloaded scripts are needed.
+mod registry {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const NAME: &str = "@npmcli/create-index";
+
+    fn record(root: &Path, url: &str, bytes: &[u8]) -> String {
+        let path = root.join("cache/_cacache");
+        let sri = modpkg_ssri::from_data(bytes, "sha512").unwrap();
+        let digest = modpkg_ssri::Integrity::parse(&sri.to_string()).unwrap();
+        modpkg_cacache::write(&path, &digest, bytes).unwrap();
+        modpkg_cacache::entry_index::record(&path, url, &digest, bytes.len()).unwrap();
+        digest.to_string()
+    }
+
+    fn advertise(root: &Path, pkg: &Value, name: &str) {
+        let mut manifest = pkg.clone();
+        manifest["bin"] = json!({(name):"bin-file.js"});
+        let bins = modpkg_bin_links::bins(&manifest);
+        assert_eq!(bins.len(), 1);
+        assert_eq!(bins[0].0, name);
+        let version = pkg["version"].as_str().unwrap();
+        let packument = json!({
+            "name":NAME,"dist-tags":{"latest":version},"versions":{(version):manifest}
+        });
+        record(
+            root,
+            "https://registry.invalid/@npmcli%2fcreate-index",
+            packument.to_string().as_bytes(),
+        );
+    }
+
+    fn seed(root: &Path, name: &str, version: &str) -> Value {
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"host"}"#).unwrap();
+        let mut pkg = json!({"name":NAME,"version":version,"bin":{(name):"bin-file.js"}});
+        fs::write(src.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(
+            src.join("bin-file.js"),
+            r#"#!/usr/bin/env node
+const value = 'packages-' + require('./package.json').version
+require('fs').writeFileSync('output.json', JSON.stringify({value, args: process.argv.slice(2)}))
+"#,
+        )
+        .unwrap();
+        let archive = modpkg_libnpmpack::Package::load(&src)
+            .unwrap()
+            .archive(
+                &modpkg_libnpmpack::Options {
+                    dry_run: true,
+                    destination: src.clone(),
+                    ignore_scripts: true,
+                    foreground: false,
+                    workspace_prefix: None,
+                    global_ignore_file: None,
+                },
+                &[],
+            )
+            .unwrap();
+        let url = format!("https://registry.invalid/{NAME}/-/create-index-{version}.tgz");
+        let integrity = record(root, &url, &archive.data);
+        pkg["dist"] = json!({"tarball":url,"integrity":integrity});
+        advertise(root, &pkg, name);
+        pkg
+    }
+
+    fn execute(root: &Path, flags: &[&str], version: &str, args: &[&str]) {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["exec", "--yes", "--offline"])
+            .args(flags)
+            .args(["--", NAME])
+            .args(args)
+            .env("npm_config_registry", "https://registry.invalid/")
+            .env("npm_config_cache", root.join("cache"))
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let output = root.join("output.json");
+        let actual: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(
+            actual,
+            json!({"value":format!("packages-{version}"),"args":args})
+        );
+        fs::remove_file(output).unwrap();
+        assert!(!root.join("cli170-marker").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+
+    #[test]
+    fn executes_normalized_bin_names_literally() {
+        let args = [
+            "an argument",
+            "literal&argument",
+            "literal^argument",
+            "\"quoted\"",
+        ];
+        for name in [
+            "two words",
+            "bin&echo cli170-injected",
+            "bin^name",
+            "bin(name)",
+            "bin'name",
+            "bin;name",
+            "bin=name",
+            "if",
+            #[cfg(unix)]
+            "bin!name",
+            #[cfg(unix)]
+            "bin$(echo injected>cli170-marker)",
+            #[cfg(unix)]
+            "bin`echo injected>cli170-marker`",
+            #[cfg(unix)]
+            "bin';echo injected>cli170-marker;#",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            seed(tmp.path(), name, "1.0.0");
+            execute(tmp.path(), &[], "1.0.0", &args);
+        }
+    }
+
+    #[test]
+    fn verified_cache_ignores_registry_bin_changes() {
+        for name in [
+            "renamed-bin",
+            "create-index&echo injected>cli170-marker",
+            "create-index$(echo injected>cli170-marker)",
+            "create-index%CLI170_COMMAND%",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let pkg = seed(root, "create-index", "1.0.0");
+            execute(root, &[], "1.0.0", &[]);
+            let modules = root.join("cache/_npx/e7ce50d8d2d8ec11/node_modules");
+            let script = modules.join(NAME).join("bin-file.js");
+            let original = fs::File::open(&script).unwrap();
+            advertise(root, &pkg, name);
+            execute(root, &[], "1.0.0", &["cached argument"]);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(
+                    original.metadata().unwrap().ino(),
+                    fs::metadata(&script).unwrap().ino()
+                );
+            }
+            drop(original);
+            assert!(!modules.join(".bin").join(name).exists());
+        }
+    }
+
+    #[test]
+    fn project_install_flags_still_populate_exec_cache() {
+        for flag in ["--dry-run", "--package-lock-only"] {
+            let tmp = tempfile::tempdir().unwrap();
+            seed(tmp.path(), "create-index", "2.0.0");
+            execute(tmp.path(), &[flag], "2.0.0", &[]);
+            let cache = tmp.path().join("cache/_npx/e7ce50d8d2d8ec11/node_modules");
+            assert!(cache.join(NAME).join("bin-file.js").is_file());
+        }
+    }
+}

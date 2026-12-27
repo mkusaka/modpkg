@@ -1,5 +1,6 @@
 //! Local execution paths from npm/cli workspaces/libnpmexec. See LICENSE.
 pub mod cache;
+mod directory_cache;
 mod global;
 mod local;
 pub use global::exec_global;
@@ -114,10 +115,23 @@ fn self_bin(root: &Path, pkg: &Value, command: &str) -> Result<Option<PathBuf>, 
 
 pub fn exec_with_options(
     root: &Path,
+    opts: RunOptions,
+    packages: &[String],
+    call: Option<&str>,
+    args: &[String],
+) -> Result<i32, String> {
+    exec_with_directory_cache(root, opts, packages, call, args, None)
+}
+
+/// Persist explicit directory commands when the caller provides an _npx
+/// directory. Project bins and registry packages have separate lookup rules.
+pub fn exec_with_directory_cache(
+    root: &Path,
     mut opts: RunOptions,
     packages: &[String],
     call: Option<&str>,
     args: &[String],
+    cache: Option<&Path>,
 ) -> Result<i32, String> {
     let pkg = local::manifest(root).unwrap_or_default();
     run_script::defaults(&mut opts);
@@ -159,6 +173,13 @@ pub fn exec_with_options(
                 let path = local
                     .command(&bin)?
                     .ok_or("could not determine executable to run")?;
+                let path = match cache {
+                    Some(dir) => {
+                        let result = directory_cache::command(dir, &local, &bin, &path);
+                        result.map_err(|e| e.to_string())?
+                    }
+                    None => path,
+                };
                 run_script::command(&path, true, &mut opts)?
             } else if let Some(cmd) = directories
                 .iter()

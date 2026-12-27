@@ -170,7 +170,7 @@ impl RegistryCache<'_> {
         }
         let install = std::path::absolute(&install).map_err(|e| e.to_string())?;
         let arb = Arborist::new(&install);
-        let tree = arb
+        let mut tree = arb
             .build_ideal_tree_with_bundles(root.clone(), None, &[], fetch, &mut extract)
             .map_err(|e| e.to_string())?;
         let ids = names
@@ -245,6 +245,23 @@ impl RegistryCache<'_> {
                 extract(node, path)
             };
             if reuse {
+                // The cache was verified against the requested archives. A
+                // changed packument must not rename their installed commands.
+                for name in &names {
+                    let location = format!("node_modules/{name}");
+                    let path = install.join(&location);
+                    let pkg = PackageJson::load(&path).map_err(io::Error::other)?;
+                    let bin = &pkg.content["bin"];
+                    if tree
+                        .inventory
+                        .get(&location)
+                        .is_some_and(|node| &node.package["bin"] != bin)
+                        && let Some(mut node) = tree.inventory.delete(&location)
+                    {
+                        node.package["bin"] = bin.clone();
+                        tree.inventory.add(node);
+                    }
+                }
                 arb.reify_incremental(tree, opts, materialize).map(|_| ())
             } else {
                 arb.reify_tree(tree, opts, materialize).map(|_| ())
