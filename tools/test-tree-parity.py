@@ -5,7 +5,9 @@ import runpy
 import tempfile
 import unittest
 
-snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+harness = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
+snapshot = harness["snapshot"]
+summary = harness["summary"]
 
 
 class TreeComparison(unittest.TestCase):
@@ -31,6 +33,8 @@ class TreeComparison(unittest.TestCase):
         self.hidden.write_bytes(b"{}\n")
         after = snapshot(self.root)
         self.assertNotEqual(before, after)
+        self.assertNotEqual(summary(before)["hidden_sha256"], summary(after)["hidden_sha256"])
+        self.assertNotEqual(summary(before)["tree_sha256"], summary(after)["tree_sha256"])
         nested = self.root / "packages" / "client" / "node_modules" / "nested"
         nested.mkdir(parents=True)
         (nested / ".config").write_bytes(b"one")
@@ -49,6 +53,12 @@ class TreeComparison(unittest.TestCase):
         link = self.modules / "bin"
         link.symlink_to("script")
         initial = snapshot(self.root)
+        info = summary(initial)
+        self.assertEqual((info["files"], info["directories"], info["symlinks"]), (4, 1, 1))
+        self.assertEqual(info, summary(dict(reversed(list(initial.items())))))
+        (self.modules / ".bin").mkdir()
+        self.assertNotEqual(info["tree_sha256"], summary(snapshot(self.root))["tree_sha256"])
+        (self.modules / ".bin").rmdir()
         script.chmod(0o755)
         executable = snapshot(self.root)
         self.assertNotEqual(initial, executable)

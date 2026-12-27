@@ -107,8 +107,7 @@ impl Arborist {
                 }
                 let mut retained = node.clone();
                 for edge in retained.edges_out.values_mut() {
-                    edge.spec.clone_from(&edge.raw_spec);
-                    edge.override_key = None;
+                    edge.reset_override(&retained.package);
                 }
                 inventory.add(retained);
             }

@@ -253,3 +253,94 @@ fn repair_indirect_entry_points_before_trimming() {
         assert!(dir.join("README.md").is_file(), "{manifest}");
     }
 }
+
+// npm 12.2.3 keeps build cache files during dependency changes but cleans
+// them during ci. Installed shims and lock metadata belong to the new tree.
+#[test]
+fn incremental_preserves_unmanaged_dotfiles_and_caches_until_ci() {
+    let (_tmp, arb) = checkout();
+    let modules = arb.path.join("node_modules");
+    fs::create_dir_all(modules.join(".cache/tool/empty")).unwrap();
+    fs::write(modules.join(".cache/tool/asset"), b"cached\0asset").unwrap();
+    fs::write(modules.join(".marker"), "ready").unwrap();
+    fs::create_dir(modules.join(".bin")).unwrap();
+    fs::write(modules.join(".bin/obsolete"), "obsolete").unwrap();
+    fs::write(modules.join(".package-lock.json"), "invalid").unwrap();
+    assert!(!incremental(&arb));
+    assert_eq!(
+        fs::read(modules.join(".cache/tool/asset")).unwrap(),
+        b"cached\0asset"
+    );
+    assert!(modules.join(".cache/tool/empty").is_dir());
+    assert_eq!(
+        fs::read_to_string(modules.join(".marker")).unwrap(),
+        "ready"
+    );
+    assert!(modules.join(".bin").is_dir());
+    assert!(!modules.join(".bin/obsolete").exists());
+    assert_ne!(
+        fs::read_to_string(modules.join(".package-lock.json")).unwrap(),
+        "invalid"
+    );
+    arb.reify(archive).unwrap();
+    for path in [".marker", ".cache", ".gitignore", ".bin"] {
+        assert!(!modules.join(path).exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn incremental_does_not_follow_cache_links() {
+    use std::os::unix::fs::symlink;
+    let (tmp, arb) = checkout();
+    let modules = arb.path.join("node_modules");
+    let outside = tmp.path().join("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("source"), "original").unwrap();
+    fs::create_dir(modules.join(".cache")).unwrap();
+    symlink(&outside, modules.join(".linked")).unwrap();
+    symlink(&outside, modules.join(".bin")).unwrap();
+    symlink(&outside, modules.join(".cache/sub")).unwrap();
+    symlink(outside.join("source"), modules.join(".cache/asset")).unwrap();
+    symlink(".", modules.join(".cache/loop")).unwrap();
+    assert!(!incremental(&arb));
+    assert!(modules.join(".linked").symlink_metadata().is_err());
+    assert!(modules.join(".bin").symlink_metadata().is_err());
+    assert_eq!(fs::read_dir(modules.join(".cache")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_to_string(outside.join("source")).unwrap(),
+        "original"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn incremental_preserves_private_cache_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, arb) = checkout();
+    let modules = arb.path.join("node_modules");
+    fs::create_dir_all(modules.join(".cache/tool")).unwrap();
+    fs::write(modules.join(".cache/tool/file"), "private").unwrap();
+    fs::write(modules.join(".marker"), "ready").unwrap();
+    let modes = [
+        (".cache", 0o700),
+        (".cache/tool", 0o750),
+        (".cache/tool/file", 0o600),
+        (".marker", 0o640),
+    ];
+    for (path, mode) in modes {
+        fs::set_permissions(modules.join(path), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    assert!(!incremental(&arb));
+    for (path, mode) in modes {
+        assert_eq!(
+            fs::metadata(modules.join(path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            mode,
+            "{path}"
+        );
+    }
+}

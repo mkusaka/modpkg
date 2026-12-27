@@ -149,7 +149,7 @@ full set on manual dispatch. The **Full installation comparison** workflow
 also runs the full set in four shards when the list, comparator or that
 workflow changes. Each shard runs `ci`, `install` and `ci --omit=dev` on
 separate fresh copies of each pinned archive. Each result includes the
-command, omission policy, entry count and SHA-256 digests for both locks
+command, omission policy, counts by entry type and SHA-256 digests for both locks
 and the complete comparison. The tree digest covers sorted JSON lines of
 relative paths, file modes and content hashes or literal link targets. A lock mismatch
 reports changed package keys or the first differing byte when the package
@@ -188,7 +188,9 @@ The separate lifecycle comparison enables scripts only for a locally generated
 package and checks both allow and deny policies. It compares hook order,
 script output, bin links and installed files during clean and repeated
 installs. The three dependencies hooks run when the tree changes and stay
-silent on an unchanged second install. See [upstream test ports](tools/test-ports.md)
+silent on an unchanged second install. An offline archive fixture promotes
+a transitive dependency to a direct one and verifies that incremental install
+preserves user cache files while ci removes them. See [upstream test ports](tools/test-ports.md)
 for how to review and validate translated assertions.
 
 ## Local distribution test

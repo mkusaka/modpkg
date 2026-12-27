@@ -1,5 +1,6 @@
 """Compare complete installations on pinned GitHub archives (Python 3.12+)."""
 import argparse
+from collections import Counter
 import concurrent.futures
 import hashlib
 import json
@@ -51,6 +52,15 @@ def tree_digest(entries):
         record = json.dumps([name, *entries[name]], separators=(",", ":"), ensure_ascii=True)
         digest.update(record.encode("ascii") + b"\n")
     return digest.hexdigest()
+
+
+def summary(entries):
+    types = Counter(stat.S_IFMT(int(mode, 8)) for mode, _ in entries.values())
+    return {"entries": len(entries), "files": types[stat.S_IFREG],
+            "directories": types[stat.S_IFDIR], "symlinks": types[stat.S_IFLNK],
+            "tree_sha256": tree_digest(entries),
+            "public_sha256": entries["package-lock.json"][1],
+            "hidden_sha256": entries.get(HIDDEN, (None, None))[1]}
 
 
 def lock_difference(oracle, native, key):
@@ -142,9 +152,7 @@ def compare(args, project):
             details = {key: lock_difference(oracle, native, key)
                        for key in ("package-lock.json", HIDDEN) if key in changes}
             raise ValueError(f"{len(changes)} differences: {changes[:8]} {details}")
-        return {"entries": len(expected), "tree_sha256": tree_digest(expected),
-                "public_sha256": expected["package-lock.json"][1],
-                "hidden_sha256": expected.get(HIDDEN, (None, None))[1]}
+        return summary(expected)
 
 
 def main():

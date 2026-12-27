@@ -57,3 +57,44 @@ fs.writeFileSync('node_modules/app', 'conflict')
             .unwrap();
     assert_eq!(hidden["packages"]["node_modules/app"]["link"], true);
 }
+
+#[test]
+fn ci_cleans_existing_member_modules_without_creating_missing_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let pkg = json!({"name":"project","workspaces":["packages/*"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+    for name in ["existing", "absent"] {
+        let path = format!("packages/{name}");
+        let dir = root.join(&path);
+        let member = json!({"name":name,"version":"1.0.0"});
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), member.to_string()).unwrap();
+        lock["packages"][&path] = member;
+        lock["packages"][format!("node_modules/{name}")] = json!({"link":true,"resolved":path});
+    }
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let modules = root.join("packages/existing/node_modules");
+    fs::create_dir_all(modules.join(".cache")).unwrap();
+    fs::write(modules.join(".cache/asset"), "stale").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&modules, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    Arborist::new(root)
+        .reify(|_, _| panic!("no archive needed"))
+        .unwrap();
+    assert!(modules.is_dir());
+    assert_eq!(fs::read_dir(&modules).unwrap().count(), 0);
+    assert!(!root.join("packages/absent/node_modules").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&modules).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+}

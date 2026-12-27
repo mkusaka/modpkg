@@ -219,10 +219,7 @@ fn lock_only_skips_tree_and_scripts() {
     run(root, &["ci", "--offline"], true);
 }
 
-#[test]
-fn resolve_transitive_archive_from_parent_and_preserve_raw_request() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+fn transitive_fixture(root: &Path) {
     fixture(root);
     fs::write(root.join("source/package.json"),r#"{"name":"parent","version":"1.0.0","dependencies":{"@test/foo":"file:test-foo-1.2.3.tgz"}}"#).unwrap();
     run(
@@ -231,6 +228,13 @@ fn resolve_transitive_archive_from_parent_and_preserve_raw_request() {
         true,
     );
     fs::write(root.join("package.json"),r#"{"name":"app","version":"1.0.0","dependencies":{"parent":"file:vendor/parent-1.0.0.tgz"}}"#).unwrap();
+}
+
+#[test]
+fn resolve_transitive_archive_from_parent_and_preserve_raw_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    transitive_fixture(root);
     let denied = run(root, &["install", "--offline", "--allow-file=root"], false);
     assert!(
         String::from_utf8_lossy(&denied.stderr).contains("EALLOWFILE"),
@@ -264,4 +268,41 @@ fn resolve_transitive_archive_from_parent_and_preserve_raw_request() {
     bad["packages"]["node_modules/@test/foo"]["resolved"] = json!("file:vendor/parent-1.0.0.tgz");
     fs::write(root.join("package-lock.json"), bad.to_string()).unwrap();
     run(root, &["ci", "--offline"], false);
+}
+
+#[test]
+fn incremental_install_preserves_archive_relative_edges_when_leaf_becomes_direct() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    transitive_fixture(root);
+    let install = ["install", "--offline", "--ignore-scripts"];
+    run(root, &install, true);
+    let manifest = root.join("package.json");
+    let mut pkg: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let leaf = "file:vendor/test-foo-1.2.3.tgz";
+    pkg["dependencies"]["@test/foo"] = json!(leaf);
+    fs::write(manifest, pkg.to_string()).unwrap();
+    run(root, &install, true);
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let tree: Value = serde_json::from_slice(&lock).unwrap();
+    let packages = &tree["packages"];
+    assert_eq!(packages[""]["dependencies"]["@test/foo"], leaf);
+    assert_eq!(
+        packages["node_modules/parent"]["dependencies"]["@test/foo"],
+        "file:test-foo-1.2.3.tgz"
+    );
+    assert_eq!(packages["node_modules/@test/foo"]["resolved"], leaf);
+    assert!(
+        packages
+            .get("node_modules/parent/node_modules/@test/foo")
+            .is_none()
+    );
+    for args in [install, ["ci", "--offline", "--ignore-scripts"]] {
+        run(root, &args, true);
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+        assert_eq!(
+            fs::read(root.join("node_modules/@test/foo/test.js")).unwrap(),
+            b"fixture"
+        );
+    }
 }

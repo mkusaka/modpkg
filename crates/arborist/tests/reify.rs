@@ -1557,3 +1557,234 @@ fn strict_ci_skips_orphan_under_local_package() {
         }
     }
 }
+
+// npm ci can use a hoisted dependency already reachable in the original lock,
+// even when the project no longer needs the old parent or its other children.
+fn promoted_lock() -> Value {
+    let mut lock = lockfile();
+    lock["packages"][""]["dependencies"] = json!({"parent":"1.0.0"});
+    lock["packages"]["node_modules/parent"] = json!({
+        "version":"1.0.0","resolved":"https://registry.example/parent","integrity":"sha512-fixture",
+        "dependencies":{"a":"1.0.0","other":"1.0.0"}
+    });
+    lock["packages"]["node_modules/other"] = json!({
+        "version":"1.0.0","resolved":"https://registry.example/other","integrity":"sha512-fixture"
+    });
+    lock
+}
+
+#[test]
+fn frozen_promoted_dependency_prunes_old_parents_without_lock_writes() {
+    let p = Project::new("promoted");
+    let lock = promoted_lock();
+    p.write(&lock);
+    let tree =
+        p.0.reify(|node, dest| {
+            assert_eq!(node.name, "a");
+            fs::write(
+                dest.join("package.json"),
+                r#"{"name":"a","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(tree.inventory.iter().len(), 2);
+    assert_eq!(
+        fs::read_to_string(p.0.path.join("package-lock.json")).unwrap(),
+        lock.to_string()
+    );
+    let hidden: Value = serde_json::from_slice(
+        &fs::read(p.0.path.join("node_modules/.package-lock.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        hidden["packages"],
+        json!({"node_modules/a":lock["packages"]["node_modules/a"]})
+    );
+    for name in ["parent", "other"] {
+        assert!(!p.0.path.join("node_modules").join(name).exists());
+    }
+}
+
+#[test]
+fn frozen_promoted_dependency_requires_reachable_registry_identity_and_range() {
+    for case in ["unreachable", "unsatisfied", "alias", "nested"] {
+        let p = Project::new(case);
+        let mut lock = promoted_lock();
+        let packages = &mut lock["packages"];
+        let deps = &mut packages["node_modules/parent"]["dependencies"];
+        match case {
+            "unreachable" => {
+                deps.as_object_mut().unwrap().remove("a");
+            }
+            "unsatisfied" => {
+                deps["a"] = json!("2.0.0");
+                packages["node_modules/a"]["version"] = json!("2.0.0");
+            }
+            "alias" => {
+                deps["a"] = json!("npm:other@1");
+                packages["node_modules/a"]["name"] = json!("other");
+            }
+            "nested" => {
+                let a = packages
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("node_modules/a")
+                    .unwrap();
+                packages["node_modules/parent/node_modules/a"] = a;
+            }
+            _ => unreachable!(),
+        }
+        p.write(&lock);
+        let error =
+            p.0.reify(|_, _| panic!("unexpected extraction for {case}"))
+                .unwrap_err();
+        assert_eq!(error.code, "EUSAGE", "{case}");
+        p.assert_preserved();
+        assert_eq!(
+            fs::read_to_string(p.0.path.join("package-lock.json")).unwrap(),
+            lock.to_string()
+        );
+    }
+}
+
+#[test]
+fn frozen_promoted_dependency_ignores_detached_orphan_and_removed_scripts() {
+    let p = Project::new("promoted-orphan");
+    let mut lock = promoted_lock();
+    lock["packages"]["node_modules/parent"]["hasInstallScript"] = json!(true);
+    lock["packages"]["node_modules/gone/node_modules/orphan"] = json!({
+        "version":"1.0.0","extraneous":true,"hasInstallScript":true
+    });
+    p.write(&lock);
+    let tree =
+        p.0.frozen_tree_with_options(modpkg_arborist::ReifyOptions {
+            strict_allow_scripts: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(tree.inventory.iter().len(), 2);
+    assert!(tree.inventory.get("node_modules/a").is_some());
+    p.assert_preserved();
+}
+
+#[test]
+fn frozen_promoted_dependency_becomes_required_from_dev_only_root() {
+    let p = Project::new("promoted-dev");
+    let mut lock = promoted_lock();
+    lock["packages"][""] = json!({"devDependencies":{"parent":"1.0.0"}});
+    for name in ["parent", "a", "other"] {
+        lock["packages"][format!("node_modules/{name}")]["dev"] = json!(true);
+    }
+    p.write(&lock);
+    let mut pkg = lock["packages"][""].clone();
+    pkg["dependencies"] = json!({"a":"^1"});
+    fs::write(p.0.path.join("package.json"), pkg.to_string()).unwrap();
+    let tree = p.0.frozen_tree().unwrap();
+    let flags = tree.calc_dep_flags(Default::default());
+    assert!(!flags["node_modules/a"].dev);
+    assert!(flags["node_modules/parent"].dev);
+    assert!(flags["node_modules/other"].dev);
+    assert_eq!(
+        fs::read_to_string(p.0.path.join("package-lock.json")).unwrap(),
+        lock.to_string()
+    );
+}
+
+// Both production tools share a hoisted package. Only "other" needs helper.
+fn frozen_root_edit(manifest: Value) -> (Project, Value) {
+    let p = Project::new("root-edit");
+    let mut lock = promoted_lock();
+    let packages = &mut lock["packages"];
+    packages[""]["dependencies"] = json!({"parent":"1.0.0","other":"1.0.0"});
+    packages["node_modules/parent"]["dependencies"] = json!({"a":"1.0.0"});
+    packages["node_modules/other"]["dependencies"] = json!({"a":"1.0.0","helper":"1.0.0"});
+    packages["node_modules/helper"] = json!({
+        "version":"1.0.0","resolved":"https://registry.example/helper","integrity":"sha512-fixture"
+    });
+    p.write(&lock);
+    fs::write(p.0.path.join("package.json"), manifest.to_string()).unwrap();
+    (p, lock)
+}
+
+fn assert_frozen_root_edit(manifest: Value, prod: &[&str], dev: &[&str]) {
+    let (p, lock) = frozen_root_edit(manifest);
+    let tree =
+        p.0.reify(|node, dest| {
+            let mut pkg = node.package.clone();
+            pkg["name"] = json!(node.name);
+            fs::write(dest.join("package.json"), pkg.to_string()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let flags = tree.calc_dep_flags(Default::default());
+    let hidden: Value = serde_json::from_slice(
+        &fs::read(p.0.path.join("node_modules/.package-lock.json")).unwrap(),
+    )
+    .unwrap();
+    let mut expected = json!({});
+    for name in ["parent", "other", "a", "helper"] {
+        let location = format!("node_modules/{name}");
+        let present = prod.contains(&name) || dev.contains(&name);
+        assert_eq!(tree.inventory.get(&location).is_some(), present, "{name}");
+        assert_eq!(
+            p.0.path.join(&location).join("package.json").exists(),
+            present,
+            "{name}"
+        );
+        if present {
+            assert_eq!(flags[location.as_str()].dev, dev.contains(&name), "{name}");
+            expected[&location] = lock["packages"][&location].clone();
+            if dev.contains(&name) {
+                expected[&location]["dev"] = json!(true);
+            }
+        }
+    }
+    assert_eq!(hidden["packages"], expected);
+    assert_eq!(
+        fs::read_to_string(p.0.path.join("package-lock.json")).unwrap(),
+        lock.to_string()
+    );
+}
+
+#[test]
+fn frozen_root_edit_removes_one_parent_but_keeps_shared_child() {
+    assert_frozen_root_edit(
+        json!({"dependencies":{"parent":"1.0.0"}}),
+        &["parent", "a"],
+        &[],
+    );
+}
+
+#[test]
+fn frozen_root_edit_accepts_satisfied_parent_range_and_promoted_child() {
+    assert_frozen_root_edit(
+        json!({"dependencies":{"parent":"^1.0.0","a":"1.0.0"}}),
+        &["parent", "a"],
+        &[],
+    );
+}
+
+#[test]
+fn frozen_root_edit_moves_parent_to_dev_and_promotes_shared_child() {
+    assert_frozen_root_edit(
+        json!({"dependencies":{"a":"1.0.0"},"devDependencies":{"other":"1.0.0"}}),
+        &["a"],
+        &["other", "helper"],
+    );
+}
+
+#[test]
+fn frozen_root_edit_rejects_unsatisfied_parent_range_before_extraction() {
+    let (p, lock) = frozen_root_edit(json!({"dependencies":{"parent":"^2.0.0","a":"1.0.0"}}));
+    let error =
+        p.0.reify(|_, _| panic!("unexpected extraction"))
+            .unwrap_err();
+    assert_eq!(error.code, "EUSAGE");
+    p.assert_preserved();
+    assert_eq!(
+        fs::read_to_string(p.0.path.join("package-lock.json")).unwrap(),
+        lock.to_string()
+    );
+}

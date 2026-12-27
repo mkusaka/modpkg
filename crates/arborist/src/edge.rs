@@ -21,6 +21,19 @@ pub struct Edge {
 }
 
 impl Edge {
+    pub(crate) fn reset_override(&mut self, package: &serde_json::Value) {
+        // The effective file request remains relative to its containing archive
+        // even when discarding overrides from an earlier ideal tree.
+        if let Some(request) =
+            crate::arborist::local::archive_request(&self.from, package, &self.raw_spec)
+        {
+            self.spec = request;
+        } else {
+            self.spec.clone_from(&self.raw_spec);
+        }
+        self.override_key = None;
+    }
+
     pub fn optional(&self) -> bool {
         matches!(self.kind, EdgeType::Optional | EdgeType::PeerOptional)
     }

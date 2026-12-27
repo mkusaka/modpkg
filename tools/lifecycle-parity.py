@@ -134,16 +134,28 @@ def check_local_archives(base, npm, mod):
             entry.size = len(manifest)
             archive.addfile(entry, io.BytesIO(manifest))
     shutil.copytree(oracle, native)
-    for action in ["install", "ci"]:
+    for stage, action in [("initial", "install"), ("incremental", "install"), ("clean", "ci")]:
         for cwd, command in [(oracle, npm), (native, [mod])]:
+            if stage == "incremental":
+                modules = cwd / "node_modules"
+                (modules / ".cache").mkdir()
+                (modules / ".cache/asset").write_bytes(b"cached")
+                (modules / ".marker").write_bytes(b"user output")
+                manifest = cwd / "package.json"
+                data = json.loads(manifest.read_text())
+                data["dependencies"]["leaf"] = "file:vendor/leaf.tgz"
+                manifest.write_text(json.dumps(data))
             subprocess.run([*command, action, "--offline", "--ignore-scripts", "--no-audit",
                             "--no-fund", "--cache", str(cwd / "cache")],
                            cwd=cwd, check=True, timeout=60, stdout=subprocess.PIPE)
         left, right = snapshot(oracle), snapshot(native)
         changes = [k for k in sorted(left.keys() | right.keys()) if left.get(k) != right.get(k)]
+        for name in [".cache/asset", ".marker"]:
+            if (f"node_modules/{name}" in left) != (stage == "incremental"):
+                raise ValueError(f"Unexpected npm {stage} state for {name}")
         if changes or "node_modules/leaf/package.json" not in left:
-            raise ValueError(f"Transitive archive {action} failed: {changes}")
-        print(f"Transitive archive {action}: {len(left)} matching installation entries")
+            raise ValueError(f"Transitive archive {stage} {action} failed: {changes}")
+        print(f"Transitive archive {stage} {action}: {len(left)} matching installation entries")
 
 
 def main():

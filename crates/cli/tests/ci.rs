@@ -779,41 +779,51 @@ fn registry_tarball_is_allowed_with_remote_disabled() {
     );
 }
 
-#[test]
-fn strict_ci_json_excludes_lock_only_orphan() {
+// npm/cli test/lib/commands/ci.js and test/fixtures/allow-scripts-orphan.js.
+// A missing intermediate package leaves this script-bearing lock entry
+// unreachable from both workspace links and file dependencies.
+fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let app = json!({"name":"app","version":"1.0.0","dependencies":{"abbrev":"1.0.0"}});
-    let pkg = json!({"name":"project","version":"1.0.0","workspaces":["app"]});
+    let mut pkg = if workspace {
+        json!({"name":"project","version":"1.0.0","workspaces":["app"]})
+    } else {
+        json!({"name":"project","version":"1.0.0","dependencies":{"app":"file:app"}})
+    };
+    let lock_root = pkg.clone();
+    if denied {
+        pkg["allowScripts"] = json!({"orphan":false});
+    }
     fs::create_dir(root.join("app")).unwrap();
     fs::write(root.join("app/package.json"), app.to_string()).unwrap();
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let meta = cached_package(root, "abbrev", json!({"version":"1.0.0"}));
     let orphan = "app/node_modules/abbrev/node_modules/orphan";
     let bytes=json!({"lockfileVersion":3,"packages":{
-        "":pkg,"app":app,"node_modules/app":{"resolved":"app","link":true},
+        "":lock_root,"app":app,"node_modules/app":{"resolved":"app","link":true},
         "node_modules/abbrev":meta,
         (orphan):{"version":"1.0.0","resolved":"https://registry.npmjs.org/orphan/-/orphan-1.0.0.tgz","hasInstallScript":true,"extraneous":true}
     }}).to_string();
     fs::write(root.join("package-lock.json"), &bytes).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+    command
         .current_dir(root)
         .args([
             "ci",
-            "--strict-allow-scripts",
             "--offline",
             "--cache",
             "cache",
-            "--json",
             "--no-fund",
             "--no-audit",
         ])
-        .output()
-        .unwrap();
+        .arg(format!("--strict-allow-scripts={strict}"));
+    if json_output {
+        command.arg("--json");
+    }
+    let out = command.output().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(!String::from_utf8_lossy(&out.stderr).contains("install-scripts"));
-    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(result.get("unreviewedScripts").is_none());
     assert_eq!(
         read(root, "node_modules/abbrev/package.json")["version"],
         "1.0.0"
@@ -827,6 +837,46 @@ fn strict_ci_json_excludes_lock_only_orphan() {
         fs::read_to_string(root.join("package-lock.json")).unwrap(),
         bytes
     );
+    if json_output {
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(result.get("unreviewedScripts").is_none());
+    } else {
+        let listed = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["install-scripts", "ls"])
+            .env("npm_config_offline", "true")
+            .env("npm_config_cache", root.join("cache"))
+            .output()
+            .unwrap();
+        assert!(listed.status.success(), "{listed:?}");
+        assert!(
+            String::from_utf8_lossy(&listed.stdout)
+                .contains("No packages with unreviewed install scripts"),
+            "{listed:?}"
+        );
+    }
+}
+
+macro_rules! orphan_case {
+    ($test:ident,$workspace:literal,$denied:literal,$strict:literal) => {
+        #[test]
+        fn $test() {
+            lock_only_orphan($workspace, $denied, $strict, false);
+        }
+    };
+}
+orphan_case!(ci_orphan_workspace_unreviewed, true, false, false);
+orphan_case!(ci_orphan_workspace_unreviewed_strict, true, false, true);
+orphan_case!(ci_orphan_workspace_denied, true, true, false);
+orphan_case!(ci_orphan_workspace_denied_strict, true, true, true);
+orphan_case!(ci_orphan_file_link_unreviewed, false, false, false);
+orphan_case!(ci_orphan_file_link_unreviewed_strict, false, false, true);
+orphan_case!(ci_orphan_file_link_denied, false, true, false);
+orphan_case!(ci_orphan_file_link_denied_strict, false, true, true);
+
+#[test]
+fn strict_ci_json_excludes_lock_only_orphan() {
+    lock_only_orphan(true, false, true, true);
 }
 
 #[test]

@@ -203,6 +203,61 @@ impl Arborist {
         self.read_frozen_tree(options, true)
     }
 
+    // npm ci validates the ideal inventory against the lock. Changes to
+    // registry edges are possible without new resolutions when every new
+    // requirement is satisfied by a reachable package at the root.
+    fn frozen_registry_edits(&self, lock: &Shrinkwrap, pkg: &Value) -> Result<bool, Error> {
+        let previous = self.read_virtual(lock.clone(), None)?;
+        Self::validate_graph(&previous, true)?;
+        let flags = previous.calc_dep_flags(Flags::default());
+        let empty = serde_json::Map::new();
+        for key in ["dependencies", "devDependencies"] {
+            let old = match lock.packages[""].get(key) {
+                None => &empty,
+                Some(Value::Object(map)) => map,
+                _ => return Ok(false),
+            };
+            let new = match pkg.get(key) {
+                None => &empty,
+                Some(Value::Object(map)) => map,
+                _ => return Ok(false),
+            };
+            for (name, spec) in old
+                .iter()
+                .filter(|(name, spec)| new.get(*name) != Some(*spec))
+            {
+                if !spec
+                    .as_str()
+                    .is_some_and(|s| modpkg_node_semver::Range::parse(s).is_ok())
+                    || pkg["optionalDependencies"].get(name).is_some()
+                {
+                    return Ok(false);
+                }
+            }
+            for (name, spec) in new
+                .iter()
+                .filter(|(name, spec)| old.get(*name) != Some(*spec))
+            {
+                let Some(node) = previous.inventory.get(&format!("node_modules/{name}")) else {
+                    return Ok(false);
+                };
+                if flags[node.location.as_str()].extraneous
+                    || node.target.is_some()
+                    || node.package_name() != name
+                    || previous.registry_package_names(node) != [name.as_str()]
+                    || !node
+                        .version
+                        .as_deref()
+                        .zip(spec.as_str())
+                        .is_some_and(|(v, s)| modpkg_node_semver::satisfies(v, s))
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn read_frozen_tree(&self, options: ReifyOptions, preview: bool) -> Result<Tree, Error> {
         let mut lock = Shrinkwrap::load(&self.path)?;
         if lock.packages.is_empty() {
@@ -215,10 +270,10 @@ impl Arborist {
             .packages
             .get("")
             .ok_or_else(|| Error::new("EUSAGE", "Lockfile has no root"))?;
+        let edited =
+            !same_field(root, &pkg, "dependencies") || !same_field(root, &pkg, "devDependencies");
         for key in [
             "workspaces",
-            "dependencies",
-            "devDependencies",
             "optionalDependencies",
             "peerDependencies",
             "peerDependenciesMeta",
@@ -264,8 +319,14 @@ impl Arborist {
             .into_iter()
             .filter_map(|path| lock.packages.shift_remove(&path).map(|meta| (path, meta)))
             .collect();
+        if edited && !self.frozen_registry_edits(&lock, &pkg)? {
+            return Err(Error::new("EUSAGE", "Lockfile out of sync: dependencies"));
+        }
         if options.strict_allow_scripts && !options.ignore_scripts {
-            let preview = self.read_virtual(lock.clone(), Some(pkg.clone()))?;
+            let mut preview = self.read_virtual(lock.clone(), Some(pkg.clone()))?;
+            if edited {
+                preview.prune_extraneous();
+            }
             preview.preflight_scripts(self, options)?;
         }
         let unnamed = self.validate_lock(&lock, options, &Default::default(), true, preview)?;
@@ -278,7 +339,7 @@ impl Arborist {
         if let Some(original) = &mut tree.original {
             std::sync::Arc::make_mut(original).packages.extend(orphans);
         }
-        if self.legacy_peer_deps {
+        if self.legacy_peer_deps || edited {
             tree.prune_extraneous();
         }
         tree.repair_shadowed_edges()?;
@@ -823,12 +884,6 @@ impl Arborist {
                 .join(".package-lock.json")
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-        if has_modules {
-            let ignore = current.join(".gitignore");
-            if ignore.symlink_metadata().is_ok_and(|m| m.is_file()) {
-                fs::copy(ignore, modules.join(".gitignore")).map_err(io_error)?;
-            }
-        }
         let mut attempted_extraction = false;
         let mut nodes: Vec<_> = tree
             .inventory
@@ -1026,12 +1081,15 @@ impl Arborist {
             }
             self.finish_install(&tree, options)
         };
-        if clean_before_preinstall {
-            workspace::preserve_preinstall_files(&self.path, &stage.0, &workspaces)?;
+        if incremental || clean_before_preinstall {
+            workspace::preserve_unmanaged(&self.path, &stage.0, &workspaces, incremental)?;
         }
         // Linked lifecycle scripts run against the proposed root and workspace
         // directories. On failure, restore every previous directory together.
         if !workspaces.is_empty() {
+            if !incremental {
+                workspace::retain_workspace_dirs(&self.path, &stage.0, &workspaces)?;
+            }
             for task in &mut staged {
                 task.path = self.path.join(&task.location);
             }

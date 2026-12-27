@@ -199,12 +199,47 @@ pub(super) fn clean(root: &Path, workspaces: &BTreeSet<String>) -> Result<(), Er
     Ok(())
 }
 
-/// npm installs in place, so files written by the hook into a freshly
-/// cleaned node_modules survive. Never import packages, links or lock data.
-pub(super) fn preserve_preinstall_files(
+/// npm ci removes the contents of existing workspace module directories,
+/// leaving the directories themselves intact even when nothing is installed.
+pub(super) fn retain_workspace_dirs(
     root: &Path,
     stage: &Path,
     workspaces: &BTreeSet<String>,
+) -> Result<(), Error> {
+    check(root, workspaces)?;
+    for location in workspaces {
+        let modules = root.join(location).join("node_modules");
+        if !directory(&modules)? {
+            continue;
+        }
+        let destination = stage.join(location).join("node_modules");
+        if !directory(&destination)? {
+            fs::create_dir_all(&destination).map_err(io_error)?;
+        }
+        let permissions = cache_permissions(modules.symlink_metadata().map_err(io_error)?);
+        fs::set_permissions(destination, permissions).map_err(io_error)?;
+    }
+    Ok(())
+}
+
+fn cache_permissions(metadata: fs::Metadata) -> fs::Permissions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(metadata.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    metadata.permissions()
+}
+
+/// npm installs in place. Carry unmanaged dotfiles and cache directories
+/// through incremental swaps, but never reuse a bin shim or hidden lock.
+/// After ci cleanup only fresh regular files from preinstall are eligible.
+pub(super) fn preserve_unmanaged(
+    root: &Path,
+    stage: &Path,
+    workspaces: &BTreeSet<String>,
+    incremental: bool,
 ) -> Result<(), Error> {
     check(root, workspaces)?;
     for location in std::iter::once("").chain(workspaces.iter().map(String::as_str)) {
@@ -213,25 +248,63 @@ pub(super) fn preserve_preinstall_files(
             continue;
         }
         let destination = stage.join(location).join("node_modules");
-        for entry in fs::read_dir(modules).map_err(io_error)? {
-            let entry = entry.map_err(io_error)?;
-            let name = entry.file_name();
-            if name.eq_ignore_ascii_case(std::ffi::OsStr::new(".package-lock.json"))
-                || !entry.file_type().map_err(io_error)?.is_file()
-            {
-                continue;
+        // npm leaves the directory after unlinking the final executable.
+        // Rebuild every shim from the new tree, even when the directory stays.
+        if incremental
+            && modules
+                .join(".bin")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+        {
+            fs::create_dir_all(destination.join(".bin")).map_err(io_error)?;
+        }
+        let mut pending = vec![(modules, destination, None)];
+        while let Some((from, to, permissions)) = pending.pop() {
+            let top = permissions.is_none();
+            for entry in fs::read_dir(from).map_err(io_error)? {
+                let entry = entry.map_err(io_error)?;
+                let name = entry.file_name();
+                if top
+                    && (name.eq_ignore_ascii_case(std::ffi::OsStr::new(".package-lock.json"))
+                        || name.eq_ignore_ascii_case(std::ffi::OsStr::new(".bin"))
+                        || incremental && !name.as_encoded_bytes().starts_with(b"."))
+                {
+                    continue;
+                }
+                let kind = entry.file_type().map_err(io_error)?;
+                if !(kind.is_file() || incremental && kind.is_dir()) {
+                    continue;
+                }
+                let path = to.join(name);
+                if path.symlink_metadata().is_ok() {
+                    continue;
+                }
+                if top {
+                    fs::create_dir_all(&to).map_err(io_error)?;
+                }
+                if kind.is_dir() {
+                    let mut builder = fs::DirBuilder::new();
+                    #[cfg(unix)]
+                    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                    builder.create(&path).map_err(io_error)?;
+                    let permissions = cache_permissions(entry.metadata().map_err(io_error)?);
+                    pending.push((entry.path(), path, Some(permissions)));
+                } else {
+                    let mut source = fs::File::open(entry.path()).map_err(io_error)?;
+                    let mut options = fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    #[cfg(unix)]
+                    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                    let mut target = options.open(path).map_err(io_error)?;
+                    io::copy(&mut source, &mut target).map_err(io_error)?;
+                    target
+                        .set_permissions(cache_permissions(source.metadata().map_err(io_error)?))
+                        .map_err(io_error)?;
+                }
             }
-            fs::create_dir_all(&destination).map_err(io_error)?;
-            let path = destination.join(name);
-            if path.symlink_metadata().is_ok() {
-                continue;
+            if let Some(permissions) = permissions {
+                fs::set_permissions(to, permissions).map_err(io_error)?;
             }
-            let mut source = fs::File::open(entry.path()).map_err(io_error)?;
-            let mut target = fs::File::create_new(path).map_err(io_error)?;
-            io::copy(&mut source, &mut target).map_err(io_error)?;
-            target
-                .set_permissions(source.metadata().map_err(io_error)?.permissions())
-                .map_err(io_error)?;
         }
     }
     Ok(())
