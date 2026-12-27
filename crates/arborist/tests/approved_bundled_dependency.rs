@@ -63,6 +63,10 @@ fn approved_registry_dependency_replaces_carrier_copy() {
             .unwrap();
         let location = "node_modules/carrier/node_modules/trusted";
         assert!(!tree.is_archive_member(tree.inventory.get(location).unwrap()));
+        let lock = tree.lockfile().unwrap();
+        assert!(lock["packages"][location]["integrity"].is_string());
+        assert_ne!(lock["packages"][location]["inBundle"], true);
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
         let options = || ReifyOptions {
             strict_allow_scripts,
             ..Default::default()

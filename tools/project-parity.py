@@ -1,30 +1,94 @@
-"""Compare two clean project checkouts with lifecycle scripts enabled."""
+"""Compare two clean project checkouts including installed files and both locks."""
 import argparse
+import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
+import tempfile
 
 tree = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
 
 
-def install(project, command):
+def install(project, command, *, homebridge=False):
     for path in ("package.json", "package-lock.json"):
         if not (project / path).is_file():
             raise ValueError(f"Missing {path} in {project}")
     if (project / "node_modules").is_symlink() or (project / "node_modules").exists():
         raise ValueError(f"Expected a clean checkout at {project}")
-    subprocess.run([*command, "ci", "--no-fund", "--no-audit", "--foreground-scripts"],
+    lifecycle = "--ignore-scripts" if homebridge else "--foreground-scripts"
+    subprocess.run([*command, "ci", "--no-fund", "--no-audit", lifecycle],
                    cwd=project, check=True, timeout=360)
     subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", "package.json", "package-lock.json"],
                    cwd=project, check=True)
     return tree["snapshot"](project)
 
 
+def check_template(project):
+    """Require the reviewed local-only scripts and pinned registry dependencies."""
+    manifest = json.loads((project / "package.json").read_text())
+    scripts = manifest["scripts"]
+    if (manifest["name"] != "homebridge-plugin-name"
+            or scripts["lint"] != "eslint . --max-warnings=0"
+            or scripts["build"] != "rimraf ./dist && tsc"
+            or {"prebuild", "postbuild", "prelint", "postlint"} & scripts.keys()):
+        raise ValueError("Review the template's scripts before changing its pin")
+    if (project / ".npmrc").exists() or (project / "dist").exists():
+        raise ValueError("Expected a clean template without project config or build output")
+    packages = json.loads((project / "package-lock.json").read_text())["packages"]
+    for location, pkg in packages.items():
+        if location and (not pkg.get("resolved", "").startswith("https://registry.npmjs.org/")
+                         or not pkg.get("integrity", "").startswith("sha512-")):
+            raise ValueError(f"Expected a pinned registry dependency: {location}")
+
+
+# Exercise the compiled public entry without constructing a platform or
+# connecting to Homebridge, accessory devices, or an external service.
+REGISTER = """
+import assert from 'node:assert/strict'
+import register from './dist/index.js'
+import { ExampleHomebridgePlatform } from './dist/platform.js'
+const calls = []
+register({ registerPlatform: (...args) => calls.push(args) })
+assert.equal(typeof ExampleHomebridgePlatform, 'function')
+assert.deepEqual(calls, [['ExampleHomebridgePlugin', ExampleHomebridgePlatform]])
+"""
+
+
+def build_template(project, command, label):
+    with tempfile.TemporaryDirectory() as home:
+        env = {"PATH": os.environ["PATH"], "HOME": home, "npm_config_offline": "true"}
+        for script in ("lint", "build"):
+            subprocess.run([*command, "run", script], cwd=project, env=env, check=True, timeout=120)
+        subprocess.run(["node", "--input-type=module", "-e", REGISTER],
+                       cwd=project, env=env, check=True, timeout=30)
+    subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", "package.json", "package-lock.json"],
+                   cwd=project, check=True)
+    dist = project / "dist"
+    outputs = {}
+    for path in sorted(dist.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected output link: {path}")
+        if path.is_file():
+            data = path.read_bytes()
+            if not data:
+                raise ValueError(f"Empty output: {path}")
+            outputs[path.relative_to(dist).as_posix()] = hashlib.sha256(data).hexdigest()
+    required = {"index.js", "index.js.map", "index.d.ts", "platform.js", "platformAccessory.js"}
+    if not required.issubset(outputs):
+        raise ValueError(f"Missing compiler outputs: {sorted(required - outputs.keys())}")
+    print(json.dumps({"runner": label, "lint": "passed", "build": "passed",
+                      "synthetic_registration": "passed", "dist_sha256": outputs}))
+    return outputs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "oracle", "reference", "native"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--homebridge", action="store_true",
+                        help="Use the pinned template with install scripts disabled and compare builds")
     args = parser.parse_args()
     if args.reference.samefile(args.native):
         parser.error("Use distinct checkouts")
@@ -32,14 +96,24 @@ def main():
              for p in (args.reference, args.native)]
     if heads[0] != heads[1]:
         parser.error("Checkouts have different revisions")
-    expected = install(args.reference, ["node", args.oracle.resolve()])
-    actual = install(args.native, [args.binary.resolve()])
+    if args.homebridge:
+        check_template(args.reference)
+        check_template(args.native)
+    npm = ["node", args.oracle.resolve()]
+    mod = [args.binary.resolve()]
+    expected = install(args.reference, npm, homebridge=args.homebridge)
+    actual = install(args.native, mod, homebridge=args.homebridge)
     print(json.dumps({"revision": heads[0].decode(), "npm": tree["summary"](expected),
                       "mod": tree["summary"](actual)}))
     if expected != actual:
         differences = sorted(k for k in expected.keys() | actual.keys()
                              if expected.get(k) != actual.get(k))
         raise SystemExit(f"{len(differences)} different entries, first 20: {differences[:20]}")
+    if args.homebridge:
+        reference = build_template(args.reference, npm, "npm")
+        candidate = build_template(args.native, mod, "mod")
+        if reference != candidate:
+            raise SystemExit("The emitted TypeScript files differ")
 
 
 if __name__ == "__main__":

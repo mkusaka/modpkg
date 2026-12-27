@@ -347,7 +347,8 @@ unmapped and generated cases visible until their assertions have been audited.
 Some ports cover library behavior before CLI integration. The notification
 renderer has no startup network hook. The event adapter can now interrupt
 staged reification. Tests cover six rollback boundaries and the commit
-boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and SIGTERM through cleanup. Windows process registration remains open.
+boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and SIGTERM through cleanup. Windows registers a scoped console handler for Ctrl+C and Ctrl+Break.
+Live console interruption during a Windows install still needs verification.
 Structured error reports do not yet drive every exit path. Global update
 planning supports nested repairs in the Arborist API, while the CLI still
 updates selected top-level packages. Link preflight covers existing sources,

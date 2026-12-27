@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [actions/checkout, typicode/lowdb]
+        project: [actions/checkout, typicode/lowdb, homebridge/homebridge-plugin-template]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -51,7 +51,11 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$revision"
           git clone --quiet --no-hardlinks . "$RUNNER_TEMP/reference"
-          python3 "$comparator" "$mod" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+          options=()
+          if [[ "$PROJECT" == homebridge/homebridge-plugin-template ]]; then
+            options+=(--homebridge)
+          fi
+          python3 "$comparator" "${options[@]}" "$mod" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             "$RUNNER_TEMP/reference" "$PWD"
           case "$PROJECT" in
             actions/checkout)

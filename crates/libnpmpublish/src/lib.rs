@@ -35,6 +35,12 @@ pub struct Options {
     pub global_ignore_file: Option<PathBuf>,
 }
 
+impl Options {
+    fn command(&self) -> &'static str {
+        if self.stage { "stage" } else { "publish" }
+    }
+}
+
 pub struct Report {
     pub changes: Vec<String>,
     pub tag: String,
@@ -139,10 +145,7 @@ fn lifecycle(
     run.inherit = opts.foreground;
     run.script_shell = opts.script_shell.clone();
     run.env.insert("npm_config_dry_run".into(), dry.to_string());
-    run.env.insert(
-        "npm_command".into(),
-        if opts.stage { "stage" } else { "publish" }.into(),
-    );
+    run.env.insert("npm_command".into(), opts.command().into());
     let out = run_script_pkg(&run, pkg).map_err(|e| e.to_string())?;
     if out.code != 0 {
         return Err(format!("{event} failed with code {}", out.code));
@@ -219,7 +222,9 @@ fn publish_package(
         .map(|(raw, config)| endpoint(raw, config, &manifest, opts.stage))
         .transpose()?;
     lifecycle(root, &manifest, "prepublishOnly", opts, dry)?;
-    let mut package = Package::load(root).map_err(|e| e.to_string())?;
+    let mut package = Package::load(root)
+        .map_err(|e| e.to_string())?
+        .with_script_context(opts.command(), opts.script_shell.clone());
     package.script_notice = opts.script_notice;
     let options = PackOptions {
         destination: root.to_owned(),
@@ -266,7 +271,10 @@ fn publish_package(
     }
     lifecycle(root, &manifest, "publish", opts, dry)?;
     lifecycle(root, &manifest, "postpublish", opts, dry)?;
-    let (publish_registry, config_warnings) = publish_config(&archive.manifest);
+    // The final manifest includes changes from postpack. Use it for preview
+    // diagnostics just as we do for the tag and access level. An upload still
+    // requires the packed metadata and explicit destination to agree.
+    let (publish_registry, config_warnings) = publish_config(&manifest);
     Ok(Report {
         publish_registry,
         config_warnings,

@@ -103,7 +103,7 @@ fn entity_tag(raw: &str) -> Option<&str> {
         && opaque
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._:-/+".contains(&b)))
-        .then_some(raw)
+    .then_some(raw)
 }
 
 fn fresh_document(marker: &str, c: &Config) -> Option<Value> {
@@ -357,8 +357,14 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
     };
     let pack = serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"))?;
     if shared && policy.cacheable {
-        cache_packument(&path, &bytes, c, policy.expires, policy.validator.as_deref())
-            .map_err(|e| e.to_string())?;
+        cache_packument(
+            &path,
+            &bytes,
+            c,
+            policy.expires,
+            policy.validator.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
     } else if shared && path.is_file() {
         // A later private/no-store response must not leave a stale pointer.
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
@@ -538,7 +544,10 @@ mod conditional {
         let registry = format!("http://{}/", server.local_addr().unwrap());
         let url = format!("{registry}fixture");
         let opts = BTreeMap::from([
-            ("cache".into(), tmp.path().join("cache").display().to_string()),
+            (
+                "cache".into(),
+                tmp.path().join("cache").display().to_string(),
+            ),
             ("registry".into(), registry),
             ("fetch-retries".into(), "0".into()),
             ("fetch-timeout".into(), "3000".into()),
@@ -553,7 +562,12 @@ mod conditional {
                     "Cache-Control: max-age=300",
                     "",
                 ),
-                (Some("W/\"first\""), "200 OK", "ETag: \"next\"", r#"{"v":2}"#),
+                (
+                    Some("W/\"first\""),
+                    "200 OK",
+                    "ETag: \"next\"",
+                    r#"{"v":2}"#,
+                ),
                 (
                     Some("\"next\""),
                     "304 Not Modified",
@@ -570,7 +584,8 @@ mod conditional {
                 assert!(lines[0].starts_with("GET /fixture "));
                 let found = lines.iter().find_map(|line| {
                     let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("if-none-match").then(|| value.trim())
+                    name.eq_ignore_ascii_case("if-none-match")
+                        .then(|| value.trim())
                 });
                 assert_eq!(found, expected);
                 write!(

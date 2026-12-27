@@ -151,7 +151,10 @@ fn lifecycle_booleans_respect_negation_order_and_argument_separator() {
     assert!(stdout.contains("MAIN"));
     assert!(stdout.contains("--if-present") && stdout.contains("false"));
 
-    let out = run(dir, &["run", "--silent", "--ignore-scripts", "false", "check"]);
+    let out = run(
+        dir,
+        &["run", "--silent", "--ignore-scripts", "false", "check"],
+    );
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("BEFORE") && stdout.contains("MAIN"));
@@ -168,7 +171,10 @@ fn flags_before_run_agree_with_exit_json_and_preserve_child_options() {
     .unwrap();
     let listed = run(dir, &["-p", "true", "run-script"]);
     assert!(listed.status.success(), "{listed:?}");
-    assert_eq!(String::from_utf8(listed.stdout).unwrap().trim(), "check:echo ok");
+    assert_eq!(
+        String::from_utf8(listed.stdout).unwrap().trim(),
+        "check:echo ok"
+    );
     let skipped = run(dir, &["--if-present", "true", "run", "missing"]);
     assert!(skipped.status.success(), "{skipped:?}");
 
@@ -179,7 +185,12 @@ fn flags_before_run_agree_with_exit_json_and_preserve_child_options() {
         let out = run(dir, &args);
         assert!(!out.status.success(), "{args:?}");
         let err: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert!(err["error"]["summary"].as_str().unwrap().contains("missing"));
+        assert!(
+            err["error"]["summary"]
+                .as_str()
+                .unwrap()
+                .contains("missing")
+        );
     }
     for args in [
         vec!["--json", "false", "run", "missing", "--", "--json"],

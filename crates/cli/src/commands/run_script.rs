@@ -141,6 +141,16 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                         | "json"
                         | "parseable"
                         | "offline"
+                        | "audit"
+                        | "fund"
+                        | "bin-links"
+                        | "package-lock"
+                        | "strict-peer-deps"
+                        | "legacy-peer-deps"
+                        | "prefer-offline"
+                        | "prefer-online"
+                        | "engine-strict"
+                        | "install-links"
                 ) {
                     return Err(format!("EUSAGE: unsupported run option {s}"));
                 }

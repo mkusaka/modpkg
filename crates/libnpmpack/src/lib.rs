@@ -37,6 +37,7 @@ pub struct Package {
     pub version: String,
     pub root: PathBuf,
     pub script_notice: Option<fn(&str)>,
+    script_context: Option<(&'static str, Option<PathBuf>)>,
     manifest: Value,
 }
 
@@ -78,8 +79,15 @@ impl Package {
             version: version.into(),
             root,
             script_notice: None,
+            script_context: None,
             manifest,
         })
+    }
+
+    /// Preserve the invoking command and its chosen shell for all pack hooks.
+    pub fn with_script_context(mut self, command: &'static str, shell: Option<PathBuf>) -> Self {
+        self.script_context = Some((command, shell));
+        self
     }
 
     pub fn filename(&self) -> String {
@@ -98,6 +106,10 @@ impl Package {
         }
         let mut opts = RunOptions::new(&self.root, event);
         opts.inherit = options.foreground;
+        if let Some((command, shell)) = &self.script_context {
+            opts.env.insert("npm_command".into(), (*command).into());
+            opts.script_shell.clone_from(shell);
+        }
         if options.dry_run {
             opts.env.insert("npm_config_dry_run".into(), "true".into());
         }

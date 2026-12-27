@@ -295,29 +295,38 @@ pub fn usage_requested(args: &[String]) -> Option<Usage> {
 // nopt consumes only literal true and false after a boolean. Count
 // those values during command discovery so neither becomes the command.
 fn project_boolean(flag: &str) -> bool {
-    matches!(
-        flag,
-        "-S" | "-E" | "-B" | "-O" | "-P" | "-D" | "-p" | "-f"
-    ) || matches!(
-        flag.strip_prefix("--no-").or_else(|| flag.strip_prefix("--")),
-        Some(
-            "save"
-                | "save-exact"
-                | "save-bundle"
-                | "save-optional"
-                | "save-dev"
-                | "save-peer"
-                | "save-prod"
-                | "package-lock-only"
-                | "if-present"
-                | "ignore-scripts"
-                | "foreground-scripts"
-                | "force"
-                | "offline"
-                | "parseable"
-                | "json"
+    matches!(flag, "-S" | "-E" | "-B" | "-O" | "-P" | "-D" | "-p" | "-f")
+        || matches!(
+            flag.strip_prefix("--no-")
+                .or_else(|| flag.strip_prefix("--")),
+            Some(
+                "save"
+                    | "save-exact"
+                    | "save-bundle"
+                    | "save-optional"
+                    | "save-dev"
+                    | "save-peer"
+                    | "save-prod"
+                    | "package-lock-only"
+                    | "if-present"
+                    | "ignore-scripts"
+                    | "foreground-scripts"
+                    | "force"
+                    | "offline"
+                    | "audit"
+                    | "fund"
+                    | "bin-links"
+                    | "package-lock"
+                    | "strict-peer-deps"
+                    | "legacy-peer-deps"
+                    | "prefer-offline"
+                    | "prefer-online"
+                    | "engine-strict"
+                    | "install-links"
+                    | "parseable"
+                    | "json"
+            )
         )
-    )
 }
 
 // Bind boolean values once before diagnostics and command dispatch. A
@@ -385,7 +394,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         modpkg_config::normalize_cli_flag(a)?;
         if project_boolean(a) {
             i += 1;
-            if args.get(i).is_some_and(|v| matches!(v.as_str(), "true" | "false")) {
+            if args
+                .get(i)
+                .is_some_and(|v| matches!(v.as_str(), "true" | "false"))
+            {
                 first_value.get_or_insert(i);
                 i += 1;
             }
@@ -407,8 +419,6 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--usage"
             | "--no-workspaces"
             | "--dry-run"
-            | "--no-audit"
-            | "--no-fund"
             | "--workspaces"
             | "--include-workspace-root" => i += 1,
             "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
@@ -427,7 +437,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 i += 1;
             }
             _ if a.starts_with("-w=") => i += 1,
-            _ if a.split_once('=').is_some_and(|(key, _)| project_boolean(key)) => i += 1,
+            _ if a
+                .split_once('=')
+                .is_some_and(|(key, _)| project_boolean(key)) =>
+            {
+                i += 1
+            }
             _ if a.starts_with("--") && a.contains('=') => i += 1,
             _ => break,
         }
@@ -691,8 +706,25 @@ fn project_flags_respect_values_aliases_and_child_boundaries() {
         ["run", "--if-present=true", "--parseable=false", "check"]
     );
     assert_eq!(
-        parse(&["run", "--script-shell", "-p", "--json", "false", "--", "-p", "true"]),
-        ["run", "--script-shell", "-p", "--json=false", "--", "-p", "true"]
+        parse(&[
+            "run",
+            "--script-shell",
+            "-p",
+            "--json",
+            "false",
+            "--",
+            "-p",
+            "true"
+        ]),
+        [
+            "run",
+            "--script-shell",
+            "-p",
+            "--json=false",
+            "--",
+            "-p",
+            "true"
+        ]
     );
     assert_eq!(
         parse(&["x", "tool", "--json", "false", "-p", "true"]),

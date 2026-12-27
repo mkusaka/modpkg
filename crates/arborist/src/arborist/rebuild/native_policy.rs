@@ -8,11 +8,8 @@ use std::{fs, path::Path};
 fn fixture(spec: &str, disabled: bool) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    fs::write(
-        root.join("package.json"),
-        json!({"name":"project","dependencies":{"dep":spec}}).to_string(),
-    )
-    .unwrap();
+    let project = json!({"name":"project","dependencies":{"dep":spec}});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
     let dep = root.join("node_modules/dep");
     fs::create_dir_all(&dep).unwrap();
     let mut pkg = json!({"name":"dep","version":"1.0.0"});
@@ -21,6 +18,36 @@ fn fixture(spec: &str, disabled: bool) -> tempfile::TempDir {
     }
     fs::write(dep.join("package.json"), pkg.to_string()).unwrap();
     native::native_stub(&dep);
+
+    // Registry approvals require a public lock, not a package's self-reported
+    // identity or a hidden install snapshot. Pin the actual fixture payload.
+    // The local node-gyp shim belongs to the runner, not the package.
+    let options = modpkg_pacote::dir::Options {
+        ignore_scripts: true,
+        packlist: Some(&|_, _, _| {
+            Ok(vec![
+                "package.json".into(),
+                "binding.gyp".into(),
+                "probe.cjs".into(),
+            ])
+        }),
+        ..Default::default()
+    };
+    let archive = modpkg_pacote::DirFetcher::open(&dep, "dep@1.0.0", options)
+        .unwrap()
+        .tarball()
+        .unwrap();
+    let integrity = modpkg_ssri::from_data(&archive, "sha512").unwrap();
+    let lock = json!({
+        "name":"project",
+        "lockfileVersion":3,
+        "packages":{"":project,"node_modules/dep":{
+            "version":"1.0.0",
+            "resolved":"https://registry.npmjs.org/dep/-/dep-1.0.0.tgz",
+            "integrity":integrity.to_string()
+        }}
+    });
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
     temp
 }
 
@@ -33,6 +60,14 @@ fn assert_runs(root: &Path, report: &RebuildReport, expected: bool) {
         assert_eq!(result["event"], "install");
         assert_eq!(result["pkg"]["scripts"]["install"], "node-gyp rebuild");
         native::assert_native(&dep);
+        let read = |file| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+        };
+        let lock = read(root.join("package-lock.json"));
+        let probe = read(dep.join("probe.json"));
+        for key in ["resolved", "integrity"] {
+            assert_eq!(probe["pkg"][key], lock["packages"]["node_modules/dep"][key]);
+        }
     } else {
         assert!(!dep.join("probe.json").exists());
     }

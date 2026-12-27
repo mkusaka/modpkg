@@ -422,6 +422,10 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             check_edit_arg(cmd, spec)?;
         }
     }
+    // Keep the normalized lock-only choice visible to dry-run reporting.
+    if let Some(enabled) = lock_only {
+        flags.push(format!("--package-lock-only={enabled}"));
+    }
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
@@ -437,7 +441,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         .transpose()?;
     let persist = save.unwrap_or(cfg.get("save") != Some("false"));
     let exact = exact.unwrap_or(cfg.get("save-exact") == Some("true"));
-    let lock_only = lock_only.unwrap_or(cfg.get("package-lock-only") == Some("true"));
+    let lock_only = cfg.get("package-lock-only") == Some("true");
     let use_lock = lock_only || cfg.get("package-lock") != Some("false");
     let run_root = cmd == "install" && specs.is_empty();
     if let Some(prefix) = missing {

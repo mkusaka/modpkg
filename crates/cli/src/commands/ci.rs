@@ -1,6 +1,9 @@
 //! Initial frozen install path for npm/cli lib/commands/ci.js.
 #[cfg(unix)]
 mod interrupt;
+#[cfg(windows)]
+#[path = "ci/interrupt_windows.rs"]
+mod interrupt;
 use modpkg_arborist::{Arborist, Error};
 use std::{collections::BTreeMap, path::Path};
 pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
@@ -502,7 +505,12 @@ pub(super) fn reify_selected(
         arb = arb.with_root_directories(ideal.as_ref());
     }
     let dry = cfg.get("dry-run") == Some("true");
-    let actual = if dry && command == "ci" {
+    // npm's packageLockOnly path validates the ideal graph but skips
+    // loadActual and diffTrees. Do not report physical actions for it.
+    let lock_preview = dry && cfg.get("package-lock-only") == Some("true");
+    let actual = if lock_preview {
+        None
+    } else if dry {
         arb.load_actual_for_diff()
             .map(Some)
             .map_err(|e| e.to_string())?
@@ -589,9 +597,9 @@ pub(super) fn reify_selected(
                         cpus.saturating_mul(2).clamp(8, 16)
                     }
                 });
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             let _signals = interrupt::Guard::install().map_err(|e| e.to_string())?;
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             {
                 arb = arb.with_reify_checkpoint(|_| interrupt::pending());
             }
@@ -665,7 +673,7 @@ pub(super) fn reify_selected(
     let mut added = 0;
     let mut changed = 0;
     let mut removed = 0;
-    if !unchanged {
+    if !unchanged && !lock_preview {
         let inert = dry
             .then(|| tree.inert(options))
             .transpose()
@@ -710,7 +718,9 @@ pub(super) fn reify_selected(
                     add.push(item);
                 }
             }
-            if let Some(old) = actual {
+            // A linked preview compares only the ideal store slots.
+            // npm defers orphan cleanup to its non-dry filesystem sweep.
+            if !dry && let Some(old) = actual {
                 for (loc, n) in old.inventory.iter() {
                     if n.is_top()
                         || n.target.is_some()
@@ -742,7 +752,10 @@ pub(super) fn reify_selected(
                 if omitted(loc) || tree.is_archive_member(n) {
                     continue;
                 }
-                match actual.as_ref().and_then(|t| t.inventory.get(loc)) {
+                match actual
+                    .as_ref()
+                    .and_then(|before| before.inventory.get(loc).map(|old| (before, old)))
+                {
                     None => {
                         if show_diff {
                             println!(
@@ -756,10 +769,15 @@ pub(super) fn reify_selected(
                             add.push(describe(n));
                         }
                     }
-                    Some(old)
+                    Some((before, old))
                         if old.version != n.version
                             || old.package_name() != n.package_name()
-                            || old.target != n.target =>
+                            || old.target != n.target
+                            || (dry
+                                && modpkg_arborist::FilteredDiff::changes_at(
+                                    before, &tree, loc, &cwd,
+                                )
+                                .map_err(|e| e.to_string())?) =>
                     {
                         if show_diff {
                             println!(

@@ -93,9 +93,17 @@ impl ExitHandler {
                 | "--save-prefix" | "--lockfile-version" => {
                     iter.next();
                 }
-                "--install-strategy" | "--scope" | "--viewer" | "--before" | "--min-release-age"
-                | "--min-release-age-exclude" | "--fetch-timeout" | "--fetch-retries"
-                | "--allow-git" | "--allow-directory" | "--allow-scripts" => {
+                "--install-strategy"
+                | "--scope"
+                | "--viewer"
+                | "--before"
+                | "--min-release-age"
+                | "--min-release-age-exclude"
+                | "--fetch-timeout"
+                | "--fetch-retries"
+                | "--allow-git"
+                | "--allow-directory"
+                | "--allow-scripts" => {
                     iter.next();
                 }
                 "--versions" | "--versions=true" => self.versions = true,

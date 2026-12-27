@@ -25,44 +25,17 @@ pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String
     if let Some(dir) = crate::utils::cmd_list::invocation_directory() {
         env.insert("INIT_CWD".into(), dir.to_string_lossy().into_owned());
     }
-    if let Some(p) = cfg.get("prefix") {
+    if !cfg.interpolated("prefix")
+        && let Some(p) = cfg.get("prefix")
+    {
         env.insert("npm_config_global_prefix".into(), p.into());
     }
-    for key in [
-        "cache",
-        "userconfig",
-        "globalconfig",
-        "ignore-scripts",
-        "if-present",
-        "foreground-scripts",
-        "node-gyp",
-        "script-shell",
-        "offline",
-        "prefer-offline",
-        "omit",
-        "include",
-        "loglevel",
-        "json",
-        "parseable",
-        "dry-run",
-        "tag",
-        "save-exact",
-        "save-prefix",
-        "legacy-peer-deps",
-        "install-strategy",
-    ] {
-        if cfg.source(key) == Some(Source::Default) || cfg.interpolated(key) {
-            continue;
-        }
-        if cfg.get(key).is_some() {
-            let values = cfg
-                .get_all(key)
-                .iter()
-                .map(|s| if s == "false" { "" } else { s.as_str() })
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            env.insert(format!("npm_config_{}", key.replace('-', "_")), values);
-        }
+    cfg.set_script_config(&mut env);
+    if !cfg.interpolated("node-gyp")
+        && cfg.source("node-gyp") != Some(Source::Default)
+        && let Some(path) = cfg.get("node-gyp")
+    {
+        env.insert("npm_config_node_gyp".into(), path.into());
     }
     env
 }

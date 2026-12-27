@@ -299,6 +299,49 @@ def workspaces(root, command):
     return results
 
 
+def preview_reports(root, command):
+    """Compare complete dry-run reports without a registry or installed cache."""
+    project = root / "app"
+    module = project / "node_modules" / "@scope" / "tool"
+    module.mkdir(parents=True)
+    manifest = {"name": "app", "version": "1.0.0", "dependencies": {"@scope/tool": "2.0.0"}}
+    lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
+            "packages": {"": manifest, "node_modules/@scope/tool": {
+                "version": "2.0.0",
+                "resolved": "https://registry.npmjs.org/@scope/tool/-/tool-2.0.0.tgz"}}}
+    (project / "package.json").write_text(json.dumps(manifest))
+    (project / "package-lock.json").write_text(json.dumps(lock))
+    (module / "package.json").write_text(json.dumps({"name": "@scope/tool", "version": "1.0.0"}))
+    (project / "node_modules" / "stray").write_text("untouched")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false",
+               npm_config_cache=str(root / "cache"))
+    for key in ("SystemRoot", "SYSTEMROOT", "COMSPEC", "PATHEXT"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+
+    def contents():
+        return {p.relative_to(project): p.read_bytes() if p.is_file() else None
+                for p in project.rglob("*")}
+
+    before = contents()
+    reports = {}
+    for cmd in ("install", "ci"):
+        for flags in ([], ["--package-lock-only=true"]):
+            args = [cmd, "--dry-run", "--offline", "--no-audit", "--no-fund",
+                    "--ignore-scripts", "--json", "--long", *flags]
+            report = json.loads(subprocess.check_output(
+                command + args, cwd=project, env=env, timeout=30, text=True))
+            assert contents() == before, (command, args)
+            for change in report["add"] + report["remove"] + [
+                    pair[key] for pair in report["change"] for key in ("from", "to")]:
+                path = Path(change["path"])
+                assert path.is_absolute(), change
+                change["path"] = path.resolve().relative_to(project.resolve()).as_posix()
+            reports[cmd, tuple(flags)] = report
+    return reports
+
+
 def workspace_conflict(root, command, registry):
     root.mkdir()
     (root / "package.json").write_text(json.dumps({
@@ -393,6 +436,10 @@ def pack(root, command):
 
 
 with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
+    expected = preview_reports(Path(d) / "npm-preview", oracle)
+    found = preview_reports(Path(d) / "mod-preview", [binary])
+    assert expected == found, (expected, found)
+    print("Offline install and ci dry-run reports matched npm")
     assert pack(Path(d) / "npm-pack", oracle) == pack(Path(d) / "mod-pack", [binary])
     print("Pack metadata, archive digests and gzip byte comparison passed")
     # Compare the public command vocabulary without invoking destructive

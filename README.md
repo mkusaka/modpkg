@@ -152,10 +152,16 @@ node tools/interop.cjs target/debug/mod "$oracle"
 ## Real project builds
 
 The [project workflow](.github/workflows/projects.yml) installs pinned
-checkouts of actions/checkout and lowdb on ephemeral Linux runners.
-It runs the checkout build and both test suites with mod. Only these
-explicitly selected projects run their scripts in this workflow. The full
-corpus below disables scripts.
+checkouts on ephemeral Linux runners and compares npm and mod installation
+trees, including both lockfiles. For actions/checkout and lowdb, install
+scripts are enabled with Husky disabled. The workflow runs the checkout
+build and both projects' test suites with mod.
+
+For homebridge/homebridge-plugin-template, install scripts are disabled.
+Both npm and mod run the project's lint and TypeScript build commands
+offline. The workflow compares every emitted file by content and tests
+plugin registration against a synthetic Homebridge API. This template has
+no upstream test script. The full corpus below disables scripts.
 
 ## Full installation comparison
 

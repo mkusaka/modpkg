@@ -108,6 +108,21 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
 }
 
 impl FilteredDiff {
+    /// Evaluate npm's CHANGE predicate for a package present in both trees.
+    /// Callers traversing an existing selection handle additions and removals
+    /// separately, without allocating a second, unfiltered diff.
+    pub fn changes_at(
+        actual: &Tree,
+        ideal: &Tree,
+        location: &str,
+        dir: &Path,
+    ) -> Result<bool, Error> {
+        match (actual.inventory.get(location), ideal.inventory.get(location)) {
+            (Some(a), Some(b)) => changed(actual, ideal, a, b, dir),
+            _ => Ok(false),
+        }
+    }
+
     /// Compare installed package locations reachable from filters belonging
     /// to either graph. An empty filter selects all packages. The project
     /// path supplies the base for npm's executable presence check.
