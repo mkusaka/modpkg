@@ -1,0 +1,70 @@
+# Reviewing upstream test ports
+
+Use Python 3.11+, Git and Node 24. The inventory uses Node's bundled Acorn
+parser through the internal module loader. This is a development-only dependency
+on Node 24 internals. Run from the repository root.
+
+```sh
+python3 tools/porting.py --fetch --upstream ../upstream
+python3 tools/test-ports.py --upstream ../upstream
+python3 tools/test-ports.py --upstream ../upstream --json > test-inventory.json
+```
+
+The first command fetches the revisions in each crate's Cargo metadata.
+The inventory reads Git blobs at the resolved commits. It does not execute
+JavaScript from those checkouts. The JSON output records source paths relative
+to each upstream package, revision, line, column, title or title expression,
+call kind and status. Use the following command to print remaining literal
+registrations for one crate.
+
+```sh
+jq -r '.files[] | select(.crate=="cli") | .file as $path |
+  .records[] | select(.status=="unmapped") | [$path,.line,.name] | @tsv' test-inventory.json
+```
+
+## Reading the counts
+
+Each test declaration is a **source site**. The parser recognizes bare
+`test(...)` and calls through `t`, `tap` and `rhTest` with `test`, `only`,
+`skip` or `todo`. Skipped and conditional registrations can appear in this
+inventory. The four site categories are mutually exclusive.
+
+- **suites** contain another recognized registration. A suite may also contain
+  assertions.
+- **dynamic** includes leaf declarations with computed titles, or inside
+  loops, map or forEach. One site may register many cases at runtime.
+- **mapped** counts literal leaf sites manually traced to Rust tests.
+- **unmapped** counts the remaining literal leaf sites. A Rust test may already
+  exercise that behavior without a reviewed mapping.
+
+**no_sites** is a file count. It includes helpers, files with top-level
+assertions, and files using other registration mechanisms. The file scope
+comes from porting.py. Wrapper functions, aliases, assertions outside recognized
+registrations and actual parameter combinations require separate review.
+The counts do not establish runtime coverage or compatibility.
+
+## Adding a mapping
+
+Add a row to tools/test-ports.json or tools/test-ports-CRATE.json after
+comparing the pinned test and its assertions to the Rust port. The five fields
+are crate, JS path, one-based line, exact title and crate-relative Rust test.
+One Rust test may check several upstream cases. Keep one row per upstream site.
+For example, the lifecycle order fixture uses a local archive instead of a
+mock registry and checks dependency presence at each script event.
+
+```json
+["cli", "test/lib/commands/ci.js", 221, "lifecycle scripts", "tests/install_lifecycle.rs::ci_lifecycle_order"]
+```
+
+The inventory rejects duplicate or stale mappings and checks for a named Rust
+test function. It cannot verify the assertions, platform gates or execution
+status. Run the linked Rust tests separately.
+
+```sh
+cargo nextest run -p modpkg-cli --test install_lifecycle --test rebuild --test run_defaults
+cargo nextest run -p modpkg-run-script --test upstream
+```
+
+Run the **Upstream test inventory** workflow manually to verify the mappings
+on a fresh checkout. GitHub Actions displays the per-crate table in the job
+summary. Unmapped sites remain visible and do not fail this workflow.
