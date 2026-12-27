@@ -75,7 +75,21 @@ impl Tree {
             let from = index[loc];
             for edge in node.edges_out.values() {
                 let to = if let Some(target) = &edge.to {
-                    index[target.as_str()]
+                    let logical = index[target.as_str()];
+                    // Store-to-store links describe physical wiring only.
+                    // Traverse to their canonical dependency, keeping links
+                    // outside the store visible as logical package entries.
+                    if target.starts_with("node_modules/.store/") {
+                        items[logical]
+                            .node
+                            .target
+                            .as_deref()
+                            .filter(|path| path.starts_with("node_modules/.store/"))
+                            .and_then(|path| index.get(path).copied())
+                            .unwrap_or(logical)
+                    } else {
+                        logical
+                    }
                 } else if edge.missing() {
                     let mut missing = Node::new("", json!({"name":edge.name,"version":edge.spec}))?;
                     missing

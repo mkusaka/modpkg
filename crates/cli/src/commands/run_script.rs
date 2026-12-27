@@ -172,6 +172,9 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
     let mut aggregate = serde_json::json!({});
     let mut exit = 0;
     let force = cfg.get("force") == Some("true");
+    if force && !matches!(cfg.get("loglevel"), Some("error" | "silent")) {
+        eprintln!("mod warn using --force Recommended protections disabled.");
+    }
     if selection.workspace_prefix.is_some() {
         let pkg = modpkg_package_json::PackageJson::load(prefix)?;
         dev_engines::check(&pkg.content, force, flags.silent)?;

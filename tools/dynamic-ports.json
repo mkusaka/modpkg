@@ -5058,5 +5058,22 @@
         "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1521,
+    "expression": "isDescendant ? 'descendant' : 'sibling'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "descendant",
+        "rust": "tests/rebuild_queue_ports.rs::payload_ancestry_uses_components"
+      },
+      {
+        "name": "sibling",
+        "rust": "tests/rebuild_queue_ports.rs::payload_ancestry_uses_components"
+      }
+    ]
   }
 ]

@@ -55,7 +55,7 @@ fn dependency_flags_and_script_results() {
             "pkg":pkg,"location":loc,"event":"postinstall","cmd":command,"inherit":false,
             "code":0,"signal":null,"stdout":stdout,"stderr":"stderr"
         }));
-        events.push(json!(["info","run",id,"postinstall",loc,command]));
+        events.push(json!(["info", "run", id, "postinstall", loc, command]));
         events.push(json!(["info","run",id,"postinstall",{"code":0,"signal":null}]));
     }
     let report = arb(root)
@@ -126,10 +126,10 @@ fn optional_exit_status_is_reported() {
     assert_eq!(
         report.run_log,
         [
-            json!(["info","run","optdep@1.2.3","preinstall",loc,"exit 1"]),
+            json!(["info", "run", "optdep@1.2.3", "preinstall", loc, "exit 1"]),
             json!(["info","run","optdep@1.2.3","preinstall",{"code":1,"signal":null}]),
-            json!(["verbose","reify","failed optional dependency",real]),
-            json!(["silly","reify","mark","deleted",[real]])
+            json!(["verbose", "reify", "failed optional dependency", real]),
+            json!(["silly", "reify", "mark", "deleted", [real]])
         ]
     );
     assert!(report.script_results.is_empty());

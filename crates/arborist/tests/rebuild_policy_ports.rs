@@ -122,7 +122,9 @@ fn owner_workspace_runs_without_policy() {
         }}),
     );
     link(root, "ws", &target);
-    Arborist::new(root).rebuild(Default::default(), &[]).unwrap();
+    Arborist::new(root)
+        .rebuild(Default::default(), &[])
+        .unwrap();
     assert!(target.join("ws-prepare").is_file());
 }
 
@@ -138,8 +140,10 @@ fn dependency(pkg: Value) -> tempfile::TempDir {
 
 #[test]
 fn denied_bin_survives_strict_rebuild() {
-    let tmp = dependency(json!({"name":"dep","version":"1.0.0","bin":{"dep":"cli.js"},
-        "scripts":{"install":"echo ran > marker"}}));
+    let tmp = dependency(
+        json!({"name":"dep","version":"1.0.0","bin":{"dep":"cli.js"},
+        "scripts":{"install":"echo ran > marker"}}),
+    );
     let root = tmp.path();
     let dep = root.join("node_modules/dep");
     fs::write(dep.join("cli.js"), "#!/usr/bin/env node\n").unwrap();

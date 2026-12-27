@@ -25,24 +25,21 @@ fn registry() -> Registry {
 }
 
 fn run(root: &Path, registry: &Registry, args: &[&str]) {
+    // Keep the SHA-512 cache paths short on Windows. The long project
+    // basename is part of npm's lockfile snapshot and must stay intact.
+    let cache = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)
         .env("HOME", root)
         .env("USERPROFILE", root)
         .env("npm_config_offline", "false")
         .args(args)
-        .args([
-            "--registry",
-            &registry.url,
-            "--cache",
-            "cache",
-            "--no-audit",
-            "--no-fund",
-            "--ignore-scripts",
-        ])
+        .args(["--registry", &registry.url, "--cache"])
+        .arg(cache.path())
+        .args(["--no-audit", "--no-fund", "--ignore-scripts"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{args:?}: {output:?}");
+    assert!(output.status.success(), "{root:?} {args:?}: {output:?}");
 }
 
 fn read(root: &Path, path: &str) -> Value {

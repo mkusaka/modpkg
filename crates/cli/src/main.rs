@@ -180,7 +180,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             "run" | "run-script" => Some(commands::run_script::run(tail, cmd)),
             "start" | "stop" | "test" | "restart" => {
                 let stage = modpkg_cli::base_cmd::Command::lifecycle(cmd);
-                stage.exec(tail, |_, forwarded| commands::run_script::run(forwarded, cmd))
+                stage.exec(tail, |_, forwarded| {
+                    commands::run_script::run(forwarded, cmd)
+                })
             }
             _ => None,
         };

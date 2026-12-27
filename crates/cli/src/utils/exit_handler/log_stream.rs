@@ -1,7 +1,7 @@
 //! Incremental debug events for callers that need a log before process exit.
 //! Batch diagnostics retain their atomic publication path.
 use super::LogFiles;
-use crate::error_message::redact;
+use crate::error_message::terminal;
 use std::{
     fs,
     io::{self, Write},
@@ -94,7 +94,7 @@ impl<'a> LogStream<'a> {
             }
             event.push_str(eol);
         }
-        let event = redact(&event);
+        let event = terminal(&event);
         if let Some(pending) = &mut self.pending {
             pending.push(event.into_owned());
             return Ok(());

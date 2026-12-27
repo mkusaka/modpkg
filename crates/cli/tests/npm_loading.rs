@@ -131,3 +131,104 @@ fn implicit_workspace_rejection() {
     let dir = workspace();
     reject_workspace(&dir.path().join("packages/a"), "team");
 }
+
+#[test]
+fn force_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("package.json"), "{}").unwrap();
+    let output = command(dir.path(), &["run", "--force"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("using --force Recommended protections disabled."));
+    let silent = command(dir.path(), &["run", "--force", "--silent"])
+        .output()
+        .unwrap();
+    assert!(silent.status.success(), "{silent:?}");
+    assert!(silent.stderr.is_empty());
+}
+
+#[test]
+fn load_debug_log() {
+    use modpkg_cli::log_file::{LogFiles, LogStream};
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = LogStream::new(LogFiles::new(dir.path(), "fixture"), 50_000, 5);
+    log.log("silly", "test", "before load").unwrap();
+    log.load(10).unwrap();
+    log.log("silly", "test", "after load").unwrap();
+    log.log("silly", "test", "hello\x00world").unwrap();
+    assert_eq!(log.files().len(), 1);
+    let debug = fs::read_to_string(&log.files()[0]).unwrap();
+    assert!(debug.contains("silly test before load"));
+    assert!(debug.contains("silly test after load"));
+    assert!(debug.contains("hello^@world"));
+}
+
+#[test]
+fn invalid_log_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("my_logs_dir");
+    fs::write(&path, "A_TEXT_FILE").unwrap();
+    let result = command(dir.path(), &["root", "--logs-dir=my_logs_dir"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "A_TEXT_FILE");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+fn timed_root(root: &Path) {
+    // mod creates the cache lazily. Ask for a timing file so this read-only
+    // command needs a cache directory without fetching any registry data.
+    let result = command(root, &["root", "--timing"])
+        .env("npm_config_cache", root.join("cache"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+fn creates_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    timed_root(dir.path());
+    assert!(dir.path().join("cache").is_dir());
+}
+
+#[test]
+fn invalid_cache_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    fs::write(&cache, "A_TEXT_FILE").unwrap();
+    timed_root(dir.path());
+    assert_eq!(fs::read_to_string(cache).unwrap(), "A_TEXT_FILE");
+}
+
+#[test]
+fn lifecycle_color() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = r#"{"scripts":{"test":"node show.cjs"}}"#;
+    fs::write(dir.path().join("package.json"), manifest).unwrap();
+    fs::write(
+        dir.path().join("show.cjs"),
+        "process.stdout.write(process.env.COLOR)",
+    )
+    .unwrap();
+    for (flag, expected) in [("--color=always", "1"), ("--no-color", "0")] {
+        let out = command(dir.path(), &["run", "--silent", flag, "test"])
+            .env("COLOR", "inherited")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected.as_bytes());
+    }
+}
+
+#[test]
+fn version_without_command_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = r#"{"name":"fixture","version":"1.2.3"}"#;
+    fs::write(dir.path().join("package.json"), manifest).unwrap();
+    let result = command(dir.path(), &["version"]).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.contains("fixture") && stdout.contains("1.2.3"));
+}

@@ -25,18 +25,25 @@ pub struct RebuildReport {
     pub unreviewed_scripts: Vec<Value>,
 }
 
+type RemovalHook<'a> = dyn Fn(&str, &str) -> Option<String> + 'a;
+
 #[derive(Default)]
 struct Dispatch<'a> {
     global: Option<&'a GlobalBins>,
-    capture: bool,
+    direct: bool,
     handle_optional: bool,
+    after_script: Option<&'a RemovalHook<'a>>,
 }
 
 #[derive(Default)]
 struct Selection<'a> {
     global_force: Option<bool>,
+    skip_bundles: bool,
+    removed: &'a [&'a str],
+    payloads: &'a [&'a str],
     workspaces: Option<(&'a [&'a str], bool)>,
     handle_optional: bool,
+    after_script: Option<&'a RemovalHook<'a>>,
 }
 
 fn io_error(e: io::Error) -> Error {
@@ -187,7 +194,12 @@ impl Task {
         });
         if let (Some(report), Some(id)) = (capture.as_mut(), &identity) {
             report.run_log.push(serde_json::json!([
-                "info", "run", id, event, self.location, command
+                "info",
+                "run",
+                id,
+                event,
+                self.location,
+                command
             ]));
         }
         let result = run_script_pkg(&opts, &self.manifest).map_err(io_error)?;
@@ -415,6 +427,7 @@ impl Tree {
             {
                 match self.script_decision(&task, policy, global.is_some()) {
                     _ if arb.allow_all_scripts => run = true,
+                    _ if dispatch.direct && task.metadata["inBundle"] == true => (),
                     Some(allowed) => run = allowed,
                     None => {
                         report.unreviewed.push(task.location.clone());
@@ -476,7 +489,16 @@ impl Tree {
                     continue;
                 }
                 for (task, run, top) in &reviewed {
-                    if task.link != link || failed.contains(&task.location) {
+                    if task.link != link
+                        || failed.contains(&task.location)
+                        || task.link
+                            && !failed.is_empty()
+                            && self
+                                .inventory
+                                .get(&task.location)
+                                .and_then(|node| node.target.as_deref())
+                                .is_some_and(|target| failed.contains(target))
+                    {
                         continue;
                     }
                     if event == "bin" {
@@ -495,7 +517,7 @@ impl Tree {
                         };
                         report.linked.extend(linked.map_err(io_error)?);
                     } else if *run && task.has_script(event) {
-                        let capture = dispatch.capture.then_some(&mut report);
+                        let capture = dispatch.direct.then_some(&mut report);
                         if let Err(err) = task.run(arb, event, options, capture) {
                             if (cleanup.is_none() && !dispatch.handle_optional)
                                 || task.link
@@ -527,7 +549,10 @@ impl Tree {
                                     .map(|(t, _, _)| &t.path)
                                     .collect();
                                 report.run_log.push(serde_json::json!([
-                                    "verbose", "reify", "failed optional dependency", task.path
+                                    "verbose",
+                                    "reify",
+                                    "failed optional dependency",
+                                    task.path
                                 ]));
                                 report.run_log.push(serde_json::json!([
                                     "silly", "reify", "mark", "deleted", paths
@@ -535,6 +560,12 @@ impl Tree {
                             }
                             failed.extend(branch);
                             continue;
+                        }
+                        if let Some(location) = dispatch
+                            .after_script
+                            .and_then(|hook| hook(&task.location, event))
+                        {
+                            failed.insert(location);
                         }
                         report
                             .scripts_run
@@ -571,10 +602,56 @@ impl Arborist {
     /// Rebuild selected installed dependencies. Only lockfile metadata can
     /// authorize registry scripts. Installed manifests are never policy input.
     pub fn rebuild(&self, options: ReifyOptions, names: &[String]) -> Result<RebuildReport, Error> {
-        self.rebuild_filtered(options, |node, bundled| {
+        self.rebuild_with_bundles(options, names, true)
+    }
+
+    /// Disable traversal into a named provider's bundle for rebuildBundle=false.
+    pub fn rebuild_with_bundles(
+        &self,
+        options: ReifyOptions,
+        names: &[String],
+        rebuild_bundle: bool,
+    ) -> Result<RebuildReport, Error> {
+        let selection = Selection {
+            skip_bundles: !rebuild_bundle,
+            ..Default::default()
+        };
+        self.rebuild_at_prefix(options, selection, |node, bundled| {
             names.is_empty()
                 || !bundled && names.iter().any(|n| n == &node.name || n == &node.location)
         })
+    }
+
+    /// Locations use inventory keys. The caller may mark an additional
+    /// location after each successful hook. No on-disk removal occurs.
+    pub fn rebuild_with_removals(
+        &self,
+        options: ReifyOptions,
+        removed: &[&str],
+        handle_optional: bool,
+        after_script: impl Fn(&str, &str) -> Option<String>,
+    ) -> Result<RebuildReport, Error> {
+        let selection = Selection {
+            removed,
+            handle_optional,
+            after_script: Some(&after_script),
+            ..Default::default()
+        };
+        self.rebuild_at_prefix(options, selection, |_, _| true)
+    }
+
+    /// Treat these recorded payload locations and their descendants as
+    /// archive members even when the current manifest no longer lists them.
+    pub fn rebuild_with_payloads(
+        &self,
+        options: ReifyOptions,
+        payloads: &[&str],
+    ) -> Result<RebuildReport, Error> {
+        let selection = Selection {
+            payloads,
+            ..Default::default()
+        };
+        self.rebuild_at_prefix(options, selection, |_, _| true)
     }
 
     pub fn rebuild_filtered(
@@ -661,6 +738,8 @@ impl Arborist {
         let flags = tree.calc_dep_flags(Flags::default());
         let mut tasks = Vec::new();
         let bundled = tree.bundled_locations();
+        let removed: IndexSet<_> = selection.removed.iter().copied().collect();
+        let payloads: IndexSet<_> = selection.payloads.iter().copied().collect();
         let locations = selection.workspaces.map(|(names, include_root)| {
             if names.is_empty() {
                 tree.exclude_workspaces_dependency_set()
@@ -693,10 +772,27 @@ impl Arborist {
                     continue;
                 }
             }
-            if !selected(node, bundled.contains(location))
+            let owner = node.target.as_deref().unwrap_or(location);
+            if removed.contains(location)
+                || removed.contains(owner)
                 || flags[location].should_omit(options.omit)
             {
                 continue;
+            }
+            let in_bundle = bundled.contains(location) || bundled.contains(owner);
+            if !selected(node, in_bundle) {
+                // Selecting a bundling parent expands only its own physical
+                // payload. Never match a payload directly by a claimed name.
+                let carrier = in_bundle
+                    && !selection.skip_bundles
+                    && tree.bundler(location).is_some_and(|parent| {
+                        !parent.is_top()
+                            && !removed.contains(parent.location.as_str())
+                            && selected(parent, bundled.contains(parent.location.as_str()))
+                    });
+                if !carrier {
+                    continue;
+                }
             }
             if location.starts_with("node_modules/") {
                 super::reify::validate_parents(location, |key| tree.inventory.get(key).is_some())?;
@@ -751,6 +847,12 @@ impl Arborist {
                     metadata = meta.clone();
                 }
             }
+            if in_bundle
+                || !payloads.is_empty()
+                    && tree.ancestry(owner).any(|n| payloads.contains(n.location.as_str()))
+            {
+                metadata["inBundle"] = true.into();
+            }
             tasks.push(Task {
                 location: location.into(),
                 path,
@@ -767,8 +869,9 @@ impl Arborist {
         };
         let dispatch = Dispatch {
             global: global.as_ref(),
-            capture: true,
+            direct: true,
             handle_optional: selection.handle_optional,
+            after_script: selection.after_script,
         };
         tree.run_build_queues(self, tasks, options, policy, None, dispatch)
     }

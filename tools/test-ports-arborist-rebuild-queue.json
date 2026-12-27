@@ -1,0 +1,10 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 83, "rebuild bundled deps", "tests/rebuild_queue_ports.rs::rebuild_bundled_deps"],
+  ["arborist", "test/arborist/rebuild.js", 92, "rebuild bundled dep if bundling parent on the list", "tests/rebuild_queue_ports.rs::include_named_carrier_payload"],
+  ["arborist", "test/arborist/rebuild.js", 102, "do not rebuild bundled dep if rebuildBundle=false", "tests/rebuild_queue_ports.rs::no_bundle_traversal"],
+  ["arborist", "test/arborist/rebuild.js", 269, "do not link bins for nodes on trash list", "tests/rebuild_queue_ports.rs::skip_removed_bins"],
+  ["arborist", "test/arborist/rebuild.js", 283, "do not link bins when a preinstall marks a dependency for removal", "tests/rebuild_queue_ports.rs::preinstall_marks_dependency_for_removal"],
+  ["arborist", "test/arborist/rebuild.js", 305, "do not run scripts for nodes on trash list", "tests/rebuild_queue_ports.rs::skip_removed_scripts"],
+  ["arborist", "test/arborist/rebuild.js", 1468, "strict mode does not trust a payload nested in a root bundle dependency", "tests/rebuild_queue_ports.rs::nested_payload_in_root_bundle"],
+  ["arborist", "test/arborist/rebuild.js", 1507, "strict rebuild recognizes paths recorded as bundled payloads", "tests/rebuild_queue_ports.rs::recorded_payload"]
+]

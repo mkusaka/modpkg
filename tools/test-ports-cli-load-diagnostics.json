@@ -1,0 +1,51 @@
+[
+  [
+    "cli",
+    "test/lib/npm.js",
+    100,
+    "forceful loading",
+    "tests/npm_loading.rs::force_warning"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    254,
+    "writes log file",
+    "tests/npm_loading.rs::load_debug_log"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    273,
+    "can load with bad dir",
+    "tests/npm_loading.rs::invalid_log_directory"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    292,
+    "creates a cache dir",
+    "tests/npm_loading.rs::creates_cache"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    298,
+    "can load with a bad cache dir",
+    "tests/npm_loading.rs::invalid_cache_directory"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    513,
+    "color true sets COLOR env to 1",
+    "tests/npm_loading.rs::lifecycle_color"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    553,
+    "execCommandClass with default commandPath",
+    "tests/npm_loading.rs::version_without_command_path"
+  ]
+]

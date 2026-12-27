@@ -73,7 +73,10 @@ impl Releases {
         Ok(list.iter().any(|(parsed, raw)| {
             parsed > &installed
                 && (matches!(kind, "" | "any")
-                    || diff(node.version.as_deref().unwrap_or_default(), raw).ok().flatten() == Some(kind))
+                    || diff(node.version.as_deref().unwrap_or_default(), raw)
+                        .ok()
+                        .flatten()
+                        == Some(kind))
         }))
     }
 }
@@ -103,31 +106,34 @@ mod tests {
             "node_modules/foo":{"version":"2.2.2"},
             "node_modules/foo/node_modules/bar":{"version":"1.4.0"},
             "node_modules/private":{"version":"1.0.0","private":true}
-        }})).unwrap();
+        }}))
+        .unwrap();
         let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
         let mut releases = Releases::default();
         let mut calls = std::collections::HashSet::new();
-        let result = tree.query_with_outdated(":outdated", "", |node, kind| {
-            releases.lookup(node, kind, &cfg, |name, cutoff| {
-                assert!(calls.insert(name.to_owned()));
-                let (old, new, date) = match name {
-                    "abbrev" => ("1.1.1", "1.2.0", yesterday),
-                    "bar" => ("1.4.0", "2.0.0", today),
-                    "baz" => ("1.0.0", "1.0.1", yesterday),
-                    "dash-separated-pkg" => ("1.0.0", "2.0.0", yesterday),
-                    "foo" => return Err("unavailable".into()),
-                    _ => panic!("unexpected package {name}"),
-                };
-                let mut doc = json!({
-                    "versions":{(new):{},(old):{}},
-                    "time":{(new):date,(old):"2025-01-01T00:00:00.000Z"}
-                });
-                if name == "baz" {
-                    doc["time"].as_object_mut().unwrap().shift_remove(old);
-                }
-                Ok(candidates(&doc, cutoff))
+        let result = tree
+            .query_with_outdated(":outdated", "", |node, kind| {
+                releases.lookup(node, kind, &cfg, |name, cutoff| {
+                    assert!(calls.insert(name.to_owned()));
+                    let (old, new, date) = match name {
+                        "abbrev" => ("1.1.1", "1.2.0", yesterday),
+                        "bar" => ("1.4.0", "2.0.0", today),
+                        "baz" => ("1.0.0", "1.0.1", yesterday),
+                        "dash-separated-pkg" => ("1.0.0", "2.0.0", yesterday),
+                        "foo" => return Err("unavailable".into()),
+                        _ => panic!("unexpected package {name}"),
+                    };
+                    let mut doc = json!({
+                        "versions":{(new):{},(old):{}},
+                        "time":{(new):date,(old):"2025-01-01T00:00:00.000Z"}
+                    });
+                    if name == "baz" {
+                        doc["time"].as_object_mut().unwrap().shift_remove(old);
+                    }
+                    Ok(candidates(&doc, cutoff))
+                })
             })
-        }).unwrap();
+            .unwrap();
         assert_eq!(calls.len(), 5);
         if exclude == "bar" {
             assert_eq!(releases.versions("bar").unwrap(), ["1.4.0", "2.0.0"]);

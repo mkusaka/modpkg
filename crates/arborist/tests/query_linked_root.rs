@@ -39,6 +39,11 @@ fn direct_links_hide_store_backing_nodes() {
     let locations: Vec<_> = direct.iter().map(|i| i.node.location.as_str()).collect();
     assert_eq!(locations, ["node_modules/ini", "node_modules/nopt"]);
     assert!(direct.iter().all(|item| item.node.target.is_some()));
+    let descendants = tree.query_selector_all(":root *", "").unwrap();
+    assert_eq!(
+        descendants[0].node.location,
+        "node_modules/.store/abbrev-hash/node_modules/abbrev"
+    );
     let ids = |selector| {
         tree.query_selector_all(selector, "")
             .unwrap()
