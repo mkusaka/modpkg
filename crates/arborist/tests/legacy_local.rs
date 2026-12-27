@@ -94,14 +94,13 @@ fn nested_archive_versions_remain_relative_in_legacy_table() {
 }
 
 #[test]
-fn v1_local_tarball_conversion_rejects_escape_and_directory() {
+fn v1_local_tarball_conversion_rejects_escape() {
     for source in [
         "file:../x.tgz",
         "file:/absolute.tgz",
         "file:C:/demo.tgz",
         r"file:..\other.tgz",
         "file:~/project.tgz",
-        "file:directory",
     ] {
         assert!(
             Shrinkwrap::from_json(

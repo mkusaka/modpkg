@@ -128,10 +128,12 @@ impl Shrinkwrap {
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             {
+                let mut node = crate::Node::new("", pkg)?;
                 parsed.packages.insert(
                     String::new(),
-                    Self::meta_from_node(&crate::Node::new("", pkg)?, Default::default())?,
+                    Self::meta_from_node(&node, Default::default())?,
                 );
+                legacy::hydrate_links(root, &mut node, &mut parsed.packages)?;
             }
         }
         Ok(parsed)
@@ -361,6 +363,7 @@ impl crate::Tree {
         lock.insert("lockfileVersion".into(), 3.into());
         lock.insert("requires".into(), true.into());
         let mut packages = Map::new();
+        let mut aliased_targets = Vec::new();
         for (loc, node) in self.inventory.iter() {
             let Some(flags) = include(loc) else {
                 continue;
@@ -368,7 +371,21 @@ impl crate::Tree {
             if let Some(err) = node.errors.first() {
                 return Err(err.clone());
             }
+            if let Some(target) = node
+                .target
+                .as_deref()
+                .filter(|_| node.name != node.package_name())
+            {
+                aliased_targets.push((target, node.package_name()));
+            }
             packages.insert(loc.into(), Shrinkwrap::meta_from_node(node, flags)?);
+        }
+        // A link installed under an alias needs the original package name
+        // even when the target folder itself already has that name.
+        for (target, name) in aliased_targets {
+            if let Some(entry) = packages.get_mut(target) {
+                entry["name"] = name.into();
+            }
         }
         if let Some(sw) = &self.original {
             for (key, value) in &sw.extra {

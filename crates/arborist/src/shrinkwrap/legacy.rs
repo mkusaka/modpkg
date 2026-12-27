@@ -30,6 +30,108 @@ fn archive_version<'a>(slot: &str, source: &'a str) -> Option<(String, &'a str)>
     Some((slot.to_owned(), version))
 }
 
+// Old links put the directory in version and the target dependencies in
+// requires. Reject filesystem paths that cannot be safe project locations
+// even before a project directory is available for canonicalization.
+fn link_target(source: &str) -> Result<String, Error> {
+    let raw = &source["file:".len()..];
+    let invalid = || Error::new("EINVALIDLOCATION", source);
+    if raw.starts_with('/') || raw.contains(['\\', ':', '\0']) {
+        return Err(invalid());
+    }
+    let mut parts = Vec::new();
+    for part in raw.split('/') {
+        if matches!(part, "" | ".") {
+            continue;
+        }
+        if part.starts_with('.')
+            || part.ends_with(['.', ' '])
+            || part.eq_ignore_ascii_case("node_modules")
+            || part == "~"
+        {
+            return Err(invalid());
+        }
+        parts.push(part);
+    }
+    Ok(parts.join("/"))
+}
+
+fn legacy_spec(spec: &str) -> String {
+    if let Some(raw) = spec.strip_prefix("file:") {
+        return format!(
+            "file:{}",
+            raw.trim_start_matches("./").trim_end_matches('/')
+        );
+    }
+    spec.to_owned()
+}
+
+pub(super) fn hydrate_links(
+    root: &Path,
+    node: &mut crate::Node,
+    packages: &mut Map<String, Value>,
+) -> Result<(), Error> {
+    if !packages.values().any(|p| p["link"] == true) {
+        return Ok(());
+    }
+    let arb = crate::Arborist::new(root);
+    if !node.package["workspaces"].is_null() {
+        let members = modpkg_map_workspaces::map_workspaces(&node.package, root, &[])
+            .map_err(|e| Error::new(e.code, e.message))?;
+        node.load_workspaces(members, root)?;
+    }
+    // Only a request in the project manifest or a declared workspace may
+    // authorize a disk read. Never read a target supplied by the lock alone.
+    for edge in node.edges_out.values() {
+        let Some(link) = packages.get(&child_location("", &edge.name)) else {
+            continue;
+        };
+        if link["link"] != true || !(edge.spec.starts_with("file:") || edge.spec.starts_with("./"))
+        {
+            continue;
+        }
+        if edge.spec == "file:" && edge.name == node.package_name() {
+            continue;
+        }
+        let (target, pkg) = arb.local_package(&edge.spec)?;
+        if link["resolved"] != target {
+            return Err(Error::new("EINVALIDLOCATION", &target));
+        }
+        let record = packages
+            .get_mut(&target)
+            .ok_or_else(|| Error::new("EMISSINGTARGET", &target))?;
+        // v1 loses dependency kinds. Use the manifest to recover the kind,
+        // retaining locked specs so stale declarations still fail ci.
+        let mut requires = Map::new();
+        for key in ["dependencies", "devDependencies", "optionalDependencies"] {
+            if let Value::Object(deps) = record[key].take() {
+                requires.extend(deps);
+            }
+        }
+        let mut meta = super::Shrinkwrap::meta_from_node(
+            &crate::Node::new(&target, pkg.clone())?,
+            Default::default(),
+        )?;
+        for key in ["dependencies", "devDependencies", "optionalDependencies"] {
+            meta.as_object_mut().unwrap().shift_remove(key);
+        }
+        for (name, spec) in requires {
+            let field = ["optionalDependencies", "dependencies", "devDependencies"]
+                .into_iter()
+                .find(|k| pkg[*k].get(&name).is_some())
+                .unwrap_or("dependencies");
+            let declared = &pkg[field][&name];
+            meta[field][name] = if declared.as_str().is_some_and(|s| legacy_spec(s) == spec) {
+                declared.clone()
+            } else {
+                spec
+            };
+        }
+        *record = meta;
+    }
+    Ok(())
+}
+
 pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
     let mut packages = Map::new();
     let mut root = json!({});
@@ -80,10 +182,20 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             if let Some(source) = dep["version"].as_str().filter(|v| v.starts_with("file:")) {
                 let path = &source["file:".len()..];
                 if !is_tarball(source) {
-                    return Err(Error::new(
-                        "ENOTSUP",
-                        "Legacy directory conversion is unsupported",
-                    ));
+                    let target = link_target(source)?;
+                    if target.is_empty() && data["name"] != name.as_str() {
+                        return Err(Error::new("EINVALIDLOCATION", source));
+                    }
+                    packages.insert(loc, json!({"resolved":target, "link":true}));
+                    if !target.is_empty() {
+                        let mut member = crate::Node::new(&target, json!({}))?.package;
+                        if let Some(requires) = dep.get("requires") {
+                            member["requires"] = requires.clone();
+                        }
+                        packages.insert(target.clone(), member);
+                        pending.push((target, dep));
+                    }
+                    continue;
                 }
                 if path.starts_with('/')
                     || path.contains(['\\', ':', '\0'])
@@ -270,14 +382,25 @@ impl Tree {
         let mut locations: Vec<_> = self
             .inventory
             .iter()
-            .filter(|(loc, _)| loc.starts_with("node_modules/"))
+            .filter(|(_, node)| !node.is_top())
             .collect();
-        locations.sort_by_key(|(loc, _)| std::cmp::Reverse(loc.matches('/').count()));
+        // Descendants of a workspace are physically under its target, but
+        // serialized as children of the link in v1.
+        locations.sort_by_key(|(loc, _)| {
+            std::cmp::Reverse(
+                loc.matches("node_modules/").count()
+                    + usize::from(!loc.starts_with("node_modules/")),
+            )
+        });
+        let mut root_link = None;
         for (location, node) in locations {
             let meta = &packages[location];
             let mut legacy = json!({});
             if let Some(target) = &node.target {
                 legacy["version"] = format!("file:{target}").into();
+                if target.is_empty() {
+                    root_link = Some(node.name.clone());
+                }
             } else {
                 // buildLegacyLockfile selects the nearest incoming declaration.
                 // A direct tarball stores its URL in version even if its path
@@ -351,13 +474,16 @@ impl Tree {
                         } else {
                             &e.spec
                         };
-                        (name.clone(), spec.clone().into())
+                        (name.clone(), legacy_spec(spec).into())
                     })
                     .collect();
                 requires.sort_keys();
                 legacy["requires"] = Value::Object(requires);
             }
-            if let Some(mut nested) = children.shift_remove(location) {
+            if let Some(mut nested) = (!depender.location.is_empty())
+                .then(|| children.shift_remove(&depender.location))
+                .flatten()
+            {
                 if let Some(map) = nested.as_object_mut() {
                     map.sort_keys();
                 }
@@ -377,6 +503,15 @@ impl Tree {
         }
         let mut result = root.as_object().unwrap().clone();
         result.sort_keys();
+        // The root may itself be linked from a workspace. npm repeats
+        // its direct children once and skips the already-visited target.
+        if let Some(name) = root_link {
+            let mut nested = result.clone();
+            nested.shift_remove(&name);
+            if !nested.is_empty() {
+                result[&name]["dependencies"] = Value::Object(nested);
+            }
+        }
         Ok(result)
     }
 }
