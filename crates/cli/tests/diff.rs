@@ -106,3 +106,104 @@ fn single_spec_compares_to_project() {
     assert!(out.contains("diff --git before/index.js after/index.js"));
     assert!(out.contains("new file mode 100644"));
 }
+
+// npm/cli test/lib/commands/diff.js uses a registry mock. Reproduce its
+// package contents on disk so these snapshots stay independent of a network.
+fn versions() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for version in ["2.0.0", "3.0.0"] {
+        let root = dir.path().join(version);
+        fs::create_dir(&root).unwrap();
+        let code = (0..50)
+            .map(|i| {
+                if i == 20 {
+                    format!("20{version}")
+                } else {
+                    i.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(root.join("index.js"), code).unwrap();
+        fs::write(
+            root.join("package.json"),
+            format!("{{\n  \"name\": \"bar\",\n  \"version\": \"{version}\"\n}}\n"),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+#[test]
+fn name_only_snapshot() {
+    let dir = versions();
+    assert_eq!(
+        run(
+            dir.path(),
+            &[
+                "diff",
+                "--diff=./2.0.0",
+                "--diff=./3.0.0",
+                "--diff-name-only"
+            ],
+            true
+        ),
+        "index.js\npackage.json\n"
+    );
+}
+
+#[test]
+fn diff_options_snapshot() {
+    let dir = versions();
+    let out = run(
+        dir.path(),
+        &[
+            "diff",
+            "--diff=./2.0.0",
+            "--diff=./3.0.0",
+            "--diff-unified=5",
+            "--diff-ignore-all-space",
+            "--diff-dst-prefix=foo/",
+            "--diff-src-prefix=bar/",
+            "--diff-text",
+        ],
+        true,
+    );
+    assert_eq!(out, include_str!("fixtures/diff-options.txt"));
+}
+
+#[test]
+fn too_many_diff_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args(["diff", "--diff=a", "--diff=b", "--diff=c"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Can't use more than two --diff arguments.")
+    );
+}
+
+#[test]
+fn color_and_text_switches() {
+    let dir = versions();
+    let opts = ["diff", "--diff=./2.0.0", "--diff=./3.0.0"];
+    let plain = run(
+        dir.path(),
+        &[&opts[..], &["--diff-text", "--no-color"]].concat(),
+        true,
+    );
+    assert_eq!(
+        plain,
+        run(
+            dir.path(),
+            &[&opts[..], &["-a", "--color=false"]].concat(),
+            true
+        )
+    );
+    assert!(!plain.contains('\x1b'));
+    let colored = run(dir.path(), &[&opts[..], &["--color=always"]].concat(), true);
+    assert!(colored.contains("\x1b["), "{colored:?}");
+}

@@ -6,7 +6,39 @@ use modpkg_node_semver::{Options, SemVer};
 use serde_json::{Map, Value, json};
 use std::path::{Component, Path};
 
-fn normalize_bin(data: &mut Value, root: Option<&Path>) -> Result<(), String> {
+const NORMALIZE_STEPS: &[&str] = &[
+    "_attributes",
+    "_id",
+    "bundledDependencies",
+    "bundleDependencies",
+    "overrides",
+    "optionalDedupe",
+    "scripts",
+    "funding",
+    "bin",
+    "binDir",
+];
+const SYNC_STEPS: &[&str] = &[
+    "_id",
+    "bundledDependencies",
+    "bundleDependencies",
+    "overrides",
+    "optionalDedupe",
+    "scripts",
+    "funding",
+];
+
+macro_rules! change {
+    ($changes:expr, $($args:tt)*) => {
+        if let Some(log)=$changes.as_deref_mut(){log.push(format!($($args)*));}
+    };
+}
+
+fn normalize_bin(
+    data: &mut Value,
+    root: Option<&Path>,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
     if let Some(root) = root
         && data["bin"].is_null()
         && let Some(dir) = data["directories"]["bin"]
@@ -45,11 +77,50 @@ fn normalize_bin(data: &mut Value, root: Option<&Path>) -> Result<(), String> {
         }
         data["bin"] = result.into();
     } else if data.get("bin").is_some() {
+        if data["bin"].is_array() || data["bin"].is_string() && data["name"].is_string() {
+            change!(changes, r#""bin" was converted to an object"#);
+        }
         let bins: Map<_, _> = modpkg_bin_links::bins(data)
             .into_iter()
             .map(|(k, p)| (k, Value::String(p.to_string_lossy().replace('\\', "/"))))
             .collect();
+        if let Some(log) = changes.as_deref_mut() {
+            let mut entry = |key: &str, value: &Value| {
+                let base = key
+                    .trim_end_matches(['/', '\\', ':'])
+                    .rsplit(['/', '\\', ':'])
+                    .next()
+                    .unwrap_or_default();
+                let Some(target) = bins.get(base).filter(|_| value.is_string()) else {
+                    log.push(format!(r#"removed invalid "bin[{key}]""#));
+                    return;
+                };
+                if base != key {
+                    log.push(format!(r#""bin[{key}]" was renamed to "bin[{base}]""#));
+                }
+                if base != key || target != value {
+                    let target = target.as_str().unwrap_or_default();
+                    log.push(format!(
+                        r#""bin[{base}]" script name {target} was invalid and removed"#
+                    ));
+                }
+            };
+            match &data["bin"] {
+                Value::Object(map) => {
+                    for (key, value) in map {
+                        entry(key, value)
+                    }
+                }
+                value if value.is_string() && data["name"].is_string() => {
+                    entry(data["name"].as_str().unwrap(), value)
+                }
+                _ => (),
+            }
+        }
         if bins.is_empty() {
+            if data["bin"].is_object() || data["bin"].is_array() {
+                change!(changes, r#"empty "bin" was removed"#);
+            }
             data.as_object_mut().unwrap().shift_remove("bin");
         } else {
             data["bin"] = bins.into();
@@ -58,10 +129,34 @@ fn normalize_bin(data: &mut Value, root: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
-fn bundles(data: &mut Map<String, Value>) {
+fn bundles(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>) {
     let Some(bundle) = data.get("bundleDependencies") else {
         return;
     };
+    match bundle {
+        Value::Bool(false) => {
+            change!(
+                changes,
+                r#""bundleDependencies" was changed from "false" to "[]""#
+            );
+        }
+        Value::Bool(true) => {
+            change!(
+                changes,
+                r#""bundleDependencies" was auto-populated from "dependencies""#
+            );
+        }
+        Value::Object(_) => {
+            change!(
+                changes,
+                r#""bundleDependencies" was changed from an object to an array"#
+            );
+        }
+        Value::Array(_) => return,
+        _ => {
+            change!(changes, r#""bundleDependencies" was removed"#);
+        }
+    }
     let deps = match bundle {
         Value::Bool(false) => vec![],
         Value::Bool(true) => data
@@ -80,14 +175,21 @@ fn bundles(data: &mut Map<String, Value>) {
     data.insert("bundleDependencies".into(), json!(deps));
 }
 
-fn scripts(data: &mut Map<String, Value>, fix: bool) {
+fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Vec<String>>) {
     let Some(map) = data.get_mut("scripts").and_then(Value::as_object_mut) else {
-        data.shift_remove("scripts");
+        if data.shift_remove("scripts").is_some() {
+            change!(changes, r#"Removed invalid "scripts""#);
+        }
         return;
     };
-    map.retain(|_, v| v.is_string());
+    map.retain(|key, v| {
+        if !v.is_string() {
+            change!(changes, r#"Invalid scripts."{key}" was removed"#);
+        }
+        v.is_string()
+    });
     if fix {
-        for v in map.values_mut() {
+        for (key, v) in map {
             let s = v.as_str().unwrap();
             let path = s
                 .strip_prefix("./")
@@ -99,6 +201,10 @@ fn scripts(data: &mut Map<String, Value>, fix: bool) {
                 .and_then(|s| s.strip_prefix(".bin"))
                 .and_then(|s| s.strip_prefix(['/', '\\']))
             {
+                change!(
+                    changes,
+                    r#"scripts entry "{key}" was fixed to remove node_modules/.bin reference"#
+                );
                 *v = rest.into()
             }
         }
@@ -187,59 +293,104 @@ fn dependencies(data: &mut Map<String, Value>) {
 impl PackageJson {
     /// The synchronous normalization path preserves upstream metadata.
     pub fn sync_normalize(&mut self) -> Result<(), String> {
+        self.normalize_steps(SYNC_STEPS, None)
+    }
+    pub fn sync_normalize_with_changes(&mut self, changes: &mut Vec<String>) -> Result<(), String> {
+        self.normalize_steps(SYNC_STEPS, Some(changes))
+    }
+    pub fn normalize(&mut self) -> Result<(), String> {
+        self.normalize_steps(NORMALIZE_STEPS, None)
+    }
+    pub fn normalize_with_changes(&mut self, changes: &mut Vec<String>) -> Result<(), String> {
+        self.normalize_steps(NORMALIZE_STEPS, Some(changes))
+    }
+    pub fn normalize_steps(
+        &mut self,
+        steps: &[&str],
+        mut changes: Option<&mut Vec<String>>,
+    ) -> Result<(), String> {
+        let has = |name: &str| steps.contains(&name);
         let data = self
             .content
             .as_object_mut()
             .ok_or("Can not normalize without content")?;
-        if let (Some(name), Some(version)) = (
-            data.get("name").and_then(Value::as_str),
-            data.get("version").and_then(Value::as_str),
-        ) && !name.is_empty()
+        if has("_attributes") {
+            data.retain(|key, _| {
+                if key.starts_with('_') {
+                    change!(changes, r#""{key}" was removed"#);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if has("_id")
+            && let (Some(name), Some(version)) = (
+                data.get("name").and_then(Value::as_str),
+                data.get("version").and_then(Value::as_str),
+            )
+            && !name.is_empty()
             && !version.is_empty()
         {
+            change!(changes, r#""_id" was set to {name}@{version}"#);
             data.insert("_id".into(), format!("{name}@{version}").into());
         }
-        if let Some(value) = data.shift_remove("bundledDependencies") {
-            data.entry("bundleDependencies").or_insert(value);
-        }
-        bundles(data);
-        if !data
-            .get("overrides")
-            .and_then(Value::as_object)
-            .is_some_and(|v| !v.is_empty())
+        if has("bundledDependencies")
+            && let Some(value) = data.shift_remove("bundledDependencies")
+            && !data.contains_key("bundleDependencies")
         {
+            change!(changes, r#"Deleted incorrect "bundledDependencies""#);
+            data.insert("bundleDependencies".into(), value);
+        }
+        if has("bundleDependencies") {
+            bundles(data, changes.as_deref_mut());
+        }
+        if has("overrides")
+            && let Some(value) = data.get("overrides")
+            && !value.as_object().is_some_and(|v| !v.is_empty())
+        {
+            if value.is_object() {
+                change!(changes, r#"Empty "overrides" was removed"#);
+            } else {
+                change!(changes, r#""overrides" was removed (must be an object)"#);
+            }
             data.shift_remove("overrides");
         }
-        if let Some(optional) = data.get("optionalDependencies").and_then(Value::as_object) {
+        if has("optionalDedupe")
+            && let Some(optional) = data.get("optionalDependencies").and_then(Value::as_object)
+        {
             let names = optional.keys().cloned().collect::<Vec<_>>();
             if let Some(deps) = data.get_mut("dependencies").and_then(Value::as_object_mut) {
                 for name in names {
+                    change!(changes, r#"optionalDependencies."{name}" was removed"#);
                     deps.shift_remove(&name);
                 }
                 if deps.is_empty() {
+                    change!(changes, r#"Empty "optionalDependencies" was removed"#);
                     data.shift_remove("dependencies");
                 }
             }
         }
-        scripts(data, false);
-        if let Some(url) = data
-            .get("funding")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+        if has("scripts") || has("scriptpath") {
+            scripts(data, has("scriptpath"), changes.as_deref_mut());
+        }
+        if has("funding")
+            && let Some(url) = data
+                .get("funding")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
         {
+            change!(
+                changes,
+                r#""funding" was changed to an object with a url attribute"#
+            );
             data.insert("funding".into(), json!({"url":url}));
         }
+        if has("bin") || has("binDir") || has("binRefs") {
+            let root = self.filename.parent().filter(|_| has("binDir"));
+            normalize_bin(&mut self.content, root, changes)?;
+        }
         Ok(())
-    }
-
-    pub fn normalize(&mut self) -> Result<(), String> {
-        let data = self
-            .content
-            .as_object_mut()
-            .ok_or("Can not normalize without content")?;
-        data.retain(|key, _| !key.starts_with('_'));
-        normalize_bin(&mut self.content, self.filename.parent())?;
-        self.sync_normalize()
     }
 
     pub fn fix(&mut self) -> Result<(), String> {
@@ -247,7 +398,7 @@ impl PackageJson {
         if !next.is_object() {
             return Err("Can not normalize without content".into());
         }
-        normalize_bin(&mut next, None)?;
+        normalize_bin(&mut next, None, None)?;
         let name = match &next["name"] {
             Value::String(s) => s.trim(),
             Value::Null | Value::Bool(false) => "",
@@ -274,8 +425,8 @@ impl PackageJson {
         next["version"] = version.into();
         repository(&mut next);
         let data = next.as_object_mut().unwrap();
-        bundles(data);
-        scripts(data, true);
+        bundles(data, None);
+        scripts(data, true, None);
         dependencies(data);
         self.content = next;
         Ok(())

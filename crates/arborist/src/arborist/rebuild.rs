@@ -166,7 +166,25 @@ impl Tree {
         if options.strict_allow_scripts && !report.unreviewed.is_empty() {
             return Err(Error::new(
                 "ESTRICTALLOWSCRIPTS",
-                format!("Unreviewed scripts: {}", report.unreviewed.join(", ")),
+                format!(
+                    "Unreviewed scripts: {}",
+                    reviewed
+                        .iter()
+                        .filter(|(task, _)| report.unreviewed.contains(&task.location))
+                        .map(|(task, _)| {
+                            let install = RunOptions::new(&task.path, "install");
+                            if script_command(&install, &task.manifest) == Some("node-gyp rebuild")
+                            {
+                                let name = task.manifest["name"].as_str().unwrap_or(&task.location);
+                                let version = task.manifest["version"].as_str().unwrap_or("");
+                                format!("{name}@{version} (install: node-gyp rebuild)")
+                            } else {
+                                task.location.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             ));
         }
         for link in [false, true] {

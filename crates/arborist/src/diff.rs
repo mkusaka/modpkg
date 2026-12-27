@@ -14,7 +14,7 @@ pub(crate) fn same_declarations(a: &Value, b: &Value) -> bool {
     a == b || (empty(a) && empty(b))
 }
 
-fn same_source(a: &Value, b: &Value) -> bool {
+pub(crate) fn same_source(a: &Value, b: &Value) -> bool {
     fn integrity(pkg: &Value) -> Option<&str> {
         pkg["integrity"]
             .as_str()

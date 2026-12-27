@@ -1,0 +1,5 @@
+[
+  ["cli","test/lib/commands/diff.js",937,"using --name-only option","tests/diff.rs::name_only_snapshot"],
+  ["cli","test/lib/commands/diff.js",944,"using diff option","tests/diff.rs::diff_options_snapshot"],
+  ["cli","test/lib/commands/diff.js",958,"too many args","tests/diff.rs::too_many_diff_arguments"]
+]

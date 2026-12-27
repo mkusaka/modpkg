@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 1571, "reify from old package-lock with bins", "tests/legacy_inflate.rs::reify_from_old_package_lock_with_bins"]
+]

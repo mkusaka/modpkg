@@ -3,7 +3,7 @@ use super::{Options, untar::Source};
 use similar::{Algorithm, DiffTag, capture_diff_slices, group_diff_ops};
 use std::{fmt::Write, path::Path, sync::OnceLock};
 
-fn binary(name: &str) -> bool {
+pub(super) fn binary(name: &str) -> bool {
     // sindresorhus/binary-extensions v3.1.0. See LICENSE.binary-extensions.
     static EXTENSIONS: OnceLock<Vec<&'static str>> = OnceLock::new();
     let list = EXTENSIONS.get_or_init(|| {
@@ -88,12 +88,13 @@ pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
             writeln!(out, "{name}").unwrap();
             continue;
         }
+        let start = out.len();
         let a = format!("{}{name}", opts.src_prefix);
         let b = format!("{}{name}", opts.dst_prefix);
         writeln!(out, "diff --git {a} {b}").unwrap();
         let mut mode = "";
         match (left, right) {
-            (Some(l), Some(r)) if l.mode == r.mode => mode = l.mode,
+            (Some(l), Some(r)) if l.mode == r.mode => mode = &l.mode,
             (Some(l), Some(r)) => {
                 writeln!(out, "old mode {}\nnew mode {}", l.mode, r.mode).unwrap()
             }
@@ -103,15 +104,49 @@ pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
         }
         writeln!(
             out,
-            "index {}{}..{}{} {mode}\n--- {a}\n+++ {b}",
+            "index {}{}..{}{} {mode}",
             opts.tag_prefix, before.version, opts.tag_prefix, after.version
         )
         .unwrap();
+        let print = opts.text || !binary(name);
+        if a == b && print {
+            writeln!(out, "Index: {a}").unwrap();
+        }
+        writeln!(out, "--- {a}\n+++ {b}").unwrap();
+        let header_end = out.len();
         let old = left.map_or(&[][..], |f| f.data.as_slice());
         let new = right.map_or(&[][..], |f| f.data.as_slice());
-        if opts.text || !binary(name) && !old.contains(&0) && !new.contains(&0) {
+        if print {
             patch(&mut out, old, new, opts);
+        }
+        if opts.color {
+            let body = out.split_off(header_end);
+            let header = out.split_off(start);
+            color_lines(&mut out, &header, true);
+            color_lines(&mut out, &body, false);
         }
     }
     out.trim_end().into()
+}
+
+fn color_lines(out: &mut String, text: &str, header: bool) {
+    for part in text.split_inclusive(['\n', '\r']) {
+        let line = part.trim_end_matches(['\n', '\r']);
+        let code = if header {
+            34
+        } else if line.starts_with("@@") {
+            36
+        } else if line.starts_with('-') {
+            31
+        } else if line.starts_with('+') {
+            32
+        } else {
+            0
+        };
+        if code > 0 && !line.is_empty() {
+            write!(out, "\x1b[{code}m{line}\x1b[39m{}", &part[line.len()..]).unwrap();
+        } else {
+            out.push_str(part);
+        }
+    }
 }

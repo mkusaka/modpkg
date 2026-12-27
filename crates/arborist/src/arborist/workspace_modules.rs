@@ -163,3 +163,38 @@ pub(super) fn publish(
     }
     Ok(())
 }
+
+/// npm ci empties the existing directories before root preinstall. Check
+/// every directory before removing anything, and never traverse symlinks.
+pub(super) fn clean(root: &Path, workspaces: &BTreeSet<String>) -> Result<(), Error> {
+    check(root, workspaces)?;
+    let mut directories = Vec::new();
+    for path in
+        std::iter::once(root.to_owned()).chain(workspaces.iter().map(|name| root.join(name)))
+    {
+        let modules = path.join("node_modules");
+        if directory(&modules)? {
+            directories.push(modules);
+        }
+    }
+    for modules in directories {
+        for entry in fs::read_dir(&modules).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let kind = entry.file_type().map_err(io_error)?;
+            if kind.is_dir() {
+                fs::remove_dir_all(entry.path()).map_err(io_error)?;
+            } else {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::FileTypeExt;
+                    if kind.is_symlink_dir() {
+                        fs::remove_dir(entry.path()).map_err(io_error)?;
+                        continue;
+                    }
+                }
+                fs::remove_file(entry.path()).map_err(io_error)?;
+            }
+        }
+    }
+    Ok(())
+}

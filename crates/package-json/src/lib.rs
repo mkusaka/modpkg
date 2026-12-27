@@ -11,10 +11,11 @@ use std::{
 };
 
 mod normalize;
+mod sort;
 mod update_dependencies;
 pub use update_dependencies::update_dependencies;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PackageJson {
     pub content: Value,
     pub filename: PathBuf,
@@ -53,6 +54,26 @@ fn format(input: &str) -> (&str, &str) {
 }
 
 impl PackageJson {
+    /// Create a detached manifest. It has no filesystem context and cannot be saved.
+    pub fn from_content(content: Value) -> Result<Self, String> {
+        if !content.is_object() {
+            return Err("Content data must be an object".into());
+        }
+        Ok(Self {
+            content,
+            ..Self::default()
+        })
+    }
+
+    /// Equivalent to load(path, { create: true }). Only create missing files.
+    pub fn load_or_create(dir: &Path) -> Result<Self, String> {
+        let path = dir.join("package.json");
+        match path.try_exists() {
+            Ok(false) => Ok(Self::create(dir)),
+            _ => Self::load_file(&path),
+        }
+    }
+
     pub fn load(dir: &Path) -> Result<Self, String> {
         Self::load_file(&dir.join("package.json"))
     }
@@ -60,8 +81,10 @@ impl PackageJson {
     /// Read a manifest or lockfile with its original indentation and line endings.
     pub fn load_file(filename: &Path) -> Result<Self, String> {
         let filename = filename.to_owned();
-        let data = fs::read_to_string(&filename)
-            .map_err(|e| format!("Could not read package.json: {e}"))?;
+        let data = fs::read_to_string(&filename).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => format!("ENOENT: Could not read package.json: {e}"),
+            _ => format!("Could not read package.json: {e}"),
+        })?;
         let content = parse(&data)?;
         Ok(Self {
             filename,
@@ -79,6 +102,9 @@ impl PackageJson {
     }
 
     pub fn update(&mut self, changes: &Value) -> Result<(), String> {
+        if !self.content.is_object() {
+            return Err("Can not update without content. Please load or create".into());
+        }
         let mut next = self.content.clone();
         let fields = changes
             .as_object()
@@ -138,6 +164,9 @@ impl PackageJson {
     }
 
     pub fn save(&mut self) -> io::Result<()> {
+        if self.filename.as_os_str().is_empty() {
+            return Err(io::Error::other("No package.json to save to"));
+        }
         let text = self.render().map_err(io::Error::other)?;
         let parent = self.filename.parent().unwrap_or(Path::new("."));
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;

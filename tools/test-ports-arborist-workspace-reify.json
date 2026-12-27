@@ -1,0 +1,11 @@
+[
+  ["arborist", "test/arborist/reify.js", 1453, "reify simple-workspaces", "tests/reify_workspace_fixtures.rs::simple_workspaces_and_lockfile"],
+  ["arborist", "test/arborist/reify.js", 1511, "reify workspaces lockfile", "tests/reify_workspace_fixtures.rs::simple_workspaces_and_lockfile"],
+  ["arborist", "test/arborist/reify.js", 567, "link deps already in place", "tests/reify_workspace_fixtures.rs::existing_and_new_link_dependencies"],
+  ["arborist", "test/arborist/reify.js", 572, "create link deps", "tests/reify_workspace_fixtures.rs::existing_and_new_link_dependencies"],
+  ["arborist", "test/arborist/reify.js", 1478, "default", "tests/reify_workspace_fixtures.rs::omit_conflicting_workspace_dev_dependencies"],
+  ["arborist", "test/arborist/reify.js", 1525, "reify workspaces bin files", "tests/reify_workspace_fixtures.rs::workspace_bins_include_files_generated_during_preinstall"],
+  ["arborist", "test/arborist/reify.js", 2271, "running lifecycle scripts of unchanged link nodes on reify", "tests/reify_workspace_fixtures.rs::unchanged_link_still_runs_approved_lifecycle_scripts"],
+  ["arborist", "test/arborist/reify.js", 1518, "reify workspaces with overrides", "tests/reify_workspace_fixtures.rs::workspace_lock_preserves_root_override"],
+  ["arborist", "test/arborist/reify.js", 1556, "add new workspaces dep", "tests/reify_workspace_fixtures.rs::add_dependency_to_existing_workspace"]
+]

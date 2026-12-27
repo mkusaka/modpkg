@@ -6,31 +6,88 @@ use std::{collections::HashMap, fs, path::Path};
 
 #[derive(PartialEq, Eq)]
 pub struct File {
-    pub mode: &'static str,
+    pub mode: String,
     pub data: Vec<u8>,
 }
+#[derive(Default)]
 pub struct Source {
+    pub name: Option<String>,
     pub version: String,
     pub files: Vec<String>,
     pub refs: HashMap<String, File>,
 }
 
+#[cfg(test)]
 pub fn read(raw: &str, cwd: &Path, files: &[String]) -> Result<Source, String> {
+    read_with(raw, cwd, files, &|_, _| {
+        Err("unexpected registry request".into())
+    })
+}
+
+pub fn read_with(
+    raw: &str,
+    cwd: &Path,
+    files: &[String],
+    fetch: &impl Fn(&str, &str) -> Result<crate::RegistryTarball, String>,
+) -> Result<Source, String> {
     let spec = npa(raw, cwd).map_err(|e| e.to_string())?;
+    let mut filters = vec![];
+    for name in files {
+        let pattern = name.replace('\\', "/");
+        let pattern = pattern
+            .strip_prefix("./")
+            .or_else(|| pattern.strip_prefix('.'))
+            .unwrap_or(&pattern)
+            .to_owned();
+        let glob = GlobBuilder::new(&pattern)
+            .literal_separator(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        filters.push((pattern, glob.compile_matcher()));
+    }
+    let include = |name: &str| {
+        filters.is_empty()
+            || filters.iter().any(|(pattern, glob)| {
+                name.starts_with(pattern)
+                    || glob.is_match(name)
+                    || pattern.starts_with('*')
+                        && Path::new(name)
+                            .file_name()
+                            .is_some_and(|s| glob.is_match(s))
+            })
+    };
+    // Trust only an explicitly named registry spec. This is the Rust
+    // equivalent of npm's _from check, performed before resolving a URL.
+    let spec = spec.sub_spec.as_deref().unwrap_or(&spec);
+    if spec.registry == Some(true) && matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag) {
+        let name = spec
+            .name
+            .as_deref()
+            .ok_or("EUSAGE: expected a named registry package")?;
+        let fetched = fetch(name, &spec.raw_spec)?;
+        let source = crate::archive::read_from(&fetched.bytes[..], include)
+            .map_err(|e| format!("EDIFFUNTAR: {e}"))?;
+        if source.name.as_deref() != Some(name) || source.version != fetched.version {
+            return Err(
+                "EMANIFESTMISMATCH: downloaded tarball does not match registry metadata".into(),
+            );
+        }
+        return Ok(source);
+    }
     let path = Path::new(spec.fetch_spec.as_deref().ok_or("Missing diff path")?);
-    let temp;
     let root = match spec.kind {
         Kind::Directory => path.canonicalize().map_err(|e| e.to_string())?,
         Kind::File => {
             if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
                 return Err("Expected regular tarball file".into());
             }
-            let bytes = fs::read(path).map_err(|e| e.to_string())?;
-            temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-            modpkg_pacote::extract(&bytes, temp.path()).map_err(|e| format!("EDIFFUNTAR: {e}"))?;
-            temp.path().canonicalize().map_err(|e| e.to_string())?
+            return crate::archive::read(path, include).map_err(|e| format!("EDIFFUNTAR: {e}"));
         }
-        _ => return Err("ENOTSUP: diff supports local directories or gzip tarballs".into()),
+        _ => {
+            return Err(
+                "ENOTSUP: expected a local directory, tarball or named registry package".into(),
+            );
+        }
     };
     if !root
         .join("package.json")
@@ -41,31 +98,21 @@ pub fn read(raw: &str, cwd: &Path, files: &[String]) -> Result<Source, String> {
     }
     let pkg = PackageJson::load(&root)?.content;
     let mut source = Source {
+        name: pkg["name"].as_str().map(str::to_owned),
         version: pkg["version"].as_str().unwrap_or("undefined").into(),
         files: vec![],
         refs: HashMap::new(),
     };
-    let mut filters = vec![];
-    for name in files {
-        let pattern = name.trim_start_matches("./").replace('\\', "/");
-        let glob = GlobBuilder::new(&pattern)
-            .literal_separator(true)
-            .build()
-            .map_err(|e| e.to_string())?;
-        filters.push((pattern, glob.compile_matcher()));
-    }
     let bins = modpkg_npm_packlist::bins(&pkg);
-    for name in modpkg_npm_packlist::packlist(&root, &pkg).map_err(|e| e.to_string())? {
-        if !filters.is_empty()
-            && !filters.iter().any(|(pattern, glob)| {
-                name.starts_with(pattern)
-                    || glob.is_match(&name)
-                    || pattern.starts_with('*')
-                        && Path::new(&name)
-                            .file_name()
-                            .is_some_and(|s| glob.is_match(s))
-            })
-        {
+    let mut paths = modpkg_npm_packlist::packlist(&root, &pkg).map_err(|e| e.to_string())?;
+    if installed(path) {
+        // Installed contents use directory order, not packlist's
+        // extension-based ordering. Do not run prepare or include peers.
+        paths.retain(|name| !name.starts_with("node_modules/"));
+        paths.sort();
+    }
+    for name in paths {
+        if !include(&name) {
             continue;
         }
         let path = root.join(&name);
@@ -90,8 +137,30 @@ pub fn read(raw: &str, cwd: &Path, files: &[String]) -> Result<Source, String> {
         };
         let mode = if executable { "100755" } else { "100644" };
         let data = fs::read(path).map_err(|e| e.to_string())?;
-        source.refs.insert(name.clone(), File { mode, data });
+        source.refs.insert(
+            name.clone(),
+            File {
+                mode: mode.into(),
+                data,
+            },
+        );
         source.files.push(name);
     }
     Ok(source)
+}
+
+fn installed(path: &Path) -> bool {
+    let Some(mut parent) = path.parent() else {
+        return false;
+    };
+    if parent
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('@'))
+    {
+        let Some(grandparent) = parent.parent() else {
+            return false;
+        };
+        parent = grandparent;
+    }
+    parent.ends_with("node_modules")
 }

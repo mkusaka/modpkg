@@ -1,0 +1,79 @@
+{
+  "clean up bundleDependencies change name if bundleDependencies is not present": [
+    "Deleted incorrect \"bundledDependencies\""
+  ],
+  "clean up bundleDependencies dont array-ify if its an array already": [],
+  "clean up bundleDependencies handle bundleDependencies object": [
+    "\"bundleDependencies\" was changed from an object to an array"
+  ],
+  "clean up bundleDependencies handle bundleDependencies: false": [
+    "\"bundleDependencies\" was changed from \"false\" to \"[]\""
+  ],
+  "clean up bundleDependencies handle bundleDependencies: true": [
+    "\"bundleDependencies\" was auto-populated from \"dependencies\""
+  ],
+  "clean up bundleDependencies handle bundleDependencies: true with no deps": [
+    "\"bundleDependencies\" was auto-populated from \"dependencies\""
+  ],
+  "clean up bundleDependencies handle bundledDependencies: true": [
+    "Deleted incorrect \"bundledDependencies\"",
+    "\"bundleDependencies\" was auto-populated from \"dependencies\""
+  ],
+  "clean up overrides no-op when overrides is absent": [],
+  "clean up overrides preserve a non-empty overrides object as-is": [],
+  "clean up overrides remove empty overrides object": [
+    "Empty \"overrides\" was removed"
+  ],
+  "clean up overrides remove overrides when set to a string": [
+    "\"overrides\" was removed (must be an object)"
+  ],
+  "clean up overrides remove overrides when set to an array": [
+    "\"overrides\" was removed (must be an object)"
+  ],
+  "clean up overrides remove overrides when set to false": [
+    "\"overrides\" was removed (must be an object)"
+  ],
+  "clean up overrides remove overrides when set to null": [
+    "\"overrides\" was removed (must be an object)"
+  ],
+  "clean up scripts delete non-object scripts": [
+    "Removed invalid \"scripts\""
+  ],
+  "clean up scripts delete non-string script targets": [
+    "Invalid scripts.\"bar\" was removed",
+    "Invalid scripts.\"baz\" was removed"
+  ],
+  "cleanup bins delete string bin when no name": [],
+  "cleanup bins handle string when a name is set": [
+    "\"bin\" was converted to an object"
+  ],
+  "cleanup bins remove non-object bin": [],
+  "cleanup bins remove non-string bin values": [
+    "removed invalid \"bin[y]\"",
+    "removed invalid \"bin[z]\""
+  ],
+  "convert funding string to object": [
+    "\"funding\" was changed to an object with a url attribute"
+  ],
+  "dedupe optional deps out of regular deps choose optional deps in conflict, leaving populated dependencies": [
+    "optionalDependencies.\"whowins\" was removed"
+  ],
+  "dedupe optional deps out of regular deps choose optional deps in conflict, removing empty dependencies": [
+    "optionalDependencies.\"whowins\" was removed",
+    "Empty \"optionalDependencies\" was removed"
+  ],
+  "dedupe optional deps out of regular deps do not create regular deps if only optional specified": [],
+  "directories.bin": [],
+  "normalize bin": [],
+  "set _id if name and version set": [
+    "\"_id\" was set to a@1.2.3"
+  ],
+  "skipping steps": [],
+  "strip _fields": [
+    "\"_lodash\" was removed",
+    "\"_id\" was set to underscore@1.2.3"
+  ],
+  "syncNormalize with opts": [
+    "\"_id\" was set to @npmcli/test@1.0.0-sync"
+  ]
+}

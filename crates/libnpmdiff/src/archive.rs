@@ -1,0 +1,96 @@
+//! Read an already packed archive in tar order. Packlist rules only apply
+//! while creating a tarball from a directory, never to published contents.
+use crate::untar::{File, Source};
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Read},
+    path::Path,
+};
+
+const LIMIT: u64 = 1024 * 1024 * 1024;
+
+pub(super) fn read(path: &Path, include: impl Fn(&str) -> bool) -> io::Result<Source> {
+    read_from(BufReader::new(fs::File::open(path)?), include)
+}
+pub(super) fn read_from(
+    mut file: impl BufRead,
+    include: impl Fn(&str) -> bool,
+) -> io::Result<Source> {
+    if file.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
+        unpack(flate2::read::GzDecoder::new(file), include)
+    } else {
+        unpack(file, include)
+    }
+}
+
+fn unpack(reader: impl Read, include: impl Fn(&str) -> bool) -> io::Result<Source> {
+    let mut archive = tar::Archive::new(reader.take(LIMIT + 1));
+    let mut source = Source::default();
+    let mut manifest = false;
+    for item in archive.entries()? {
+        let mut entry = item?;
+        let kind = entry.header().entry_type();
+        if kind.is_dir()
+            || kind.is_symlink()
+            || kind.is_hard_link()
+            || kind.is_pax_global_extensions()
+        {
+            continue;
+        }
+        if !kind.is_file() && !kind.is_contiguous() {
+            return Err(io::Error::other("unsupported archive entry"));
+        }
+        let raw = entry.path_bytes();
+        let path = std::str::from_utf8(&raw).map_err(io::Error::other)?;
+        let (prefix, name) = path
+            .split_once('/')
+            .ok_or_else(|| io::Error::other("missing package prefix"))?;
+        if prefix.is_empty()
+            || prefix == ".."
+            || path.contains(['\\', ':'])
+            || path.chars().any(char::is_control)
+            || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(io::Error::other("invalid tarball path"));
+        }
+        if name != "package.json" && !include(name) {
+            continue;
+        }
+        if entry.size() > LIMIT {
+            return Err(io::Error::other("unpacked size limit exceeded"));
+        }
+        let name = name.to_owned();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data)?;
+        if data.len() as u64 != entry.size() {
+            return Err(io::Error::other("truncated archive entry"));
+        }
+        if name == "package.json" {
+            let pkg: serde_json::Value = serde_json::from_slice(&data)?;
+            source.name = pkg["name"].as_str().map(str::to_owned);
+            source.version = pkg["version"].as_str().unwrap_or("undefined").to_owned();
+            manifest = true;
+            if !include(&name) {
+                continue;
+            }
+        }
+        let mode = format!("100{:o}", entry.header().mode()? & 0o7777);
+        if source
+            .refs
+            .insert(name.clone(), File { mode, data })
+            .is_none()
+        {
+            source.files.push(name);
+        }
+    }
+    // tar ends at a zero block, so explicitly consume and verify the gzip trailer.
+    let mut trailer = archive.into_inner();
+    io::copy(&mut trailer, &mut io::sink())?;
+    if trailer.limit() == 0 {
+        return Err(io::Error::other("unpacked size limit exceeded"));
+    }
+    if !manifest {
+        return Err(io::Error::other("missing package.json"));
+    }
+    Ok(source)
+}

@@ -654,6 +654,8 @@ fn audited_ci(runs: usize) {
                 _ => panic!("expected audit request"),
             }
         };
+        // On macOS an accepted socket inherits the listener mode.
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -707,4 +709,160 @@ fn reifies_audits_and_cleans() {
 #[test]
 fn repeat_reifies_audits_and_cleans() {
     audited_ci(2);
+}
+
+#[test]
+fn nested_member_ci_uses_root_lock_and_includes_workspace_dependencies() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let pkg = json!({"name":"root","workspaces":["packages/*"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+    for name in ["a", "b", "c"] {
+        let location = format!("packages/{name}");
+        let member = root.join(&location);
+        fs::create_dir_all(member.join("src")).unwrap();
+        let mut manifest = json!({"name":name,"version":"1.0.0"});
+        if name == "b" {
+            manifest["dependencies"] = json!({"c":"*"});
+        }
+        fs::write(member.join("package.json"), manifest.to_string()).unwrap();
+        lock["packages"][&location] = manifest;
+        lock["packages"][format!("node_modules/{name}")] = json!({"link":true,"resolved":location});
+    }
+    let bytes = lock.to_string();
+    fs::write(root.join("package-lock.json"), &bytes).unwrap();
+    invoke(&root.join("packages/b/src"), &["ci"]);
+    let hidden = read(root, "node_modules/.package-lock.json");
+    for member in ["b", "c"] {
+        assert!(
+            root.join(format!("node_modules/{member}/package.json"))
+                .is_file()
+        );
+        assert_eq!(
+            hidden["packages"][format!("node_modules/{member}")]["resolved"],
+            format!("packages/{member}")
+        );
+    }
+    assert!(hidden["packages"].get("packages/a").is_none());
+    assert!(!root.join("node_modules/a").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        bytes
+    );
+    assert!(
+        !root
+            .join("packages/b/node_modules/.package-lock.json")
+            .exists()
+    );
+}
+
+#[test]
+fn registry_tarball_is_allowed_with_remote_disabled() {
+    let tmp = audit_fixture();
+    invoke(
+        tmp.path(),
+        &["install", "--allow-remote=none", "--no-audit"],
+    );
+    assert_eq!(
+        read(tmp.path(), "node_modules/abbrev/package.json")["name"],
+        "abbrev"
+    );
+}
+
+#[test]
+fn strict_ci_json_excludes_lock_only_orphan() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"abbrev":"1.0.0"}});
+    let pkg = json!({"name":"project","version":"1.0.0","workspaces":["app"]});
+    fs::create_dir(root.join("app")).unwrap();
+    fs::write(root.join("app/package.json"), app.to_string()).unwrap();
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let meta = cached_package(root, "abbrev", json!({"version":"1.0.0"}));
+    let orphan = "app/node_modules/abbrev/node_modules/orphan";
+    let bytes=json!({"lockfileVersion":3,"packages":{
+        "":pkg,"app":app,"node_modules/app":{"resolved":"app","link":true},
+        "node_modules/abbrev":meta,
+        (orphan):{"version":"1.0.0","resolved":"https://registry.npmjs.org/orphan/-/orphan-1.0.0.tgz","hasInstallScript":true,"extraneous":true}
+    }}).to_string();
+    fs::write(root.join("package-lock.json"), &bytes).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "ci",
+            "--strict-allow-scripts",
+            "--offline",
+            "--cache",
+            "cache",
+            "--json",
+            "--no-fund",
+            "--no-audit",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("install-scripts"));
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(result.get("unreviewedScripts").is_none());
+    assert_eq!(
+        read(root, "node_modules/abbrev/package.json")["version"],
+        "1.0.0"
+    );
+    assert!(!root.join(orphan).exists());
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn strict_ci_rejects_gyp_discovered_after_extraction() {
+    let temp = fixture();
+    let root = temp.path();
+    let mut pkg = read(root, "package.json");
+    pkg["scripts"] = json!({"preinstall":"node check.cjs","install":"echo install >> events"});
+    fs::write(
+        root.join("check.cjs"),
+        r#"const fs = require('node:fs')
+if (fs.existsSync('node_modules/test-file')) process.exit(7)
+fs.writeFileSync('events', 'preinstall')
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let dir = root.join("tarballs/abbrev-1.0.0");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("binding.gyp"), "{}").unwrap();
+    let meta = cached_package(root, "abbrev", json!({"version":"1.0.0"}));
+    fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/abbrev":meta}}).to_string(),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "ci",
+            "--strict-allow-scripts",
+            "--no-audit",
+            "--offline",
+            "--cache",
+            "cache",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        message.contains("ESTRICTALLOWSCRIPTS")
+            && message.contains("abbrev@1.0.0 (install: node-gyp rebuild)"),
+        "{out:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "preinstall"
+    );
+    assert!(!root.join("node_modules/abbrev").exists());
+    assert!(!root.join("node_modules/test-file").exists());
 }

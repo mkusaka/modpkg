@@ -1,0 +1,1 @@
+[["cli","test/lib/commands/ci.js",418,"ci rejects a node-gyp script discovered after extraction","tests/ci.rs::strict_ci_rejects_gyp_discovered_after_extraction"]]

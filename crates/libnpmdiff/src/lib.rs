@@ -1,9 +1,11 @@
-//! Local directory and tarball cases from npm/cli workspaces/libnpmdiff.
+//! Local directory, tarball and registry comparisons from npm/cli workspaces/libnpmdiff.
+mod archive;
 mod format_diff;
 mod untar;
 use std::path::Path;
 
 pub struct Options {
+    pub color: bool,
     pub name_only: bool,
     pub unified: usize,
     pub ignore_space: bool,
@@ -16,6 +18,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            color: false,
             name_only: false,
             unified: 3,
             ignore_space: false,
@@ -29,10 +32,31 @@ impl Default for Options {
 }
 
 pub fn diff(specs: &[String], where_: &Path, opts: &Options) -> Result<String, String> {
+    diff_with_registry(specs, where_, opts, |_, _| {
+        Err("ENOTSUP: no registry transport configured".into())
+    })
+}
+
+/// Manifest metadata and integrity-verified bytes provided by the caller's
+/// registry transport. Direct URLs never reach this callback.
+pub struct RegistryTarball {
+    pub version: String,
+    pub bytes: Vec<u8>,
+}
+
+pub fn diff_with_registry(
+    specs: &[String],
+    where_: &Path,
+    opts: &Options,
+    fetch: impl Fn(&str, &str) -> Result<RegistryTarball, String>,
+) -> Result<String, String> {
     let [a, b] = specs else {
         return Err("EDIFFARGS: libnpmdiff needs two arguments to compare".into());
     };
-    let before = untar::read(a, where_, &opts.files)?;
-    let after = untar::read(b, where_, &opts.files)?;
+    let before = untar::read_with(a, where_, &opts.files, &fetch)?;
+    let after = untar::read_with(b, where_, &opts.files, &fetch)?;
     Ok(format_diff::format(&before, &after, opts))
 }
+
+#[cfg(test)]
+mod tests;

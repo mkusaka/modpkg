@@ -5,6 +5,7 @@ mod workspace_modules;
 pub use rebuild::RebuildReport;
 mod build_ideal_tree;
 mod dedupe;
+mod inflate;
 mod load_actual;
 mod load_virtual;
 pub(crate) mod local;
@@ -50,6 +51,7 @@ pub struct Arborist {
     script_env: std::collections::BTreeMap<String, String>,
     script_shell: Option<PathBuf>,
     foreground_scripts: bool,
+    clean_before_scripts: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
     pub path: PathBuf,
@@ -60,6 +62,13 @@ pub struct Arborist {
 }
 
 impl Arborist {
+    /// CLI clean installs expose an empty tree to lifecycle scripts. Keep
+    /// the library default transactional for callers managing their own tree.
+    pub fn with_clean_before_scripts(mut self) -> Self {
+        self.clean_before_scripts = true;
+        self
+    }
+
     /// Restrict extraction to an already resolved workspace closure. Keep
     /// the complete lock for validation, dependency flags and cleanup.
     pub fn with_frozen_locations(mut self, selected: std::collections::HashSet<String>) -> Self {
@@ -114,6 +123,7 @@ impl Arborist {
             script_env: Default::default(),
             script_shell: None,
             foreground_scripts: false,
+            clean_before_scripts: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
             removals: Default::default(),

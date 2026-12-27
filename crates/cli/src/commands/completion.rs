@@ -29,6 +29,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
     };
     let prefix = words.get(index).map(String::as_str).unwrap_or_default();
     let mut candidates = BTreeSet::new();
+    let mut filter = prefix;
     if prefix.starts_with('-') {
         candidates.extend(
             [
@@ -50,6 +51,13 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let cmd = previous
             .get(1)
             .and_then(|s| crate::utils::cmd_list::deref(s));
+        if cmd == Some("install")
+            && let Some(package) = install_folder(prefix)
+        {
+            // Node's path.join drops a leading "./".
+            filter = "";
+            candidates.insert(package);
+        }
         let fields: &[&str] = match cmd {
             Some("run") => &["scripts"],
             Some("uninstall" | "update" | "explain" | "ls") => &[
@@ -78,7 +86,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         candidates.extend(subcommands.iter().map(|s| s.to_string()));
     }
     for candidate in candidates {
-        if candidate.starts_with(prefix)
+        if candidate.starts_with(filter)
             && candidate
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_@./:".contains(&b))
@@ -87,4 +95,31 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// npm/cli lib/commands/install.js: leave ambiguous partials to the shell.
+fn install_folder(word: &str) -> Option<String> {
+    if word.starts_with("http://") || word.starts_with("https://") || word == "/" {
+        return None;
+    }
+    let (parent, partial) = word.rsplit_once('/')?;
+    let path = std::path::Path::new(if parent.is_empty() { "/" } else { parent });
+    let mut matches = std::fs::read_dir(path).ok()?.flatten().filter(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .is_some_and(|s| s.starts_with(partial))
+            && entry.path().join("package.json").is_file()
+    });
+    let package = matches.next()?.path();
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(
+        package
+            .strip_prefix(".")
+            .unwrap_or(&package)
+            .to_str()?
+            .replace('\\', "/"),
+    )
 }

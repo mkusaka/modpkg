@@ -25,7 +25,6 @@
   ["cli", "test/lib/commands/config.js", 507, "config get single key", "tests/config.rs::set_and_delete"],
   ["cli", "test/lib/commands/config.js", 514, "config get multiple keys", "tests/config.rs::set_and_delete"],
   ["cli", "test/lib/commands/diff.js", 450, "dir spec type", "tests/diff.rs::single_spec_compares_to_project"],
-  ["cli", "test/lib/commands/diff.js", 937, "using --name-only option", "tests/diff.rs::local_sources_and_ignored_secrets"],
   ["cli", "test/lib/commands/docs.js", 117, "open default package if none specified", "tests/package_urls.rs::package_links"],
   ["cli", "test/lib/commands/exec.js", 20, "registry package", "tests/exec.rs::registry_requires_yes_and_uses_disposable_prefix"],
   ["cli", "test/lib/commands/exec.js", 171, "finds workspace bin first", "tests/exec.rs::workspace_self_bin_and_forwarded_flags"],

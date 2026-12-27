@@ -1,5 +1,7 @@
 //! Rust port of @npmcli/config. The caller provides a resolved project root.
 mod auth_repair;
+mod basic_auth;
+pub use basic_auth::BasicCredentials;
 mod definitions;
 mod diagnostics;
 pub use diagnostics::{Diagnostics, Origin, Unknown, normalize_cli_flag};
@@ -107,22 +109,21 @@ fn node_gyp_from_bin(bin: &Path) -> Option<PathBuf> {
     } else {
         bin.parent().unwrap_or(bin).join("lib/node_modules")
     };
-    for candidate in [
+    let bundled = [
         modules.join("npm/node_modules").join(relative),
         modules.join(relative),
-    ] {
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    #[cfg(unix)]
-    if let Ok(target) = bin.join("node-gyp").canonicalize()
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file());
+    if cfg!(unix)
+        && bundled.is_none()
+        && let Ok(target) = bin.join("node-gyp").canonicalize()
         && target.ends_with("node-gyp.js")
         && target.is_file()
     {
         return Some(target);
     }
-    None
+    bundled
 }
 
 fn prefix_from_node(node: Option<PathBuf>, env: &Env, windows: bool) -> PathBuf {
@@ -157,20 +158,15 @@ impl Config {
     ) -> Result<Self, Error> {
         Self::load_inner(root, env, cli, builtin, None)
     }
-    fn load_inner(
-        root: &Path,
-        env: &Env,
-        cli: &Env,
-        builtin: Option<&Path>,
-        discover: Option<workspace::Discovery<'_>>,
-    ) -> Result<Self, Error> {
-        let cwd = std::path::absolute(root)?;
-        let home = env
-            .get("HOME")
-            .or_else(|| env.get("USERPROFILE"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| cwd.clone());
-        let cache = definitions::cache_path(env, &home, cfg!(windows));
+    // Load environment-derived defaults exactly once before reading npmrc.
+    // A second pass must not overwrite the workspace prefix or global paths.
+    fn load_defaults(&mut self, env: &Env, home: &Path) -> io::Result<()> {
+        if self.layers.contains_key(&Source::Default) {
+            return Err(io::Error::other(
+                "cannot load default global prefix more than once",
+            ));
+        }
+        let cache = definitions::cache_path(env, home, cfg!(windows));
         let node_bin = env
             .get("PATH")
             .or_else(|| cfg!(windows).then(|| env.get("Path")).flatten())
@@ -179,11 +175,8 @@ impl Config {
             .get("PREFIX")
             .map(PathBuf::from)
             .unwrap_or_else(|| prefix_from_node(node_bin.clone(), env, cfg!(windows)));
-        let mut config = Self {
-            display_env: definitions::display_env(env, cfg!(windows)),
-            node_bin,
-            ..Self::default()
-        };
+        self.display_env = definitions::display_env(env, cfg!(windows));
+        self.node_bin = node_bin;
         let defaults = Layer::from([
             ("registry".into(), vec![REGISTRY.into()]),
             ("offline".into(), vec!["false".into()]),
@@ -199,7 +192,25 @@ impl Config {
                 vec![prefix.join("etc/npmrc").to_string_lossy().into_owned()],
             ),
         ]);
-        config.layers.insert(Source::Default, defaults);
+        self.layers.insert(Source::Default, defaults);
+        Ok(())
+    }
+
+    fn load_inner(
+        root: &Path,
+        env: &Env,
+        cli: &Env,
+        builtin: Option<&Path>,
+        discover: Option<workspace::Discovery<'_>>,
+    ) -> Result<Self, Error> {
+        let cwd = std::path::absolute(root)?;
+        let home = env
+            .get("HOME")
+            .or_else(|| env.get("USERPROFILE"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| cwd.clone());
+        let mut config = Self::default();
+        config.load_defaults(env, &home)?;
         let parse = |k: &str, v: &str| parse_field(k, v, env, &home, &cwd);
         if let Some(path) = builtin {
             config.paths.insert(Source::Builtin, path.to_path_buf());
@@ -394,5 +405,49 @@ mod tests {
             prefix_from_node(Some(prefix.join("bin")), &env, false),
             Path::new("/some/dest/dir/path/to/nodejs")
         );
+    }
+
+    #[test]
+    fn prefix_from_environment() {
+        let mut cfg = Config::default();
+        let env = Env::from([("PREFIX".into(), "/prefix/env".into())]);
+        cfg.load_defaults(&env, Path::new("/home")).unwrap();
+        let error = cfg
+            .load_defaults(&Env::new(), Path::new("/home"))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "cannot load default global prefix more than once"
+        );
+        assert_eq!(cfg.get("prefix"), Some("/prefix/env"));
+    }
+    #[test]
+    fn source_chain() {
+        // Rust represents npm's prototype chain by ordered layers.
+        let mut cfg = Config::default();
+        let sources = [
+            Source::Cli,
+            Source::Environment,
+            Source::Project,
+            Source::User,
+            Source::Global,
+            Source::Builtin,
+            Source::Default,
+        ];
+        for source in sources {
+            cfg.insert_layer(
+                source,
+                Layer::from([("tag".into(), vec![format!("{source:?}")])]),
+            )
+            .unwrap();
+        }
+        assert!(cfg.layers.keys().copied().rev().eq(sources));
+        for source in sources {
+            assert_eq!(cfg.source("tag"), Some(source));
+            assert_eq!(cfg.get_all("tag"), &cfg.layers[&source]["tag"]);
+            cfg.layers.remove(&source);
+        }
+        assert_eq!(cfg.source("tag"), None);
+        assert_eq!(cfg.get("tag"), None);
     }
 }

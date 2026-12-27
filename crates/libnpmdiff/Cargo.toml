@@ -16,7 +16,10 @@ modpkg-package-json = { path = "../package-json" }
 serde_json = { version = "1", features = ["preserve_order"] }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }
 modpkg-npm-packlist = { path = "../npm-packlist" }
-modpkg-pacote = { path = "../pacote" }
-tempfile = "3"
+tar = "0.4"
+flate2 = "1"
 globset = "0.4"
 similar = "2"
+
+[dev-dependencies]
+tempfile = "3"

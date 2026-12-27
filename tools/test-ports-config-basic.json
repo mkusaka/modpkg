@@ -1,0 +1,4 @@
+[
+  ["config", "test/index.js", 1064, "setting basic auth creds and email", "tests/basic_auth.rs::basic_auth_and_email"],
+  ["config", "test/index.js", 1105, "setting username/password/email individually", "tests/basic_auth.rs::scoped_fields"]
+]

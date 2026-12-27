@@ -24,3 +24,38 @@ fn complete_without_executing_scripts() {
     assert_eq!(run(&["mod", "pkg", "g"]), "get\n");
     assert_eq!(run(&["mod", "i", "--off"]), "--offline\n");
 }
+
+#[test]
+fn install_completes_only_one_package_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("arborist")).unwrap();
+    fs::write(root.join("arborist/package.json"), "{}").unwrap();
+    fs::write(root.join("arborist.txt"), "just a file").unwrap();
+    fs::create_dir(root.join("other-dir")).unwrap();
+    fs::write(root.join("other-dir/a"), "a").unwrap();
+    let complete = |word: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["completion", "--", "mod", "install", word])
+            .env("COMP_CWORD", "2")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(complete("./ar"), "arborist\n");
+    for word in [
+        "/does/not/exist",
+        "./pa",
+        "./othe",
+        "http://path/to/url",
+        "toto",
+        "/",
+    ] {
+        assert_eq!(complete(word), "", "{word}");
+    }
+    fs::create_dir(root.join("art")).unwrap();
+    fs::write(root.join("art/package.json"), "{}").unwrap();
+    assert_eq!(complete("./ar"), "");
+}

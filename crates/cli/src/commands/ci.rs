@@ -154,7 +154,10 @@ pub fn ci(args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
+    if let Some(root) = &selection.workspace_prefix {
+        std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+    }
     let scope = selection.scope(args);
     let cfg = config(&selection.args)?;
     reify_selected(&cfg, None, true, false, "ci", Some(scope))
@@ -377,6 +380,9 @@ fn reify_selected(
     let extract = |node: &modpkg_arborist::Node, dest: &Path| extract_node(cfg, &root, node, dest);
     let mut arb = script_arborist(cfg, command)?
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    if command == "ci" {
+        arb = arb.with_clean_before_scripts();
+    }
     if ideal.is_some() && cfg.get("allow-directory") == Some("none") {
         arb = arb.with_locked_directories(ideal.as_ref());
     }
@@ -417,7 +423,19 @@ fn reify_selected(
                 .unwrap_or(if cfg.offline() { "1" } else { "8" })
                 .parse::<usize>()
                 .map_err(|_| "Invalid maxsockets")?;
-            arb.reify_parallel(tree, options, limit, extract)
+            arb.reify_parallel_with_metadata(tree, options, limit, extract, |edge| {
+                // Arborist only requests verified v1 registry identities and
+                // direct file declarations, never a URL taken from the lock.
+                if edge.spec.starts_with("file:") || edge.spec.starts_with("./") {
+                    if cfg.get("allow-file") == Some("none") || !edge.from.is_empty() {
+                        return Err(Error::new("EALLOWFILE", &edge.name));
+                    }
+                    modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
+                } else {
+                    modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                }
+                .map_err(|e| Error::new("EFETCH", e))
+            })
         }
     }
     .map_err(|e| {

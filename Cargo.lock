@@ -654,6 +654,7 @@ dependencies = [
 name = "modpkg-config"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "modpkg-map-workspaces",
  "serde_json",
  "tempfile",
@@ -695,13 +696,14 @@ dependencies = [
 name = "modpkg-libnpmdiff"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "globset",
  "modpkg-npm-package-arg",
  "modpkg-npm-packlist",
  "modpkg-package-json",
- "modpkg-pacote",
  "serde_json",
  "similar",
+ "tar",
  "tempfile",
 ]
 

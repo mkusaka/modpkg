@@ -126,6 +126,7 @@ impl Arborist {
         tree.resolve_edges();
         tree.apply_overrides()?;
         tree.prune_for_install(true);
+        tree.inflate_legacy(update_names, &mut fetch);
 
         let mut mutated = !update_names.is_empty();
         // A stale nested dependency can shadow a valid hoisted copy. Remove
@@ -262,7 +263,15 @@ impl Arborist {
                     {
                         continue;
                     }
-                    Err(e) if edge.optional() && matches!(e.code, "ETARGET" | "E404") => continue,
+                    Err(e)
+                        if edge.optional()
+                            && matches!(
+                                e.code,
+                                "ETARGET" | "E404" | "EALLOWGIT" | "EALLOWREMOTE"
+                            ) =>
+                    {
+                        continue
+                    }
                     other => other?,
                 };
                 let mut dep = Node::new(&format!("node_modules/{name}"), manifest)?;

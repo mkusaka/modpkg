@@ -1,0 +1,4 @@
+[
+  ["config", "test/index.js", 139, "data structure all wired up properly", "src/lib.rs::source_chain"],
+  ["config", "test/index.js", 946, "load from PREFIX env", "src/lib.rs::prefix_from_environment"]
+]

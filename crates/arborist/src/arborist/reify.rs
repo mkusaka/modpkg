@@ -615,13 +615,32 @@ impl Arborist {
         limit: usize,
         extract: impl Fn(&Node, &Path) -> Result<(), Error> + Sync,
     ) -> Result<(Tree, bool), Error> {
+        self.reify_parallel_with_metadata(ideal, options, limit, extract, |_| {
+            Err(Error::new("ENOTCACHED", "No metadata provider"))
+        })
+    }
+
+    /// A v1 frozen install needs supplemental metadata before computing platform
+    /// omissions and writing its hidden lock. The public lock stays untouched.
+    pub fn reify_parallel_with_metadata(
+        &self,
+        ideal: Option<Tree>,
+        options: ReifyOptions,
+        limit: usize,
+        extract: impl Fn(&Node, &Path) -> Result<(), Error> + Sync,
+        mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
+    ) -> Result<(Tree, bool), Error> {
         let incremental = ideal.is_some();
         let tree = match ideal {
             Some(t) => {
                 self.validate_ideal(&t, options)?;
                 t
             }
-            None => self.frozen_tree_with_options(options)?,
+            None => {
+                let mut tree = self.frozen_tree_with_options(options)?;
+                tree.inflate_legacy(&[], &mut fetch);
+                tree
+            }
         };
         let workers = limit.clamp(1, 16);
         // Keep the serial path incremental. Parallel batches can queue several
@@ -749,6 +768,21 @@ impl Arborist {
                     .filter(|(loc, _)| self.outside_selection(loc))
                     .map(|(loc, _)| loc.to_owned()),
             );
+        }
+        // The root preinstall hook must see a clean tree. When there is
+        // no such hook, keep the old installation until integrity checks
+        // have succeeded and the staged tree can be published.
+        if self.clean_before_scripts
+            && !incremental
+            && !options.ignore_scripts
+            && options.run_root_scripts
+            && tree.root().is_some_and(|root| {
+                root.package["scripts"]["preinstall"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            })
+        {
+            workspace::clean(&self.path, &workspaces)?;
         }
         self.root_script(&tree, "preinstall", options)?;
         if incremental && self.unchanged(&tree, options, &flags, &inert) {

@@ -1,0 +1,9 @@
+[
+  ["cli", "test/lib/commands/install.js", 559, "completion to folder - has a match", "tests/completion.rs::install_completes_only_one_package_folder"],
+  ["cli", "test/lib/commands/install.js", 565, "completion to folder - invalid dir", "tests/completion.rs::install_completes_only_one_package_folder"],
+  ["cli", "test/lib/commands/install.js", 571, "completion to folder - no matches", "tests/completion.rs::install_completes_only_one_package_folder"],
+  ["cli", "test/lib/commands/install.js", 577, "completion to folder - match is not a package", "tests/completion.rs::install_completes_only_one_package_folder"],
+  ["cli", "test/lib/commands/install.js", 583, "completion to url", "tests/completion.rs::install_completes_only_one_package_folder"],
+  ["cli", "test/lib/commands/install.js", 589, "no /", "tests/completion.rs::install_completes_only_one_package_folder"],
+  ["cli", "test/lib/commands/install.js", 595, "only /", "tests/completion.rs::install_completes_only_one_package_folder"]
+]

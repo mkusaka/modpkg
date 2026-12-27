@@ -1,0 +1,13 @@
+[
+  ["package-json", "test/index.js", 57, "read missing package.json", "tests/index.rs::missing_and_malformed"],
+  ["package-json", "test/index.js", 154, "empty dir", "tests/index.rs::load_or_create"],
+  ["package-json", "test/index.js", 163, "existing parseable package.json", "tests/index.rs::load_or_create"],
+  ["package-json", "test/index.js", 175, "existing unparseable package.json", "tests/index.rs::load_or_create"],
+  ["package-json", "test/index.js", 213, "no path means no filename", "tests/index.rs::detached_manifest"],
+  ["package-json", "test/index.js", 225, "cannot update with no content", "tests/index.rs::detached_manifest"],
+  ["package-json", "test/index.js", 234, "can set data", "tests/index.rs::detached_manifest"],
+  ["package-json", "test/index.js", 254, "sorts on save", "tests/index.rs::sort_on_save"],
+  ["package-json", "test/index.js", 271, "not the same if name is at the bottom", "tests/index.rs::sort_on_save"],
+  ["package-json", "test/index.js", 290, "unrecognised props at bottom", "tests/index.rs::sort_on_save"],
+  ["package-json", "test/index.js", 315, "empty props at bottom", "tests/index.rs::sort_on_save"]
+]

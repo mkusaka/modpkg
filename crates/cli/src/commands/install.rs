@@ -247,9 +247,21 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     modpkg_pacote::remote::manifest(&cfg, &arg)?
                 } else {
                     if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
-                        return Err(
-                            "EALLOWGIT: use --allow-git=root for direct dependencies".into()
-                        );
+                        // Only display owner/repository shorthand. Full Git
+                        // URLs can contain credentials or private query data.
+                        let package = if arg.hosted == Some("github")
+                            && arg
+                                .raw_spec
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"._-/".contains(&c))
+                        {
+                            format!(" (github:{})", arg.raw_spec)
+                        } else {
+                            String::new()
+                        };
+                        return Err(format!(
+                            r#"EALLOWGIT: Fetching packages of type "git" have been disabled{package}"#
+                        ));
                     }
                     modpkg_pacote::git::manifest(&cfg, &arg)?
                 };
@@ -412,7 +424,12 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     if !edge.from.is_empty()
                         || !matches!(cfg.get("allow-git"), Some("root" | "all"))
                     {
-                        return Err(Error::new("EALLOWGIT", &edge.name));
+                        let message = if edge.from.is_empty() {
+                            r#"Fetching packages of type "git" have been disabled"#
+                        } else {
+                            r#"Fetching non-root packages of type "git" have been disabled"#
+                        };
+                        return Err(Error::new("EALLOWGIT", message));
                     }
                     return modpkg_pacote::git::manifest(&cfg, &spec)
                         .map_err(|e| Error::new("EGITCHECKOUT", e));
@@ -422,6 +439,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     && spec.kind == Kind::Remote
                 {
                     if !edge.from.is_empty() {
+                        return Err(Error::new("EALLOWREMOTE", &edge.name));
+                    }
+                    if !matches!(cfg.get("allow-remote"), Some("root" | "all")) {
                         return Err(Error::new("EALLOWREMOTE", &edge.name));
                     }
                     return modpkg_pacote::remote::manifest(&cfg, &spec)
