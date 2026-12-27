@@ -6,7 +6,7 @@ mod set_path;
 
 pub use make_spawn_args::make_spawn_args;
 pub use package_envs::package_envs;
-pub use run_script_pkg::{run_script_pkg, script_command};
+pub use run_script_pkg::{run_script_pkg, script_banner, script_command};
 
 use std::{
     collections::BTreeMap,

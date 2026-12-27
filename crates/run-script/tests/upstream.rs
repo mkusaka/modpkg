@@ -61,6 +61,9 @@ fn gyp_install_defaults() {
     fs::write(cwd.path().join("binding.gyp"), "{}").unwrap();
     assert_eq!(script_command(&opts, &json!({})), Some("node-gyp rebuild"));
     assert_eq!(script_command(&opts, &json!({"gypfile":false})), None);
+    let skipped = run_script_pkg(&opts, &json!({"gypfile":false})).unwrap();
+    assert_eq!((skipped.code, skipped.signal), (0, None));
+    assert!(skipped.stdout.is_empty() && skipped.stderr.is_empty());
     assert_eq!(
         script_command(&opts, &json!({"scripts":{"preinstall":"foo"}})),
         None
@@ -175,5 +178,176 @@ fn missing_script_with_custom_cmd() {
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().trim(),
         "foo node testcmd.cjs"
+    );
+}
+
+#[test]
+fn default_spawn_environment() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = if cfg!(windows) {
+        root.path().to_path_buf()
+    } else {
+        root.path().join("bin")
+    };
+    let modules = if cfg!(windows) {
+        root.path().to_path_buf()
+    } else {
+        root.path().join("lib")
+    };
+    let gyp = modules.join("node_modules/npm/node_modules/node-gyp/bin/node-gyp.js");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(
+        bin.join(if cfg!(windows) { "node.exe" } else { "node" }),
+        "",
+    )
+    .unwrap();
+    fs::create_dir_all(gyp.parent().unwrap()).unwrap();
+    fs::write(&gyp, "").unwrap();
+    let pkg = json!({
+        "name":"@npmcli/run-script-test-package","version":"1.0.0-test",
+        "config":{"test_string":"a value","test_array":["a string","another string"],"test_null":null,"test_false":false},
+        "engines":{"node":">0.10","npm":">1.2.3"},"bin":"index.js","scripts":{"test":"echo test"}
+    });
+    let mut opts = RunOptions::new(root.path(), "test");
+    opts.env
+        .insert("PATH".into(), bin.to_string_lossy().into_owned());
+    let cmd = make_spawn_args(&opts, &pkg, script_command(&opts, &pkg).unwrap()).unwrap();
+    assert!(!opts.inherit);
+    assert_eq!(cmd.get_current_dir(), Some(root.path()));
+    let env: std::collections::BTreeMap<_, _> = cmd
+        .get_envs()
+        .map(|(k, v)| (k.to_str().unwrap(), v.unwrap().to_str().unwrap()))
+        .collect();
+    assert_eq!(
+        Path::new(env["npm_package_json"]),
+        root.path().join("package.json")
+    );
+    if std::env::var_os("npm_config_node_gyp").is_none() {
+        assert_eq!(Path::new(env["npm_config_node_gyp"]), gyp);
+    }
+    for (key, value) in [
+        ("npm_package_name", "@npmcli/run-script-test-package"),
+        ("npm_package_version", "1.0.0-test"),
+        ("npm_package_config_test_string", "a value"),
+        ("npm_package_config_test_null", ""),
+        ("npm_package_config_test_false", ""),
+        ("npm_package_config_test_array_0", "a string"),
+        ("npm_package_config_test_array_1", "another string"),
+        ("npm_package_bin", "index.js"),
+        ("npm_package_engines_node", ">0.10"),
+        ("npm_package_engines_npm", ">1.2.3"),
+        ("npm_lifecycle_event", "test"),
+        ("npm_lifecycle_script", "echo test"),
+    ] {
+        assert_eq!(env[key], value, "{key}");
+    }
+}
+
+#[test]
+fn provided_env_and_unusual_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let event = "weird<x>\u{4}";
+    let pkg = json!({"scripts":{(event):"echo weird","test":"echo test"}});
+    for (key, script) in [("test", "echo test"), (event, "echo weird")] {
+        let mut opts = RunOptions::new(dir.path(), key);
+        opts.env
+            .insert("npm_config_node_gyp".into(), "/test/path.js".into());
+        opts.env.insert("test_fixture".into(), "a string".into());
+        let cmd = make_spawn_args(&opts, &pkg, script_command(&opts, &pkg).unwrap()).unwrap();
+        let env: std::collections::BTreeMap<_, _> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_str().unwrap(), v.unwrap().to_str().unwrap()))
+            .collect();
+        assert_eq!(env["npm_config_node_gyp"], "/test/path.js");
+        assert_eq!(env["test_fixture"], "a string");
+        assert_eq!(env["npm_lifecycle_script"], script);
+        assert_eq!(env["npm_lifecycle_event"], key);
+    }
+}
+
+#[test]
+fn inherited_notices() {
+    use modpkg_run_script::script_banner;
+    let dir = tempfile::tempdir().unwrap();
+    let mut opts = RunOptions::new(dir.path(), "foo");
+    opts.inherit = true;
+    opts.cmd = Some("bar\nbaz\n".into());
+    let pkg = json!({"_id":"foo@1.2.3","scripts":{}});
+    assert_eq!(
+        script_banner(&opts, &pkg).unwrap(),
+        ["foo@1.2.3 foo", "bar\nbaz"]
+    );
+    opts.cmd = Some("bar".into());
+    opts.args = vec!["baz".into(), "buzz".into()];
+    assert_eq!(
+        script_banner(&opts, &json!({"scripts":{}})).unwrap(),
+        ["foo", "bar baz buzz"]
+    );
+}
+
+#[test]
+fn piped_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = json!({"_id":"foo@1.2.3","scripts":{"foo":"echo bar","test":"echo test"}});
+    for (event, args, expected) in [
+        ("foo", vec![], "bar"),
+        ("foo", vec!["a", "b", "c"], "bar a b c"),
+        ("test", vec!["argtest"], "test argtest"),
+    ] {
+        let mut opts = RunOptions::new(dir.path(), event);
+        opts.args = args.into_iter().map(String::from).collect();
+        assert!(modpkg_run_script::script_banner(&opts, &pkg).is_none());
+        let output = run_script_pkg(&opts, &pkg).unwrap();
+        assert_eq!((output.code, output.signal), (0, None));
+        assert!(output.stderr.is_empty());
+        let text = String::from_utf8(output.stdout).unwrap();
+        #[cfg(windows)]
+        let text = text.replace('"', "");
+        assert_eq!(text.trim(), expected);
+    }
+}
+
+#[test]
+fn piped_stdin_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("read.cjs"),
+        "process.stdin.on('end',()=>console.log('end')).resume()",
+    )
+    .unwrap();
+    let opts = RunOptions::new(dir.path(), "cat");
+    let result = run_script_pkg(&opts, &json!({"scripts":{"cat":"node read.cjs"}})).unwrap();
+    assert_eq!((result.code, result.signal), (0, None));
+    assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "end");
+}
+
+#[test]
+fn implicit_gyp_script() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("node_modules/.bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(root.path().join("binding.gyp"), "{}").unwrap();
+    #[cfg(windows)]
+    fs::write(
+        bin.join("node-gyp.cmd"),
+        "@echo off\r\necho synthetic %1\r\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let stub = bin.join("node-gyp");
+        fs::write(&stub, "#!/bin/sh\necho synthetic \"$1\"\n").unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let opts = RunOptions::new(root.path(), "install");
+    let pkg = json!({"_id":"foo@1.2.3","scripts":{}});
+    assert!(modpkg_run_script::script_banner(&opts, &pkg).is_none());
+    let output = run_script_pkg(&opts, &pkg).unwrap();
+    assert_eq!((output.code, output.signal), (0, None));
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "synthetic rebuild"
     );
 }

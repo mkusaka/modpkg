@@ -2,7 +2,7 @@
 mod dev_engines;
 pub(super) use dev_engines::check as check_dev_engines;
 mod did_you_mean;
-use modpkg_run_script::{RunOptions, run_script_pkg, script_command};
+use modpkg_run_script::{RunOptions, run_script_pkg, script_banner};
 use serde_json::Value;
 use std::{
     io::Write,
@@ -286,17 +286,11 @@ fn run_at(
         opts.inherit = true;
         opts.script_shell.clone_from(&flags.shell);
         opts.env.clone_from(&flags.env);
-        let Some(cmd) = script_command(&opts, pkg) else {
+        let Some([title, line]) = script_banner(&opts, pkg) else {
             continue;
         };
         if !flags.silent {
-            let id = pkg["_id"]
-                .as_str()
-                .or_else(|| pkg["name"].as_str())
-                .map(|s| format!("{s} "))
-                .unwrap_or_default();
-            let line = format!("{} {}", cmd.trim(), opts.args.join(" "));
-            println!("\n> {id}{}\n> {}\n", opts.event, line.trim());
+            println!("\n> {title}\n> {line}\n");
             std::io::stdout().flush().map_err(|e| e.to_string())?;
         }
         let result = run_script_pkg(&opts, pkg).map_err(|e| e.to_string())?;

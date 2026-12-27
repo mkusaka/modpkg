@@ -55,3 +55,17 @@ pub fn run_script_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptResult
         signal,
     })
 }
+
+/// npm's two notice lines for inherited stdio, without terminal decoration.
+pub fn script_banner(opts: &RunOptions, pkg: &Value) -> Option<[String; 2]> {
+    if !opts.inherit {
+        return None;
+    }
+    let cmd = script_command(opts, pkg)?;
+    let title = match pkg["_id"].as_str().or_else(|| pkg["name"].as_str()) {
+        Some(id) if !id.is_empty() => format!("{id} {}", opts.event),
+        _ => opts.event.clone(),
+    };
+    let line = format!("{} {}", cmd.trim(), opts.args.join(" "));
+    Some([title, line.trim().to_owned()])
+}

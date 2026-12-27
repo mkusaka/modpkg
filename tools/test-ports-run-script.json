@@ -1,0 +1,16 @@
+[
+  ["run-script", "test/make-spawn-args.js", 29, "defaults", "tests/upstream.rs::default_spawn_environment"],
+  ["run-script", "test/make-spawn-args.js", 62, "provided env", "tests/upstream.rs::provided_env_and_unusual_event"],
+  ["run-script", "test/make-spawn-args.js", 100, "provided args", "tests/upstream.rs::piped_script"],
+  ["run-script", "test/make-spawn-args.js", 114, "event with invalid characters", "tests/upstream.rs::provided_env_and_unusual_event"],
+  ["run-script", "test/make-spawn-args.js", 147, "binPaths containing delimiter logs warning", "src/set_path.rs::bin_delimiter_warning"],
+  ["run-script", "test/make-spawn-args.js", 170, "binPaths containing delimiter uses generic message without event", "src/set_path.rs::bin_delimiter_warning"],
+  ["run-script", "test/run-script-pkg.js", 20, "stdio inherit no args and a pkgid", "tests/upstream.rs::inherited_notices"],
+  ["run-script", "test/run-script-pkg.js", 43, "stdio inherit args and no pkgid", "tests/upstream.rs::inherited_notices"],
+  ["run-script", "test/run-script-pkg.js", 66, "pkg has foo script, with stdio pipe", "tests/upstream.rs::piped_script"],
+  ["run-script", "test/run-script-pkg.js", 87, "pkg has foo script, with stdio pipe and args", "tests/upstream.rs::piped_script"],
+  ["run-script", "test/run-script-pkg.js", 110, "pkg has no install or preinstall script, node-gyp files present, stdio pipe", "tests/upstream.rs::implicit_gyp_script"],
+  ["run-script", "test/run-script-pkg.js", 133, "pkg has no install or preinstall script, but gypfile:false, stdio pipe", "tests/upstream.rs::gyp_install_defaults"],
+  ["run-script", "test/run-script-pkg.js", 157, "end stdin if present", "tests/upstream.rs::piped_stdin_is_closed"],
+  ["run-script", "test/run-script-pkg.js", 293, "rejects if stdio is not inherit", "tests/upstream.rs::signal_exit_status"]
+]
