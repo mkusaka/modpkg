@@ -16,6 +16,14 @@ on:
       - 'crates/cli/src/commands/ci.rs'
       - 'crates/cli/src/commands/install.rs'
       - 'tools/tree-parity.py'
+      - 'crates/node-semver/src/**'
+      - 'crates/npm-package-arg/src/**'
+      - 'crates/package-json/src/**'
+      - 'crates/npm-pick-manifest/src/**'
+      - 'crates/map-workspaces/src/**'
+      - 'crates/config/src/**'
+      - 'crates/cli/src/commands/ci/**'
+      - 'crates/cli/src/commands/install/**'
   workflow_dispatch:
 permissions:
   contents: read

@@ -170,7 +170,10 @@ fn usage_errors_include_the_pkg_reference_before_loading_a_manifest() {
     for (args, prefix) in [
         (vec![], ""),
         (vec!["unknown"], ""),
-        (vec!["set"], "npm pkg set expects a key=value pair of args.\n\n"),
+        (
+            vec!["set"],
+            "npm pkg set expects a key=value pair of args.\n\n",
+        ),
         (vec!["delete"], "npm pkg delete expects key args.\n\n"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_mod"))

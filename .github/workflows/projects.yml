@@ -11,6 +11,8 @@ on:
       - 'crates/cli/src/commands/run_script*'
       - 'crates/cli/src/commands/run_script/**'
       - 'crates/run-script/**'
+      - 'crates/package-json/src/**'
+      - 'crates/map-workspaces/src/**'
   workflow_dispatch:
 permissions:
   contents: read

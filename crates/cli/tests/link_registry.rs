@@ -17,7 +17,9 @@ const LOCK: &str = r#"{"name":"app","version":"1.0.0","lockfileVersion":3,"packa
 
 fn link(root: &Path, cache: &Path, listener: &TcpListener, offline: bool, success: bool) {
     let registry = format!("http://{}", listener.local_addr().unwrap());
-    let integrity = modpkg_ssri::from_data(ABBREV, "sha512").unwrap().to_string();
+    let integrity = modpkg_ssri::from_data(ABBREV, "sha512")
+        .unwrap()
+        .to_string();
     let metadata = json!({
         "name": "abbrev",
         "dist-tags": {"latest": "1.1.1"},
@@ -125,7 +127,10 @@ fn link(root: &Path, cache: &Path, listener: &TcpListener, offline: bool, succes
     if success {
         assert!(global.is_dir() && !global.is_symlink());
         assert!(local.is_symlink());
-        assert_eq!(local.canonicalize().unwrap(), global.canonicalize().unwrap());
+        assert_eq!(
+            local.canonicalize().unwrap(),
+            global.canonicalize().unwrap()
+        );
         let bytes = fs::read(local.join("package.json")).unwrap();
         let pkg: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(pkg["name"], "abbrev");

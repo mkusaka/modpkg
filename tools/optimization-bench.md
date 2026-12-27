@@ -379,3 +379,30 @@ per run for a 7,166,842-byte compressed archive.
 Warm mod installs took longer than cold ones on this fixture and wrote
 13,992 more blocks than warm npm. The elapsed times compare two complete
 CLIs. They do not measure the effect of reflinks.
+
+### Three-platform release profile
+
+[Run 52179694286](https://github.com/mkusaka/modpkg/actions/runs/52179694286)
+at b2740b9 measured a synthetic loopback install of 12 names sharing three
+archives. Each package contained four additional 4 KiB files. There was no
+artificial network delay. Each CLI started with a separate cache, and each
+trial removed node_modules. Warm runs required offline mode. Every tree
+matched the same npm reference, including hidden lock bytes. The serial
+configuration sets --maxsockets=1. Cells show cold / warm medians across
+three samples, with peak memory calculated separately per process.
+
+| Host | CLI | Elapsed (ms) | Peak RSS or working set (MiB) | GETs |
+| --- | --- | ---: | ---: | ---: |
+| Linux x64 | npm | 219.59 / 185.68 | 103.29 / 99.71 | 12 / 0 |
+| Linux x64 | mod-serial | 7.58 / 5.51 | 12.63 / 12.34 | 3 / 0 |
+| Linux x64 | mod | 5.69 / 3.93 | 12.45 / 12.26 | 3 / 0 |
+| macOS arm64 | npm | 427.39 / 393.40 | 107.06 / 103.38 | 12 / 0 |
+| macOS arm64 | mod-serial | 37.62 / 24.39 | 7.94 / 7.00 | 3 / 0 |
+| macOS arm64 | mod | 22.81 / 21.93 | 8.64 / 7.22 | 3 / 0 |
+| Windows x64 | npm | 912.10 / 849.27 | 84.65 / 81.21 | 12 / 0 |
+| Windows x64 | mod-serial | 69.07 / 58.18 | 8.48 / 7.46 | 3 / 0 |
+| Windows x64 | mod | 54.85 / 44.92 | 8.60 / 7.64 | 3 / 0 |
+
+The fixture favors request coalescing and includes startup time. Use these
+numbers to compare modes on each host. They cannot predict registry
+latency, large dependency graphs or a Bun comparison.

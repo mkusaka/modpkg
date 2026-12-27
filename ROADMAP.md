@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Run 52181529573](https://github.com/mkusaka/modpkg/actions/runs/52181529573)
+on 2d10958 passed 3,913 Linux and 3,791 Windows Nextest cases without
+skips, including registry link installation and offline replay, missing
+executable recovery and literal pkg operands. Linux passed the npm CLI
+comparisons and all three real projects passed on the [preceding
+revision](https://github.com/mkusaka/modpkg/actions/runs/52180681382).
+Formatting needed corrections in two test files on 2d10958.
+
+[Run 52179694314](https://github.com/mkusaka/modpkg/actions/runs/52179694314)
+on b2740b9 matched the same 261 tree digests as dda345b. The release
+profile also matched npm on Linux, Windows and macOS for the loopback
+fixture with twelve names and three distinct archives.
+
 [Linux corpus 52178662340](https://github.com/mkusaka/modpkg/actions/runs/52178662340)
 on dda345b matched 87 projects in each of three modes. All 261 tree digests
 also matched b2b495e. There were 256 identical hidden locks and five cases
@@ -382,8 +395,9 @@ PERF-017 through PERF-021. The allocator comparison did not justify a
 default change. Linux development builds with PGO and BOLT passed
 the synthetic installation comparison, with slower warm medians in both
 runs. Debug smoke jobs captured resource counters on three platforms. Linux release results now cover two offline project inputs.
-The loopback HTTP/3 trial found no benefit. Networked project measurements
-and repeatable I/O profiles on all supported platforms remain open.
+The loopback HTTP/3 trial found no benefit. Release profiles on all three
+platforms matched the 12-name loopback fixture. Networked real project
+measurements and tests on reflink-capable filesystems remain open.
 
 ## Upstream inventory
 

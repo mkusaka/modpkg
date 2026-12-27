@@ -8,6 +8,11 @@ on:
       - 'tools/tree-parity.py'
       - 'tools/tarball-parity.py'
       - 'crates/bin-links/src/**'
+      - 'crates/pacote/src/**'
+      - 'crates/cmd-shim/src/**'
+      - 'crates/arborist/src/**'
+      - 'tools/projects.txt'
+      - 'crates/cli/src/commands/ci.rs'
   workflow_dispatch:
     inputs:
       platform:
