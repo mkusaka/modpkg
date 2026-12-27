@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
+      - name: Check nested declaration ownership
+        run: node tools/test-ports-suite.cjs
       - name: Fetch pinned upstream Git objects
         run: python3 tools/porting.py --fetch --upstream "$RUNNER_TEMP/upstream"
       - name: Validate mappings and report unmapped sites
@@ -39,6 +41,8 @@ jobs:
         shell: bash
       - name: List outstanding literal and dynamic tests and unclassified files
         run: python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" --pending-details
+      - name: Report possible assertions outside child tests
+        run: python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" --suite-details
       - name: Validate SBOM snapshots against the pinned npm schemas
         run: |
           python3 -m venv "$RUNNER_TEMP/schema-venv"

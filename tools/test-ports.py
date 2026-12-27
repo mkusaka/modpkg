@@ -19,6 +19,8 @@ output.add_argument("--pending", action="store_true",
                     help="List outstanding upstream sites as JSON lines")
 output.add_argument("--pending-details", action="store_true",
                     help="Include pins, TAP selectors, reviewed cases and known differences")
+output.add_argument("--suite-details", action="store_true",
+                    help="List suite-owned TAP calls for review, excluding child registrations")
 parser.add_argument("--check-roadmap", action="store_true",
                     help="Check the reviewed counts in ROADMAP.md against the pinned sources")
 args = parser.parse_args()
@@ -315,7 +317,14 @@ progress = dynamic_progress(files)
 if args.check_roadmap:
     check_inventory_paragraph(total, reviewed_groups, reviewed_cases, progress,
                               (root / "ROADMAP.md").read_text(encoding="utf-8"))
-if args.pending or args.pending_details:
+suite_calls = [{"crate": file["crate"], "file": file["file"],
+                "revision": file["revision"], **record}
+               for file in files for record in file["records"]
+               if record["suite"] and record.get("calls")]
+if args.suite_details:
+    for suite in suite_calls:
+        print(json.dumps(suite))
+elif args.pending or args.pending_details:
     for file in files:
         if "top_level" in file:
             continue
@@ -336,6 +345,8 @@ elif args.json:
                           dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases, **progress)), indent=2))
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
+    print(f"Suite call review: {len(suite_calls)} suites with "
+          f"{sum(len(s['calls']) for s in suite_calls)} candidate calls")
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
     print(f"Dynamic sites: {progress['unreviewed']} unreviewed, {progress['partial']} partial "
           f"({progress['known_missing']} known cases outstanding in partial sites)")

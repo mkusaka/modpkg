@@ -428,7 +428,12 @@ literal count is 4,546 of 4,730, leaving 184 unmapped.
 290 dynamic sites have 3,103 reviewed cases tracked separately.
 Of 310 dynamic sites, 20 are unreviewed and 2 are partial with 8 known
 cases outstanding. The 419 suites and 32 files without recognized
-registrations require separate accounting. A partially mapped group stays in the pending
+registrations require separate accounting.
+Use `--suite-details` to inspect possible TAP assertions owned by a parent
+registration. Child tests are excluded from their parent's call list.
+These are static call sites, including unknown methods on recognized TAP
+receivers. Aliases, computed properties and indirect helpers can escape
+detection. Neither a call nor its absence proves suite equivalence. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
 The 68 command-loading cases check native dispatch, usage, descriptions,
 parameters and workspace metadata. JavaScript prototype and async-function

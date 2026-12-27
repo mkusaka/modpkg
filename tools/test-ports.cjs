@@ -2,6 +2,13 @@
 const fs = require('node:fs')
 const acorn = require('internal/deps/acorn/acorn/dist/acorn')
 
+const registrations = new Set(['test', 'skip', 'todo', 'only'])
+const harness = new Set([
+  'after', 'afterEach', 'before', 'beforeEach', 'comment', 'diagnostic', 'end',
+  'mock', 'mockImport', 'mockRequire', 'plan', 'pragma', 'teardown', 'testdir',
+  'timeout', 'cleanSnapshot', 'setTimeout', 'waitOn',
+])
+
 function declarations (source) {
   const tree = acorn.parse(source, {
     locations: true,
@@ -22,11 +29,22 @@ function declarations (source) {
       const selector = callee.type === 'Identifier' ? callee.name
         : callee.type === 'MemberExpression' && !callee.computed &&
           (['t', 'tap', 'rhTest'].includes(callee.object.name) || directTap) && callee.property.name
+      // Keep possible assertions owned by the closest enclosing registration.
+      // The parent may become a suite only after visiting a later sibling.
+      // Unknown TAP methods are candidates for review, never mapped tests.
+      if (parent && callee.type === 'MemberExpression' && selector &&
+          !harness.has(selector) && !registrations.has(selector)) {
+        (parent.calls ??= []).push({
+          line: node.loc.start.line,
+          column: node.loc.start.column + 1,
+          method: selector,
+        })
+      }
       // A fixture callback can also be named test. Passing TAP as its
       // first argument invokes that callback inside an existing registration.
       const callback = callee.type === 'Identifier' && selector === 'test' &&
         node.arguments[0]?.type === 'Identifier' && node.arguments[0].name === 't'
-      if (!callback && ['test', 'skip', 'todo', 'only'].includes(selector)) {
+      if (!callback && registrations.has(selector)) {
         const arg = node.arguments[0]
         const title = arg?.type === 'Literal' ? arg.value
           : arg?.type === 'TemplateLiteral' && !arg.expressions.length ? arg.quasis[0].value.cooked : null
@@ -51,6 +69,9 @@ function declarations (source) {
     }
   }
   visit(tree, null, false)
+  for (const record of records) {
+    if (!record.suite) delete record.calls
+  }
   return records
 }
 
