@@ -78,6 +78,24 @@ jobs:
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           python3 tools/bench-release.py "$binary" --oracle "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --runs "$REPEATS" "${options[@]}"
+      - name: Compare large on-disk snapshots with npm
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          set -euo pipefail
+          probe=$(mktemp -d)
+          trap 'rm -rf "$probe"' EXIT
+          head -c 8192 /dev/urandom > "$probe/source"
+          if cp --reflink=always "$probe/source" "$probe/snapshot"; then
+            cmp "$probe/source" "$probe/snapshot"
+            echo 'Temporary filesystem supports reflinks'
+          else
+            echo 'Temporary filesystem requires streamed copies'
+          fi
+          python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            --count 1 --extra-files 1 --file-bytes 12582912 --runs "$REPEATS" --resources
       - name: Replay offline installs from pinned project inputs
         if: runner.os == 'Linux'
         env:

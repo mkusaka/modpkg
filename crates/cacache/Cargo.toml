@@ -14,3 +14,6 @@ tempfile = "3"
 name = "cacache"
 repository = "https://github.com/npm/cacache"
 revision = "v21.0.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }

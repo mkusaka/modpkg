@@ -137,7 +137,7 @@ A skipped negotiation fails this dedicated job. The Rust registry client
 is not involved in this measurement.
 
 Run the optional transport probe with Node 24, curl 8.1+ with HTTP/3,
-OpenSSL 3 and Caddy 2.8+ on PATH. The tests require only Node.
+OpenSSL 3 and Caddy 2.6.2 or newer on PATH. The tests require only Node.
 
 ```sh
 node --test tools/test-http3-bench.cjs
@@ -162,9 +162,14 @@ timings. Any fallback or failed validation invalidates the run.
 A successful JSON report lists the tool versions, payload hash, per-transfer
 cumulative curl times in milliseconds through TLS, first byte and completion,
 and median total times. These exclude process startup. Missing tools or
-missing curl HTTP/3 support produce a JSON `skipped` result. With Node
-24.24.0 and curl 8.14.1 supporting both HTTP/2 and HTTP/3 the development
-environment lacked Caddy, so no timings were collected. The registry client
+missing curl HTTP/3 support produce a JSON `skipped` result.
+
+[Run 52178662390](https://github.com/mkusaka/modpkg/actions/runs/52178662390)
+on dda345b completed ten measured pairs with Node 24.24.0, curl 8.14.1
+and Caddy 2.6.2. The 38,646-byte response matched for every transfer.
+Median total time was 4.29 ms for HTTP/2 and 5.43 ms for HTTP/3. There
+was no benefit on this loopback workload to justify changing the default.
+The registry client
 uses ureq and has no HTTP/3 transport. This experiment cannot establish
 install speed, pooled-connection performance or QUIC fallback behavior.
 
@@ -325,3 +330,36 @@ first, the second ran mod first and the third ran npm first again.
 | --- | ---: | --- | --- | --- |
 | typicode/lowdb | 819 | 510.24, 509.89, 513.03 | 177.46, 172.25, 169.45 | 510.24 / 172.25 |
 | actions/checkout | 16734 | 1984.22, 2008.01, 2016.95 | 432.63, 423.91, 488.19 | 2008.01 / 432.63 |
+
+The same Ubuntu 26.04 x64 runner used rustc 1.100.1. Medians below
+are computed independently across the three measured subprocesses.
+Block output counts are OS accounting units from getrusage, not file
+counts. Smaller RSS and lower elapsed time coincided with higher output
+counts on both projects. These counters cannot attribute the writes to
+individual files.
+
+| Project | CLI | Peak RSS (MiB) | User CPU (ms) | System CPU (ms) | Block outputs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| lowdb | npm | 205.44 | 542.30 | 270.64 | 143040 |
+| lowdb | mod | 16.86 | 190.05 | 82.25 | 175136 |
+| checkout | npm | 455.00 | 2435.58 | 1660.87 | 325640 |
+| checkout | mod | 29.11 | 328.67 | 465.40 | 335072 |
+
+### Large verified snapshots
+
+On Linux, the release workflow probes reflink support in the temporary
+directory and replays a 12 MiB pseudorandom hex file in one tarball.
+The compressed archive exceeds the 4 MiB on-disk snapshot threshold.
+Run the same profile from the repository root with:
+
+```sh
+python3 tools/bench.py target/release/mod "$oracle" --resources \
+  --count 1 --extra-files 1 --file-bytes 12582912 --runs 3
+```
+
+Set `oracle` to the path to npm 12.2.3's npm-cli.js. The cold and warm
+trees share one reference, including the hidden lock. The probe only
+establishes filesystem capability. Individual clone attempts can still
+fall back to a streamed copy. Compare a previous binary with
+`--baseline /path/to/previous/mod` on the same filesystem before
+attributing a timing difference to cloning.

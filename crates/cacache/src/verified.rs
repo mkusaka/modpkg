@@ -130,6 +130,21 @@ impl Read for VerifiedContent {
     }
 }
 
+fn clone_snapshot(_source: &File, _dest: &File) -> bool {
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "sparc", target_arch = "sparc64"))
+    ))]
+    {
+        rustix::fs::ioctl_ficlone(_dest, _source).is_ok()
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        not(any(target_arch = "sparc", target_arch = "sparc64"))
+    )))]
+    false
+}
+
 pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedContent> {
     with_content_sri(pin, |hash| {
         let mut file = File::open(content_path(cache, hash))?;
@@ -162,7 +177,50 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
             // Each filename binds a particular digest, including for SRI
             // alternatives. Another candidate may not occupy this slot.
             let exact = Integrity::parse(&hash.to_string())?;
-            VerifiedContent::from_reader(file, &exact, Some(size))
+            let mut snapshot = tempfile::tempfile()?;
+            if clone_snapshot(&file, &snapshot) {
+                // Verify the clone itself. A cache file may change even while
+                // open, so extraction must never return to the source handle.
+                snapshot.rewind()?;
+                exact.check_stream(&mut snapshot, Some(size))?;
+            } else {
+                // Discard any partial clone and reuse the same private inode.
+                snapshot.set_len(0)?;
+                snapshot.rewind()?;
+                let mut stream = IntegrityStream::new(&[&hash.algorithm])?;
+                stream.copy_to(file, &mut snapshot)?;
+                stream.finish(Some(&exact), Some(size))?;
+            }
+            snapshot.rewind()?;
+            Ok(VerifiedContent {
+                storage: SpooledData::OnDisk(snapshot),
+                hash: hash.clone(),
+                size,
+            })
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_cache_reads_verify_and_isolate_the_snapshot() {
+        let cache = tempfile::tempdir().unwrap();
+        let bytes = vec![0x41; MEMORY_LIMIT + 1];
+        let hash = modpkg_ssri::from_data(&bytes, "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        crate::write(cache.path(), &pin, &bytes).unwrap();
+        let path = content_path(cache.path(), &hash);
+        let snapshot = read_verified(cache.path(), &pin).unwrap();
+        assert!(snapshot.as_slice().is_none());
+        assert_eq!(snapshot.size(), bytes.len() as u64);
+
+        // In-place writes distinguish private snapshots from shared handles
+        // or hard links. A fresh lookup must reject equally sized bad bytes.
+        std::fs::write(path, vec![0x42; bytes.len()]).unwrap();
+        assert_eq!(snapshot.into_bytes().unwrap(), bytes);
+        assert!(read_verified(cache.path(), &pin).is_err());
+    }
 }

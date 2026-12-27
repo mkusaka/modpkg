@@ -32,6 +32,9 @@ SBOM schemas, the semver differential suite, lock/cache interop and the
 local CLI package smoke test. The formatting job failed on that revision.
 Windows and macOS were cancelled for that run. This is a Linux baseline,
 not evidence for the entire matrix or later changes.
+The [same revision's Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52177077525)
+matched all 261 installs, including all 256 hidden locks and the same five
+production-mode absences.
 
 [Linux release replay](https://github.com/mkusaka/modpkg/actions/runs/52177077646)
 on b2b495e matched both pinned offline installation trees over one warmup
@@ -271,6 +274,12 @@ Removing one dependency reduced staging parent creation calls from
 batching directory checks reduced metadata reads in diff.rs from
 4,655 to 2,576. These counts measure selected Rust calls, not syscalls.
 
+For PERF-002 and PERF-014, cached content above 4 MiB is eligible for
+Linux FICLONE into a private temporary file. Verification reads the snapshot,
+including exact size and digest. On unsupported filesystems the same
+temporary file receives a streamed copy with integrity verification.
+No speedup is claimed without results from a reflink-capable filesystem.
+
 For PERF-014, verified downloads above 4 MiB spill to a private temporary
 file. Callers requesting a byte vector still materialize it. Two Linux
 Ohm development runs per build compared 6f14fb2 with the streaming
@@ -354,9 +363,9 @@ See [compiler and runtime experiments](tools/optimization-bench.md) for
 PERF-017 through PERF-021. The allocator comparison did not justify a
 default change. Linux development builds with PGO and BOLT passed
 the synthetic installation comparison, with slower warm medians in both
-runs. Debug smoke jobs captured resource counters on three platforms. Release
-comparisons on independent projects, HTTP/3 and repeatable I/O profiles
-remain open.
+runs. Debug smoke jobs captured resource counters on three platforms. Linux release results now cover two offline project inputs.
+The loopback HTTP/3 trial found no benefit. Networked project measurements
+and repeatable I/O profiles on all supported platforms remain open.
 
 ## Upstream inventory
 

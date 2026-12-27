@@ -121,7 +121,7 @@ def trial(command, base, warm, resources):
             raise RuntimeError(name)
     if base.name != "bun":
         tree = snapshot(base)
-        reference = expected.setdefault(warm, tree)
+        reference = expected.setdefault("installation", tree)
         if tree != reference:
             changes = [key for key in reference.keys() | tree.keys() if tree.get(key) != reference.get(key)]
             raise RuntimeError(f"{base.name} installation differs at {sorted(changes)[:5]}")
@@ -218,6 +218,7 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
         if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(platform=sys.platform, cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
+                              archive_bytes=sum(map(len, payload.values())),
                               extra_files=args.extra_files, file_bytes=args.file_bytes,
                               connections=connections, peak_pending=peaks, keep_alive=args.keep_alive,
                               unique=unique, mixed_integrity=args.mixed_integrity,

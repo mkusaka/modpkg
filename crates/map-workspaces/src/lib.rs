@@ -554,14 +554,14 @@ mod tests {
             fs::write(path.join("package.json"), manifest.to_string()).unwrap();
         }
         let rows = json!([
-            [["**"],["n11","n6","n9","n4","n5"]],
-            [["**","!target/**"],["n11","n6","n9"]],
-            [["**","!target"],["n11","n6","n9","n5"]],
-            [["**",".git/pkg"],["n11","n6","n9","n4","n5","n2"]],
-            [["packages/*"],["n6","n9"]],
-            [["packages/.nested/**"],["n7","n8"]],
-            [["{.git,packages}/*"],["n1","n2","n6","n9"]],
-            [["**/.nested/**"],["n7","n8"]],
+            [["**"], ["n11", "n6", "n9", "n4", "n5"]],
+            [["**", "!target/**"], ["n11", "n6", "n9"]],
+            [["**", "!target"], ["n11", "n6", "n9", "n5"]],
+            [["**", ".git/pkg"], ["n11", "n6", "n9", "n4", "n5", "n2"]],
+            [["packages/*"], ["n6", "n9"]],
+            [["packages/.nested/**"], ["n7", "n8"]],
+            [["{.git,packages}/*"], ["n1", "n2", "n6", "n9"]],
+            [["**/.nested/**"], ["n7", "n8"]],
         ]);
         for row in rows.as_array().unwrap() {
             let pkg = json!({"workspaces": row[0]});
