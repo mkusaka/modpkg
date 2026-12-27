@@ -52,12 +52,27 @@ impl Arborist {
         update_names: &[String],
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
-        self.build_ideal_tree_with_bundles(root, lock, update_names, fetch, |node, _| {
+        self.build_ideal_tree_detailed(root, lock, update_names, fetch)
+            .map_err(|failure| failure.error)
+    }
+
+    /// Include the conflicting provider for callers that render an ERESOLVE report.
+    pub fn build_ideal_tree_detailed(
+        &self,
+        root: Value,
+        lock: Option<&Tree>,
+        update_names: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, crate::IdealTreeError> {
+        let mut current = None;
+        let extract = |node: &Node, _: &std::path::Path| {
             Err(Error::new(
                 "ENOTSUP",
                 format!("Bundle extraction required for {}", node.location),
             ))
-        })
+        };
+        self.plan_ideal_tree(root, lock, update_names, fetch, Some(extract), &mut current)
+            .map_err(|error| crate::IdealTreeError { error, current })
     }
 
     pub fn build_ideal_tree_with_bundles(
@@ -68,7 +83,7 @@ impl Arborist {
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
         extract: impl FnMut(&Node, &std::path::Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
-        self.plan_ideal_tree(root, lock, update_names, fetch, Some(extract))
+        self.plan_ideal_tree(root, lock, update_names, fetch, Some(extract), &mut None)
     }
 
     /// Inspect dependency placement before downloading bundled archives.
@@ -86,16 +101,37 @@ impl Arborist {
                 .and_then(|tree| tree.original.as_ref())
                 .is_some_and(|lock| lock.version == 1);
         let mut peers = legacy_peers::Supplement::default();
-        let collect = |edge: &Edge| {
+        let gather = |edge: &Edge| {
             let pkg = fetch(edge)?;
             if legacy {
                 peers.record(&pkg);
             }
             Ok(pkg)
         };
-        let mut tree = self.plan_ideal_tree(root, lock, update_names, collect, None::<Extract>)?;
+        let mut tree =
+            self.plan_ideal_tree(root, lock, update_names, gather, None::<Extract>, &mut None)?;
         peers.apply(&mut tree)?;
         IdealPreview::with_metadata_links(tree)
+    }
+
+    fn conflicting_peer(&self, tree: &Tree, edge: &Edge, dep: &Node) -> Option<Value> {
+        let target = tree.deepest_nesting_target(&edge.from, &edge.name)?;
+        let provider = dep.edges_out.values().find_map(|peer| {
+            if !peer.peer() {
+                return None;
+            }
+            let location = tree.resolve(&target.location, &peer.name)?;
+            let node = tree.inventory.get(&location)?;
+            (!dep.accepts_peer(peer, node)).then_some(node)
+        })?;
+        let root = tree.root()?;
+        let path = std::path::absolute(&self.path).ok()?;
+        Some(serde_json::json!({
+            "name":provider.name,
+            "version":provider.version,
+            "location":provider.location,
+            "whileInstalling":{"name":root.name,"version":root.version,"path":path}
+        }))
     }
 
     fn plan_ideal_tree(
@@ -105,6 +141,7 @@ impl Arborist {
         update_names: &[String],
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
         mut extract: Option<impl FnMut(&Node, &std::path::Path) -> Result<(), Error>>,
+        current: &mut Option<Value>,
     ) -> Result<Tree, Error> {
         let rules =
             crate::package_extensions::PackageExtensions::new(root.get("packageExtensions"))?;
@@ -510,7 +547,7 @@ impl Arborist {
                 {
                     requests = crate::place_dep::Requests::default();
                 }
-                let mut placed = tree.place_dep_request(
+                let placement = tree.place_dep_request(
                     &edge,
                     &dep,
                     crate::CanPlaceDep {
@@ -523,7 +560,12 @@ impl Arborist {
                     &mut requests,
                     &constraints,
                     self.install_strategy,
-                )?;
+                );
+                let mut placed = placement.inspect_err(|error| {
+                    if error.code == "ERESOLVE" {
+                        *current = self.conflicting_peer(&tree, &edge, &dep);
+                    }
+                })?;
                 if tree.inventory.nodes[&placed].target.is_some() {
                     // A cycle link refers to an ancestor already processed.
                     mutated = true;

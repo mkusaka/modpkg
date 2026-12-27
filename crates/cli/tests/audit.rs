@@ -294,3 +294,69 @@ fn audit_fix_dry_run_plans_only_verified_compatible_versions() {
         worker.join().unwrap();
     }
 }
+
+// Regression for npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js:854.
+// Isolate the release-age decision from NYC's bundled dependency graph.
+#[test]
+fn release_age_blocks_repair_once() {
+    use std::io::{BufRead, BufReader};
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let root = json!({"dependencies":{"mkdirp":"^0.5.1"}});
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":root,"node_modules/mkdirp":{"version":"0.5.1"}
+    }});
+    let path = d.join("package-lock.json");
+    fs::write(&path, lock.to_string()).unwrap();
+    fs::write(d.join("package.json"), root.to_string()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    fs::write(
+        d.join(".npmrc"),
+        format!("registry=http://{addr}/\nbefore=2020-01-01\nfetch-retries=0\nfetch-timeout=3000"),
+    )
+    .unwrap();
+    let worker = std::thread::spawn(move || {
+        let advisory = json!({"id":1,"severity":"low","vulnerable_versions":"<0.5.5"});
+        let pack = json!({
+            "name":"mkdirp","dist-tags":{"latest":"0.5.5"},
+            "versions":{
+                "0.5.1":{"name":"mkdirp","version":"0.5.1"},
+                "0.5.5":{"name":"mkdirp","version":"0.5.5"}
+            },
+            "time":{"0.5.1":"2015-05-14T02:27:01.553Z","0.5.5":"2020-04-03T17:12:26.436Z"}
+        });
+        for response in [json!({"mkdirp":[advisory]}), pack] {
+            let (stream, _) = listener.accept().unwrap();
+            let mut input = BufReader::new(stream);
+            let mut size = 0;
+            loop {
+                let mut line = String::new();
+                assert_ne!(input.read_line(&mut line).unwrap(), 0);
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(s) = line.to_lowercase().strip_prefix("content-length:") {
+                    size = s.trim().parse().unwrap();
+                }
+            }
+            input.read_exact(&mut vec![0; size]).unwrap();
+            let body = response.to_string();
+            let headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            let reply = format!("{headers}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            input.get_mut().write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    let out = invoke(d, &["audit", "fix", "--dry-run", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let message = "A fix for mkdirp is available (mkdirp@0.5.5) but was published after";
+    assert_eq!(stderr.matches(message).count(), 1, "{stderr}");
+    assert!(stderr.contains("release-age cutoff (2020-01-01)"));
+    let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(summary["changed"], 0);
+    let detail = &summary["audit"]["vulnerabilities"]["mkdirp"];
+    assert_eq!(detail["fixBlockedByReleaseAge"]["version"], "0.5.5");
+    assert_eq!(fs::read_to_string(path).unwrap(), lock.to_string());
+    worker.join().unwrap();
+}

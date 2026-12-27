@@ -1,7 +1,7 @@
 //! Plan in-range repairs on the virtual tree. Keep the outgoing dependency graph
 //! fixed and recheck candidate versions against the registry before reporting them.
 use super::{AuditReport, Value, json, query};
-use modpkg_arborist::{Node, Tree};
+use modpkg_arborist::{Node, Tree, audit_report::release_age_warning};
 use modpkg_config::Config;
 use modpkg_node_semver::{Options, Range, SemVer};
 use modpkg_npm_package_arg::{Kind, resolve};
@@ -160,7 +160,10 @@ pub(super) fn plan(
                 )
             {
                 if detail["fixBlockedByReleaseAge"].is_null() {
-                    blocked.push(name.as_str());
+                    let date = chrono::DateTime::from_timestamp_millis(before)
+                        .map(|v| v.date_naive().to_string())
+                        .ok_or("EAUDIT: invalid release-age cutoff")?;
+                    blocked.push(release_age_warning(name, &version, &date));
                 }
                 let cutoff = chrono::DateTime::from_timestamp_millis(before)
                     .map(|date| date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
@@ -184,12 +187,8 @@ pub(super) fn plan(
     if report_only {
         return Ok((details, false));
     }
-    if !blocked.is_empty() {
-        eprintln!(
-            "mod warn audit {} package(s) left at a vulnerable version because a fix is newer than the release-age cutoff: {}.",
-            blocked.len(),
-            blocked.join(", ").escape_default()
-        );
+    for message in &blocked {
+        eprintln!("mod warn audit {message}");
     }
     for (node, v, manifest) in &proposed {
         let mut next = node.clone();

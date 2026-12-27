@@ -1,4 +1,5 @@
 //! npm/cli lib/commands/version.js, local package.
+mod update_workspaces;
 use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
 use serde_json::json;
@@ -80,8 +81,12 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     if let Some(requested) = requested {
         // npm does not commit or tag individual workspace updates.
         if workspace.is_some() {
-            if update && strict && !options.ignore_scripts && transient_policy {
-                return Err("EALLOWSCRIPTS: --allow-scripts is not allowed in project-scoped installs. Use package.json or .npmrc instead.".into());
+            if update && strict && !options.ignore_scripts {
+                if transient_policy {
+                    return Err("EALLOWSCRIPTS: --allow-scripts is not allowed in project-scoped installs. Use package.json or .npmrc instead.".into());
+                }
+                let review = update_workspaces::Review::prepare(&cfg, root)?;
+                review.check(&selection.scope(args))?;
             }
             options.git_tag_version = false;
         }

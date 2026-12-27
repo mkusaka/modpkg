@@ -57,6 +57,26 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// An ideal tree failure with npm's optional current provider explanation.
+/// The standard error display never includes local paths from the explanation.
+#[derive(Debug)]
+pub struct IdealTreeError {
+    pub error: Error,
+    pub current: Option<serde_json::Value>,
+}
+
+impl std::fmt::Display for IdealTreeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl std::error::Error for IdealTreeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 pub mod calc_dep_flags;
 mod gather_dep_set;
 mod optional_set;

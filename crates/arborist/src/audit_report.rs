@@ -232,3 +232,15 @@ impl<'a> AuditReport<'a> {
         ))
     }
 }
+
+/// Diagnostic for a repair skipped by the release-age policy. Callers pass
+/// the cutoff as an ISO date, not an arbitrary package configuration value.
+pub fn release_age_warning(name: &str, version: &str, cutoff: &str) -> String {
+    let name = name.escape_default();
+    let version = version.escape_default();
+    let cutoff = cutoff.escape_default();
+    format!(
+        "A fix for {name} is available ({name}@{version}) but was published after the configured \
+         release-age cutoff ({cutoff}), so {name} was left at a vulnerable version."
+    )
+}

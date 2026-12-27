@@ -1,0 +1,152 @@
+//! npm/cli workspaces/arborist/test/arborist/reify-npm-extension.js
+use modpkg_arborist::{
+    npm_extension::{hash_file, NpmExtension},
+    Arborist, Error, Tree,
+};
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+const ADD: &str = r#"function transformManifest(pkg) {
+  if (pkg.name === 'foo') pkg.dependencies = { ...pkg.dependencies, bar: '^1.0.0' }
+  return pkg
+}"#;
+
+fn source(format: &str) -> String {
+    if format == "cjs" {
+        format!("{ADD}\nmodule.exports = {{ transformManifest }}\n")
+    } else {
+        format!("export {ADD}\n")
+    }
+}
+
+fn install(
+    root: &Path,
+    format: &str,
+    mut pkg: Value,
+    ignore: bool,
+    mismatch: bool,
+) -> Result<(Tree, Value), Error> {
+    pkg["name"] = "root".into();
+    pkg["dependencies"] = json!({"foo":"1.0.0"});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let file = root.join(format!(".npm-extension.{format}"));
+    fs::write(file, source(format)).unwrap();
+    let mut extension = NpmExtension::default();
+    if !ignore {
+        let bin = if cfg!(windows) { "node.exe" } else { "node" };
+        let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(bin))
+            .find(|p| p.is_file())
+            .unwrap();
+        extension = NpmExtension::new(root, None)?;
+        extension.load_trusted(&node)?;
+    }
+    Arborist::new(root).reify_with_extension(
+        pkg,
+        &mut extension,
+        Default::default(),
+        |edge| {
+            let name = &edge.name;
+            let version = match name.as_str() {
+                "foo" => "1.0.0",
+                "bar" if !ignore => "1.2.3",
+                "baz" => "3.0.0",
+                _ => panic!("unexpected request {name}"),
+            };
+            Ok(json!({
+                "name":name, "version":version,
+                "resolved":format!("https://registry.npmjs.org/{name}/-/{name}-{version}.tgz"),
+                "integrity":"sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk="
+            }))
+        },
+        |node, dir| {
+            fs::create_dir_all(dir).unwrap();
+            let mut data = json!({"name":node.name,"version":node.version});
+            if mismatch && node.name == "foo" {
+                data["dependencies"] = json!({"bar":"9"});
+            }
+            fs::write(dir.join("package.json"), data.to_string()).unwrap();
+            Ok(())
+        },
+    )
+}
+
+fn read(root: &Path, path: &str) -> Value {
+    serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+}
+
+#[test]
+fn cjs_lock_and_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let (_, lock) = install(path, "cjs", json!({}), false, false).unwrap();
+    let hash = hash_file("cjs", source("cjs").as_bytes()).unwrap();
+    assert_eq!(lock["lockfileVersion"], 4);
+    assert_eq!(lock["packages"][""]["npmExtensionHash"], hash);
+    let foo = &lock["packages"]["node_modules/foo"];
+    let applied = json!({"extensionPoint":"transformManifest","dependencies":["bar"]});
+    assert_eq!(foo["npmExtensionApplied"], applied);
+    assert_eq!(foo["dependencies"], json!({"bar":"^1.0.0"}));
+    let installed = read(path, "node_modules/foo/package.json");
+    assert!(installed.get("dependencies").is_none());
+    let hidden = read(path, "node_modules/.package-lock.json");
+    assert_eq!(hidden["packages"]["node_modules/foo"], *foo);
+}
+
+#[test]
+fn esm_resolves_bar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tree, _) = install(tmp.path(), "mjs", json!({}), false, false).unwrap();
+    let foo = tree.inventory.get("node_modules/foo").unwrap();
+    let edge = &foo.edges_out["bar"];
+    assert!(tree.edge_valid(edge));
+    assert_eq!(edge.to.as_deref(), Some("node_modules/bar"));
+}
+
+#[test]
+fn declarative_repair_after_transform() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = json!({"packageExtensions":{"foo@1":{"dependencies":{"baz":"^3.0.0"}}}});
+    let (tree, lock) = install(tmp.path(), "cjs", pkg, false, false).unwrap();
+    let foo = tree.inventory.get("node_modules/foo").unwrap();
+    for name in ["bar", "baz"] {
+        assert!(tree.edge_valid(&foo.edges_out[name]));
+        assert!(foo.edges_out[name].to.is_some());
+    }
+    let meta = &lock["packages"]["node_modules/foo"];
+    assert_eq!(
+        meta["packageExtensionsApplied"],
+        json!({"selector":"foo@1","dependencies":["baz"]})
+    );
+    assert_eq!(
+        meta["npmExtensionApplied"],
+        json!({"extensionPoint":"transformManifest","dependencies":["bar"]})
+    );
+}
+
+#[test]
+fn override_transform_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = json!({"overrides":{"bar":"1.2.3"}});
+    let (_, lock) = install(tmp.path(), "cjs", pkg, false, false).unwrap();
+    assert_eq!(lock["packages"]["node_modules/bar"]["version"], "1.2.3");
+}
+
+#[test]
+fn ignored_extension_has_no_provenance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, lock) = install(tmp.path(), "cjs", json!({}), true, false).unwrap();
+    let packages = &lock["packages"];
+    assert!(packages[""].get("npmExtensionHash").is_none());
+    assert!(packages.get("node_modules/bar").is_none());
+    assert!(packages["node_modules/foo"].get("dependencies").is_none());
+}
+
+#[test]
+fn reject_changed_archive_before_publish() {
+    let tmp = tempfile::tempdir().unwrap();
+    let error = install(tmp.path(), "cjs", json!({}), false, true).unwrap_err();
+    assert_eq!(error.code, "EINVALIDPACKAGEDATA");
+    assert!(!tmp.path().join("node_modules/foo").exists());
+}

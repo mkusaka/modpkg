@@ -1170,7 +1170,8 @@ impl Arborist {
                     .join("node_modules/.store")
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-                && self.unchanged(&tree, options, &flags, &inert))
+                && (workspaces.is_empty() || self.frozen_locations.is_none())
+                && self.reuse_unchanged(&tree, options, &flags, &inert))
         {
             if !inert.is_empty() {
                 for location in &inert {
@@ -1332,9 +1333,13 @@ impl Arborist {
                     check_supported(&pkg)?;
                     // Validate the effective declarations against the lock,
                     // while preserving the original on-disk package.json.
+                    let transformed = match &self.extension_run {
+                        Some(run) => run.effective(location, &pkg)?,
+                        None => &pkg,
+                    };
                     let extended = if node.package.get("packageExtensionsApplied").is_some() {
                         let repaired = extensions
-                            .apply(&pkg)?
+                            .apply(transformed)?
                             .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", location))?;
                         if repaired.applied != node.package["packageExtensionsApplied"] {
                             return Err(Error::new("EINVALIDPACKAGEDATA", location));
@@ -1343,7 +1348,7 @@ impl Arborist {
                     } else {
                         None
                     };
-                    let effective = extended.as_ref().unwrap_or(&pkg);
+                    let effective = extended.as_ref().unwrap_or(transformed);
                     for (field, description) in [
                         ("optionalDependencies", "optional dependencies"),
                         ("peerDependencies", "peer declarations"),
@@ -1445,6 +1450,9 @@ impl Arborist {
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
         let mut hidden = tree.hidden_lockfile_for(&flags, &inert)?;
+        if let Some(run) = &self.extension_run {
+            run.annotate(&mut hidden, false);
+        }
         if !skipped_patches.is_empty() {
             self.recover_patches(&mut tree, &mut hidden, skipped_patches)?;
         }

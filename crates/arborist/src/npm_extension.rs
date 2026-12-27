@@ -244,3 +244,101 @@ impl NpmExtension {
         Ok(result)
     }
 }
+
+#[derive(Debug)]
+pub(crate) struct Run {
+    hash: String,
+    changes: HashMap<String, (Value, Applied)>,
+}
+
+impl Run {
+    pub(crate) fn effective<'a>(
+        &'a self,
+        location: &str,
+        actual: &'a Value,
+    ) -> Result<&'a Value, Error> {
+        let Some((before, change)) = self.changes.get(location) else {
+            return Ok(actual);
+        };
+        // Never let a transform obscure unexpected declarations in the archive.
+        for field in FIELDS {
+            if !crate::diff::same_declarations(&before[field], &actual[field]) {
+                return Err(Error::new("EINVALIDPACKAGEDATA", location));
+            }
+        }
+        Ok(&change.pkg)
+    }
+
+    pub(crate) fn annotate(&self, lock: &mut Value, public: bool) {
+        lock["lockfileVersion"] = 4.into();
+        let packages = &mut lock["packages"];
+        if public {
+            packages[""]["npmExtensionHash"] = self.hash.clone().into();
+        }
+        for (location, (_, change)) in &self.changes {
+            if let Some(meta) = packages.get_mut(location) {
+                meta["npmExtensionApplied"] = change.applied.clone();
+            }
+        }
+    }
+}
+
+impl crate::Arborist {
+    /// Fresh registry install with an explicitly initialized project extension.
+    /// The caller owns public lock publication. Neither discovery nor lock
+    /// metadata authorizes loading JavaScript. Consume the installer to keep
+    /// transformed declarations local to this transaction.
+    pub fn reify_with_extension(
+        mut self,
+        root: Value,
+        extension: &mut NpmExtension,
+        options: crate::ReifyOptions,
+        mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
+        extract: impl FnMut(&crate::Node, &Path) -> Result<(), Error>,
+    ) -> Result<(crate::Tree, Value), Error> {
+        let mut changed = HashMap::new();
+        if extension.source().is_some()
+            && self.path.canonicalize().map_err(|e| path_error(e.to_string()))? != extension.root
+        {
+            return Err(path_error("extension belongs to a different project"));
+        }
+        let tree = self.build_ideal_tree_at(root, None, &[], |edge| {
+            let original = fetch(edge)?;
+            let Some(change) = extension.apply(&original, true)? else {
+                return Ok(original);
+            };
+            let result = change.pkg.clone();
+            let key = (
+                original["name"].as_str().unwrap_or_default().to_owned(),
+                original["version"].as_str().unwrap_or_default().to_owned(),
+            );
+            changed.entry(key).or_insert_with(Vec::new).push((original, change));
+            Ok(result)
+        })?;
+        let mut lock = self.lockfile_for_install(&tree, None, false)?;
+        if let Some(source) = extension.source() {
+            let mut run = Run {
+                hash: source.hash.clone(),
+                changes: HashMap::new(),
+            };
+            for (location, node) in tree.inventory.iter() {
+                if node.is_top() || node.target.is_some() || node.package["inBundle"] == true {
+                    continue;
+                }
+                let key = (node.package_name().to_owned(), node.version.clone().unwrap_or_default());
+                if let Some(entry) = changed.get(&key).and_then(|entries| {
+                    entries.iter().find(|(original, _)| {
+                        original["resolved"] == node.package["resolved"]
+                            && original["integrity"] == node.package["integrity"]
+                    })
+                }) {
+                    run.changes.insert(location.to_owned(), entry.clone());
+                }
+            }
+            run.annotate(&mut lock, true);
+            self.extension_run = Some(Box::new(run));
+        }
+        let tree = self.reify_tree(tree, options, extract)?;
+        Ok((tree, lock))
+    }
+}

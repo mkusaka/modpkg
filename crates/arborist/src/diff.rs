@@ -96,7 +96,7 @@ impl Arborist {
         Ok(false)
     }
 
-    pub(crate) fn unchanged(
+    pub(crate) fn reuse_unchanged(
         &self,
         ideal: &Tree,
         options: ReifyOptions,
@@ -139,12 +139,34 @@ impl Arborist {
             return None;
         }
         let stamp = metadata.modified().ok()?;
-        let cached: Value = serde_json::from_slice(&fs::read(hidden).ok()?).ok()?;
+        let mut cached: Value = serde_json::from_slice(&fs::read(&hidden).ok()?).ok()?;
+        let proposed = ideal.hidden_lockfile_for(flags, inert).ok()?;
+        let migrate = cached["lockfileVersion"] == 2;
+        if migrate {
+            // npm's older workspace caches omitted a target's package name.
+            // Only restore it for an otherwise matching declared workspace.
+            let mut member = false;
+            for (location, node) in ideal.inventory.iter() {
+                if !node.is_top() || location.is_empty() || !ideal.is_workspace(node) {
+                    continue;
+                }
+                member = true;
+                let entry = cached["packages"].get_mut(location)?.as_object_mut()?;
+                if !entry.contains_key("name")
+                    && proposed["packages"][location]["name"] == node.package_name()
+                {
+                    entry.insert("name".into(), node.package_name().into());
+                }
+            }
+            if !member {
+                return None;
+            }
+        } else if cached["lockfileVersion"] != 3 {
+            return None;
+        }
         // Resolved URLs, integrity and flags must agree independently of what
         // installed package.json files claim about their provenance.
-        if cached["packages"] != ideal.hidden_lockfile_for(flags, inert).ok()?["packages"]
-            || cached["lockfileVersion"] != 3
-        {
+        if cached["packages"] != proposed["packages"] {
             return None;
         }
         // Include files at omitted package paths, which need to be removed.
@@ -165,8 +187,41 @@ impl Arborist {
             }
             let installed = actual.inventory.get(loc)?;
             let path = root.join(loc);
-            if node.target.is_some()
-                || installed.target.is_some()
+            if let Some(target) = node.target.as_deref() {
+                // Only accept the direct canonical workspace link. Check the
+                // target manifest separately, including its lifecycle hooks.
+                let member = ideal.inventory.get(target)?;
+                if target.is_empty()
+                    || !ideal.is_workspace(member)
+                    || !actual.is_workspace(installed)
+                    || !inert.is_empty()
+                    || installed.target.as_deref() != Some(target)
+                    || !installed.errors.is_empty()
+                    || node.name != member.package_name()
+                    || loc != format!("node_modules/{}", node.name)
+                    || !path.is_symlink()
+                    || path.parent()?.canonicalize().ok()? != path.parent()?
+                    || path.canonicalize().ok()? != root.join(target)
+                {
+                    return None;
+                }
+                continue;
+            }
+            if node.is_top()
+                && (!ideal.is_workspace(node)
+                    || !bins(&node.package).is_empty()
+                    || installed.has_install_script()
+                    || installed.package["scripts"]["prepare"].is_string()
+                    || !bins(&installed.package).is_empty()
+                    || path.join("binding.gyp").try_exists().ok()?
+                    || !same_declarations(
+                        &installed.package["devDependencies"],
+                        &node.package["devDependencies"],
+                    ))
+            {
+                return None;
+            }
+            if installed.target.is_some()
                 || !installed.errors.is_empty()
                 || path.canonicalize().ok()? != path
                 || path
@@ -200,7 +255,7 @@ impl Arborist {
             {
                 return None;
             }
-            if options.no_bin_links {
+            if options.no_bin_links || node.is_top() {
                 continue;
             }
             let dir = bin_target(&path, false).ok()?;
@@ -252,6 +307,16 @@ impl Arborist {
                     }
                 }
             }
+        }
+        if migrate {
+            // Replace the cache atomically only after checking every installed
+            // package. Never truncate a hard-linked cache file in place.
+            use std::io::Write;
+            let reference = fs::read(root.join("package.json")).ok()?;
+            let data = crate::Shrinkwrap::render(&proposed, &reference).ok()?;
+            let mut tmp = tempfile::NamedTempFile::new_in(&modules).ok()?;
+            tmp.write_all(data.as_bytes()).ok()?;
+            tmp.persist(hidden).ok()?;
         }
         Some(true)
     }

@@ -934,7 +934,7 @@ impl Tree {
     // npm/cli lib/utils/strict-allow-scripts-preflight.js. Only the lock
     // and project supply identities. Disk state can provide script text,
     // never an approval or a replacement identity.
-    pub(super) fn preflight_scripts(
+    pub fn preflight_scripts(
         &self,
         arb: &Arborist,
         options: ReifyOptions,

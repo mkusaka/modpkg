@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 2737, "set the current on ERESOLVE triggered by devDeps", "tests/ideal_dev_peer.rs::current_on_dev_dependency_conflict"]
+]

@@ -349,3 +349,63 @@ fn missing_manifest_still_reports_runtime() {
     assert!(report["node"].is_string());
     assert!(report.get("undefined").is_none());
 }
+
+#[test]
+fn strict_review_is_scoped_and_precedes_workspace_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut project = json!({"name":"project","workspaces":["packages/*"]});
+    let owner = json!({"name":"owner","version":"1.0.0","dependencies":{"native":"1.0.0"}});
+    let other = json!({"name":"other","version":"1.0.0"});
+    for pkg in [&owner, &other] {
+        let dir = root.join("packages").join(pkg["name"].as_str().unwrap());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let lock = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":project,
+            "packages/owner":owner,
+            "packages/other":other,
+            "node_modules/owner":{"link":true,"resolved":"packages/owner"},
+            "node_modules/other":{"link":true,"resolved":"packages/other"},
+            "node_modules/native":{
+                "name":"native","version":"1.0.0","hasInstallScript":true,
+                "resolved":"https://registry.npmjs.org/native/-/native-1.0.0.tgz",
+                "scripts":{"install":"echo unexpected > ran"}
+            }
+        }
+    });
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let bump = |member: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .args(["version", "patch", "-w", member, "--strict-allow-scripts"])
+            .arg("--save")
+            .output()
+            .unwrap()
+    };
+    let blocked = bump("owner");
+    assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("ESTRICTALLOWSCRIPTS"));
+    assert_eq!(read(root, "packages/owner/package.json"), owner);
+    assert_eq!(read(root, "package-lock.json"), lock);
+    let ok = bump("other");
+    assert!(ok.status.success(), "{ok:?}");
+    project["allowScripts"] = json!({"native":false});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let denied = bump("owner");
+    assert!(denied.status.success(), "{denied:?}");
+    let saved = read(root, "package-lock.json");
+    for name in ["packages/owner", "packages/other"] {
+        assert_eq!(saved["packages"][name]["version"], "1.0.1");
+    }
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("ran").exists());
+}

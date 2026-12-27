@@ -1,0 +1,50 @@
+{
+  "@isaacs/testing-peer-dep-conflict-chain-a": {
+    "name": "@isaacs/testing-peer-dep-conflict-chain-a",
+    "version": "1.0.0",
+    "peerDependencies": {
+      "@isaacs/testing-peer-dep-conflict-chain-b": "1"
+    },
+    "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-a/-/testing-peer-dep-conflict-chain-a-1.0.0.tgz"
+  },
+  "@isaacs/testing-peer-dep-conflict-chain-b": {
+    "name": "@isaacs/testing-peer-dep-conflict-chain-b",
+    "version": "1.0.0",
+    "peerDependencies": {
+      "@isaacs/testing-peer-dep-conflict-chain-c": "1"
+    },
+    "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-b/-/testing-peer-dep-conflict-chain-b-1.0.0.tgz"
+  },
+  "@isaacs/testing-peer-dep-conflict-chain-c": {
+    "name": "@isaacs/testing-peer-dep-conflict-chain-c",
+    "version": "1.0.0",
+    "peerDependencies": {
+      "@isaacs/testing-peer-dep-conflict-chain-d": "1"
+    },
+    "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-c/-/testing-peer-dep-conflict-chain-c-1.0.0.tgz"
+  },
+  "@isaacs/testing-peer-dep-conflict-chain-d": {
+    "name": "@isaacs/testing-peer-dep-conflict-chain-d",
+    "version": "1.0.0",
+    "peerDependencies": {
+      "@isaacs/testing-peer-dep-conflict-chain-e": "1"
+    },
+    "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-d/-/testing-peer-dep-conflict-chain-d-1.0.0.tgz"
+  },
+  "@isaacs/testing-peer-dep-conflict-chain-e": {
+    "name": "@isaacs/testing-peer-dep-conflict-chain-e",
+    "version": "1.0.0",
+    "peerDependencies": {
+      "@isaacs/testing-peer-dep-conflict-chain-a": "1"
+    },
+    "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-e/-/testing-peer-dep-conflict-chain-e-1.0.0.tgz"
+  },
+  "@isaacs/testing-peer-dep-conflict-chain-vv": {
+    "name": "@isaacs/testing-peer-dep-conflict-chain-vv",
+    "version": "2.0.0",
+    "peerDependencies": {
+      "@isaacs/testing-peer-dep-conflict-chain-v": "2"
+    },
+    "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-vv/-/testing-peer-dep-conflict-chain-vv-2.0.0.tgz"
+  }
+}

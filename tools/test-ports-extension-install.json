@@ -1,0 +1,44 @@
+[
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    77,
+    "lockfile records hash, provenance, effective deps, and version 4",
+    "tests/reify_npm_extension.rs::cjs_lock_and_manifest"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    119,
+    "does not rewrite the installed dependency package.json",
+    "tests/reify_npm_extension.rs::cjs_lock_and_manifest"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    126,
+    "composes with packageExtensions on the same package",
+    "tests/reify_npm_extension.rs::declarative_repair_after_transform"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    152,
+    "composes with overrides during reify",
+    "tests/reify_npm_extension.rs::override_transform_request"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    159,
+    "an .mjs extension is honored",
+    "tests/reify_npm_extension.rs::esm_resolves_bar"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    173,
+    "ignore-extension disables the transform and records no state",
+    "tests/reify_npm_extension.rs::ignored_extension_has_no_provenance"
+  ]
+]

@@ -296,7 +296,7 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 4,323 of 4,730, leaving 407 unmapped.
+literal count is 4,333 of 4,730, leaving 397 unmapped.
 197 dynamic sites have 2,342 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 27 exercise direct assertions,
@@ -351,7 +351,9 @@ All trees matched. Timing results are too noisy for a speed claim.
 Local registry tests cover declarative package extensions during resolution,
 lockfile v4 persistence after removal, frozen installs, implicit updates from
 an existing tree and linked store reuse. Explicitly trusted JavaScript
-extension files have a separate library loader. The CLI does not automatically
+extension files have a separate library loader and a fresh-install API.
+The latter returns a public v4 lock to the caller and preserves the extracted
+manifest. Replay from existing v4 extension locks is still outstanding. The CLI does not automatically
 execute these modules. Registry mutation tests for stage use disposable
 loopback servers and exclude production authentication. The Rust command
 parser checks npmrc keys for commands using the shared option parser and

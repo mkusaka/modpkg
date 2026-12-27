@@ -85,6 +85,7 @@ pub struct Arborist {
     yarn_hints: bool,
     legacy_warnings: Option<inflate::Warnings>,
     frozen_locations: Option<std::collections::HashSet<String>>,
+    pub(crate) extension_run: Option<Box<crate::npm_extension::Run>>,
     overlays: Overlays,
 }
 
@@ -256,6 +257,7 @@ impl Arborist {
             named_update: false,
             yarn_hints: true,
             legacy_warnings: None,
+            extension_run: None,
             overlays: Overlays::new(),
         }
     }

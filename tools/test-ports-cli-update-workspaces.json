@@ -1,0 +1,16 @@
+[
+  [
+    "cli",
+    "test/lib/utils/update-workspaces.js",
+    4,
+    "workspace updates reuse a policy resolved before modifying manifests",
+    "src/commands/version/update_workspaces.rs::reuse_prepared_policy"
+  ],
+  [
+    "cli",
+    "test/lib/utils/update-workspaces.js",
+    28,
+    "strict workspace updates review with the resolved project script policy",
+    "src/commands/version/update_workspaces.rs::project_policy_for_strict_review"
+  ]
+]
