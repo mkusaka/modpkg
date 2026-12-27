@@ -349,3 +349,12 @@ fn comparator_normalization_order() {
         );
     }
 }
+
+#[test]
+fn formatted_value_is_lazy_and_cached() {
+    let r = modpkg_node_semver::Range::parse(">= v1.2.3").unwrap();
+    assert_eq!(r.formatted(), None);
+    assert_eq!(r.format(), ">=1.2.3");
+    assert_eq!(r.formatted(), Some(">=1.2.3"));
+    assert!(std::ptr::eq(r.format(), r.format()));
+}

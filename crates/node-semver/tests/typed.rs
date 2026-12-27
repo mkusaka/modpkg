@@ -98,4 +98,58 @@ fn comparator_objects_and_invalid_versions() {
     let any = Comparator::parse_with("", opts).unwrap();
     assert!(any.test_str("1.2.3", opts));
     assert!(c.intersects(&any, opts));
+    assert!(c.test_version(any.semver.as_ref()));
+}
+
+#[test]
+fn constructor_preserves_identity_for_matching_options() {
+    let opts = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    let v = SemVer::parse_with("1.2.3", opts).unwrap();
+    assert!(std::ptr::eq(
+        SemVer::from_version(&v, opts).unwrap().as_ref(),
+        &v
+    ));
+    let other = SemVer::from_version(&v, Options::default()).unwrap();
+    assert!(!std::ptr::eq(other.as_ref(), &v));
+    assert_eq!(other.as_ref(), &v);
+}
+
+#[test]
+fn missing_comparator() {
+    let opts = Options::default();
+    for text in [">1.0.0", ">=1.2.3"] {
+        let comparator = Comparator::parse_with(text, opts).unwrap();
+        assert_eq!(
+            comparator
+                .try_intersects(None, opts)
+                .unwrap_err()
+                .to_string(),
+            "a Comparator is required"
+        );
+        assert!(comparator.try_intersects(Some(&comparator), opts).unwrap());
+    }
+}
+#[test]
+fn missing_range() {
+    let range = Range::parse("1.0.0").unwrap();
+    assert_eq!(
+        range.try_intersects(None).unwrap_err().to_string(),
+        "a Range is required"
+    );
+    assert!(range.try_intersects(Some(&range)).unwrap());
+}
+#[test]
+fn normalized_comparator_errors() {
+    let raw = "\t1.2.3-dev=\n1 ";
+    assert_eq!(
+        Range::parse(raw).unwrap_err().to_string(),
+        "Invalid comparator: 1.2.3-dev=1"
+    );
+    assert_eq!(
+        Range::parse_with(raw, true.into()).unwrap_err().to_string(),
+        "Invalid SemVer Range: 1.2.3-dev= 1"
+    );
 }

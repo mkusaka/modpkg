@@ -27,7 +27,7 @@ pub use diff::diff;
 pub use inc::{inc, inc_with};
 pub use truncate::truncate;
 mod coerce;
-pub use coerce::{coerce, coerce_with};
+pub use coerce::{CoerceInput, coerce, coerce_input, coerce_with};
 mod cmp;
 pub use cmp::*;
 pub fn clean(s: &str) -> Option<String> {

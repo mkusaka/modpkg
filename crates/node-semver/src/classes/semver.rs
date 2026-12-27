@@ -7,6 +7,7 @@ use std::{cmp::Ordering, fmt};
 use crate::internal::constants::{MAX_LENGTH, MAX_SAFE_INTEGER};
 #[derive(Debug, Clone)]
 pub struct SemVer {
+    pub options: Options,
     pub major: u64,
     pub minor: u64,
     pub patch: u64,
@@ -43,6 +44,17 @@ fn identifiers(s: &str, pre: bool, loose: bool) -> Result<Vec<String>, Error> {
         .collect()
 }
 impl SemVer {
+    /// npm's constructor preserves identity only for equal parser options.
+    pub fn from_version(
+        value: &Self,
+        options: Options,
+    ) -> Result<std::borrow::Cow<'_, Self>, Error> {
+        if value.options == options {
+            Ok(std::borrow::Cow::Borrowed(value))
+        } else {
+            Self::parse_with(&value.to_string(), options).map(std::borrow::Cow::Owned)
+        }
+    }
     pub fn parse(s: &str) -> Result<Self, Error> {
         Self::parse_with(s, Options::default())
     }
@@ -81,6 +93,7 @@ impl SemVer {
             )?
         };
         Ok(Self {
+            options: o,
             major,
             minor,
             patch,

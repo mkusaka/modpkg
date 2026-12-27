@@ -23,14 +23,6 @@ impl<'a> From<&'a SemVer> for VersionInput<'a> {
         Self::Parsed(value)
     }
 }
-impl From<bool> for Options {
-    fn from(loose: bool) -> Self {
-        Self {
-            loose,
-            ..Self::default()
-        }
-    }
-}
 pub fn parse<'a>(input: impl Into<VersionInput<'a>>) -> Option<Cow<'a, SemVer>> {
     parse_with(input, Options::default())
 }

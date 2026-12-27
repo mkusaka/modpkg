@@ -31,6 +31,10 @@ impl Comparator {
     pub fn test_str(&self, value: &str, options: Options) -> bool {
         self.semver.is_none() || SemVer::parse_with(value, options).is_ok_and(|v| self.test(&v))
     }
+    /// An absent comparator version represents node-semver's ANY sentinel.
+    pub fn test_version(&self, value: Option<&SemVer>) -> bool {
+        value.is_none_or(|v| self.test(v))
+    }
     pub fn test(&self, v: &SemVer) -> bool {
         let Some(target) = &self.semver else {
             return true;
@@ -42,6 +46,9 @@ impl Comparator {
             ">=" => v >= target,
             _ => v == target,
         }
+    }
+    pub fn try_intersects(&self, other: Option<&Self>, options: Options) -> Result<bool, Error> {
+        Ok(self.intersects(other.ok_or(Error::MissingComparator)?, options))
     }
     pub fn intersects(&self, other: &Self, o: Options) -> bool {
         let (Some(a), Some(b)) = (&self.semver, &other.semver) else {

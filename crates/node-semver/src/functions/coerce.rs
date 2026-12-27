@@ -68,3 +68,38 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
     }
     result
 }
+
+/// JavaScript inputs for coerce. Objects other than an already parsed
+/// SemVer and non-numeric primitives are rejected without stringification.
+#[derive(Clone, Copy, Debug)]
+pub enum CoerceInput<'a> {
+    Version(&'a SemVer),
+    Number(f64),
+    Text(&'a str),
+    Null,
+    Object,
+    Function,
+}
+pub fn coerce_input(
+    input: CoerceInput<'_>,
+    options: Options,
+    rtl: bool,
+) -> Option<std::borrow::Cow<'_, SemVer>> {
+    use std::borrow::Cow;
+    match input {
+        CoerceInput::Version(version) => Some(Cow::Borrowed(version)),
+        CoerceInput::Text(text) => coerce_with(text, options, rtl).map(Cow::Owned),
+        CoerceInput::Number(n) => {
+            let mut text = if n.abs() >= 1e21 || (n != 0.0 && n.abs() < 1e-6) {
+                format!("{n:e}")
+            } else {
+                n.to_string()
+            };
+            if n.abs() >= 1e21 {
+                text = text.replace('e', "e+");
+            }
+            coerce_with(&text, options, rtl).map(Cow::Owned)
+        }
+        _ => None,
+    }
+}

@@ -34,9 +34,17 @@ pub struct Range {
     pub raw: String,
     pub set: Vec<Group>,
     pub options: Options,
+    formatted: std::sync::OnceLock<String>,
 }
 
 impl Range {
+    pub fn formatted(&self) -> Option<&str> {
+        self.formatted.get().map(String::as_str)
+    }
+    pub fn format(&self) -> &str {
+        self.formatted.get_or_init(|| self.to_string())
+    }
+
     pub fn parse(s: &str) -> Result<Self, Error> {
         Self::parse_with(s, Options::default())
     }
@@ -57,7 +65,7 @@ impl Range {
             }
         }
         if set.is_empty() {
-            return Err(InvalidRange);
+            return Err(Error::InvalidRangeInput(raw));
         }
         if set.len() > 1 {
             if let Some(any) = set.iter().find(|g| g[0].semver.is_none()) {
@@ -68,7 +76,12 @@ impl Range {
                 set.truncate(1);
             }
         }
-        Ok(Self { set, options, raw })
+        Ok(Self {
+            set,
+            options,
+            raw,
+            formatted: Default::default(),
+        })
     }
     pub fn test(&self, v: &SemVer) -> bool {
         self.set.iter().any(|g| {
@@ -79,6 +92,9 @@ impl Range {
                         .filter_map(|c| c.semver.as_ref())
                         .any(|target| !target.prerelease.is_empty() && target.core() == v.core()))
         })
+    }
+    pub fn try_intersects(&self, other: Option<&Self>) -> Result<bool, Error> {
+        Ok(self.intersects(other.ok_or(Error::MissingRange)?))
     }
     pub fn intersects(&self, other: &Self) -> bool {
         let compatible = |a: &[Comparator], b: &[Comparator]| {
@@ -162,6 +178,7 @@ impl Partial {
         }
         Ok(Self {
             version: SemVer {
+                options: o,
                 major: digits[0],
                 minor: digits[1],
                 patch: 0,
@@ -265,20 +282,31 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
 }
 fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
     let normalized = s.trim_matches(crate::internal::constants::whitespace);
-    let words: Vec<_> = normalized
-        .split(' ')
-        .map(|w| {
-            w.split_once('+').map_or(w, |(v, b)| {
-                if b.split('.').any(|part| {
-                    part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                }) {
-                    w
-                } else {
-                    v
-                }
+    let stripped;
+    let normalized = if normalized.contains('+') {
+        stripped = normalized
+            .split(' ')
+            .map(|w| {
+                w.split_once('+').map_or(w, |(v, b)| {
+                    if b.split('.').any(|part| {
+                        part.is_empty()
+                            || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    }) {
+                        w
+                    } else {
+                        v
+                    }
+                })
             })
-        })
-        .collect();
+            .collect::<Vec<_>>()
+            .join(" ");
+        stripped.as_str()
+    } else {
+        normalized
+    };
+    let normalized = crate::trim_comparator_whitespace(normalized);
+    crate::debug(format_args!("comparator trim {normalized}"));
+    let words: Vec<_> = normalized.split(' ').collect();
     let mut list = vec![];
     let mut valid = normalized.is_empty();
     if let [from, "-", to] = words.as_slice()
@@ -300,18 +328,9 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
                 iter.next();
                 token.push('>');
             }
-            if (word.ends_with('=')
-                && !word.ends_with("==")
-                && word.bytes().any(|b| b.is_ascii_digit()))
-                || matches!(
-                    word,
-                    "~" | "~>" | "^" | "~=" | "^=" | "<" | "<=" | ">" | ">=" | "="
-                )
-            {
-                if word.starts_with(['~', '^']) {
-                    while iter.peek() == Some(&"") {
-                        iter.next();
-                    }
+            if matches!(word, "~" | "~>" | "^" | "~=" | "^=") {
+                while iter.peek() == Some(&"") {
+                    iter.next();
                 }
                 if let Some(next) = iter.next() {
                     token.push_str(next);
@@ -323,7 +342,7 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
                     list.extend(group);
                 }
                 Err(_) if o.loose => continue,
-                Err(_) => return Err(InvalidRange),
+                Err(_) => return Err(Error::InvalidComparator(token)),
             }
         }
     }
@@ -400,6 +419,7 @@ impl Range {
             RangeInput::Comparator(c) => Ok(Cow::Owned(Self {
                 raw: c.to_string(),
                 set: vec![Arc::from([c.clone()])],
+                formatted: Default::default(),
                 options,
             })),
         }

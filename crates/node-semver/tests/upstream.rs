@@ -30,6 +30,11 @@ fn satisfies_matrix() {
                 SemVer::parse_with(v, options(m)).is_ok_and(|version| range.test(&version))
             });
             assert_eq!(actual, expected, "{r} {v} {m}");
+            assert_eq!(
+                modpkg_node_semver::satisfies_with(v, r, options(m)),
+                expected,
+                "{r} {v} {m}"
+            );
         }
     }
 }
@@ -208,6 +213,47 @@ fn minimum_version() {
 }
 #[test]
 fn coercion() {
+    use modpkg_node_semver::{CoerceInput, coerce_input};
+    let opts = Options::default();
+    for input in [
+        CoerceInput::Null,
+        CoerceInput::Object,
+        CoerceInput::Function,
+    ] {
+        assert!(coerce_input(input, opts, false).is_none());
+    }
+    let v = SemVer::parse("1.2.3").unwrap();
+    assert!(std::ptr::eq(
+        coerce_input(CoerceInput::Version(&v), opts, false)
+            .unwrap()
+            .as_ref(),
+        &v
+    ));
+    assert_eq!(
+        coerce_input(CoerceInput::Number(10.0), opts, false)
+            .unwrap()
+            .to_string(),
+        "10.0.0"
+    );
+    for (s, pre, want) in [
+        ("42.6.7.9.3-alpha", false, "42.6.7"),
+        ("42.6.7-alpha+rev.1", true, "42.6.7-alpha"),
+        ("v2", false, "2.0.0"),
+    ] {
+        let v = coerce_input(
+            CoerceInput::Text(s),
+            Options {
+                include_prerelease: pre,
+                ..opts
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            modpkg_node_semver::valid_with(v.as_ref(), opts).as_deref(),
+            Some(want)
+        );
+    }
     for (s, expected, rtl, include_prerelease) in include!("fixtures/coerce.in") {
         let actual = coerce_with(
             s,
