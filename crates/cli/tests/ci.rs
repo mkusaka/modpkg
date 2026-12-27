@@ -494,3 +494,27 @@ fn dry_run_reports_replacement_without_removing_modules() {
     assert!(modules.join("test").is_file());
     assert!(!modules.join("abbrev").exists());
 }
+
+// Reduced from webpack/webpack-cli at 569ec6f5, checked against npm 12.2.3.
+#[test]
+fn install_normalizes_workspace_bin_maps_in_both_locks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("packages/tool");
+    fs::create_dir_all(&member).unwrap();
+    let project = json!({"name":"app","version":"1.0.0","workspaces":["packages/*"],"bin":{"app":"./bin/main.js"}});
+    let tool = json!({"name":"tool","version":"2.0.0","bin":{"tool":"./bin/cli.js","alias":"./lib/../bin/cli.js"}});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    fs::write(member.join("package.json"), tool.to_string()).unwrap();
+    let expected = json!({"alias":"bin/cli.js","tool":"bin/cli.js"});
+    for args in [&["install", "--package-lock-only"][..], &["install"]] {
+        invoke(root, args);
+        let public = read(root, "package-lock.json");
+        assert_eq!(public["packages"][""]["bin"], json!({"app":"bin/main.js"}));
+        assert_eq!(public["packages"]["packages/tool"]["bin"], expected);
+        assert_eq!(read(root, "package.json"), project);
+        assert_eq!(read(&member, "package.json"), tool);
+    }
+    let hidden = read(root, "node_modules/.package-lock.json");
+    assert_eq!(hidden["packages"]["packages/tool"]["bin"], expected);
+}

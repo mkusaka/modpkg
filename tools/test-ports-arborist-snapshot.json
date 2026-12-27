@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/load-virtual.js", 57, "tree with link deps of link deps", "tests/linked_graph.rs::linked_packages_use_the_requesting_directory"],
+  ["arborist", "test/arborist/load-virtual.js", 92, "load a tree with some links to nodes outside of node_modules", "tests/linked_graph.rs::virtual_store_follows_scoped_links_and_cycles"],
+  ["arborist", "test/shrinkwrap.js", 335, "construct metadata from node and package data", "tests/metadata_snapshot.rs::construct_metadata_from_nodes_and_package_data"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 785, "link dep with a link dep", "tests/linked_graph.rs::build_link_dependency_with_and_without_lockfile"]
+]

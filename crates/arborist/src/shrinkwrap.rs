@@ -260,7 +260,9 @@ impl Shrinkwrap {
                 meta.insert("funding".into(), serde_json::json!({"url":value}));
                 continue;
             }
-            if key == "bin" && value.is_string() {
+            // Top-level project and workspace manifests come directly from
+            // disk. Normalize their bin maps as npm does before serialization.
+            if key == "bin" && (value.is_string() || node.is_top()) {
                 let bins = modpkg_bin_links::bins(pkg);
                 if !bins.is_empty() {
                     meta.insert(
@@ -439,6 +441,22 @@ impl crate::Tree {
             .is_some_and(|root| root.is_empty())
         {
             packages.shift_remove("");
+        }
+        // npm retains detached, explicitly extraneous records in both public
+        // and hidden locks as metadata only. Never put them in
+        // the inventory or use their paths for extraction.
+        if let Some(original) = &self.original {
+            for (path, meta) in &original.packages {
+                if meta["extraneous"] == true
+                    && path.starts_with("node_modules/")
+                    && path
+                        .match_indices("/node_modules/")
+                        .any(|(i, _)| !original.packages.contains_key(&path[..i]))
+                    && self.inventory.get(path).is_none()
+                {
+                    packages.insert(path.clone(), meta.clone());
+                }
+            }
         }
         packages.sort_keys();
         lock.insert("packages".into(), Value::Object(packages));

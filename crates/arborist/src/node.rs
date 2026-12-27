@@ -16,6 +16,8 @@ pub struct Node {
     pub registry_names: Vec<String>,
     /// Only pins loaded from disk need comparison with the recorded ref.
     pub(crate) locked_git: bool,
+    /// The manifest on disk (not the abbreviated lock entry) has no name.
+    pub(crate) unnamed_local: bool,
     pub edges_in: Vec<(String, String)>,
 }
 
@@ -46,6 +48,7 @@ impl Node {
             edges_out: IndexMap::new(),
             registry_names: Vec::new(),
             locked_git: false,
+            unnamed_local: false,
             edges_in: Vec::new(),
         };
         node.load_deps()?;

@@ -2,70 +2,63 @@
 use std::path::PathBuf;
 pub fn local_prefix() -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    Ok(cwd
-        .ancestors()
-        .find(|dir| dir.join("package.json").is_file() || dir.join("node_modules").is_dir())
-        .unwrap_or(&cwd)
-        .to_owned())
+    modpkg_config::Config::local_prefix(&cwd, None).map_err(|e| e.to_string())
 }
 
-// npm/cli workspaces/config/lib/index.js loadLocalPrefix. A parent project
-// only owns this directory when its workspace patterns actually include it.
 pub fn workspace_parent(prefix: &std::path::Path) -> Result<Option<(String, PathBuf)>, String> {
-    if crate::utils::cmd_list::invocation_directory().is_some()
-        || !prefix.join("package.json").is_file()
-    {
+    // A normalized --prefix explicitly opts out of workspace discovery.
+    if crate::utils::cmd_list::invocation_directory().is_some() {
         return Ok(None);
     }
-    for parent in prefix.ancestors().skip(1) {
-        let file = parent.join("package.json");
-        if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            continue;
-        }
-        let Ok(pkg) = modpkg_package_json::PackageJson::load(parent) else {
-            continue;
-        };
-        if pkg.content["workspaces"].is_null() {
-            continue;
-        }
-        let members = modpkg_map_workspaces::map_workspaces(&pkg.content, parent, &[])
-            .map_err(|e| e.to_string())?;
-        if let Some((name, _)) = members.into_iter().find(|(_, p)| p == prefix) {
-            return Ok(Some((name, parent.to_owned())));
-        }
-    }
-    Ok(None)
+    modpkg_config::Config::workspace_parent(prefix, None).map_err(|e| e.to_string())
 }
 
 /// Resolve npm's global package store without creating it.
 pub fn display(args: &[String], modules: bool) -> Result<(), String> {
-    let cfg = modpkg_config::Config::load(&local_prefix()?).map_err(|e| e.to_string())?;
-    let mut global = cfg.get("global") == Some("true");
-    let mut prefix = None;
-    let mut workspaces = true;
+    let mut cli = std::collections::BTreeMap::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        match arg.as_str() {
-            "-g" | "--global" | "--global=true" | "--location=global" => global = true,
-            "--no-global" | "--global=false" | "--location=project" => global = false,
-            "--no-workspaces" | "--workspaces=false" => workspaces = false,
-            "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
-            s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
+        let (key, value) = match arg.as_str() {
+            "-g" | "--global" | "--global=true" => ("global", "true"),
+            "--no-global" | "--global=false" => ("global", "false"),
+            "--workspaces" | "--workspaces=true" => ("workspaces", "true"),
+            "--no-workspaces" | "--workspaces=false" => ("workspaces", "false"),
+            "--prefix" => ("prefix", it.next().ok_or("Missing prefix")?.as_str()),
+            s if s.starts_with("--prefix=") => ("prefix", &s[9..]),
+            "--location" => ("location", it.next().ok_or("Missing location")?.as_str()),
+            s if s.starts_with("--location=") => ("location", &s[11..]),
             _ => return Err("EUSAGE: mod prefix | root [--global] [--prefix path]".into()),
+        };
+        if key == "location" && !matches!(value, "global" | "user" | "project") {
+            return Err("Invalid location".into());
+        }
+        cli.insert(key.to_owned(), value.to_owned());
+    }
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let env = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    let cfg = modpkg_config::Config::discover_from(&cwd, &env, &cli, None, None)
+        .map_err(|e| e.to_string())?;
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
+    if cfg.get("workspaces") == Some("false") && !cfg.get_all("workspace").is_empty() {
+        return Err("Cannot use --no-workspaces and --workspace at the same time".into());
+    }
+    if global && cfg.get("workspaces") == Some("true") {
+        return Err("Workspaces not supported for global packages".into());
+    }
+    // npm path.resolve is lexical and works for prefixes that do not exist.
+    let mut path = PathBuf::new();
+    let prefix = cfg.prefix().ok_or("Missing prefix")?;
+    for component in cwd.join(prefix).components() {
+        match component {
+            std::path::Component::ParentDir => {
+                path.pop();
+            }
+            std::path::Component::CurDir => {}
+            part => path.push(part),
         }
     }
-    let mut path = if let Some(p) = prefix {
-        std::path::absolute(p).map_err(|e| e.to_string())?
-    } else if global {
-        PathBuf::from(cfg.get("prefix").ok_or("Missing global prefix")?)
-    } else {
-        let local = local_prefix()?;
-        if workspaces && let Some((_, root)) = workspace_parent(&local)? {
-            root
-        } else {
-            local
-        }
-    };
     if modules {
         if global && !cfg!(windows) {
             path.push("lib");

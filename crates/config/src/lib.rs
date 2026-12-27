@@ -8,6 +8,7 @@ mod env_replace;
 mod save;
 mod set_envs;
 mod sources;
+mod workspace;
 pub use save::valid_option;
 pub use set_envs::Executables;
 mod nerf_dart;
@@ -43,6 +44,7 @@ pub struct Config {
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
     invalid_project_prefix: bool,
+    discovery_messages: Vec<String>,
     project_skip: Option<&'static str>,
     interpolated: BTreeSet<String>,
 }
@@ -127,6 +129,15 @@ impl Config {
         cli: &Env,
         builtin: Option<&Path>,
     ) -> Result<Self, Error> {
+        Self::load_inner(root, env, cli, builtin, None)
+    }
+    fn load_inner(
+        root: &Path,
+        env: &Env,
+        cli: &Env,
+        builtin: Option<&Path>,
+        discover: Option<workspace::Discovery<'_>>,
+    ) -> Result<Self, Error> {
         let cwd = std::path::absolute(root)?;
         let home = env
             .get("HOME")
@@ -173,7 +184,10 @@ impl Config {
                 .collect();
             config.insert_layer(source, layer)?;
         }
-        let project = cwd.join(".npmrc");
+        let project = match discover {
+            Some(options) => config.discover_prefix(&cwd, options)?.join(".npmrc"),
+            None => cwd.join(".npmrc"),
+        };
         config.paths.insert(Source::Project, project.clone());
         if config.get("global") == Some("true") || config.get("location") == Some("global") {
             config.project_skip = Some("(global mode enabled, ignored)");

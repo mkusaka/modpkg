@@ -37,10 +37,14 @@ impl Arborist {
         let Some(locked) = &self.locked_directories else {
             return false;
         };
-        let target = edge.spec.strip_prefix("file:").unwrap_or(&edge.spec);
-        !locked
-            .get(&format!("node_modules/{}", edge.name))
-            .is_some_and(|path| Path::new(path) == Path::new(target.trim_start_matches("./")))
+        let target = if edge.kind == EdgeType::Workspace && edge.spec == "file:" {
+            String::new()
+        } else if let Some(target) = directory_request(&edge.from, &edge.spec) {
+            target
+        } else {
+            return true;
+        };
+        locked.get(&format!("node_modules/{}", edge.name)) != Some(&target)
     }
 
     fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
@@ -208,7 +212,9 @@ impl Arborist {
             let mut link = Node::new(&location, pkg.clone())?;
             link.target = Some(target.clone());
             link.edges_out.clear();
-            let member = Node::new(&target, pkg)?;
+            let unnamed = pkg["name"].as_str().is_none_or(str::is_empty);
+            let mut member = Node::new(&target, pkg)?;
+            member.unnamed_local = unnamed;
             if edge.kind == EdgeType::Workspace
                 && member
                     .edges_out
@@ -244,7 +250,78 @@ impl Arborist {
                 "Edited package is not a declared workspace",
             ));
         }
+        self.load_link_dependencies(&mut locals, root)?;
         Ok(locals)
+    }
+
+    // Follow local directory requests only from manifests already validated
+    // under this project. Registry and archive nodes never enter this queue.
+    fn load_link_dependencies(&self, locals: &mut Inventory, root: &Node) -> Result<(), Error> {
+        let mut pending: Vec<_> = locals
+            .iter()
+            .filter(|(_, node)| node.target.is_none())
+            .map(|(loc, _)| loc.to_owned())
+            .collect();
+        while let Some(from) = pending.pop() {
+            let requests: Vec<_> = locals.nodes[&from]
+                .edges_out
+                .values()
+                .filter(|e| {
+                    !is_tarball(&e.spec)
+                        && (e.spec.starts_with("file:")
+                            || e.spec.starts_with("./")
+                            || e.spec.starts_with("../"))
+                })
+                .cloned()
+                .collect();
+            for edge in requests {
+                let loc = format!("node_modules/{}", edge.name);
+                super::reify::validate_parents(&loc, |key| key == loc)?;
+                if locals
+                    .get(&loc)
+                    .is_some_and(|link| link.target.as_deref() == Some(""))
+                    && workspace_root_spec(&from, &edge.spec)
+                {
+                    continue;
+                }
+                let target = directory_request(&from, &edge.spec)
+                    .ok_or_else(|| Error::new("EINVALIDLOCATION", &edge.spec))?;
+                if let Some(existing) = locals.get(&loc) {
+                    if existing.target.as_deref() == Some(&target) {
+                        continue;
+                    }
+                    return Err(Error::new(
+                        "ERESOLVE",
+                        format!("Conflicting local link: {loc}"),
+                    ));
+                }
+                if root.edges_out.contains_key(&edge.name) {
+                    return Err(Error::new(
+                        "ERESOLVE",
+                        format!("Conflicting root declaration: {loc}"),
+                    ));
+                }
+                if self.directory_blocked(&edge) {
+                    if edge.optional() {
+                        continue;
+                    }
+                    return Err(Error::new(
+                        "EALLOWDIRECTORY",
+                        r#"Fetching packages of type "directory" have been disabled"#,
+                    ));
+                }
+                if locals.get(&target).is_none() {
+                    let (_, pkg) = self.local_package(&target)?;
+                    locals.add(Node::new(&target, pkg)?);
+                    pending.push(target.clone());
+                }
+                let mut link = Node::new(&loc, locals.nodes[&target].package.clone())?;
+                link.target = Some(target);
+                link.edges_out.clear();
+                locals.add(link);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -292,14 +369,35 @@ pub(crate) fn archive_request(from: &str, package: &Value, raw: &str) -> Option<
     if !is_tarball(package["resolved"].as_str()?) {
         return None;
     }
-    let mut path = Path::new(parent).parent()?.to_owned();
+    let path = relative_request(Path::new(parent).parent()?, raw)?;
+    Some(format!("file:{path}"))
+}
+
+pub(crate) fn directory_request(from: &str, spec: &str) -> Option<String> {
+    if !(spec.starts_with("file:") || spec.starts_with("./") || spec.starts_with("../"))
+        || is_tarball(spec)
+    {
+        return None;
+    }
+    relative_request(Path::new(from), spec).filter(|p| {
+        !p.is_empty()
+            && p.split('/')
+                .all(|part| !part.eq_ignore_ascii_case("node_modules") && !part.starts_with('.'))
+    })
+}
+
+fn relative_request(base: &Path, raw: &str) -> Option<String> {
+    if !base.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let mut path = base.to_owned();
     let relative = raw.strip_prefix("file:").unwrap_or(raw);
     if relative.contains([':', '\\']) {
         return None;
     }
-    // Allow a leading ../ from a nested archive to a project sibling.
+    // Allow a leading ../ to reference a project sibling.
     // Never collapse a user-specified directory followed by .., which may
-    // otherwise hide a symlink. validate_tarball checks both resolved files.
+    // otherwise hide a symlink. The caller validates paths before use.
     let mut ascending = true;
     for component in Path::new(relative).components() {
         match component {
@@ -312,5 +410,5 @@ pub(crate) fn archive_request(from: &str, package: &Value, raw: &str) -> Option<
             _ => return None,
         }
     }
-    Some(format!("file:{}", path.to_str()?.replace('\\', "/")))
+    Some(path.to_str()?.replace('\\', "/"))
 }

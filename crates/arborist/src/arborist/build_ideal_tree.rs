@@ -128,6 +128,42 @@ impl Arborist {
         tree.prune_for_install(true);
 
         let mut mutated = !update_names.is_empty();
+        // A stale nested dependency can shadow a valid hoisted copy. Remove
+        // it before indexing requests, but only if every consumer can reuse
+        // the ancestor (including consumers other than the direct parent).
+        let shadows: Vec<_> = tree
+            .inventory
+            .iter()
+            .filter_map(|(loc, node)| {
+                let (owner, _) = loc.rsplit_once("/node_modules/")?;
+                let edge = tree.inventory.get(owner)?.edges_out.get(&node.name)?;
+                (edge.to.as_deref() == Some(loc)
+                    && !edge.peer()
+                    && !tree.edge_valid(edge)
+                    && node.target.is_none()
+                    && node.package["inBundle"] != true)
+                    .then(|| loc.to_owned())
+            })
+            .collect();
+        for loc in shadows {
+            let node = &tree.inventory.nodes[&loc];
+            let (owner, _) = loc.rsplit_once("/node_modules/").unwrap();
+            let parent = owner
+                .rsplit_once("/node_modules/")
+                .map_or("", |(path, _)| path);
+            let Some(provider) = tree.resolve(parent, &node.name) else {
+                continue;
+            };
+            if node.edges_in.iter().all(|(from, name)| {
+                let mut candidate = tree.inventory.nodes[from].edges_out[name].clone();
+                candidate.to = Some(provider.clone());
+                tree.edge_valid(&candidate)
+            }) {
+                tree.inventory.delete(&loc);
+                tree.resolve_edges();
+                mutated = true;
+            }
+        }
         let mut peers = super::load_peer_set::PeerSet::default();
         let mut requests = crate::place_dep::Requests::default();
         let mut pending = VecDeque::from([String::new()]);
@@ -185,8 +221,10 @@ impl Arborist {
                     }
                     self.validate_tarball(&edge.spec)?;
                 }
-                let directory =
-                    !tarball && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"));
+                let directory = !tarball
+                    && (edge.spec.starts_with("file:")
+                        || edge.spec.starts_with("./")
+                        || edge.spec.starts_with("../"));
                 let selected = if self.overlays.is_empty() {
                     from.is_empty()
                 } else {
@@ -198,6 +236,13 @@ impl Arborist {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
                         pending.push_back(next);
                     }
+                    continue;
+                }
+                if !explicit
+                    && !edge.from.contains("/node_modules/")
+                    && tree.locked_optional_peer(&edge)
+                {
+                    // A hoisted transitive peer cannot nest its provider.
                     continue;
                 }
                 if directory && edge.optional() && self.directory_blocked(&edge) {
@@ -310,7 +355,12 @@ impl Tree {
     // provider was pruned as extraneous. Keep edge_valid accurate for diagnostics.
     pub(super) fn locked_optional_peer(&self, edge: &Edge) -> bool {
         if edge.kind != crate::EdgeType::PeerOptional
-            || !edge.from.contains("/node_modules/")
+            || edge.from.is_empty()
+            || self.root().is_some_and(|root| {
+                root.edges_out
+                    .values()
+                    .any(|direct| direct.to.as_deref() == Some(&edge.from))
+            })
             || edge.spec != edge.raw_spec
         {
             return false;

@@ -161,7 +161,18 @@ impl Tree {
         let environment = Environment::current();
         let mut inert = IndexSet::new();
         for (location, node) in self.inventory.iter() {
-            if flags[location].should_omit(options.omit) {
+            // Node.shouldOmit requires the physical top to be the root
+            // or a workspace identified by its manifest's package name.
+            // map-workspaces can still create links for unnamed directories.
+            let omit = flags[location].should_omit(options.omit);
+            if omit
+                && (location.starts_with("node_modules/")
+                    || location
+                        .split_once("/node_modules/")
+                        .is_none_or(|(top, _)| {
+                            self.inventory.get(top).is_some_and(|n| !n.unnamed_local)
+                        }))
+            {
                 inert.insert(location.to_owned());
                 continue;
             }
@@ -255,8 +266,13 @@ impl Arborist {
             let preview = self.read_virtual(lock.clone(), Some(pkg.clone()))?;
             preview.preflight_scripts(self, options)?;
         }
-        self.validate_lock(&lock, options, &Default::default(), true, preview)?;
+        let unnamed = self.validate_lock(&lock, options, &Default::default(), true, preview)?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
+        for location in unnamed {
+            if let Some(node) = tree.inventory.nodes.get_mut(&location) {
+                node.unnamed_local = true;
+            }
+        }
         if let Some(original) = &mut tree.original {
             std::sync::Arc::make_mut(original).packages.extend(orphans);
         }
@@ -285,7 +301,7 @@ impl Arborist {
         overlays: &super::Overlays,
         frozen: bool,
         preview: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<String>, Error> {
         let mut paths = std::collections::HashSet::new();
         let mut root = Node::new(
             "",
@@ -437,7 +453,11 @@ impl Arborist {
                 ));
             }
         }
-        Ok(())
+        Ok(locals
+            .iter()
+            .filter(|(_, node)| node.unnamed_local)
+            .map(|(loc, _)| loc.to_owned())
+            .collect())
     }
 
     fn validate_graph(tree: &Tree, frozen: bool) -> Result<(), Error> {

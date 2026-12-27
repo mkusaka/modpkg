@@ -1,13 +1,21 @@
 //! Port of init-package-json/lib/default-input.js and init-package-json.js.
-use modpkg_config::Config;
+mod repository;
+use modpkg_config::{Config, Source};
 use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 fn setting<'a>(cfg: &'a Config, key: &str) -> Option<&'a str> {
-    cfg.get(&format!("init.{key}"))
-        .filter(|s| !s.is_empty())
-        .or_else(|| cfg.get(&format!("init-{}", key.replace('.', "-"))))
+    let dotted = format!("init.{key}");
+    let dashed = format!("init-{}", key.replace('.', "-"));
+    let explicit = |key: &str| cfg.source(key).is_some_and(|s| s != Source::Default);
+    if explicit(&dotted)
+        && let Some(value) = cfg.get(&dotted).filter(|s| !s.is_empty())
+    {
+        return Some(value);
+    }
+    cfg.get(&dashed)
+        .filter(|s| !s.is_empty() && (key != "private" || explicit(&dashed)))
 }
 
 fn js_files(dir: &Path) -> Vec<String> {
@@ -106,8 +114,33 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         }
         pkg["scripts"] = json!({"test":command});
     }
+    if pkg["repository"].is_null()
+        && let Some(url) = repository::origin(dir)
+    {
+        pkg["repository"] = url.into();
+    }
     if pkg["keywords"].is_null() {
         pkg["keywords"] = json!([])
+    }
+    if let Some(person) = pkg["author"].as_object()
+        && let Some(name) = person.get("name").and_then(Value::as_str)
+    {
+        let mut author = name.to_owned();
+        if let Some(email) = person
+            .get("email")
+            .or_else(|| person.get("mail"))
+            .and_then(Value::as_str)
+        {
+            author.push_str(&format!(" <{email}>"));
+        }
+        if let Some(url) = person
+            .get("url")
+            .or_else(|| person.get("web"))
+            .and_then(Value::as_str)
+        {
+            author.push_str(&format!(" ({url})"));
+        }
+        pkg["author"] = author.into();
     }
     if pkg["author"].is_null()
         && let Some(author) = setting(cfg, "author.name")
@@ -117,7 +150,21 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
             value.push_str(&format!(" <{email}>"))
         }
         if let Some(url) = setting(cfg, "author.url") {
-            value.push_str(&format!(" ({url})"))
+            let normalized = ["init-author-url", "init.author.url"].iter().any(|k| {
+                matches!(
+                    cfg.source(k),
+                    Some(Source::Environment | Source::User | Source::Global | Source::Project)
+                ) && cfg.get(k) == Some(url)
+            });
+            let slash = if normalized
+                && url.split_once("://").is_some_and(|(scheme, host)| {
+                    matches!(scheme, "http" | "https") && !host.contains(['/', '?', '#'])
+                }) {
+                "/"
+            } else {
+                ""
+            };
+            value.push_str(&format!(" ({url}{slash})"))
         }
         pkg["author"] = value.into();
     }
@@ -182,7 +229,23 @@ pub fn prepare(
                 data[key].as_str()
             }
             .unwrap_or_default();
-            let value = ask(label, current)?;
+            let value = loop {
+                let answer = ask(label, current)?;
+                if answer.is_empty() {
+                    break answer;
+                }
+                let valid = match key {
+                    "name" => {
+                        modpkg_validate_npm_package_name::validate(&answer).valid_for_new_packages
+                    }
+                    "version" => modpkg_node_semver::valid(&answer).is_some(),
+                    "license" => answer == "UNLICENSED" || spdx::Expression::parse(&answer).is_ok(),
+                    _ => true,
+                };
+                if valid {
+                    break answer;
+                }
+            };
             if value.is_empty() {
                 continue;
             }
@@ -195,9 +258,6 @@ pub fn prepare(
                             .filter(|s| !s.is_empty())
                             .collect::<Vec<_>>()
                     )
-                }
-                "license" if value != "UNLICENSED" && spdx::Expression::parse(&value).is_err() => {
-                    return Err("License should be a valid SPDX license expression".into());
                 }
                 _ => data[key] = value.into(),
             }
@@ -214,6 +274,45 @@ pub fn prepare(
         .is_none()
     {
         return Err("Invalid version".into());
+    }
+    if old.get("bin").is_none()
+        && let Some(bin) = data["bin"]
+            .as_object()
+            .and_then(|m| m.values().next())
+            .cloned()
+    {
+        let name = data["name"]
+            .as_str()
+            .unwrap_or_default()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default();
+        data["bin"] = json!({(name):bin});
+    }
+    if data["repository"].is_string() && data["repository"] != "" {
+        repository::normalize(dir, &mut data["repository"])?;
+    }
+    let obj = data.as_object_mut().unwrap();
+    for field in ["_id", "gitHead"] {
+        obj.shift_remove(field);
+    }
+    for field in ["author", "license", "repository"] {
+        if obj.get(field).is_some_and(|v| v.is_null() || v == "") {
+            obj.shift_remove(field);
+        }
+    }
+    let optional = obj
+        .get("optionalDependencies")
+        .and_then(Value::as_object)
+        .map(|m| m.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    if let Some(deps) = obj.get_mut("dependencies").and_then(Value::as_object_mut) {
+        for name in optional {
+            deps.shift_remove(&name);
+        }
+        if deps.is_empty() {
+            obj.shift_remove("dependencies");
+        }
     }
     Ok(pkg)
 }

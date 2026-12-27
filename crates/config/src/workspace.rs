@@ -1,0 +1,121 @@
+//! Workspace discovery from @npmcli/config/lib/index.js loadLocalPrefix.
+use crate::{Config, Env, Source};
+use serde_json::Value;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub(super) struct Discovery<'a> {
+    exclude: Option<&'a Path>,
+}
+
+fn manifest(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_file())
+}
+
+impl Config {
+    /// Use this when starting with an invocation directory. When the caller
+    /// already has the project root, load_from avoids walking its ancestors.
+    pub fn discover_from(
+        cwd: &Path,
+        env: &Env,
+        cli: &Env,
+        builtin: Option<&Path>,
+        exclude_npm_cwd: Option<&Path>,
+    ) -> io::Result<Self> {
+        Self::load_inner(
+            cwd,
+            env,
+            cli,
+            builtin,
+            Some(Discovery {
+                exclude: exclude_npm_cwd,
+            }),
+        )
+    }
+
+    pub fn discovery_messages(&self) -> &[String] {
+        &self.discovery_messages
+    }
+
+    /// Return the first ancestor declaring the given package as a workspace.
+    /// A malformed ancestor manifest cannot claim ownership of the package.
+    pub fn workspace_parent(
+        package: &Path,
+        exclude: Option<&Path>,
+    ) -> io::Result<Option<(String, PathBuf)>> {
+        if !manifest(&package.join("package.json")) || exclude == Some(package) {
+            return Ok(None);
+        }
+        for parent in package
+            .ancestors()
+            .skip(1)
+            .take_while(|&p| exclude != Some(p))
+        {
+            let file = parent.join("package.json");
+            if !manifest(&file) {
+                continue;
+            }
+            let Some(pkg) = fs::read(file).ok().and_then(|bytes| {
+                let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+                serde_json::from_slice::<Value>(bytes).ok()
+            }) else {
+                continue;
+            };
+            if pkg["workspaces"].is_null() {
+                continue;
+            }
+            let members =
+                modpkg_map_workspaces::map_workspaces(&pkg, parent, &[]).map_err(|e| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", e.code))
+                })?;
+            if let Some((name, _)) = members.into_iter().find(|(_, path)| path == package) {
+                return Ok(Some((name, parent.to_path_buf())));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn discover_prefix(
+        &mut self,
+        cwd: &Path,
+        options: Discovery<'_>,
+    ) -> io::Result<PathBuf> {
+        if self.source("prefix") == Some(Source::Cli)
+            && let Some(explicit) = self.get("prefix")
+        {
+            return Ok(explicit.into());
+        }
+        let Some(local) = cwd
+            .ancestors()
+            .take_while(|&p| options.exclude != Some(p))
+            .find(|p| manifest(&p.join("package.json")) || p.join("node_modules").is_dir())
+        else {
+            return Ok(cwd.to_path_buf());
+        };
+        if self.get("global") == Some("true")
+            || self.get("location") == Some("global")
+            || self.source("workspaces") == Some(Source::Cli)
+                && self.get("workspaces") == Some("false")
+        {
+            return Ok(local.to_path_buf());
+        }
+        let Some((_, root)) = Self::workspace_parent(local, options.exclude)? else {
+            return Ok(local.to_path_buf());
+        };
+        let npmrc = local.join(".npmrc");
+        if manifest(&npmrc) {
+            self.discovery_messages
+                .push(format!("ignoring workspace config at {}", npmrc.display()));
+        }
+        self.layers
+            .entry(Source::Default)
+            .or_default()
+            .insert("workspace".into(), vec![local.display().to_string()]);
+        self.discovery_messages
+            .push(format!("found workspace root at {}", root.display()));
+        Ok(root)
+    }
+}

@@ -1,0 +1,158 @@
+{
+  "lockfileVersion": 3,
+  "name": "root",
+  "packages": {
+    "": {
+      "dependencies": {
+        "a": "",
+        "link": "",
+        "link2": "",
+        "link3": ""
+      },
+      "devDependencies": {
+        "d": "",
+        "devit": "",
+        "e": "https://foo.com/e.tgz"
+      },
+      "hasInstallScript": true,
+      "name": "root",
+      "optionalDependencies": {
+        "optin": ""
+      },
+      "peerDependencies": {
+        "peer": ""
+      },
+      "version": "1.2.3"
+    },
+    "node_modules/a": {
+      "integrity": "sha512-helloyesthisisdog",
+      "resolved": "https://example.com/a.tgz",
+      "version": "1.2.3"
+    },
+    "node_modules/d": {
+      "bundleDependencies": [
+        "bundled"
+      ],
+      "dependencies": {
+        "bundled": "npm:not-bundled-tho@*",
+        "e": "1.2.3",
+        "git-dep": "github:foo/bar"
+      },
+      "dev": true,
+      "version": "1.2.3"
+    },
+    "node_modules/d/node_modules/bundled": {
+      "dev": true,
+      "inBundle": true,
+      "name": "not-bundled-tho",
+      "version": "1.2.3"
+    },
+    "node_modules/d/node_modules/git-dep": {
+      "dev": true,
+      "resolved": "git+ssh://git@github.com/foo/bar.git#0000000000000000000000000000000000000000",
+      "version": "1.2.3"
+    },
+    "node_modules/devit": {
+      "dependencies": {
+        "devo": ""
+      },
+      "dev": true,
+      "version": "1.2.3"
+    },
+    "node_modules/devo": {
+      "devOptional": true,
+      "version": "1.2.3"
+    },
+    "node_modules/e": {
+      "dependencies": {
+        "tgz": "",
+        "tgz-pkg-resolved": ""
+      },
+      "dev": true,
+      "license": "blurb",
+      "resolved": "https://foo.com/e.tgz",
+      "version": "1.2.3"
+    },
+    "node_modules/link": {
+      "link": true,
+      "resolved": "target"
+    },
+    "node_modules/link3": {
+      "link": true,
+      "resolved": "realPkg"
+    },
+    "node_modules/nopkg": {
+      "extraneous": true
+    },
+    "node_modules/optin": {
+      "dependencies": {
+        "devo": ""
+      },
+      "optional": true,
+      "version": "1.2.3"
+    },
+    "node_modules/peer": {
+      "dependencies": {
+        "peerdep": ""
+      },
+      "integrity": "sha512-peerpeerpeer",
+      "peer": true,
+      "resolved": "https://peer.com/peer.tgz",
+      "version": "1.2.3"
+    },
+    "node_modules/peer/node_modules/peerdep": {
+      "integrity": "sha512-peerdeppeerdep",
+      "peer": true,
+      "resolved": "https://peer.com/peerdep.tgz",
+      "version": "1.2.3"
+    },
+    "node_modules/tgz": {
+      "cpu": [
+        "x64"
+      ],
+      "dev": true,
+      "engines": {
+        "node": ">=10"
+      },
+      "funding": {
+        "url": "https://example.com/"
+      },
+      "libc": [
+        "glibc"
+      ],
+      "os": [
+        "any",
+        "!win32"
+      ],
+      "resolved": "file:archives/tarball.tgz",
+      "version": "1.2.3"
+    },
+    "node_modules/tgz-pkg-resolved": {
+      "dev": true,
+      "funding": {
+        "url": "https://example.com/"
+      },
+      "integrity": "sha512-tarball/package/resolved/integrity",
+      "resolved": "file:archives/tarball-pkg-resolved.tgz",
+      "version": "1.2.3"
+    },
+    "realPkg": {
+      "funding": {
+        "url": "https://example.com/payme"
+      },
+      "name": "link3",
+      "resolved": "git+ssh://git@github.com/isaacs/foobarbaz.git#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "version": "1.2.3"
+    },
+    "target": {
+      "funding": {
+        "url": "https://example.com/payme"
+      },
+      "name": "link",
+      "resolved": "git+ssh://git@github.com/isaacs/foobarbaz.git#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "version": "1.2.3"
+    }
+  },
+  "requires": true,
+  "version": "1.2.3"
+}

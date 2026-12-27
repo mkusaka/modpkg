@@ -1,0 +1,11 @@
+[
+  ["config", "test/index.js", 1483, "finds own parent", "tests/workspace_context.rs::implicit_workspace"],
+  ["config", "test/index.js", 1507, "finds other workspace parent", "tests/workspace_context.rs::explicit_sibling"],
+  ["config", "test/index.js", 1531, "warns when workspace has .npmrc", "tests/workspace_context.rs::ignored_workspace_config"],
+  ["config", "test/index.js", 1557, "prefix skips auto detect", "tests/workspace_context.rs::skip_auto_detection"],
+  ["config", "test/index.js", 1579, "no-workspaces skips auto detect", "tests/workspace_context.rs::skip_auto_detection"],
+  ["config", "test/index.js", 1601, "global skips auto detect", "tests/workspace_context.rs::skip_auto_detection"],
+  ["config", "test/index.js", 1623, "location=global skips auto detect", "tests/workspace_context.rs::skip_auto_detection"],
+  ["config", "test/index.js", 1645, "excludeNpmCwd skips auto detect", "tests/workspace_context.rs::skip_auto_detection"],
+  ["config", "test/index.js", 1668, "does not error for invalid package.json", "tests/workspace_context.rs::invalid_intermediate_manifest"]
+]

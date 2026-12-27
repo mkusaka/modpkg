@@ -654,6 +654,7 @@ dependencies = [
 name = "modpkg-config"
 version = "0.1.0"
 dependencies = [
+ "modpkg-map-workspaces",
  "serde_json",
  "tempfile",
  "url",

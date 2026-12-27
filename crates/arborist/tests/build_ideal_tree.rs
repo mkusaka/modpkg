@@ -354,3 +354,49 @@ fn nested_and_shallow_keep_peer_providers_alongside_consumers() {
         );
     }
 }
+
+#[test]
+fn stale_nested_optional_dependency_stops_shadowing_valid_ancestor() {
+    let root = json!({"dependencies":{"bundler":"1","native":"*"}});
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":root,
+        "node_modules/bundler":{"version":"1.0.0","optionalDependencies":{"native":"1.0.1"}},
+        "node_modules/native":{"version":"1.0.1"},
+        "node_modules/bundler/node_modules/native":{"version":"1.0.0","optional":true}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let ideal =
+        Arborist::build_ideal_tree_with_lock(root, Some(&tree), |_| panic!("already installed"))
+            .unwrap();
+    assert!(ideal
+        .inventory
+        .get("node_modules/bundler/node_modules/native")
+        .is_none());
+    assert_eq!(
+        ideal
+            .inventory
+            .get("node_modules/bundler")
+            .unwrap()
+            .edges_out["native"]
+            .to
+            .as_deref(),
+        Some("node_modules/native")
+    );
+}
+
+#[test]
+fn hoisted_transitive_optional_peer_can_keep_locked_root_provider() {
+    let root = json!({"dependencies":{"app":"1","style":"2"}});
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":root,
+        "node_modules/app":{"version":"1.0.0","dependencies":{"build":"1"}},
+        "node_modules/build":{"version":"1.0.0","peerDependencies":{"style":"1"},"peerDependenciesMeta":{"style":{"optional":true}}},
+        "node_modules/style":{"version":"2.0.0"}
+    }})).unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let ideal =
+        Arborist::build_ideal_tree_with_lock(root, Some(&tree), |_| panic!("no replacement"))
+            .unwrap();
+    assert_eq!(ideal.inventory.iter().len(), 4);
+}

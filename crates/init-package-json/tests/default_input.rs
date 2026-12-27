@@ -1,0 +1,310 @@
+//! npm/init-package-json v9.0.0. Inject answers in place of the TAP
+//! subprocess prompts and keep each project, configuration and home isolated.
+use modpkg_config::Config;
+use modpkg_init_package_json::prepare;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Fixture {
+    home: PathBuf,
+    root: PathBuf,
+}
+impl Fixture {
+    fn new(name: &str) -> Self {
+        static ID: AtomicUsize = AtomicUsize::new(0);
+        let home = std::env::temp_dir().join(format!(
+            "mod-init-{}-{}",
+            std::process::id(),
+            ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&home).unwrap();
+        let root = home.join(name);
+        fs::create_dir(&root).unwrap();
+        Self { home, root }
+    }
+    fn config(&self, env: &[(&str, &str)], cli: &[(&str, &str)]) -> Config {
+        let mut variables = BTreeMap::from([
+            ("PREFIX".into(), self.home.display().to_string()),
+            ("HOME".into(), self.home.display().to_string()),
+        ]);
+        variables.extend(env.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())));
+        let flags = cli
+            .iter()
+            .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        Config::load_from(&self.root, &variables, &flags, None).unwrap()
+    }
+    fn file(&self, path: &str, content: &str) {
+        let path = self.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fn existing(&self, value: Value) {
+        self.file("package.json", &value.to_string())
+    }
+    fn yes(&self, settings: &[(&str, &str)]) -> Value {
+        prepare(&self.root, &self.config(&[], settings), false, |_, _| {
+            panic!("unexpected prompt")
+        })
+        .unwrap()
+        .content
+    }
+    fn interactive(&self, settings: &[(&str, &str)], answers: &[(&str, &str)]) -> Value {
+        let mut inputs = answers.iter().copied().peekable();
+        let result = prepare(&self.root, &self.config(&[], settings), true, |label, _| {
+            if let Some((_, value)) = inputs.next_if(|(name, _)| *name == label) {
+                return Ok(value.to_owned());
+            }
+            Ok(String::new())
+        })
+        .unwrap();
+        assert!(inputs.next().is_none());
+        result.content
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
+fn defaults(name: &str) -> Value {
+    json!({"name":name,"version":"1.0.0","description":"","main":"index.js","keywords":[],"scripts":{"test":"echo \"Error: no test specified\" && exit 1"},"type":"commonjs"})
+}
+
+#[test]
+fn yes_defaults() {
+    let name = "tap-testdir-yes-defaults---yes-defaults";
+    assert_eq!(Fixture::new(name).yes(&[]), defaults(name));
+}
+
+#[test]
+fn scope() {
+    let name = "tap-testdir-scope-in-config---yes-with-scope";
+    let f = Fixture::new(name);
+    assert_eq!(
+        f.yes(&[("scope", "@scoped")]),
+        defaults(&format!("@scoped/{name}"))
+    );
+    f.existing(json!({"name":"@already/scoped","version":"1.0.0"}));
+    assert_eq!(f.yes(&[("scope", "@still")])["name"], "@still/scoped");
+}
+
+#[test]
+fn default_package_names() {
+    for (dir, expected) in [
+        ("name with spaces", "name-with-spaces"),
+        ("node-package.js", "package"),
+        (
+            "capital letters and  multiple   spaces",
+            "capital-letters-and-multiple-spaces",
+        ),
+    ] {
+        assert_eq!(Fixture::new(dir).yes(&[])["name"], expected);
+    }
+}
+
+#[test]
+fn retry_invalid_names() {
+    let f = Fixture::new("test-project");
+    for (invalid, name) in [
+        ("the name", "the-name"),
+        ("the name should be this", "the-name-should-be-this"),
+        ("THE-NAME", "the-name"),
+    ] {
+        assert_eq!(
+            f.interactive(&[], &[("package name", invalid), ("package name", name)]),
+            defaults(name)
+        );
+    }
+}
+
+#[test]
+fn bin_after_name_prompt() {
+    let f = Fixture::new("test-project");
+    f.file("bin/run.js", "");
+    assert_eq!(
+        f.interactive(&[], &[("package name", "auto-bin-test")])["bin"],
+        json!({"auto-bin-test":"bin/run.js"})
+    );
+}
+
+#[test]
+fn dependencies() {
+    let name = "tap-testdir-dependencies-existing-dependencies";
+    let f = Fixture::new(name);
+    let flags = [("save-prefix", "^")];
+    f.existing(
+        json!({"dependencies":{"abbrev":"*","tap":"*"},"optionalDependencies":{"abbrev":"*"}}),
+    );
+    let mut expected = defaults(name);
+    expected["dependencies"] = json!({"tap":"*"});
+    expected["optionalDependencies"] = json!({"abbrev":"*"});
+    assert_eq!(f.yes(&flags), expected);
+    f.existing(json!({"dependencies":{}}));
+    assert!(f.yes(&flags).get("dependencies").is_none());
+}
+
+#[test]
+fn author() {
+    let f = Fixture::new("test-project");
+    let settings = [
+        ("init-author-name", "npmbot"),
+        ("init-author-email", "npmbot@npmjs.com"),
+        ("init-author-url", "https://npmjs.com"),
+    ];
+    let expected = "npmbot <npmbot@npmjs.com> (https://npmjs.com)";
+    let mut seen = false;
+    let pkg = prepare(
+        &f.root,
+        &f.config(&[], &settings),
+        true,
+        |label, current| {
+            if label == "author" {
+                seen = true;
+                assert_eq!(current, expected);
+            }
+            Ok(String::new())
+        },
+    )
+    .unwrap();
+    assert!(seen);
+    assert_eq!(pkg.content["author"], expected);
+    assert_eq!(f.yes(&settings)["author"], expected);
+    assert_eq!(f.yes(&settings[..1])["author"], "npmbot");
+    assert!(
+        f.interactive(&[], &[("package name", "the-name"), ("author", "")])
+            .get("author")
+            .is_none()
+    );
+    let author = "Existing Author <exist@npmjs.com>";
+    f.existing(json!({"name":"existing-package","author":author}));
+    assert_eq!(f.yes(&settings)["author"], author);
+}
+
+#[test]
+fn license() {
+    let f = Fixture::new("test-project");
+    let mut expected = defaults("the-name");
+    expected["license"] = "Apache-2.0".into();
+    assert_eq!(
+        f.interactive(
+            &[],
+            &[
+                ("package name", "the-name"),
+                ("license", "Apache"),
+                ("license", "Apache-2.0")
+            ]
+        ),
+        expected
+    );
+    assert!(
+        f.interactive(&[], &[("package name", "the-name"), ("license", "")])
+            .get("license")
+            .is_none()
+    );
+    assert_eq!(f.yes(&[("init-license", "MIT")])["license"], "MIT");
+    f.existing(json!({"name":"existing-package","license":"BSD-3-Clause"}));
+    assert_eq!(f.yes(&[("init-license", "MIT")])["license"], "BSD-3-Clause");
+}
+
+#[test]
+fn private_defaults() {
+    let f = Fixture::new("test-project");
+    for value in [true, false] {
+        assert_eq!(
+            f.yes(&[("init-private", &value.to_string())])["private"],
+            value
+        );
+    }
+    assert!(f.yes(&[]).get("private").is_none());
+    f.existing(json!({"name":"existing","private":true}));
+    assert_eq!(f.yes(&[])["private"], true);
+    assert_eq!(f.yes(&[("init-private", "false")])["private"], true);
+    f.existing(json!({"name":"existing"}));
+    assert_eq!(f.yes(&[("init-private", "true")])["private"], true);
+}
+
+#[test]
+fn repository() {
+    let f = Fixture::new("test-project");
+    let repository = json!({"type":"git","url":"git+https://github.com/npm/cli.git"});
+    let mut expected = defaults("the-name");
+    expected["repository"] = repository.clone();
+    assert_eq!(
+        f.interactive(
+            &[],
+            &[("package name", "the-name"), ("git repository", "npm/cli")]
+        ),
+        expected
+    );
+    for url in [
+        "https://github.com/npm/cli.git",
+        "git@github.com:npm/cli.git",
+    ] {
+        f.file(
+            ".git/config",
+            &format!("\n[remote \"origin\"]\n  url = {url}"),
+        );
+        assert_eq!(f.yes(&[])["repository"], repository);
+    }
+    f.file(
+        ".git/config",
+        "[remote \"origin\"]\nurl = https://fixture:secret@example.invalid/x.git",
+    );
+    assert!(f.yes(&[]).get("repository").is_none());
+}
+
+#[test]
+fn npm_config_defaults() {
+    for source in ["env", "dotted", "dashed"] {
+        let f = Fixture::new("test");
+        f.existing(json!({"name":"test","main":"basic.js","directories":{"lib":"lib"}}));
+        let fields = [
+            ("init-author-name", "npmbot"),
+            ("init-author-email", "n@p.m"),
+            ("init-author-url", "http://npm.im"),
+            ("init-license", "WTFPL"),
+            ("init-version", "3.1.4"),
+        ];
+        let mut env = vec![];
+        if source == "env" {
+            env = vec![
+                ("npm_config_yes", "yes"),
+                ("npm_config_silent", "true"),
+                ("npm_config_init_author_name", "npmbot"),
+                ("npm_config_init_author_email", "n@p.m"),
+                ("npm_config_init_author_url", "http://npm.im"),
+                ("npm_config_init_license", "WTFPL"),
+                ("npm_config_init_version", "3.1.4"),
+            ];
+        } else {
+            let mut rc = "yes=true\nsilent=true\n".to_owned();
+            for (key, value) in fields {
+                let key = if source == "dotted" {
+                    key.replace('-', ".")
+                } else {
+                    key.to_owned()
+                };
+                rc.push_str(&format!("{key}={value}\n"));
+            }
+            f.file(".npmrc", &rc);
+        }
+        let result = prepare(&f.root, &f.config(&env, &[]), false, |_, _| {
+            panic!("unexpected prompt")
+        })
+        .unwrap();
+        let mut expected = defaults("test");
+        expected["version"] = "3.1.4".into();
+        expected["directories"] = json!({"lib":"lib"});
+        expected["main"] = "basic.js".into();
+        expected["license"] = "WTFPL".into();
+        expected["author"] = "npmbot <n@p.m> (http://npm.im/)".into();
+        assert_eq!(result.content, expected, "{source}");
+    }
+}

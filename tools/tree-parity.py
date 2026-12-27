@@ -44,6 +44,30 @@ def snapshot(root):
     return entries
 
 
+def lock_difference(oracle, native, key):
+    left, right = (root / key for root in (oracle, native))
+    if not all(path.is_file() and not path.is_symlink() for path in (left, right)):
+        return "missing or non-regular lock"
+    if left.stat().st_mode != right.stat().st_mode:
+        return "different file modes"
+    a, b = left.read_bytes(), right.read_bytes()
+    if a == b:
+        return "identical bytes"
+    try:
+        old, new = (json.loads(data)["packages"] for data in (a, b))
+        changes = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+        if changes:
+            loc = changes[0]
+            fields = sorted(k for k in old.get(loc, {}).keys() | new.get(loc, {}).keys()
+                            if old.get(loc, {}).get(k) != new.get(loc, {}).get(k))
+            return (f"{len(changes)} changed records, first {loc!r}, fields {fields[:12]}, "
+                    f"present npm={loc in old} mod={loc in new}")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    offset = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return f"first byte mismatch at {offset}, lengths {len(a)} and {len(b)}"
+
+
 def compare(args, project):
     repo, revision = project.split()
     with tempfile.TemporaryDirectory() as tmp:
@@ -104,7 +128,9 @@ def compare(args, project):
                         shutil.copyfile(tree / HIDDEN, folder / (tree.parent.name + ".json"))
                 (folder / "diff.json").write_text(json.dumps({
                     k: [expected.get(k), actual.get(k)] for k in changes}, indent=2))
-            raise ValueError(f"{len(changes)} differences: {changes[:8]}")
+            details = {key: lock_difference(oracle, native, key)
+                       for key in ("package-lock.json", HIDDEN) if key in changes}
+            raise ValueError(f"{len(changes)} differences: {changes[:8]} {details}")
         return {"entries": len(expected), "hidden_sha256": expected.get(HIDDEN, (None, None))[1]}
 
 

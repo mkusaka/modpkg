@@ -1,5 +1,7 @@
 [
+  ["libnpmfund", "test/index.js", 12, "symlink tree", "tests/actual.rs::symlink_tree"],
   ["libnpmfund", "test/index.js", 105, "loading tree from path", "../cli/tests/fund.rs::loading_tree_from_path"],
+  ["libnpmfund", "test/index.js", 171, "no args", "tests/actual.rs::no_args"],
   ["libnpmfund", "test/index.js", 182, "empty tree", "tests/index.rs::upstream_funding_cases"],
   ["libnpmfund", "test/index.js", 195, "single item missing funding", "tests/index.rs::upstream_funding_cases"],
   ["libnpmfund", "test/index.js", 220, "missing node to connection", "tests/index.rs::upstream_funding_cases"],
