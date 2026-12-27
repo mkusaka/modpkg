@@ -49,6 +49,11 @@ fn registry_host_and_path_replacement() {
         ),
         ("other.example.com", "https://registry.example.com/demo.tgz"),
         ("always", "file:../example.tgz"),
+        ("always", "file:../example"),
+        (
+            "https://other.example.com/npm/b",
+            "https://remote.example.com/example-1.0.0.tgz",
+        ),
         ("always", "file:///C:/packages/example-1.0.0.tgz"),
         ("always", "git+https://git.example.com/example.git#abcd"),
         ("always", "git+ssh://git@git.example.com/example.git"),
@@ -79,4 +84,77 @@ fn registry_names_use_valid_incoming_specs() {
             expected
         );
     }
+}
+
+// Exercise registry decisions before transport. The fetch client selects
+// the actual registry URL from these names.
+fn identities(lock: serde_json::Value, slot: &str) -> Vec<String> {
+    let lock = modpkg_arborist::Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":lock}))
+        .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    tree.registry_package_names(tree.inventory.get(slot).unwrap())
+}
+
+#[test]
+fn incoming_alias_takes_priority_over_ordinary_consumers() {
+    let packages = json!({
+    "":{"dependencies":{"alias":"npm:@private/pkg@1","consumer":"*","peer":"*"}},
+    "node_modules/alias":{"name":"@private/pkg","version":"1.0.0","resolved":"https://private.example.com/pkg-1.0.0.tgz"},
+    "node_modules/consumer":{"version":"1.0.0","dependencies":{"alias":"*"}},
+    "node_modules/peer":{"version":"1.0.0","peerDependencies":{"alias":"*"}}
+    });
+    assert_eq!(identities(packages, "node_modules/alias"), ["@private/pkg"]);
+}
+
+#[test]
+fn invalid_and_missing_declarations_cannot_supply_registry_identity() {
+    for root in [json!({}), json!({"dependencies":{"alias":"^2.0.0"}})] {
+        let packages = json!({"":root,"node_modules/alias":{"name":"@private/pkg","version":"1.0.0","resolved":"https://private.example.com/pkg-1.0.0.tgz","isRegistryDependency":true}});
+        assert!(identities(packages, "node_modules/alias").is_empty());
+    }
+}
+
+#[test]
+fn peer_only_identity() {
+    let packages = json!({
+    "":{"dependencies":{"consumer":"*"}},
+    "node_modules/@private/pkg":{"version":"1.0.0","resolved":"https://private.example.com/pkg-1.0.0.tgz"},
+    "node_modules/consumer":{"version":"1.0.0","peerDependencies":{"@private/pkg":"*"}}
+    });
+    assert_eq!(
+        identities(packages, "node_modules/@private/pkg"),
+        ["@private/pkg"]
+    );
+}
+
+#[test]
+fn rewritten_remote_remains_remote() {
+    let source = "https://remote.example.com/npm/b/example-1.0.0.tgz";
+    assert_eq!(
+        registry_resolved(
+            source,
+            "https://mirror.example.com/npm/a",
+            "https://remote.example.com/npm/b"
+        )
+        .as_deref(),
+        Some("https://mirror.example.com/npm/a/example-1.0.0.tgz")
+    );
+    assert!(identities(json!({"":{"dependencies":{"example":source}},"node_modules/example":{"version":"1.0.0","resolved":source}}),"node_modules/example").is_empty());
+}
+
+#[test]
+fn invalid_urls_fail_closed() {
+    let default = "https://default.example.com/";
+    assert_eq!(
+        registry_resolved("https://%", "https://default.example.com/", "never"),
+        None
+    );
+    assert_eq!(
+        registry_resolved(
+            &format!("{default}example-1.0.0.tgz"),
+            "not a registry URL",
+            "never"
+        ),
+        None
+    );
 }

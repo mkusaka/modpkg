@@ -396,3 +396,127 @@ fn all_dev_omitted_on_clean_checkout_creates_no_modules() {
         .unwrap();
     assert!(!root.join("node_modules").exists());
 }
+
+// Adapt npm/cli workspaces/arborist/test/shrinkwrap.js to the Rust API,
+// which takes an output version when serializing rather than when loading.
+#[test]
+fn lock_version_defaults_and_explicit_conversions() {
+    for input in 1..=3 {
+        let mut data = json!({"name":"app","version":"1.0.0","lockfileVersion":input});
+        if input > 1 {
+            data["packages"] = json!({"":{"name":"app","version":"1.0.0"}});
+        }
+        let tree =
+            Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data).unwrap(), None).unwrap();
+        assert_eq!(
+            tree.lockfile().unwrap()["lockfileVersion"],
+            if input == 2 { 2 } else { 3 }
+        );
+        for output in 1..=3 {
+            let lock = tree.lockfile_with_version(Some(output)).unwrap();
+            assert_eq!(lock["lockfileVersion"], output);
+            assert_eq!(lock["packages"].is_object(), output != 1);
+        }
+    }
+}
+
+#[test]
+fn ignore_shrinkwrap_beside_package_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    for (file, name) in [
+        ("npm-shrinkwrap.json", "from-shrinkwrap"),
+        ("package-lock.json", "from-package-lock"),
+    ] {
+        std::fs::write(
+            temp.path().join(file),
+            json!({"name":name,"lockfileVersion":3,"packages":{"":{"name":name}}}).to_string(),
+        )
+        .unwrap();
+    }
+    let lock = Shrinkwrap::load(temp.path()).unwrap();
+    assert_eq!(lock.packages[""]["name"], "from-package-lock");
+}
+
+#[test]
+fn inherit_integrity_with_or_without_resolved() {
+    let url = "https://registry.npmjs.org/foo/foo-1.2.3.tgz";
+    for (installed, locked) in [(true, true), (false, true), (false, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("node_modules/foo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pkg = json!({"name":"foo","version":"1.2.3"});
+        if installed {
+            pkg["_resolved"] = url.into();
+        }
+        std::fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"dependencies":{"foo":"1.2.3"}}"#,
+        )
+        .unwrap();
+        let mut meta = json!({"version":"1.2.3","integrity":"sha512-happyhappyjoyjoy"});
+        if locked {
+            meta["resolved"] = url.into();
+        }
+        std::fs::write(
+            root.join("package-lock.json"),
+            json!({"lockfileVersion":3,"packages":{"":{},"node_modules/foo":meta}}).to_string(),
+        )
+        .unwrap();
+        let tree = Arborist::new(root).load_actual().unwrap();
+        let loaded = &tree.inventory.get("node_modules/foo").unwrap().package;
+        assert_eq!(loaded["integrity"], meta["integrity"]);
+        assert_eq!(loaded["resolved"], meta["resolved"]);
+    }
+}
+
+#[test]
+fn hidden_cache_age_and_inventory() {
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    let dir = modules.join("abbrev");
+    let hidden = modules.join(".package-lock.json");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"dependencies":{"abbrev":"1.1.1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"abbrev","version":"1.1.1"}"#,
+    )
+    .unwrap();
+    fs::write(
+        &hidden,
+        r#"{"lockfileVersion":3,"packages":{"node_modules/abbrev":{"version":"1.1.1"}}}"#,
+    )
+    .unwrap();
+    let arb = Arborist::new(root);
+    let read = |offset| {
+        let now = SystemTime::now();
+        let stamp = if offset {
+            now + Duration::from_secs(60)
+        } else {
+            now - Duration::from_secs(60)
+        };
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&hidden)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        Shrinkwrap::load_hidden(root, &arb.load_actual().unwrap())
+    };
+    assert!(read(true).is_ok());
+    assert_eq!(read(false).unwrap_err().code, "ESTALE");
+    fs::create_dir(modules.join("xyz")).unwrap();
+    assert_eq!(read(true).unwrap_err().code, "ESTALE");
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir(modules.join("xyz")).unwrap();
+    assert_eq!(read(true).unwrap_err().code, "ESTALE");
+}

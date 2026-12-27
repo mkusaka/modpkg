@@ -40,3 +40,23 @@ fn if_in_all_three_use_dev() {
         EdgeType::Dev,
     );
 }
+
+#[test]
+fn prefer_workspace_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(tmp.path().join("foo")).unwrap();
+    std::fs::write(
+        tmp.path().join("foo/package.json"),
+        r#"{"name":"foo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let manifest =
+        json!({"name":"bar","version":"1.2.3","workspaces":["foo"],"dependencies":{"foo":"2.3.4"}});
+    let ideal = modpkg_arborist::Arborist::new(tmp.path())
+        .build_ideal_tree_at(manifest, None, &[], |_| panic!("expected workspace"))
+        .unwrap();
+    let edge = &ideal.inventory.get("").unwrap().edges_out["foo"];
+    assert_eq!(edge.kind, EdgeType::Workspace);
+    assert_eq!(edge.spec, "file:foo");
+    assert!(ideal.edge_valid(edge));
+}
