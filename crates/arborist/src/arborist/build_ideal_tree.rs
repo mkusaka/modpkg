@@ -594,6 +594,26 @@ impl Tree {
         Ok(())
     }
 
+    // A shallower consumer can be visited after a hoisted transitive one.
+    // Leave the root slot free for its compatible pending request. An optional
+    // peer by itself must never cause a fetch or require a new provider.
+    pub(crate) fn reserve_optional_peer(&self, root: &Node, edge: &Edge, dep: &Node) -> bool {
+        if self.trust_optional_peers || !root.location.is_empty() || edge.peer() {
+            return false;
+        }
+        root.edges_out
+            .values()
+            .filter_map(|direct| self.inventory.get(direct.to.as_deref()?))
+            .filter_map(|child| child.edges_out.get(&edge.name))
+            .any(|peer| {
+                peer.kind == crate::EdgeType::PeerOptional
+                    && peer.to.is_none()
+                    && !dep.dep_valid(&peer.spec)
+                    && !modpkg_node_semver::intersects(&edge.spec, &peer.spec).unwrap_or(true)
+                    && self.has_pending_request(peer)
+            })
+    }
+
     fn has_pending_request(&self, peer: &Edge) -> bool {
         self.inventory.iter().any(|(_, node)| {
             node.edges_out.get(&peer.name).is_some_and(|other| {

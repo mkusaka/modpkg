@@ -131,6 +131,9 @@ impl Tree {
             if target.is_top() || !target.edges_out.get(&edge.name).is_some_and(Edge::peer) {
                 let action = policy.check(self, target, edge, dep);
                 if action == Placement::Conflict
+                    || (best.is_some()
+                        && action == Placement::Ok
+                        && self.reserve_optional_peer(target, edge, dep))
                     || peer_constraints.iter().any(|peer| {
                         self.inventory
                             .get(&child_location(parent, &peer.name))
