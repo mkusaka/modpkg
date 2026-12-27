@@ -120,3 +120,174 @@ fn alternatives_use_last_policy_only_if_all_fail() {
     assert!(issues[0].is_warn);
     assert!(!issues[0].is_error);
 }
+
+fn example_environment() -> serde_json::Value {
+    json!({"os":{"name":"darwin","version":"23.0.0"},"cpu":{"name":"arm"},"libc":{"name":"glibc"},
+        "runtime":{"name":"node","version":"20.0.0"},"packageManager":{"name":"yarn","version":"3.2.3"}})
+}
+
+fn only_error(
+    required: &serde_json::Value,
+    current: &serde_json::Value,
+    engine: &str,
+    expected: &[&str],
+) {
+    let issues = check_dev_engines(required, current, Default::default()).unwrap();
+    assert_eq!(issues.len(), 1);
+    let issue = &issues[0];
+    assert_eq!(issue.engine, engine);
+    assert_eq!(issue.to_string(), format!("Invalid devEngines.{engine}"));
+    assert!(issue.is_error && !issue.is_warn);
+    assert_eq!(issue.required, required[engine]);
+    assert_eq!(issue.current, current[engine]);
+    assert_eq!(issue.errors, expected);
+}
+
+#[test]
+fn spec_one() {
+    let example = json!({"runtime":{"name":"node","version":">= 20.0.0","onFail":"error"},
+        "packageManager":{"name":"yarn","version":"3.2.3","onFail":"download"}});
+    assert!(
+        check_dev_engines(&example, &example_environment(), Default::default())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn spec_two() {
+    let example = json!({"os":{"name":"darwin","version":">= 23.0.0"},"cpu":[{"name":"arm"},{"name":"x86"}],
+        "libc":{"name":"glibc"},
+        "runtime":[{"name":"bun","version":">= 1.0.0","onFail":"ignore"},{"name":"node","version":">= 20.0.0","onFail":"error"}],
+        "packageManager":[{"name":"bun","version":">= 1.0.0","onFail":"ignore"},{"name":"yarn","version":"3.2.3","onFail":"download"}]});
+    let mut current = example_environment();
+    assert!(
+        check_dev_engines(&example, &current, Default::default())
+            .unwrap()
+            .is_empty()
+    );
+    current["os"]["version"] = json!("10.0.0");
+    only_error(
+        &example,
+        &current,
+        "os",
+        &[r#"Invalid semver version ">= 23.0.0" does not match "10.0.0" for "os""#],
+    );
+    let mut current = example_environment();
+    current["runtime"]["name"] = json!("nondescript");
+    only_error(
+        &example,
+        &current,
+        "runtime",
+        &[
+            r#"Invalid name "bun" does not match "nondescript" for "runtime""#,
+            r#"Invalid name "node" does not match "nondescript" for "runtime""#,
+        ],
+    );
+}
+
+#[test]
+fn empty_array_alongside_error() {
+    only_error(
+        &json!({"cpu":[],"runtime":{"name":"bun","onFail":"error"}}),
+        &example_environment(),
+        "runtime",
+        &[r#"Invalid name "bun" does not match "node" for "runtime""#],
+    );
+}
+
+// The upstream data-driven field tests exercise all five engine types.
+#[test]
+fn engine_fields() {
+    for field in ["os", "cpu", "libc", "runtime", "packageManager"] {
+        let current = json!({field:{"name":"test-name","version":"1.0.0"}});
+        for (rule, error) in [
+            (
+                json!({"name":"test-name","extra":true}),
+                format!(r#"Invalid property "extra" for "{field}""#),
+            ),
+            (
+                json!({"name":"test-name","onFail":"unrecognized"}),
+                format!(r#"Invalid onFail value "unrecognized" for "{field}""#),
+            ),
+            (
+                json!({"version":"^1.0.0"}),
+                format!(r#"Missing "name" property for "{field}""#),
+            ),
+        ] {
+            assert_eq!(
+                check_dev_engines(&json!({field:rule}), &current, Default::default()).unwrap_err(),
+                error
+            );
+        }
+        only_error(
+            &json!({field:{"name":"alpha"}}),
+            &json!({field:{"name":"beta"}}),
+            field,
+            &[&format!(
+                r#"Invalid name "alpha" does not match "beta" for "{field}""#
+            )],
+        );
+        let rule = json!({field:{"name":"test-name","version":"^1.0.0"}});
+        for (installed, error) in [
+            (
+                json!({}),
+                format!(r#"Unable to determine "name" for "{field}""#),
+            ),
+            (
+                json!({field:{"name":""}}),
+                format!(r#"Unable to determine "name" for "{field}""#),
+            ),
+            (
+                json!({field:{"name":"test-name"}}),
+                format!(r#"Unable to determine "version" for "{field}" "test-name""#),
+            ),
+        ] {
+            assert_eq!(
+                check_dev_engines(&rule, &installed, Default::default()).unwrap_err(),
+                error
+            );
+        }
+        for (wanted, version) in [
+            (json!({"name":"test-name"}), "test-version"),
+            (
+                json!({"name":"test-name","version":"test-version"}),
+                "test-version",
+            ),
+            (json!({"name":"test-name","version":"^1.0.0"}), "1.0.0"),
+        ] {
+            assert!(
+                check_dev_engines(
+                    &json!({field:wanted}),
+                    &json!({field:{"name":"test-name","version":version}}),
+                    Default::default()
+                )
+                .unwrap()
+                .is_empty()
+            );
+        }
+        only_error(
+            &rule,
+            &json!({field:{"name":"test-name","version":"2.0.0"}}),
+            field,
+            &[&format!(
+                r#"Invalid semver version "^1.0.0" does not match "2.0.0" for "{field}""#
+            )],
+        );
+        let current = json!({field:{"name":"test-name","version":"test-version-three"}});
+        let first = json!({"name":"test-name","version":"test-version-one"});
+        let second = json!({"name":"test-name","version":"test-version-two"});
+        let mismatch = |version: &str| {
+            format!(
+                r#"Invalid version "test-version-{version}" does not match "test-version-three" for "{field}""#
+            )
+        };
+        only_error(&json!({field:first}), &current, field, &[&mismatch("one")]);
+        only_error(
+            &json!({field:[first,second]}),
+            &current,
+            field,
+            &[&mismatch("one"), &mismatch("two")],
+        );
+    }
+}

@@ -73,3 +73,75 @@ fn overridden_environment() {
         );
     }
 }
+
+use modpkg_npm_install_checks::current_env::{LibcDetector, family_from_report};
+
+fn libc_matches(libc: Option<&str>, requirement: &str, should_pass: bool) {
+    let env = Environment {
+        os: "linux",
+        cpu: "x64",
+        libc,
+    };
+    let result = check_platform(&json!({"libc":requirement}), false, env);
+    if should_pass {
+        result.unwrap()
+    } else {
+        assert_eq!(result.unwrap_err().code, "EBADPLATFORM");
+    }
+}
+
+#[test]
+fn glibc() {
+    let cache = LibcDetector::new();
+    let detected = cache.detect(
+        "linux",
+        || Some(b"this ldd file contains GNU C Library".to_vec()),
+        || panic!(),
+    );
+    libc_matches(detected, "glibc", true);
+    libc_matches(
+        cache.detect("linux", || panic!(), || panic!()),
+        "glibc",
+        true,
+    );
+    for report in [json!({}), json!({"header":{}})] {
+        libc_matches(
+            LibcDetector::new().detect("linux", || None, || family_from_report(&report)),
+            "glibc",
+            false,
+        );
+    }
+    let cache = LibcDetector::new();
+    let detected = cache.detect(
+        "linux",
+        || None,
+        || family_from_report(&json!({"header":{"glibcVersionRuntime":"1"}})),
+    );
+    libc_matches(detected, "glibc", true);
+    libc_matches(cache.detect("linux", || None, || panic!()), "glibc", true);
+    libc_matches(detected, "musl", false);
+    let unknown =
+        LibcDetector::new().detect("linux", || Some(b"unsupported".to_vec()), || panic!());
+    libc_matches(unknown, "glibc", false);
+}
+
+#[test]
+fn musl() {
+    let detected = LibcDetector::new().detect(
+        "linux",
+        || Some(b"this ldd file contains musl".to_vec()),
+        || panic!(),
+    );
+    libc_matches(detected, "musl", true);
+    for (report, expected) in [
+        (json!({}), false),
+        (json!({"sharedObjects":{}}), false),
+        (json!({"sharedObjects":[]}), false),
+        (json!({"sharedObjects":["ld-musl-foo"]}), true),
+        (json!({"sharedObjects":["libc.musl-"]}), true),
+    ] {
+        let detected = LibcDetector::new().detect("linux", || None, || family_from_report(&report));
+        libc_matches(detected, "musl", expected);
+        libc_matches(detected, "glibc", false);
+    }
+}
