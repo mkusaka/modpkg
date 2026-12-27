@@ -46,6 +46,39 @@ fn patch_lock_upgrade_and_frozen_validation() {
         assert!(result.status.success(), "{result:?}");
         assert_eq!(bytes, fs::read(&file).unwrap());
     }
+    let moved = root.path().join("moved.patch");
+    fs::copy(&patch, &moved).unwrap();
+    let mut moved_manifest = manifest.clone();
+    moved_manifest["patchedDependencies"]["a@1.0.0"] = json!("moved.patch");
+    for (pkg, detail) in [
+        (
+            &moved_manifest,
+            "patch for a@1.0.0 does not match the patch recorded",
+        ),
+        (
+            &dep,
+            "lock file records a patch for a@1.0.0 that package.json no longer declares",
+        ),
+    ] {
+        fs::write(root.path().join("package.json"), pkg.to_string()).unwrap();
+        let result = run(&ci);
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(detail),
+            "{result:?}"
+        );
+        assert_eq!(bytes, fs::read(&file).unwrap());
+    }
+    fs::write(root.path().join("package.json"), manifest.to_string()).unwrap();
+    fs::write(&file, lock.to_string()).unwrap();
+    let result = run(&ci);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("package.json declares a patch for a@1.0.0"),
+        "{result:?}"
+    );
+    fs::write(&file, &bytes).unwrap();
     fs::write(&patch, "altered").unwrap();
     let result = run(&ci);
     assert!(!result.status.success());

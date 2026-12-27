@@ -145,7 +145,7 @@ impl Arborist {
         Ok(result)
     }
 
-    pub(crate) fn resolve_patches(&self, tree: &mut Tree) -> Result<(), Error> {
+    pub fn resolve_patches(&self, tree: &mut Tree) -> Result<(), Error> {
         let mut dropped = Vec::new();
         let mut patches = self.patches(tree, &mut dropped)?;
         if !dropped.is_empty() {

@@ -260,6 +260,9 @@ fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
+    if cmd == "ci" {
+        return Err("ECIGLOBAL: `mod ci` does not work for global packages".into());
+    }
     if !matches!(cmd, "install" | "uninstall" | "update") {
         return Err(format!("ENOTSUP: global {cmd}"));
     }

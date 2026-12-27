@@ -126,6 +126,20 @@ pub(super) fn strategy(
         .map_err(|e: Error| e.to_string())
 }
 pub fn ci(args: &[String]) -> Result<(), String> {
+    for arg in args {
+        let key = arg.split('=').next().unwrap_or_default();
+        if matches!(
+            key,
+            "--allow-unused-patches"
+                | "--ignore-patch-failures"
+                | "--no-allow-unused-patches"
+                | "--no-ignore-patch-failures"
+        ) {
+            return Err(format!(
+                "ECIPATCHFLAG: The {key} flag is not allowed with `mod ci`."
+            ));
+        }
+    }
     let cfg = config(args)?;
     reify(&cfg, None, true, "ci")
 }
@@ -300,6 +314,9 @@ pub fn reify_quiet(
     } else {
         modpkg_package_json::PackageJson::load(Path::new("."))?.content
     };
+    if command == "ci" {
+        crate::utils::validate_lockfile::extension_state(&root, false)?;
+    }
     let extract = |node: &modpkg_arborist::Node, dest: &Path| extract_node(cfg, &root, node, dest);
     let arb = script_arborist(cfg, command)?
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
@@ -321,7 +338,18 @@ pub fn reify_quiet(
             arb.reify_parallel(tree, options, limit, extract)
         }
     }
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| {
+        if command == "ci" {
+            if e.code == "ENOTSUP"
+                && let Err(detail) = crate::utils::validate_lockfile::extension_state(&root, true)
+            {
+                return detail;
+            }
+            crate::utils::validate_lockfile::explain(&arb, e)
+        } else {
+            e.to_string()
+        }
+    })?;
     if quiet {
         return Ok(());
     }
