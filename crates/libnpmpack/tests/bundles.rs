@@ -113,3 +113,39 @@ fn either_field_alone_is_allowed() {
         assert_eq!(pack(tmp.path(), pkg).unwrap()["entryCount"], 1);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn direct_bundle_keeps_logical_paths_and_rejects_mismatched_manifests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("app");
+    let pkg =
+        json!({"dependencies":{"@scope/history":"1"},"bundleDependencies":["@scope/history"]});
+    fs::create_dir_all(root.join("node_modules/@scope")).unwrap();
+    let link = root.join("node_modules/@scope/history");
+    std::os::unix::fs::symlink("../../../history", link).unwrap();
+    write(
+        tmp.path(),
+        "history",
+        json!({"name":"@scope/history","version":"1.0.0","files":["index.js"]}),
+    );
+    fs::write(tmp.path().join("history/index.js"), "module.exports = 1").unwrap();
+    let archive = pack(&root, pkg.clone()).unwrap();
+    assert_eq!(archive["bundled"], json!(["@scope/history"]));
+    assert_eq!(archive["entryCount"], 3);
+    assert!(
+        archive["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |item| item["path"] == "node_modules/@scope/history/index.js" && item["size"] == 18
+            )
+    );
+    write(
+        tmp.path(),
+        "history",
+        json!({"name":"different","version":"1.0.0"}),
+    );
+    assert!(pack(&root, pkg).is_err());
+}

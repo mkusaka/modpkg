@@ -54,6 +54,7 @@ pub struct Arborist {
     clean_before_scripts: bool,
     retained_links: Vec<Node>,
     allow_all_scripts: bool,
+    script_policy: Option<serde_json::Value>,
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
@@ -69,6 +70,13 @@ pub struct Arborist {
 }
 
 impl Arborist {
+    /// Supply the resolved CLI policy for preflight and rebuild without
+    /// persisting environment or npmrc values in the project or its lock.
+    pub fn with_script_policy(mut self, policy: serde_json::Value) -> Self {
+        self.script_policy = Some(policy);
+        self
+    }
+
     /// CLI clean installs expose an empty tree to lifecycle scripts. Keep
     /// the library default transactional for callers managing their own tree.
     pub fn with_clean_before_scripts(mut self) -> Self {
@@ -158,6 +166,7 @@ impl Arborist {
             clean_before_scripts: false,
             retained_links: Vec::new(),
             allow_all_scripts: false,
+            script_policy: None,
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),

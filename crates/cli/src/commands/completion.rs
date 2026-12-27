@@ -90,6 +90,26 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             }
         }
         return Ok(());
+    } else if index >= 2 && matches!(previous[1].as_str(), "config" | "get" | "set") {
+        let command = previous[1].as_str();
+        if command == "config" && index == 2 {
+            for key in ["get", "set", "delete", "ls", "rm", "edit", "fix", "list"] {
+                if key.starts_with(prefix) && !(prefix == "l" && key == "list") {
+                    println!("{key}");
+                }
+            }
+        } else if command != "config" && index == 2
+            || command == "config"
+                && index == 3
+                && matches!(previous[2].as_str(), "get" | "set" | "delete" | "rm")
+        {
+            for key in
+                modpkg_config::Config::definition_names().filter(|key| key.starts_with(prefix))
+            {
+                println!("{key}");
+            }
+        }
+        return Ok(());
     } else if index >= 2 && previous.get(1).is_some_and(|s| s == "install-scripts") {
         let modes = ["approve", "deny", "ls", "prune"];
         if let Some(mode) = previous.get(2) {
@@ -226,16 +246,6 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             }
             return Ok(());
         }
-        if matches!(cmd, Some("get" | "set")) {
-            // Only complete definition names, never registry-scoped settings
-            // or names collected from a user or project configuration.
-            if let Some(defaults) = modpkg_config::Config::default()
-                .display_layers()
-                .remove(&modpkg_config::Source::Default)
-            {
-                candidates.extend(defaults.into_keys().filter(|key| !key.starts_with('_')));
-            }
-        }
         if cmd == Some("install")
             && let Some(package) = install_folder(prefix)
         {
@@ -305,7 +315,6 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         }
         let subcommands: &[&str] = match cmd {
             Some("pkg") => &["get", "set", "delete", "fix"],
-            Some("config") => &["get", "set", "delete", "list"],
             _ => &[],
         };
         candidates.extend(subcommands.iter().map(|s| s.to_string()));

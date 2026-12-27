@@ -1,0 +1,18 @@
+[
+  ["arborist", "test/node.js", 768, "bundled dependencies logic", "tests/node_graph.rs::bundled_dependencies_follow_parent_and_deduped_consumers"],
+  ["arborist", "test/node.js", 841, "getBundler preserves explicit array traversal state", "tests/node_graph.rs::explicit_bundler_traversal_state"],
+  ["arborist", "test/node.js", 1045, "bin paths", "tests/node_graph.rs::local_bin_paths"],
+  ["arborist", "test/node.js", 1104, "bin paths normalize traversal-bearing names", "tests/node_graph.rs::normalized_bin_names_do_not_mutate_metadata"],
+  ["arborist", "test/node.js", 1152, "binPaths, but global", "tests/node_graph.rs::global_bin_paths"],
+  ["arborist", "test/node.js", 1264, "set workspaces", "tests/node_graph.rs::declared_workspace_links_and_targets"],
+  ["arborist", "test/node.js", 1306, "get workspaces", "tests/node_graph.rs::distinguish_absent_and_empty_workspace_map"],
+  ["arborist", "test/node.js", 1322, "replace workspaces", "tests/node_graph.rs::replace_workspaces"],
+  ["arborist", "test/node.js", 1341, "replace workspaces keeping existing edges out", "tests/node_graph.rs::replace_workspaces_keeps_existing_links"],
+  ["arborist", "test/node.js", 1540, "detect that two nodes are the same thing", "tests/node_graph.rs::identity_priority"],
+  ["arborist", "test/node.js", 1676, "node.version", "tests/node_graph.rs::version_reads_live_package"],
+  ["arborist", "test/node.js", 2641, "packageName getter", "tests/node_graph.rs::package_name_and_folder_name"],
+  ["arborist", "test/node.js", 2662, "node.ancestry iterator", "tests/node_graph.rs::ancestry_includes_filesystem_parent"],
+  ["arborist", "test/node.js", 3162, "node with no edges in is not a registry dep", "tests/node_graph.rs::no_incoming_edge"],
+  ["arborist", "test/node.js", 3167, "node with non registry edge in is not a registry dep", "tests/node_graph.rs::mixed_registry_edges"],
+  ["arborist", "test/node.js", 3177, "node with only registry edges in a registry dep", "tests/node_graph.rs::only_registry_edges"]
+]

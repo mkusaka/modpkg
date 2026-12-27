@@ -124,6 +124,7 @@ impl Tree {
     /// edits. Resolve the graph before propagating root override rules.
     pub fn reload_edges(&mut self) -> Result<(), Error> {
         for node in self.inventory.nodes.values_mut() {
+            node.override_context = None;
             for edge in node.edges_out.values_mut() {
                 if edge.override_key.is_some() {
                     edge.reset_override(&node.package);

@@ -23,6 +23,32 @@ pub struct OverrideSet {
     rules: Vec<Rule>,
 }
 
+/// Nodes in a project share a single arena. Context equality is semantic
+/// even when two independently loaded trees have different rule IDs.
+#[derive(Clone, Debug)]
+pub(crate) struct Context {
+    rules: std::sync::Arc<OverrideSet>,
+    id: usize,
+}
+
+impl PartialEq for Context {
+    fn eq(&self, other: &Self) -> bool {
+        self.rules.is_equal(self.id, Some((&other.rules, other.id)))
+    }
+}
+impl Eq for Context {}
+
+impl Context {
+    pub(crate) fn child(&self, edge: &crate::Edge) -> Self {
+        Self {
+            rules: self.rules.clone(),
+            id: self
+                .rules
+                .get_edge_rule(self.id, &edge.name, &edge.raw_spec),
+        }
+    }
+}
+
 impl PartialEq for OverrideSet {
     fn eq(&self, other: &Self) -> bool {
         self.is_equal(Self::ROOT, Some((other, Self::ROOT)))
@@ -277,7 +303,7 @@ impl Tree {
         let Some(overrides) = root.package.get("overrides") else {
             return Ok(());
         };
-        let rules = OverrideSet::new(overrides)?;
+        let rules = std::sync::Arc::new(OverrideSet::new(overrides)?);
         let pkg = root.package.clone();
         let mut queue = VecDeque::from([(String::new(), OverrideSet::ROOT)]);
         let mut seen = HashSet::new();
@@ -300,6 +326,10 @@ impl Tree {
             }
             assigned.insert(location.clone(), context);
             let source = &mut self.inventory.nodes[&location];
+            source.override_context = Some(Context {
+                rules: rules.clone(),
+                id: context,
+            });
             if let Some(target) = &source.target {
                 queue.push_back((target.clone(), context));
             }

@@ -158,19 +158,9 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-fn approvals(cfg: &modpkg_config::Config) -> serde_json::Value {
-    // Never inherit project manifest approvals for the separate exec tree.
-    let mut policy = serde_json::Value::Null;
-    for spec in cfg
-        .get_all("allow-scripts")
-        .iter()
-        .flat_map(|s| s.split(','))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        policy[spec] = true.into();
-    }
-    policy
+fn approvals(cfg: &modpkg_config::Config) -> Result<serde_json::Value, String> {
+    use crate::utils::resolve_allow_scripts::{Mode, policy};
+    policy(cfg, std::path::Path::new("."), Mode::Exec)
 }
 
 /// Called only after a missing registry command and explicit CLI --yes.
@@ -195,7 +185,7 @@ fn cached(
         policy: Policy {
             strict_allow_scripts: reify.strict_allow_scripts,
             ignore_scripts: reify.ignore_scripts,
-            allow_scripts: approvals(cfg),
+            allow_scripts: approvals(cfg)?,
             ..Default::default()
         },
         reify,
@@ -235,7 +225,7 @@ pub(super) fn install(
     use std::path::Path;
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut root = json!({"private":true,"dependencies":{}});
-    let policy = approvals(cfg);
+    let policy = approvals(cfg)?;
     if policy.is_object() {
         root["allowScripts"] = policy;
     }

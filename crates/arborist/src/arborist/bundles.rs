@@ -76,6 +76,34 @@ pub(super) fn children(path: &Path, parent: &str) -> Result<Vec<String>, Error> 
 }
 
 impl Tree {
+    // A partial lock may describe a registry archive without listing its
+    // embedded packages. Load only reachable, pinned registry sources. File
+    // and git URLs must never gain permission through a lock entry alone.
+    pub(super) fn incomplete_registry_bundle(&self, node: &Node) -> Result<bool, Error> {
+        let pkg = &node.package;
+        if node.is_top()
+            || node.target.is_some()
+            || (pkg.get("bundleDependencies").is_none() && pkg.get("bundledDependencies").is_none())
+            || self.is_archive_member(node)
+            || !pkg["resolved"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://"))
+            || !pkg["integrity"].as_str().is_some_and(|s| !s.is_empty())
+        {
+            return Ok(false);
+        }
+        let missing = names(pkg)?.into_iter().any(|name| {
+            node.edges_out
+                .get(&name)
+                .is_some_and(|edge| !edge.optional())
+                && self
+                    .inventory
+                    .get(&format!("{}/node_modules/{name}", node.location))
+                    .is_none()
+        });
+        Ok(missing && !self.registry_package_names(node).is_empty())
+    }
+
     pub(super) fn load_bundle(
         &mut self,
         location: &str,
@@ -90,6 +118,7 @@ impl Tree {
         source.registry_names = self.registry_package_names(node);
         extract(&source, tmp.path())?;
         let mut pending = vec![(location.to_owned(), tmp.path().to_owned())];
+        let mut extracted = Vec::new();
         while let Some((parent, dir)) = pending.pop() {
             for name in children(&dir, &parent)? {
                 let child = dir.join("node_modules").join(&name);
@@ -112,11 +141,19 @@ impl Tree {
                     return Err(invalid(loc));
                 }
                 self.inventory.add(child_node);
+                extracted.push(loc.clone());
                 pending.push((loc, child));
             }
         }
         self.resolve_edges();
-        self.validate_bundles()
+        // Validate the extracted archive before walking its dependencies.
+        // Other partial archives may still be waiting for their own turn.
+        let mut reached = HashSet::new();
+        self.validate_archive(&self.inventory.nodes[location], &mut reached)?;
+        if let Some(extra) = extracted.into_iter().find(|loc| !reached.contains(loc)) {
+            return Err(invalid(extra));
+        }
+        Ok(())
     }
 
     /// Project-level bundleDependencies mark packages for a future pack. Only
@@ -147,12 +184,14 @@ impl Tree {
                     continue;
                 }
                 let package = &self.inventory.nodes[&location];
-                if !package.is_top() && package.target.is_none() && !self.is_archive_member(package)
-                {
-                    reached.insert(location);
+                // A link's target has no physical node_modules parent.
+                // Bundling a workspace link does not bundle the workspace's
+                // registry dependencies (npm/cli's @npmcli/query case).
+                if package.is_top() || package.target.is_some() {
+                    continue;
                 }
-                if let Some(target) = &package.target {
-                    queue.push(target.clone());
+                if !self.is_archive_member(package) {
+                    reached.insert(location);
                 }
                 queue.extend(
                     package
@@ -166,57 +205,63 @@ impl Tree {
         Ok(reached)
     }
 
+    fn validate_archive(&self, node: &Node, reached: &mut HashSet<String>) -> Result<(), Error> {
+        let loc = &node.location;
+        let bundled = names(&node.package)?;
+        if bundled.is_empty() {
+            return Ok(());
+        }
+        let prefix = format!("{loc}/node_modules/");
+        let mut queue = Vec::new();
+        for name in bundled {
+            let child = format!("{prefix}{name}");
+            if self.inventory.get(&child).is_none()
+                && node
+                    .edges_out
+                    .get(&name)
+                    .is_some_and(|edge| edge.optional())
+            {
+                continue;
+            }
+            if !node.edges_out.contains_key(&name) {
+                return Err(invalid(&child));
+            }
+            queue.push(child);
+        }
+        while let Some(key) = queue.pop() {
+            if !reached.insert(key.clone()) {
+                continue;
+            }
+            let child = self.inventory.get(&key).ok_or_else(|| invalid(&key))?;
+            if child.package["inBundle"] != true
+                || child.target.is_some()
+                || child.version.is_none()
+                || ["integrity", "resolved", "patched"]
+                    .iter()
+                    .any(|field| !child.package[field].is_null())
+            {
+                return Err(invalid(key));
+            }
+            for next in child.edges_out.values().filter_map(|e| e.to.as_ref()) {
+                if next.starts_with(&prefix)
+                    && self.inventory.nodes[next].package["inBundle"] == true
+                {
+                    queue.push(next.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
     // A lockfile cannot make an arbitrary package a bundle member by setting
     // inBundle. It must be reachable from one of the archive's selected roots.
     pub(super) fn validate_bundles(&self) -> Result<(), Error> {
         let mut reached = HashSet::new();
-        for (loc, node) in self.inventory.iter() {
+        for (_, node) in self.inventory.iter() {
             if node.is_top() || node.target.is_some() || self.is_archive_member(node) {
                 continue;
             }
-            let bundled = names(&node.package)?;
-            if bundled.is_empty() {
-                continue;
-            }
-            let prefix = format!("{loc}/node_modules/");
-            let mut queue = Vec::new();
-            for name in bundled {
-                let child = format!("{prefix}{name}");
-                if self.inventory.get(&child).is_none()
-                    && node
-                        .edges_out
-                        .get(&name)
-                        .is_some_and(|edge| edge.optional())
-                {
-                    continue;
-                }
-                if !node.edges_out.contains_key(&name) {
-                    return Err(invalid(&child));
-                }
-                queue.push(child);
-            }
-            while let Some(key) = queue.pop() {
-                if !reached.insert(key.clone()) {
-                    continue;
-                }
-                let child = self.inventory.get(&key).ok_or_else(|| invalid(&key))?;
-                if child.package["inBundle"] != true
-                    || child.target.is_some()
-                    || child.version.is_none()
-                    || ["integrity", "resolved", "patched"]
-                        .iter()
-                        .any(|field| !child.package[field].is_null())
-                {
-                    return Err(invalid(key));
-                }
-                for next in child.edges_out.values().filter_map(|e| e.to.as_ref()) {
-                    if next.starts_with(&prefix)
-                        && self.inventory.nodes[next].package["inBundle"] == true
-                    {
-                        queue.push(next.clone());
-                    }
-                }
-            }
+            self.validate_archive(node, &mut reached)?;
         }
         reached.extend(self.project_bundle_members()?);
         for (loc, node) in self.inventory.iter() {

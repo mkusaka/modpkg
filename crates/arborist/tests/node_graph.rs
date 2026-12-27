@@ -1,0 +1,318 @@
+//! Rust ports of npm/cli workspaces/arborist/test/node.js.
+use modpkg_arborist::{Arborist, Node, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+fn graph(packages: Value) -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn package_name_and_folder_name() {
+    let node = Node::new("path/to/bar", json!({"name":"foo"})).unwrap();
+    assert_eq!(node.name, "bar");
+    assert_eq!(node.package_name(), "foo");
+}
+
+#[test]
+fn version_reads_live_package() {
+    let mut node = Node::new("some/path", json!({})).unwrap();
+    assert_eq!(node.version(), "");
+    node.package["version"] = "1.2.3".into();
+    assert_eq!(node.version(), "1.2.3");
+}
+
+#[test]
+fn identity_priority() {
+    let compare = |a: &Node, b: &Node, expected| {
+        assert_eq!(a.matches(b), expected);
+        assert_eq!(b.matches(a), expected);
+    };
+    let node = |loc, pkg: &Value| Node::new(loc, pkg.clone()).unwrap();
+    let mut pkg = json!({"name":"x","version":"1.2.3"});
+    let top = node("foo", &pkg);
+    compare(&top, &top, true);
+    compare(&top, &node("foo", &pkg), true);
+    compare(&node("a/x", &pkg), &node("b/x", &pkg), false);
+    let mut a = node("a/x", &pkg);
+    let mut b = node("b/x", &pkg);
+    a.target = Some("foo".into());
+    b.target = a.target.clone();
+    compare(&a, &b, true);
+    let child = "node_modules/x";
+    let nested = "node_modules/x/node_modules/x";
+    let a = node(child, &pkg);
+    compare(&a, &node(nested, &pkg), true);
+    pkg["version"] = "1.2.3-b".into();
+    compare(&a, &node(nested, &pkg), false);
+    pkg["resolved"] = "https://registry.npmjs.org/x/-/x-1.2.3.tgz".into();
+    let b = node(nested, &pkg);
+    pkg["version"] = "1.2.3-a".into();
+    compare(&node(child, &pkg), &b, true);
+    pkg["integrity"] = "sha512-xyzabc".into();
+    let a = node(child, &pkg);
+    compare(&a, &node(nested, &pkg), true);
+    compare(&a, &node("node_modules/other", &pkg), false);
+    pkg["integrity"] = "sha512-foobar".into();
+    compare(&a, &node(nested, &pkg), false);
+}
+
+#[test]
+fn ancestry_includes_filesystem_parent() {
+    let mut tree = graph(json!({"":{"name":"root","version":"1.2.3"}}));
+    let mut loc = String::new();
+    for name in ["a", "b", "c", "d", "e", "f", "g"] {
+        if !loc.is_empty() {
+            loc.push('/');
+        }
+        if name != "d" {
+            loc.push_str("node_modules/");
+        }
+        loc.push_str(name);
+        tree.inventory
+            .add(Node::new(&loc, json!({"name":name,"version":"1.2.3"})).unwrap());
+    }
+    assert_eq!(
+        tree.ancestry(&loc)
+            .map(Node::package_name)
+            .collect::<Vec<_>>(),
+        ["g", "f", "e", "d", "c", "b", "a", "root"]
+    );
+}
+
+#[test]
+fn no_incoming_edge() {
+    let tree = graph(json!({"":{}}));
+    assert!(!tree.is_registry_dependency(tree.root().unwrap()));
+}
+
+fn registry_edges(extra: bool) -> bool {
+    let mut packages = json!({"":{"dependencies":{"registry":"","tar":""}},
+      "node_modules/node":{"version":"1.0.0"},
+      "node_modules/registry":{"dependencies":{"node":"^1.0.0"}}});
+    if extra {
+        packages["node_modules/tar"] = json!({"dependencies":{"node":"file:node"}});
+    }
+    let tree = graph(packages);
+    tree.is_registry_dependency(tree.inventory.get("node_modules/node").unwrap())
+}
+
+#[test]
+fn mixed_registry_edges() {
+    assert!(!registry_edges(true));
+}
+
+#[test]
+fn only_registry_edges() {
+    assert!(registry_edges(false));
+}
+
+#[test]
+fn declared_workspace_links_and_targets() {
+    let tree = graph(json!({
+        "":{"name":"workspaces_root","workspaces":["foo","bar"]},
+        "foo":{"name":"foo","version":"1.2.3"},"bar":{"name":"bar","version":"1.2.3"},"unknown":{"name":"unknown","version":"1.2.3"},
+        "node_modules/foo":{"resolved":"foo","link":true},
+        "node_modules/bar":{"resolved":"bar","link":true},
+        "node_modules/unknown":{"resolved":"unknown","link":true}
+    }));
+    for loc in ["foo", "bar", "node_modules/foo", "node_modules/bar"] {
+        assert!(tree.is_workspace(tree.inventory.get(loc).unwrap()), "{loc}");
+    }
+    for loc in ["", "unknown", "node_modules/unknown"] {
+        assert!(
+            !tree.is_workspace(tree.inventory.get(loc).unwrap()),
+            "{loc}"
+        );
+    }
+}
+
+fn paths(dir: &Path, name: &str) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        vec![
+            dir.join(name),
+            dir.join(format!("{name}.cmd")),
+            dir.join(format!("{name}.ps1")),
+        ]
+    } else {
+        vec![dir.join(name)]
+    }
+}
+fn commands(global: bool) {
+    let tree = graph(json!({
+        "":{"bin":{"c":"blorp"}},
+        "node_modules/@foo/bar":{"bin":{"bar":"foo"}},
+        "node_modules/foo":{"bin":{"foo":"bloo"}},
+        "node_modules/foo/node_modules/bar":{"bin":{"bar":"noscope"}},
+        "node_modules/nobin":{},
+        "node_modules/linkfoo":{"link":true,"resolved":"d/e/f"},
+        "d/e/f":{"name":"linkfoo","bin":{"d":"from-link"}}
+    }));
+    let project = Path::new("/usr/local/lib");
+    let dir = match (global, cfg!(windows)) {
+        (false, _) => project.join("node_modules/.bin"),
+        (true, true) => project.into(),
+        (true, false) => project.parent().unwrap().join("bin"),
+    };
+    let bins = |loc: &str| {
+        tree.bin_paths(tree.inventory.get(loc).unwrap(), project, global)
+            .unwrap()
+    };
+    for loc in ["", "node_modules/nobin", "d/e/f"] {
+        assert!(bins(loc).is_empty());
+    }
+    for (loc, name) in [
+        ("node_modules/linkfoo", "d"),
+        ("node_modules/@foo/bar", "bar"),
+        ("node_modules/foo", "foo"),
+    ] {
+        assert_eq!(bins(loc), paths(&dir, name));
+    }
+    assert_eq!(
+        bins("node_modules/foo/node_modules/bar"),
+        paths(&project.join("node_modules/foo/node_modules/.bin"), "bar")
+    );
+}
+
+#[test]
+fn local_bin_paths() {
+    commands(false);
+}
+#[test]
+fn global_bin_paths() {
+    commands(true);
+}
+
+#[test]
+fn normalized_bin_names_do_not_mutate_metadata() {
+    let bin = json!({"../../../sentinel":"bin/traversal.js","/tmp/absolute":"bin/absolute.js","..\\..\\windows":"bin/windows.js","C:\\outside\\drive":"bin/drive.js","invalid":123});
+    let mut tree = graph(json!({"":{}}));
+    tree.inventory
+        .add(Node::new("node_modules/evil", json!({"bin":bin})).unwrap());
+    let node = tree.inventory.get("node_modules/evil").unwrap();
+    let root = Path::new("/a/b/c");
+    let expected: Vec<_> = ["sentinel", "absolute", "windows", "drive"]
+        .into_iter()
+        .flat_map(|name| paths(&root.join("node_modules/.bin"), name))
+        .collect();
+    assert_eq!(tree.bin_paths(node, root, false).unwrap(), expected);
+    assert_eq!(node.package["bin"], bin);
+}
+
+#[test]
+fn bundled_dependencies_follow_parent_and_deduped_consumers() {
+    let tree = graph(json!({
+        "":{"name":"root","dependencies":{"a":"","b":"","d":"","e":"","f":""},"bundleDependencies":["a"]},
+        "node_modules/a":{"dependencies":{"b":"","aa":""}},
+        "node_modules/a/node_modules/aa":{},
+        "node_modules/b":{"dependencies":{"c":""}},
+        "node_modules/c":{"dependencies":{"cc":""}},
+        "node_modules/c/node_modules/cc":{"dependencies":{"d":""}},
+        "node_modules/d":{},
+        "node_modules/e":{},
+        "node_modules/f":{"dependencies":{"fa":"","fb":""},"bundleDependencies":["fb"]},
+        "node_modules/f/node_modules/fa":{},
+        "node_modules/f/node_modules/fb":{"dependencies":{"e":"","fc":""}},
+        "node_modules/f/node_modules/fc":{"dependencies":{"fb":""}}
+    }));
+    let bundled = tree.bundled_locations();
+    for loc in ["a", "a/node_modules/aa", "b", "c", "c/node_modules/cc", "d"] {
+        let path = format!("node_modules/{loc}");
+        assert_eq!(tree.bundler(&path).unwrap().location, "");
+        assert!(bundled.contains(path.as_str()));
+    }
+    for loc in ["e", "f", "f/node_modules/fa"] {
+        let path = format!("node_modules/{loc}");
+        assert!(tree.bundler(&path).is_none());
+        assert!(!bundled.contains(path.as_str()));
+    }
+    for loc in ["fb", "fc"] {
+        let path = format!("node_modules/f/node_modules/{loc}");
+        assert_eq!(tree.bundler(&path).unwrap().location, "node_modules/f");
+        assert!(bundled.contains(path.as_str()));
+    }
+}
+
+#[test]
+fn explicit_bundler_traversal_state() {
+    let tree = graph(
+        json!({"":{"name":"root","dependencies":{"a":"*"},"bundleDependencies":["a"]},"node_modules/a":{"version":"1.0.0"}}),
+    );
+    let mut visited = Vec::new();
+    let loc = "node_modules/a";
+    assert_eq!(tree.bundler_with_visited(loc, &mut visited), tree.root());
+    assert_eq!(visited, [loc, ""]);
+    assert!(tree.bundler_with_visited(loc, &mut visited).is_none());
+    assert_eq!(visited, [loc, ""]);
+    assert_eq!(tree.bundler(loc), tree.root());
+    let mut duplicates = vec![String::new(), String::new()];
+    assert_eq!(tree.bundler_with_visited(loc, &mut duplicates), tree.root());
+    assert_eq!(duplicates, ["", "", loc]);
+}
+
+#[test]
+fn distinguish_absent_and_empty_workspace_map() {
+    let mut tree = graph(json!({"":{"name":"workspaces_root"}}));
+    let base = Path::new("/home/user/projects/workspaces_root");
+    assert!(tree.root().unwrap().workspaces(base).is_none());
+    tree.set_workspaces(Default::default(), base).unwrap();
+    assert_eq!(
+        tree.root().unwrap().workspaces(base),
+        Some(Default::default())
+    );
+}
+
+fn member_map(base: &Path, names: &[&str]) -> modpkg_map_workspaces::Workspaces {
+    names
+        .iter()
+        .map(|n| (n.to_string(), base.join(n)))
+        .collect()
+}
+
+#[test]
+fn replace_workspaces() {
+    let mut tree = graph(json!({"":{"name":"workspaces_root","dependencies":{"foo":"^1.0.0"}}}));
+    let base = Path::new("/home/user/projects/workspaces_root");
+    tree.set_workspaces(member_map(base, &["foo", "bar"]), base)
+        .unwrap();
+    assert!(tree.root().unwrap().edges_out["foo"].workspace());
+    tree.set_workspaces(Default::default(), base).unwrap();
+    assert_eq!(
+        tree.root().unwrap().workspaces(base),
+        Some(Default::default())
+    );
+    assert_eq!(tree.root().unwrap().edges_out["foo"].spec, "^1.0.0");
+    assert!(!tree.root().unwrap().edges_out.contains_key("bar"));
+}
+
+#[test]
+fn replace_workspaces_keeps_existing_links() {
+    let mut tree = graph(
+        json!({"":{"name":"workspaces_root"},"foo":{"name":"foo"},"node_modules/foo":{"link":true,"resolved":"foo"}}),
+    );
+    let base = Path::new("/home/user/projects/workspaces_root");
+    tree.set_workspaces(member_map(base, &["foo"]), base)
+        .unwrap();
+    let before = tree.root().unwrap().edges_out["foo"].clone();
+    let both = member_map(base, &["foo", "bar"]);
+    tree.set_workspaces(both.clone(), base).unwrap();
+    assert_eq!(tree.root().unwrap().edges_out["foo"], before);
+    assert_eq!(tree.root().unwrap().workspaces(base), Some(both));
+    assert!(tree.is_workspace(tree.inventory.get("foo").unwrap()));
+    assert_eq!(
+        tree.inventory
+            .get("node_modules/foo")
+            .unwrap()
+            .edges_in
+            .len(),
+        1
+    );
+    assert_eq!(
+        tree.set_workspaces(member_map(base, &["../outside"]), base)
+            .unwrap_err()
+            .code,
+        "EINVALIDLOCATION"
+    );
+    assert_eq!(tree.root().unwrap().edges_out["foo"], before);
+}

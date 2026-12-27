@@ -10,6 +10,6 @@ Each `test` value in `packlist.json` identifies a file and TAP registration line
 - On Unix, `star-names.js` creates literal `made*of*stars` files at the root and under a subdirectory. JavaScript injects that name in directory listings. Windows disallows this filename.
 - `bin.js` invokes the argument handler shared with the standalone Cargo example. A successful Rust result corresponds to exit status zero. The tests check output including indentation and final newlines.
 - `constructor.js` uses the default `packlist` entry point. Warning assertions inspect the report returned by `packlist_report`.
-- The two bundled symlink cases whose package targets are outside the project remain unmapped. Packing rejects paths outside the project. The JavaScript callback API is also unmapped.
+- `linked_bundles.rs` covers direct bundled sibling links on Unix and the callback form on all platforms. Nested symlinks remain excluded.
 
 Run the tests with `cargo nextest run -p modpkg-npm-packlist`. To exercise the standalone fixture utility, run `cargo run -p modpkg-npm-packlist --example npm-packlist -- --sort .` from a project in the Cargo workspace.

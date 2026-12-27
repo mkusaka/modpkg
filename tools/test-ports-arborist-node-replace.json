@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/node.js", 2698, "canReplaceWith is always false when packageName does not match", "tests/node_replace.rs::replacement_requires_the_same_package_name"],
+  ["arborist", "test/node.js", 2735, "canReplace while ignoring certain peer deps", "tests/node_replace.rs::ignore_only_peer_edges_in_the_replacement_set"],
+  ["arborist", "test/node.js", 3185, "canReplaceWith returns false when overrides differ", "tests/node_replace.rs::distinct_override_sets_prevent_replacement"]
+]

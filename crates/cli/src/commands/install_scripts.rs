@@ -62,32 +62,6 @@ fn prune(policy: &mut Value, nodes: &[InstallScripts]) -> Vec<Value> {
     removed
 }
 
-// Apply resolver validation only to the effective policy. The writer keeps
-// unrelated manifest entries intact, including entries that were ignored.
-fn effective(policy: &Value) -> Value {
-    let mut effective = policy.clone();
-    effective.as_object_mut().unwrap().retain(|key, _| {
-        let reason = match npa(key, Path::new(".")) {
-            Err(_) => "unparseable entry",
-            Ok(spec) if spec.kind == Kind::Tag => "dist-tag specs are not allowed",
-            Ok(spec)
-                if spec.kind == Kind::Range
-                    && !matches!(spec.raw_spec.as_str(), "" | "*")
-                    && !spec.fetch_spec.as_deref().is_some_and(|s| {
-                        s.split("||")
-                            .all(|v| modpkg_node_semver::valid(v.trim()).is_some())
-                    }) =>
-            {
-                "semver ranges are not allowed"
-            }
-            _ => return true,
-        };
-        eprintln!("mod warn install-scripts package.json: ignoring {key:?} ({reason})");
-        false
-    });
-    effective
-}
-
 fn matches(node: &InstallScripts, arg: &str) -> bool {
     let Ok(spec) = npa(arg, Path::new(".")) else {
         return false;
@@ -185,7 +159,9 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
         }
         json!({"removed":removed,"dryRun":dry})
     } else {
-        let resolved = effective(&policy);
+        use crate::utils::resolve_allow_scripts::{self, Mode};
+        let cfg = modpkg_config::Config::load(&root).map_err(|e| e.to_string())?;
+        let resolved = resolve_allow_scripts::policy(&cfg, &root, Mode::Project)?;
         let mut groups: BTreeMap<&str, Vec<&InstallScripts>> = BTreeMap::new();
         if !listing && !all {
             let missing: Vec<_> = positional

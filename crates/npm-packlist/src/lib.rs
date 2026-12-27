@@ -179,8 +179,38 @@ pub fn packlist_for_workspace(
 
 #[derive(Debug, Default)]
 pub struct Report {
+    links: HashMap<String, PathBuf>,
     pub files: Vec<String>,
     pub warnings: Vec<(&'static str, String)>,
+}
+
+impl Report {
+    /// Resolve an archive member against its original package directory.
+    pub fn source(&self, root: &Path, member: &str) -> io::Result<PathBuf> {
+        let source = root.join(member);
+        let real = source.canonicalize()?;
+        for (location, dir) in &self.links {
+            if let Ok(tail) = Path::new(member).strip_prefix(location) {
+                if real == dir.join(tail) && source.symlink_metadata()?.is_file() {
+                    return Ok(real);
+                }
+                return Err(io::Error::other("bundled link changed during traversal"));
+            }
+        }
+        if !real.starts_with(root) || !source.symlink_metadata()?.is_file() {
+            return Err(io::Error::other("pack input changed during traversal"));
+        }
+        Ok(source)
+    }
+}
+
+/// Call the consumer once with the complete result, including walk errors.
+pub fn packlist_with_callback<T>(
+    root: &Path,
+    pkg: &Value,
+    callback: impl FnOnce(io::Result<Vec<String>>) -> T,
+) -> T {
+    callback(packlist(root, pkg))
 }
 
 /// Collect the paths and npm warning events for a selected project or workspace.
@@ -231,10 +261,11 @@ pub fn packlist_report(
     let global = builder.build().map_err(io::Error::other)?;
     let mut warnings = vec![];
     let mut result = walk(root, pkg, Some(&global), Kind::Root, &mut warnings)?;
-    bundles::gather(root, pkg, &mut result)?;
+    let links = bundles::gather(root, pkg, &mut result)?;
     sort_paths(&mut result);
     result.dedup();
     Ok(Report {
+        links,
         files: result,
         warnings,
     })

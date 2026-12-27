@@ -273,6 +273,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             | "--allow-git"
             | "--allow-directory"
             | "--allow-file"
+            | "--allow-scripts"
             | "--omit"
             | "--include"
             | "--registry"
@@ -298,6 +299,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let cfg = config(&flags)?;
+    crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
     warn_update_depth(cmd, &cfg);
     let lock_version = cfg
@@ -334,9 +336,6 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         Default::default()
     };
     let scope = (!members.is_empty()).then(|| selection.scope(args));
-    let reify = |cfg: &modpkg_config::Config, ideal, run_scripts, command: &str| {
-        super::ci::reify_selected(cfg, ideal, run_scripts, false, command, scope)
-    };
     let include_root = selection
         .targets
         .iter()
@@ -368,6 +367,17 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             (Some(tree), Some(source))
         }
         None => (None, None),
+    };
+    let reify = |cfg: &modpkg_config::Config, ideal, run_scripts, command: &str| {
+        super::ci::reify_selected(
+            cfg,
+            ideal,
+            run_scripts,
+            false,
+            command,
+            scope,
+            reference.as_ref(),
+        )
     };
     if cfg.get("allow-directory") == Some("none") {
         arb = arb.with_locked_directories(lock.as_ref());
@@ -833,7 +843,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 cfg.get("omit-lockfile-registry-resolved") == Some("true"),
             )
             .map_err(|e| e.to_string())?;
-        let serialized = if let Some(source) = reference {
+        let serialized = if let Some(source) = &reference {
             source
                 .render_if_changed(resolved)
                 .map_err(|e| e.to_string())?

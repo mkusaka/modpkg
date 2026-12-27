@@ -92,6 +92,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             | "--allow-git"
             | "--allow-directory"
             | "--allow-file"
+            | "--allow-scripts"
             | "--omit"
             | "--include"
             | "--cache"
@@ -106,8 +107,11 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
         let key = &key[2..];
-        if matches!(key, "omit" | "include" | "min-release-age-exclude") {
-            if key != "min-release-age-exclude"
+        if matches!(
+            key,
+            "omit" | "include" | "min-release-age-exclude" | "allow-scripts"
+        ) {
+            if matches!(key, "omit" | "include")
                 && !matches!(value, "dev" | "optional" | "peer" | "prod")
             {
                 return Err(format!("Invalid dependency type: {value}"));
@@ -168,7 +172,7 @@ pub fn ci(args: &[String]) -> Result<(), String> {
     }
     let scope = selection.scope(args);
     let cfg = config(&selection.args)?;
-    reify_selected(&cfg, None, true, false, "ci", Some(scope))
+    reify_selected(&cfg, None, true, false, "ci", Some(scope), None)
 }
 /// Return the effective URL alongside the bytes for the npm cache index.
 pub(super) fn registry_download(
@@ -342,7 +346,9 @@ pub(super) fn script_arborist(
         .map(Into::into);
     let bypass = cfg.source("dangerously-allow-all-scripts") == Some(modpkg_config::Source::Cli)
         && cfg.get("dangerously-allow-all-scripts") == Some("true");
+    use crate::utils::resolve_allow_scripts::{Mode, policy};
     Ok(Arborist::new(".")
+        .with_script_policy(policy(cfg, &cwd, Mode::Project)?)
         .with_allow_unused_patches(
             cfg.source("allow-unused-patches") == Some(modpkg_config::Source::Cli)
                 && cfg.get("allow-unused-patches") == Some("true"),
@@ -358,7 +364,7 @@ pub fn reify_quiet(
     quiet: bool,
     command: &str,
 ) -> Result<(), String> {
-    reify_selected(cfg, ideal, run_root_scripts, quiet, command, None)
+    reify_selected(cfg, ideal, run_root_scripts, quiet, command, None, None)
 }
 
 pub(super) fn reify_selected(
@@ -368,6 +374,7 @@ pub(super) fn reify_selected(
     quiet: bool,
     command: &str,
     scope: Option<super::workspaces::Scope>,
+    reference: Option<&modpkg_arborist::shrinkwrap::InstallReference<'_>>,
 ) -> Result<(), String> {
     let started = std::time::Instant::now();
     let options = options(cfg, run_root_scripts);
@@ -401,7 +408,7 @@ pub(super) fn reify_selected(
             .map(Some)
             .map_err(|e| e.to_string())?
     } else if ideal.is_some() {
-        arb.load_actual().ok()
+        arb.load_actual_with_reference(reference).ok()
     } else {
         None
     };

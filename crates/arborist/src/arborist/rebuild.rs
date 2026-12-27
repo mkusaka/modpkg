@@ -187,6 +187,7 @@ impl Tree {
         options: ReifyOptions,
         policy: &Value,
     ) -> Result<RebuildReport, Error> {
+        let policy = arb.script_policy.as_ref().unwrap_or(policy);
         let mut report = RebuildReport::default();
         let mut bins = modpkg_bin_links::BinLinks::default();
         tasks.sort_by(|a, b| {
@@ -386,6 +387,7 @@ impl Tree {
             .root()
             .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?
             .package["allowScripts"];
+        let policy = arb.script_policy.as_ref().unwrap_or(policy);
         let flags = self.calc_dep_flags(Flags::default());
         let inert = self.inert(options)?;
         let mut unreviewed = Vec::new();
@@ -444,7 +446,14 @@ impl Tree {
             }
         }
         if !unreviewed.is_empty() {
-            return Err(Error::new("ESTRICTALLOWSCRIPTS", format!("--strict-allow-scripts: {} package(s) have install scripts not covered by allowScripts:\n{}\nApprove or deny them with mod install-scripts.",unreviewed.len(),unreviewed.join("\n"))));
+            return Err(Error::new(
+                "ESTRICTALLOWSCRIPTS",
+                format!(
+                    "--strict-allow-scripts: {} package(s) have install scripts not covered by allowScripts:\n{}\nApprove or deny them with mod install-scripts.",
+                    unreviewed.len(),
+                    unreviewed.join("\n")
+                ),
+            ));
         }
         Ok(())
     }

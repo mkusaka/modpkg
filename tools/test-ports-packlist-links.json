@@ -1,0 +1,5 @@
+[
+  ["npm-packlist", "test/bundled-scoped-symlink.js", 54, "includes bundled dependency", "tests/linked_bundles.rs::bundled_symlink"],
+  ["npm-packlist", "test/bundled-symlink.js", 52, "includes bundled dependency", "tests/linked_bundles.rs::bundled_symlink"],
+  ["npm-packlist", "test/callbacks.js", 13, "export supports callbacks", "tests/linked_bundles.rs::callback_receives_files"]
+]

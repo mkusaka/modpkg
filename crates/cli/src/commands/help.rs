@@ -314,23 +314,31 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
 pub fn help(args: &[String]) -> Result<(), String> {
     match args {
         [] => {
-            println!(
+            use std::fmt::Write;
+
+            // Render into a single buffer instead of allocating a string per
+            // command and locking stdout once for each row.
+            let mut text = String::with_capacity(COMMANDS.len() * 18 + 384);
+            writeln!(
+                text,
                 "mod {} — experimental npm-compatible package manager",
                 env!("CARGO_PKG_VERSION")
+            )
+            .unwrap();
+            text.push_str(
+                "\nUsage\n  mod <command> [options]\n  mod help <command>\n  mod --version\n",
             );
-            println!("\nUsage\n  mod <command> [options]\n  mod help <command>\n  mod --version");
-            println!(
-                "\nCommon commands\n  mod install [package...]\n  mod ci [--offline]\n  mod run <script> [-- args...]\n  mod pkg get [field...] [--json]"
-            );
-            println!("\nCommands");
+            text.push_str("\nCommon commands\n  mod install [package...]\n  mod ci [--offline]\n  mod run <script> [-- args...]\n  mod pkg get [field...] [--json]\n");
+            text.push_str("\nCommands\n");
             for row in COMMANDS.chunks(5) {
-                let text = row
-                    .iter()
-                    .map(|(name, _, _)| format!("{name:<17}"))
-                    .collect::<String>();
-                println!("  {}", text.trim_end());
+                text.push_str("  ");
+                for (name, _, _) in &row[..row.len() - 1] {
+                    write!(text, "{name:<17}").unwrap();
+                }
+                text.push_str(row[row.len() - 1].0);
+                text.push('\n');
             }
-            println!("\nCompatibility is partial. Check command help for supported options.");
+            println!("{text}\nCompatibility is partial. Check command help for supported options.");
         }
         [name] => {
             let key = crate::utils::cmd_list::deref(name).unwrap_or(name);

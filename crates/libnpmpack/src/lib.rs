@@ -147,12 +147,14 @@ impl Package {
             None,
         )?;
         let mut current = read_manifest(&self.root)?;
-        let list = modpkg_npm_packlist::packlist_for_workspace(
+        let mut report = modpkg_npm_packlist::packlist_report(
             &self.root,
             &current.content,
             options.global_ignore_file.as_deref(),
             options.workspace_prefix.as_deref(),
+            &[],
         )?;
+        let list = std::mem::take(&mut report.files);
         let bins = modpkg_npm_packlist::bins(&current.content);
         let strip = current
             .content
@@ -187,10 +189,8 @@ impl Package {
                     }
                 }
             }
+            let source = report.source(&self.root, &path)?;
             let meta = source.symlink_metadata()?;
-            if !meta.is_file() || !source.canonicalize()?.starts_with(&self.root) {
-                return Err(io::Error::other("pack input changed during traversal"));
-            }
             let data = if path == "package.json" && strip {
                 current.render().map_err(io::Error::other)?.into_bytes()
             } else {

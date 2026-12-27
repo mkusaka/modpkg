@@ -240,10 +240,31 @@ and its GitHub plugin. Median peak RSS fell from 35,888 to 33,324 KiB and
 34,928 to 32,428 KiB respectively. Median time moved in opposite directions,
 from 1,057 to 1,813 ms and 1,682 to 1,383 ms. Timing remains inconclusive.
 
+### PERF-015 through PERF-021
+
+PERF-015 reuses the parsed public lock within one invocation only when
+the current bytes match. A missing or stale hidden lock still requires
+checking the input. With 1,000 installed packages and no hidden lock,
+six alternating runs checked all provenance fields. Parsing the actual
+inventory used 45,230 allocations instead of 60,278 and requested
+6,267,644 bytes instead of 8,395,701. No persistent cache file was added.
+
+For PERF-016, 31 alternating Linux Ohm development process launches after
+two warmups produced median times of 8.42 to 7.06 ms for --version,
+6.53 to 6.30 ms for --help and 5.34 to 5.15 ms for help install. Empty
+offline install with scripts disabled and JSON output moved from 7.09 to
+7.20 ms. Output streams matched. These are shared-machine timings.
+
+See [compiler and runtime experiments](tools/optimization-bench.md) for
+PERF-017 through PERF-021. The allocator comparison did not justify a
+default change. Profile collection and relocatable binary preparation
+succeeded. Optimized PGO and BOLT comparisons, HTTP/3 and cross-platform
+I/O measurements remain open.
+
 ## Upstream inventory
 
 After the script policy, release age, peer and registry command batches the reviewed
-literal count is 2,948 of 4,727, leaving 1,779 unmapped.
+literal count is 3,054 of 4,727, leaving 1,673 unmapped.
 Eight dynamic sites have 46 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

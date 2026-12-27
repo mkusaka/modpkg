@@ -1,0 +1,82 @@
+//! npm config edit. Preserve literal values, placeholders and user comments.
+use super::{Config, Source, private_value};
+use std::{
+    env, fs,
+    io::{ErrorKind, Write},
+    process::Command,
+};
+const HEADER: &str = "; mod: configuration options shown below with default values";
+const END: &str = "; mod: end of default values";
+
+pub(super) fn edit(cfg: &Config, source: Source) -> Result<(), String> {
+    let file = cfg.path(source).ok_or("Missing config file path")?;
+    let editor = matches!(
+        cfg.source("editor"),
+        Some(Source::Cli | Source::Environment)
+    )
+    .then(|| cfg.get("editor"))
+    .flatten()
+    .map(str::to_owned)
+    .or_else(|| env::var("VISUAL").ok())
+    .or_else(|| env::var("EDITOR").ok())
+    .unwrap_or_else(|| {
+        if cfg!(windows) {
+            "notepad".into()
+        } else {
+            "vi".into()
+        }
+    });
+    if editor.is_empty() || editor.chars().any(char::is_control) {
+        return Err("Invalid editor".into());
+    }
+    let old = match file.symlink_metadata() {
+        Ok(m) if m.is_file() => fs::read_to_string(file).map_err(|e| e.to_string())?,
+        Ok(_) => return Err("expected a regular npmrc file".into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let newline = if old.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut text = old;
+    // Only replace our own complete comment block at the end of the file.
+    if let Some((content, tail)) = text.rsplit_once(HEADER)
+        && (content.is_empty() || content.ends_with('\n'))
+        && tail.trim_end().ends_with(END)
+        && tail
+            .lines()
+            .all(|line| line.is_empty() || line.starts_with("; "))
+    {
+        text = content.to_owned();
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push_str(newline);
+    }
+    text.push_str(HEADER);
+    text.push_str(newline);
+    let mut layers = Config::default().display_layers();
+    if let Some(values) = layers.remove(&Source::Default) {
+        for (key, value) in values {
+            if !private_value(&key, &value) {
+                text.push_str(&format!("; {key}={value}{newline}"));
+            }
+        }
+    }
+    text.push_str(END);
+    text.push_str(newline);
+    let dir = file.parent().ok_or("Invalid config location")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    tmp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(file).map_err(|e| e.error.to_string())?;
+    let status = Command::new(editor)
+        .arg(file)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!(
+            "editor process exited with code: {}",
+            status.code().unwrap_or(1)
+        ));
+    }
+    Ok(())
+}

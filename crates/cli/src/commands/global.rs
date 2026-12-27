@@ -85,7 +85,9 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
     }
     let root = json!({"private":true,"dependencies":{&name:request}});
     fs::write(dir.join("package.json"), root.to_string()).map_err(io_error)?;
+    use crate::utils::resolve_allow_scripts::{Mode, policy};
     let arb = Arborist::new(dir)
+        .with_script_policy(policy(cfg, dir, Mode::Global)?)
         .with_install_strategy(InstallStrategy::Shallow)
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
@@ -355,7 +357,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
             "--depth" | "--registry" | "--cache" | "--omit" | "--include" | "--allow-file"
-            | "--cafile" => {
+            | "--cafile" | "--allow-scripts" => {
                 flags.push(arg.clone());
                 flags.push(it.next().ok_or("Missing value")?.clone());
             }

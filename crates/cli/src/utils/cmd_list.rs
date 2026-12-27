@@ -141,14 +141,21 @@ pub fn deref(name: &str) -> Option<&'static str> {
     if name.is_empty() {
         return None;
     }
-    let mut normalized = String::new();
-    for ch in name.chars() {
-        if ch.is_ascii_uppercase() {
-            normalized.push('-');
+    // Almost all commands already use their lowercase npm spelling.
+    let mut expanded = String::new();
+    let normalized = if name.bytes().any(|c| c.is_ascii_uppercase()) {
+        expanded.reserve(name.len());
+        for ch in name.chars() {
+            if ch.is_ascii_uppercase() {
+                expanded.push('-');
+            }
+            expanded.push(ch.to_ascii_lowercase());
         }
-        normalized.push(ch.to_ascii_lowercase());
-    }
-    let mut matches = NAMES.iter().filter(|(n, _)| n.starts_with(&normalized));
+        expanded.as_str()
+    } else {
+        name
+    };
+    let mut matches = NAMES.iter().filter(|(n, _)| n.starts_with(normalized));
     if let Some((_, command)) = NAMES.iter().find(|(n, _)| *n == normalized) {
         return Some(command);
     }
@@ -192,6 +199,10 @@ pub fn exec_options_end(args: &[String]) -> usize {
 }
 
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
+    if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-v" | "--version" | "-h" | "--help"))
+    {
+        return Ok(());
+    }
     let mut i = 0;
     let mut prefixes = Vec::new();
     while let Some(a) = args.get_mut(i) {
@@ -240,8 +251,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
     }
     if i < args.len() {
-        let name = args.remove(i);
-        let command = deref(&name).unwrap_or(&name).to_owned();
+        let mut command = args.remove(i);
+        if let Some(canonical) = deref(&command)
+            && canonical != command
+        {
+            command.clear();
+            command.push_str(canonical);
+        }
         // Arguments after the separator belong to the child process.
         let end = if command == "exec" {
             i + exec_options_end(&args[i..])

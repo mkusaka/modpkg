@@ -1,0 +1,126 @@
+# Optional runtime and compiler experiments
+
+Run these from the repository root with Python 3.12+, Node 24, Ohm first on
+`PATH` and the npm 12.2.3 oracle from the README.
+The commands use trusted local binaries and a temporary loopback registry.
+They leave the release build, allocator and CI unchanged.
+
+```sh
+oracle=target/oracle/node_modules/npm/bin/npm-cli.js
+work=$(mktemp -d)
+export CARGO_TARGET_DIR="$work/target"
+python3 tools/optimization-bench.py doctor
+cargo build --offline --locked -p modpkg-cli --bin mod
+cp "$work/target/debug/mod" "$work/base"
+python3 tools/optimization-bench.py allocator "$work/base" "$oracle" --count 48 --runs 3
+```
+
+Each JSON Lines report starts with file hashes. In the sample records,
+`baseline` identifies the control, `mod` the candidate and `npm` the reference.
+The shared `bench.py` fixture removes node_modules before every run. Cold
+trials clear the application cache. Warm trials reuse that cache offline.
+The harness checks installed tree snapshots against npm, including the
+hidden lock, preserves the public lock and requires one cold request per
+unique archive and zero warm requests from both mod variants. Lifecycle
+scripts are disabled. Discard incomplete reports on a nonzero exit.
+
+## PERF-017 allocator
+
+The allocator command needs a glibc executable and system jemalloc in one
+of the Linux x86_64 or aarch64 locations reported by `doctor`. It checks
+loader mappings before starting. Both runs use the same dynamic loader.
+Only the candidate uses its per-executable `--preload` option.
+
+A shared x86_64 Linux runner used Ohm 1.100.0-dev (LLVM 23.1.5) in the
+unoptimized dev profile. The source was based on `fcedda2` with the
+scheduler, inventory, lock parsing, manifest cache and CLI startup edits
+under evaluation. The binary SHA-256 was
+`4e9252a22dbd87a6c34270c016cb56aa08bce5825fddbb97abbbfca09f8a9449`.
+The system jemalloc SHA-256 was
+`51952ffe97354b56197c9b765582023d435cfbe1930b0c03b778bdb5faa1fff5`.
+
+Medians of three trials with 48 unique archives, four extra 4096-byte
+files per archive and no simulated delay follow.
+
+| Cache | Allocator | Wall time (ms) | Peak RSS (KiB) | Requests |
+| --- | --- | ---: | ---: | ---: |
+| Cold | System | 367.1 | 25,572 | 48 |
+| Cold | jemalloc | 554.7 | 31,492 | 48 |
+| Warm | System | 170.2 | 18,576 | 0 |
+| Warm | jemalloc | 169.3 | 20,332 | 0 |
+
+The warm timing difference was small and peak memory increased for both
+workloads. Keep the default. Recheck with release builds, more repetitions,
+multiple project sizes and controlled host load before deciding.
+
+## PERF-018 profile-guided optimization
+
+Instrument the CLI crate alone for a quick runtime check. Dependencies
+remain unchanged. Use a fresh directory for every training run.
+
+```sh
+cargo rustc --locked --offline -p modpkg-cli --bin mod -- \
+    -Cprofile-generate="$work/profile-build"
+cp "$work/target/debug/mod" "$work/train"
+python3 tools/optimization-bench.py train "$work/train" "$oracle" "$work/raw" \
+    --count 16 --unique 8
+```
+
+The training run produced two nonempty raw profiles from eight cold
+requests and zero warm requests. The script rejects existing profile
+directories and missing profiles. Only the training executable receives
+`LLVM_PROFILE_FILE`. The installed Rust toolchains had the profiling
+runtime but lacked `llvm-profdata`, so the merge and optimization steps
+below remain unverified. Set `profdata` to a matching LLVM tool first.
+
+```sh
+"$profdata" merge -o "$work/train.profdata" "$work/raw/"*.profraw
+cargo rustc --locked --offline -p modpkg-cli --bin mod -- \
+    -Cprofile-use="$work/train.profdata"
+cp "$work/target/debug/mod" "$work/pgo"
+python3 tools/optimization-bench.py compare "$work/base" "$oracle" "$work/pgo" \
+    --count 96 --unique 96 --extra-files 8 --file-bytes 16384 --runs 9
+```
+
+This comparison changes the payloads and tree size within the same
+synthetic family. A release decision needs separate real training and
+evaluation projects, equivalent release settings and full dependency
+instrumentation. No PGO speedup has been measured.
+
+## PERF-019 BOLT
+
+Prepare and validate an ELF input on Linux using a linker that supports
+retained relocation records.
+
+```sh
+cargo rustc --locked --offline -p modpkg-cli --bin mod -- \
+    -C link-arg=-Wl,--emit-relocs
+cp "$work/target/debug/mod" "$work/relocs"
+readelf -SW "$work/relocs" | grep -E '\.rela?\.text |\.symtab '
+wc -c "$work/base" "$work/relocs"
+python3 tools/optimization-bench.py compare "$work/base" "$oracle" "$work/relocs" \
+    --count 5 --unique 2 --runs 1
+```
+
+The dev binary grew from 40,751,752 to 51,588,136 bytes and contained
+`.rela.text` and `.symtab`. Both binaries passed the five-package parity
+check. This measures input preparation only. The environment lacked
+`llvm-bolt`, `merge-fdata` and `perf2bolt`. Profile collection, rewriting,
+final size and portability remain untested.
+
+## PERF-020 HTTP/3 and PERF-021 platform I/O
+
+The registry client uses ureq and the dependency graph has no HTTP/3
+transport. The loopback fixture serves HTTP/1.x. A local curl client
+advertised HTTP/3, but no local HTTP/3 test server was available. No
+negotiation, fallback or QUIC latency measurements were made.
+
+On Linux, the allocator trials above recorded median child resource
+counters of 0 block inputs and 3,488 block outputs cold, then 0 and 2,328
+warm for both allocators. These counts reflect OS accounting and page
+cache effects. They cannot establish the number of filesystem calls.
+The resource helper uses POSIX getrusage. macOS measurements and an
+equivalent Windows harness are still needed for platform comparisons.
+
+After collecting results, unset `CARGO_TARGET_DIR` to restore the usual
+build location if you started with the default.

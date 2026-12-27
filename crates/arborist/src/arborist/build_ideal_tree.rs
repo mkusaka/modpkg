@@ -109,6 +109,7 @@ impl Arborist {
                 }
                 let mut retained = node.clone();
                 retained.requested_optional_peer = false;
+                retained.override_context = None;
                 if previous_bundle.contains(loc) {
                     retained
                         .package
@@ -198,6 +199,12 @@ impl Arborist {
             if !visited.insert((from.clone(), source.version.clone(), peer_only)) {
                 continue;
             }
+            if !peer_only && lock.is_some() && tree.incomplete_registry_bundle(source)? {
+                tree.load_bundle(&from, &mut extract)?;
+                requests = crate::place_dep::Requests::default();
+                mutated = true;
+            }
+            let source = &tree.inventory.nodes[&from];
             let mut names: Vec<_> = source
                 .edges_out
                 .values()
@@ -350,6 +357,10 @@ impl Arborist {
                     other => other?,
                 };
                 let mut dep = Node::new(&format!("node_modules/{name}"), manifest)?;
+                dep.override_context = tree.inventory.nodes[&from]
+                    .override_context
+                    .as_ref()
+                    .map(|context| context.child(&edge));
                 if self.legacy_peer_deps {
                     dep.ignore_peers();
                 }

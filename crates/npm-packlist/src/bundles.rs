@@ -2,9 +2,9 @@
 use modpkg_arborist::{Arborist, EdgeType};
 use serde_json::Value;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 fn bundle_names(pkg: &Value) -> HashSet<&str> {
@@ -23,7 +23,11 @@ fn bundle_names(pkg: &Value) -> HashSet<&str> {
     }
 }
 
-pub(super) fn gather(root: &Path, pkg: &Value, result: &mut Vec<String>) -> io::Result<()> {
+pub(super) fn gather(
+    root: &Path,
+    pkg: &Value,
+    result: &mut Vec<String>,
+) -> io::Result<HashMap<String, PathBuf>> {
     visit(root, pkg, |path, manifest, location, kind| {
         let paths = super::walk(path, manifest, None, kind, &mut Vec::new())?;
         result.extend(paths.into_iter().map(|p| format!("{location}/{p}")));
@@ -37,21 +41,56 @@ pub fn check_bundle_overrides(root: &Path, pkg: &Value) -> io::Result<()> {
     if pkg["overrides"].as_object().is_none_or(|o| o.is_empty()) {
         return Ok(());
     }
-    visit(root, pkg, |_, _, _, _| Ok(()))
+    visit(root, pkg, |_, _, _, _| Ok(())).map(|_| ())
 }
 
 fn visit(
     root: &Path,
     pkg: &Value,
     mut on_bundle: impl FnMut(&Path, &Value, &str, super::Kind) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<HashMap<String, PathBuf>> {
     let requested = bundle_names(pkg);
     if requested.is_empty() {
-        return Ok(());
+        return Ok(HashMap::new());
     }
     let root = root.canonicalize()?;
+    let mut links = HashMap::new();
+    for name in &requested {
+        // Only a direct dependency may select a sibling package. Never
+        // traverse a symlink inside its payload or a redirected scope.
+        if pkg["dependencies"].get(name).is_none()
+            && pkg["optionalDependencies"].get(name).is_none()
+        {
+            continue;
+        }
+        let valid = |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\', ':']);
+        let valid_name = if let Some(scope) = name.strip_prefix('@') {
+            scope
+                .split_once('/')
+                .is_some_and(|(s, n)| valid(s) && valid(n))
+        } else {
+            valid(name)
+        };
+        if !valid_name {
+            continue;
+        }
+        let loc = format!("node_modules/{name}");
+        let path = root.join(&loc);
+        if !path.is_symlink() {
+            continue;
+        }
+        let real = path.canonicalize()?;
+        if !real.starts_with(&root)
+            && real.parent() == root.parent()
+            && path
+                .parent()
+                .is_some_and(|p| p.canonicalize().is_ok_and(|dir| dir == p))
+        {
+            links.insert(loc, real);
+        }
+    }
     let tree = Arborist::new(&root)
-        .load_actual()
+        .load_for_pack(&links)
         .map_err(|e| io::Error::other(e.to_string()))?;
     let mut seen = HashSet::new();
     let mut offenders = BTreeSet::new();
@@ -87,7 +126,9 @@ fn visit(
                 .get(real)
                 .ok_or_else(|| io::Error::other("Missing bundled link target"))?;
             let path = root.join(real).canonicalize()?;
-            if !path.starts_with(&root) || !target.location.starts_with("node_modules/") {
+            if (!path.starts_with(&root) && links.get(real) != Some(&path))
+                || !target.location.starts_with("node_modules/")
+            {
                 return Err(io::Error::other("Unsupported bundled dependency location"));
             }
             // npm packs a zero-byte manifest as a file with no dependency metadata.
@@ -101,7 +142,7 @@ fn visit(
             }) {
                 return Err(io::Error::other("Invalid bundled package manifest"));
             }
-            let kind = if target.target.is_some() {
+            let kind = if target.target.is_some() || links.contains_key(real) {
                 super::Kind::Link
             } else if child.errors.is_empty() {
                 super::Kind::Installed
@@ -123,5 +164,5 @@ fn visit(
             offenders.into_iter().collect::<Vec<_>>().join(", ")
         )));
     }
-    Ok(())
+    Ok(links)
 }

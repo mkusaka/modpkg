@@ -1,4 +1,5 @@
 //! npm/cli lib/commands/trust and trust-cmd.js.
+mod display;
 mod policy;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -106,16 +107,29 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
         }
         _ => {
             let policy = flags.build(action, pkg, &manifest)?;
+            let default_registry = cfg
+                .get("registry")
+                .is_some_and(|url| url.trim_end_matches('/') == "https://registry.npmjs.org");
+            if !default_registry {
+                eprintln!(
+                    "mod warn trust Registry {} may not support trusted publishing",
+                    url.origin().ascii_serialization()
+                )
+            }
+            if dry || !json {
+                display::preview(
+                    &policy,
+                    pkg,
+                    args.len() == 1,
+                    &flags,
+                    default_registry,
+                    json,
+                )
+            }
             if dry {
-                let mut output = body_to_options(&policy);
-                output.as_object_mut().unwrap().shift_remove("type");
-                output["package"] = pkg.into();
-                println!("{output:#}");
                 return Ok(());
             }
-            if !flags.yes {
-                return Err("EUSAGE: use --yes to establish trust, or --dry-run to preview".into());
-            }
+            display::confirm(flags.yes)?;
             super::stage::checked_write(&cfg, &url)?;
             let payload =
                 serde_json::to_vec(&[policy]).map_err(|_| "Invalid trust configuration")?;
@@ -139,27 +153,7 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
             println!("{body:#}");
             continue;
         }
-        println!();
-        for (key, v) in body.as_object().unwrap() {
-            let value = if let Some(list) = v.as_array() {
-                list.iter()
-                    .filter_map(Value::as_str)
-                    .map(|p| match p {
-                        "createPackage" => "publish",
-                        "createStagedPackage" => "stage publish",
-                        _ => p,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            } else {
-                v.as_str()
-                    .map(String::from)
-                    .unwrap_or_else(|| v.to_string())
-            };
-            if !value.is_empty() {
-                println!("{key}: {}", value.replace(char::is_control, ""))
-            }
-        }
+        println!("\n{}", display::render(&body, &[], &Value::Null));
     }
     Ok(())
 }

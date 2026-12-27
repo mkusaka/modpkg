@@ -1,0 +1,216 @@
+//! Node relationships. Cross-node lookups go through the owning
+//! inventory so an edited graph cannot retain stale pointers.
+use crate::{Node, Tree};
+use std::path::{Path, PathBuf};
+
+impl Node {
+    pub fn version(&self) -> &str {
+        self.package["version"].as_str().unwrap_or_default()
+    }
+
+    /// Arborist's logical identity comparison. This is deliberately separate
+    /// from the digest and source checks required before reusing an archive.
+    pub fn matches(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        if self.name != other.name {
+            return false;
+        }
+        if self.target.is_some() || other.target.is_some() {
+            return self.target == other.target;
+        }
+        if self.is_top() && other.is_top() {
+            return self.location == other.location;
+        }
+        for key in ["integrity", "resolved"] {
+            if let (Some(a), Some(b)) = (
+                self.package[key].as_str().filter(|s| !s.is_empty()),
+                other.package[key].as_str().filter(|s| !s.is_empty()),
+            ) {
+                return a == b;
+            }
+        }
+        !self.package_name().is_empty()
+            && self.package_name() == other.package_name()
+            && !self.version().is_empty()
+            && self.version() == other.version()
+    }
+}
+
+impl Tree {
+    /// Walk the physical ancestors, including non-node_modules directories.
+    pub fn ancestry(&self, location: &str) -> impl Iterator<Item = &Node> {
+        std::iter::successors(self.inventory.get(location), |node| {
+            let mut at = node.location.as_str();
+            while !at.is_empty() {
+                at = at.rsplit_once('/').map_or("", |(prefix, _)| prefix);
+                if let Some(parent) = self.inventory.get(at) {
+                    return Some(parent);
+                }
+            }
+            None
+        })
+    }
+
+    /// Classify the incoming request types, including unsatisfied edges.
+    /// Fetch authorization instead uses registry_package_names.
+    pub fn is_registry_dependency(&self, node: &Node) -> bool {
+        !node.edges_in.is_empty()
+            && node.edges_in.iter().all(|(from, key)| {
+                self.inventory
+                    .get(from)
+                    .and_then(|n| n.edges_out.get(key))
+                    .is_some_and(|edge| {
+                        modpkg_npm_package_arg::resolve(Some(key), &edge.spec, Path::new("."))
+                            .is_ok_and(|spec| spec.registry == Some(true))
+                    })
+            })
+    }
+
+    pub fn is_workspace(&self, node: &Node) -> bool {
+        if node.location.is_empty() {
+            return false;
+        }
+        let target = node
+            .target
+            .as_deref()
+            .and_then(|to| self.inventory.get(to))
+            .unwrap_or(node);
+        self.root()
+            .and_then(|root| root.edges_out.get(target.package_name()))
+            .filter(|edge| edge.workspace())
+            .and_then(|edge| edge.to.as_deref())
+            .and_then(|loc| self.inventory.get(loc))
+            .is_some_and(|link| {
+                link.location == node.location || link.target.as_deref() == Some(&node.location)
+            })
+    }
+
+    /// Links expose the target's commands at the installed link location.
+    pub fn bin_paths(
+        &self,
+        node: &Node,
+        project: &Path,
+        global: bool,
+    ) -> std::io::Result<Vec<PathBuf>> {
+        let Some(base) = node.in_node_modules() else {
+            return Ok(vec![]);
+        };
+        let source = node
+            .target
+            .as_deref()
+            .and_then(|t| self.inventory.get(t))
+            .unwrap_or(node);
+        modpkg_bin_links::get_paths(
+            &project.join(&node.location),
+            &source.package,
+            global && base.is_empty(),
+            global,
+        )
+    }
+}
+
+impl Tree {
+    pub fn bundler(&self, location: &str) -> Option<&Node> {
+        self.bundler_with_visited(location, &mut Vec::new())
+    }
+
+    /// Mirror Node.getBundler without recursion on deep dependency chains.
+    /// Visit the physical parent first. A consumer can share its bundler only
+    /// when that bundler is also the current node's direct parent.
+    pub fn bundler_with_visited(&self, location: &str, visited: &mut Vec<String>) -> Option<&Node> {
+        enum Step<'a> {
+            Enter(&'a Node),
+            Parent(&'a Node, &'a Node),
+            Consumer(&'a Node, &'a Node, usize),
+        }
+        let mut seen: std::collections::HashSet<_> = visited.iter().cloned().collect();
+        let mut pending = vec![Step::Enter(self.inventory.get(location)?)];
+        let mut owner: Option<&Node> = None;
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Enter(node) => {
+                    owner = None;
+                    if !seen.insert(node.location.clone()) {
+                        continue;
+                    }
+                    visited.push(node.location.clone());
+                    if let Some(parent) = node.in_node_modules().and_then(|p| self.inventory.get(p))
+                    {
+                        pending.push(Step::Parent(node, parent));
+                        pending.push(Step::Enter(parent));
+                    }
+                }
+                Step::Parent(node, parent) => {
+                    if owner.is_some() {
+                        continue;
+                    }
+                    if parent.bundles(&node.name) {
+                        owner = Some(parent);
+                    } else {
+                        pending.push(Step::Consumer(node, parent, 0));
+                    }
+                }
+                Step::Consumer(node, parent, i) => {
+                    if owner.is_some_and(|p| p.location == parent.location) {
+                        continue;
+                    }
+                    owner = None;
+                    if let Some((from, _)) = node.edges_in.get(i) {
+                        pending.push(Step::Consumer(node, parent, i + 1));
+                        if let Some(consumer) = self.inventory.get(from) {
+                            pending.push(Step::Enter(consumer));
+                        }
+                    }
+                }
+            }
+        }
+        owner
+    }
+}
+
+impl Node {
+    /// Reconstruct the map from workspace edges without storing a second
+    /// copy on every node. A missing map differs from an explicit empty map.
+    pub fn workspaces(&self, base: &Path) -> Option<modpkg_map_workspaces::Workspaces> {
+        self.workspace_map_set.then(|| {
+            self.edges_out
+                .values()
+                .filter(|e| e.workspace())
+                .filter_map(|e| {
+                    Some((e.name.clone(), base.join(e.raw_spec.strip_prefix("file:")?)))
+                })
+                .collect()
+        })
+    }
+}
+
+impl Tree {
+    /// Replace the resolved workspace map without changing manifest globs.
+    pub fn set_workspaces(
+        &mut self,
+        members: modpkg_map_workspaces::Workspaces,
+        base: &Path,
+    ) -> Result<(), crate::Error> {
+        for path in members.values() {
+            if !path.strip_prefix(base).is_ok_and(|relative| {
+                relative
+                    .components()
+                    .all(|p| matches!(p, std::path::Component::Normal(_)))
+            }) {
+                return Err(crate::Error::new(
+                    "EINVALIDLOCATION",
+                    path.display().to_string(),
+                ));
+            }
+        }
+        let mut next = self
+            .root()
+            .ok_or_else(|| crate::Error::new("EUSAGE", "Missing root"))?
+            .clone();
+        next.load_workspaces(members, base)?;
+        self.inventory.nodes[""] = next;
+        self.reload_edges()
+    }
+}

@@ -57,6 +57,7 @@ mod commands {
 mod utils {
     pub mod cmd_list;
     pub mod queryable;
+    pub mod resolve_allow_scripts;
     pub mod validate_lockfile;
 }
 

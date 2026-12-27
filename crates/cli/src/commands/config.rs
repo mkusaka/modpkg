@@ -1,5 +1,6 @@
 //! Port of npm/cli lib/commands/config.js.
 use modpkg_config::{Config, Source, valid_option};
+mod editor;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
@@ -78,6 +79,7 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             | "audit-registry"
             | "audit-level"
             | "tag"
+            | "editor"
             | "userconfig"
             | "globalconfig"
             | "location"
@@ -144,6 +146,69 @@ fn private_value(key: &str, value: &Value) -> bool {
         _ => is_private(key, ""),
     }
 }
+fn environment() {
+    let mut seen = std::collections::HashSet::new();
+    for (key, value) in std::env::vars_os() {
+        let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else {
+            continue;
+        };
+        let lower = key.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "http_proxy" | "https_proxy" | "proxy" | "no_proxy"
+        ) && seen.insert(lower)
+        {
+            if seen.len() == 1 {
+                println!("; environment-related config\n");
+            }
+            let display = if is_private(key, value) || value.contains('@') {
+                "(protected)".to_owned()
+            } else {
+                Value::from(value).to_string()
+            };
+            println!("; {key} = {display}");
+        }
+    }
+    if !seen.is_empty() {
+        println!();
+    }
+}
+fn publish_config() {
+    let Ok(prefix) = super::prefix::local_prefix() else {
+        return;
+    };
+    let Ok(pkg) = modpkg_package_json::PackageJson::load(&prefix) else {
+        return;
+    };
+    let Some(config) = pkg.content["publishConfig"].as_object() else {
+        return;
+    };
+    let mut diagnostics = modpkg_config::Diagnostics::default();
+    println!(
+        "\n; \"publishConfig\" from {}\n; This set of config values will be used at publish-time.\n",
+        prefix.join("package.json").display()
+    );
+    for (key, value) in config.iter().collect::<BTreeMap<_, _>>() {
+        if key.chars().any(char::is_control) || key.contains(['@', '?', '#']) && !valid_option(key)
+        {
+            continue;
+        }
+        diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
+        let display = if private_value(key, value)
+            || value.is_object()
+            || value.is_array()
+            || value.as_str().is_some_and(|v| v.contains("${"))
+        {
+            "(protected)".into()
+        } else {
+            value.to_string()
+        };
+        println!("{key} = {display}");
+    }
+    for warning in diagnostics.take_warnings() {
+        eprintln!("mod warn {warning}");
+    }
+}
 fn list(cfg: &Config, json: bool) -> Result<(), String> {
     let mut public = serde_json::Map::new();
     let mut groups = BTreeMap::new();
@@ -194,7 +259,11 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
             );
         }
         if cfg.get("long") != Some("true") {
+            environment();
             println!("; Run `mod config ls -l` to show all defaults.");
+        }
+        if cfg.get("global") != Some("true") && cfg.get("location") != Some("global") {
+            publish_config();
         }
     }
     Ok(())
@@ -206,17 +275,19 @@ fn get_text(value: &Value) -> String {
         value => value.to_string(),
     }
 }
+fn location(cfg: &Config) -> Result<Source, String> {
+    if cfg.get("global") == Some("true") {
+        return Ok(Source::Global);
+    }
+    match cfg.get("location").unwrap_or("user") {
+        "global" => Ok(Source::Global),
+        "user" => Ok(Source::User),
+        "project" => Ok(Source::Project),
+        _ => Err("EUSAGE: invalid config location".into()),
+    }
+}
 fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
-    let source = if cfg.get("global") == Some("true") {
-        Source::Global
-    } else {
-        match cfg.get("location").unwrap_or("user") {
-            "global" => Source::Global,
-            "user" => Source::User,
-            "project" => Source::Project,
-            _ => return Err("EUSAGE: invalid config location".into()),
-        }
-    };
+    let source = location(cfg)?;
     let mut changes = BTreeMap::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -237,9 +308,28 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         }
         changes.insert(key.to_owned(), value.to_owned());
     }
-    cfg.save(source, &changes).map_err(|e| e.to_string())
+    cfg.save(source, &changes).map_err(|e| e.to_string())?;
+    if let Some(value) = changes.get("access")
+        && !matches!(value.as_str(), "" | "public" | "restricted" | "null")
+        && value.chars().all(|c| c.is_ascii_alphabetic())
+        && value.len() <= 24
+    {
+        eprintln!(
+            "mod warn invalid config access={value:?} set in {}",
+            source_description(cfg, source)
+        );
+    }
+    Ok(())
 }
 pub fn config(args: &[String], json: bool) -> Result<(), String> {
+    if args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "-w" | "-ws" | "--workspace" | "--workspaces" | "--workspaces=true"
+        ) || arg.starts_with("--workspace=")
+    }) {
+        return Err("ENOWORKSPACES: This command does not support workspaces.".into());
+    }
     let mut args = args
         .iter()
         .map(|a| match a.as_str() {
@@ -258,11 +348,13 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
     {
         return Err("EUSAGE: invalid config location".into());
     }
-    let usage = "EUSAGE: Usage: mod config get | set | delete | list";
+    let usage = "EUSAGE: Usage: mod config get | set | delete | list | edit | fix";
     let [command, keys @ ..] = fields.as_slice() else {
         return Err(usage.into());
     };
     match command.as_str() {
+        "edit" if keys.is_empty() => return editor::edit(&cfg, location(&cfg)?),
+        "fix" if keys.is_empty() => return cfg.validate_auth().map_err(|e| e.to_string()),
         "get" | "list" | "ls" if keys.is_empty() => return list(&cfg, json),
         "set" if !keys.is_empty() => return update(&cfg, keys, false),
         "delete" | "del" | "rm" if !keys.is_empty() => return update(&cfg, keys, true),
@@ -277,9 +369,30 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
             || protected(&cfg, key)
             || found.is_some_and(|v| private_value(key, v))
         {
-            return Err(
-                "The requested option is protected, and cannot be retrieved in this way".into(),
-            );
+            let field = key
+                .rsplit(':')
+                .next()
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "_authToken"
+                            | "authToken"
+                            | "_auth"
+                            | "_password"
+                            | "password"
+                            | "proxy"
+                            | "https-proxy"
+                            | "email"
+                            | "otp"
+                            | "username"
+                            | "keyfile"
+                            | "certfile"
+                    )
+                })
+                .unwrap_or("requested");
+            return Err(format!(
+                "The {field} option is protected, and cannot be retrieved in this way"
+            ));
         }
         let value = match found {
             Some(Value::Null) if key == "cache-max" && cfg.source(key).is_none() => {

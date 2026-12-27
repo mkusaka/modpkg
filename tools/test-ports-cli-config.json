@@ -1,0 +1,20 @@
+[
+  ["cli", "test/lib/commands/config.js", 44, "config no args", "tests/config_upstream.rs::usage"],
+  ["cli", "test/lib/commands/config.js", 56, "config ignores workspaces", "tests/config_upstream.rs::usage"],
+  ["cli", "test/lib/commands/config.js", 102, "config list with proxy environment variables", "tests/config_upstream.rs::proxy_environment"],
+  ["cli", "test/lib/commands/config.js", 217, "local", "tests/config_upstream.rs::publish_config"],
+  ["cli", "test/lib/commands/config.js", 230, "global", "tests/config_upstream.rs::publish_config"],
+  ["cli", "test/lib/commands/config.js", 247, "config delete no args", "tests/config_upstream.rs::usage"],
+  ["cli", "test/lib/commands/config.js", 276, "config delete multiple keys", "tests/config_upstream.rs::user_changes"],
+  ["cli", "test/lib/commands/config.js", 314, "config delete key --global", "tests/config_upstream.rs::global_changes"],
+  ["cli", "test/lib/commands/config.js", 335, "config set invalid option", "tests/config_upstream.rs::usage"],
+  ["cli", "test/lib/commands/config.js", 363, "config set no args", "tests/config_upstream.rs::usage"],
+  ["cli", "test/lib/commands/config.js", 375, "config set key", "tests/config_upstream.rs::user_changes"],
+  ["cli", "test/lib/commands/config.js", 441, "config set invalid key logs warning", "tests/config_upstream.rs::usage"],
+  ["cli", "test/lib/commands/config.js", 452, "config set key=value --location=global", "tests/config_upstream.rs::global_changes"],
+  ["cli", "test/lib/commands/config.js", 494, "config get no args", "tests/config_upstream.rs::layers"],
+  ["cli", "test/lib/commands/config.js", 521, "config get private key", "tests/config_upstream.rs::protected_keys"],
+  ["cli", "test/lib/commands/config.js", 594, "config edit - editor exits non-0", "tests/config_upstream.rs::edit"],
+  ["cli", "test/lib/commands/config.js", 621, "no problems", "tests/config_upstream.rs::fix_no_problems"],
+  ["cli", "test/lib/commands/config.js", 719, "completion", "tests/config_upstream.rs::completion"]
+]

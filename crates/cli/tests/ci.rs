@@ -2095,3 +2095,97 @@ fn save_bundle_sorts_deduplicates_and_skips_peer_requests() {
     );
     assert_eq!(lock["packages"]["node_modules/peer"]["peer"], true);
 }
+
+// Port of npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js.
+// The local cache substitutes for the upstream pacote.extract spy. With
+// allow-remote=none, only an effective registry URL may use these bytes.
+fn partial_bundle_fixture(url: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"root","version":"1.0.0","dependencies":{"remote-bundle":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let child = root.join("tarballs/remote-bundle-1.0.0/node_modules/bundled");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"bundled","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let mut entry = cached_package(
+        root,
+        "remote-bundle",
+        json!({"version":"1.0.0","dependencies":{"bundled":"1.0.0"},"bundleDependencies":["bundled"]}),
+    );
+    entry["resolved"] = url.into();
+    fs::write(root.join("package-lock.json"),json!({"name":"root","version":"1.0.0","requires":true,"lockfileVersion":3,"packages":{"":pkg,"node_modules/remote-bundle":entry}}).to_string()).unwrap();
+    tmp
+}
+
+fn replay_partial_bundle(root: &Path, registry: &str, replace: &str) {
+    let args = ["--no-audit", "--allow-remote=none", registry, replace];
+    let mut install = vec!["install"];
+    install.extend(args);
+    invoke(root, &install);
+    let child = "node_modules/remote-bundle/node_modules/bundled";
+    assert_eq!(
+        read(root, "package-lock.json")["packages"][child],
+        json!({"version":"1.0.0","inBundle":true})
+    );
+    let mut ci = vec!["ci"];
+    ci.extend(args);
+    invoke(root, &ci);
+    assert!(root.join(child).join("package.json").is_file());
+}
+
+#[test]
+fn complete_build_allows_registry_tarballs() {
+    let tmp = partial_bundle_fixture(
+        "https://registry.npmjs.org/remote-bundle/-/remote-bundle-1.0.0.tgz",
+    );
+    replay_partial_bundle(
+        tmp.path(),
+        "--registry=https://registry.npmjs.org/",
+        "--replace-registry-host=never",
+    );
+}
+
+#[test]
+fn complete_build_uses_rewritten_registry_url() {
+    let tmp = partial_bundle_fixture(
+        "https://registry.npmjs.org/npm/b/remote-bundle/-/remote-bundle-1.0.0.tgz",
+    );
+    replay_partial_bundle(
+        tmp.path(),
+        "--registry=https://mirror.example.com/npm/a/",
+        "--replace-registry-host=https://registry.npmjs.org/npm/b",
+    );
+}
+
+#[test]
+fn complete_build_does_not_exempt_remote_tarballs() {
+    let tmp = partial_bundle_fixture("https://remote.example.com/remote-bundle-1.0.0.tgz");
+    let before = fs::read(tmp.path().join("package-lock.json")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .args([
+            "install",
+            "--ignore-scripts",
+            "--no-audit",
+            "--offline",
+            "--registry=https://registry.npmjs.org/",
+            "--replace-registry-host=never",
+            "--allow-remote=none",
+            "--cache=cache",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EALLOWREMOTE"),
+        "{out:?}"
+    );
+    assert_eq!(
+        before,
+        fs::read(tmp.path().join("package-lock.json")).unwrap()
+    );
+}

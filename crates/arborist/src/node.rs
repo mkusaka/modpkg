@@ -1,4 +1,6 @@
 //! Package nodes and dependency loading, corresponding to lib/node.js.
+mod graph;
+mod replace;
 use crate::{Edge, EdgeType, Error};
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -19,6 +21,8 @@ pub struct Node {
     /// A named update selected this provider for an optional peer.
     pub(crate) requested_optional_peer: bool,
     pub(crate) failed_optional: bool,
+    workspace_map_set: bool,
+    pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
     pub edges_in: Vec<(String, String)>,
@@ -53,6 +57,8 @@ impl Node {
             locked_git: false,
             requested_optional_peer: false,
             failed_optional: false,
+            workspace_map_set: false,
+            override_context: None,
             unnamed_local: false,
             edges_in: Vec::new(),
         };
@@ -151,6 +157,13 @@ impl Node {
             }
             workspaces.insert(name.to_owned(), base.to_owned());
         }
+        if self.workspace_map_set {
+            // Restore any ordinary dependency previously shadowed by a
+            // workspace and remove links absent from the replacement.
+            self.edges_out.clear();
+            self.load_deps()?;
+        }
+        self.workspace_map_set = true;
         for (name, path) in workspaces {
             if path == base && (!include_root || name != self.package_name()) {
                 continue;
@@ -179,7 +192,7 @@ impl Node {
 impl Node {
     /// Display an installed alias without losing the package's registry name.
     pub fn pkgid(&self) -> String {
-        let version = self.version.as_deref().unwrap_or_default();
+        let version = self.version();
         let package = self.package_name();
         if self.location.is_empty() && !package.is_empty() {
             format!("{package}@{version}")

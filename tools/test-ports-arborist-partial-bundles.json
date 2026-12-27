@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 399, "complete build allows registry tarballs with allowRemote=none", "../cli/tests/ci.rs::complete_build_allows_registry_tarballs"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 409, "complete build extracts from a rewritten registry URL", "../cli/tests/ci.rs::complete_build_uses_rewritten_registry_url"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 478, "complete build does not exempt remote tarballs", "../cli/tests/ci.rs::complete_build_does_not_exempt_remote_tarballs"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 661, "bundle deps example 2", "tests/ideal_bundles.rs::root_bundles_participate_in_ideal_tree"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 675, "bundle deps example 2, link", "tests/ideal_bundles.rs::symlinked_root_bundles_participate_in_ideal_tree"]
+]

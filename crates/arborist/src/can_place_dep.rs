@@ -101,10 +101,8 @@ impl CanPlaceDep {
             .as_deref()
             .zip(current.version.as_deref())
             .is_some_and(|(new, old)| compare(new, old).is_ok_and(|ord| ord.is_ge()));
-        let can_replace = current
-            .edges_in
-            .iter()
-            .all(|(from, name)| dep.dep_valid(&tree.inventory.nodes[from].edges_out[name].spec));
+        let can_replace =
+            (try_replace || dedupe) && tree.can_replace_with(&current.location, dep, &[]);
         if try_replace && can_replace {
             return Replace;
         }

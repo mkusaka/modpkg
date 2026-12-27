@@ -1,8 +1,8 @@
 //! Filesystem traversal for lib/arborist/load-actual.js.
-use crate::{Arborist, Error, Inventory, Node, Tree};
+use crate::{shrinkwrap::InstallReference, Arborist, Error, Inventory, Node, Tree};
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -45,7 +45,16 @@ fn load_fs_node(location: &str, dir: &Path) -> Result<Node, Error> {
 
 // Shrinkwrap.add in npm/cli decorates an existing filesystem node with
 // matching registry metadata. It never adds missing dependencies from disk.
-fn decorate_actual(root: &Path, tree: &mut Tree, force_actual: bool) {
+fn decorate_actual(
+    root: &Path,
+    tree: &mut Tree,
+    force_actual: bool,
+    reference: Option<&InstallReference<'_>>,
+) {
+    // A fresh install has no installed dependencies to decorate.
+    if tree.inventory.iter().len() <= 1 {
+        return;
+    }
     if !root
         .join("package-lock.json")
         .symlink_metadata()
@@ -53,11 +62,24 @@ fn decorate_actual(root: &Path, tree: &mut Tree, force_actual: bool) {
     {
         return;
     }
-    let Ok(lock) = crate::Shrinkwrap::load(root) else {
+    let Ok(bytes) = fs::read(root.join("package-lock.json")) else {
         return;
     };
-    for (location, meta) in lock.packages {
-        let Some(node) = tree.inventory.nodes.get_mut(&location) else {
+    // File times and lengths alone cannot detect edits between phases.
+    // V1 hydration also depends on the live manifest and link destinations.
+    let parsed;
+    let lock =
+        if let Some(source) = reference.filter(|s| s.original.version != 1 && bytes == s.bytes) {
+            source.original.as_ref()
+        } else {
+            let Ok((lock, _)) = crate::Shrinkwrap::parse_at(root, &bytes) else {
+                return;
+            };
+            parsed = lock;
+            &parsed
+        };
+    for (location, meta) in &lock.packages {
+        let Some(node) = tree.inventory.nodes.get_mut(location) else {
             continue;
         };
         if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true
@@ -168,19 +190,33 @@ fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>,
 impl Arborist {
     /// Inspect the project subtree. External symlink targets are unsupported.
     pub fn load_actual(&self) -> Result<Tree, Error> {
-        self.read_actual(false, false)
+        self.load_actual_with_reference(None)
+    }
+
+    /// Reuse this install's public lock parse only when no valid hidden
+    /// lock exists and the current public bytes are identical.
+    pub fn load_actual_with_reference(
+        &self,
+        reference: Option<&InstallReference<'_>>,
+    ) -> Result<Tree, Error> {
+        self.read_actual(false, false, reference)
     }
 
     /// Include non-directory entries that a clean install would remove.
     pub fn load_actual_for_diff(&self) -> Result<Tree, Error> {
-        self.read_actual(true, false)
+        self.read_actual(true, false, None)
     }
     /// Ignore the hidden cache and inspect the installed manifests.
     pub fn load_actual_force(&self) -> Result<Tree, Error> {
-        self.read_actual(false, true)
+        self.read_actual(false, true, None)
     }
 
-    fn read_actual(&self, files: bool, force_actual: bool) -> Result<Tree, Error> {
+    fn read_actual(
+        &self,
+        files: bool,
+        force_actual: bool,
+        reference: Option<&InstallReference<'_>>,
+    ) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut tree = self.scan_actual(&root, files, None)?;
         let hidden = (!force_actual)
@@ -203,7 +239,7 @@ impl Arborist {
             }
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
-            decorate_actual(&root, &mut tree, force_actual);
+            decorate_actual(&root, &mut tree, force_actual, reference);
         }
         Ok(tree)
     }
@@ -215,7 +251,27 @@ impl Arborist {
         &self,
         root: &Path,
         files: bool,
+        bin_dirs: Option<&mut HashSet<PathBuf>>,
+    ) -> Result<Tree, Error> {
+        self.scan_with_bundles(root, files, bin_dirs, &HashMap::new())
+    }
+
+    /// PackWalker may include an explicitly bundled sibling via its logical
+    /// node_modules location. Installation and diff scans remain root-bound.
+    pub fn load_for_pack(&self, links: &HashMap<String, PathBuf>) -> Result<Tree, Error> {
+        if links.is_empty() {
+            return self.load_actual();
+        }
+        let root = self.path.canonicalize().map_err(io_error)?;
+        self.scan_with_bundles(&root, false, None, links)
+    }
+
+    fn scan_with_bundles(
+        &self,
+        root: &Path,
+        files: bool,
         mut bin_dirs: Option<&mut HashSet<PathBuf>>,
+        links: &HashMap<String, PathBuf>,
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         let mut seen = HashSet::new();
@@ -231,6 +287,18 @@ impl Arborist {
                     continue;
                 }
             };
+            if !actual.starts_with(root)
+                && links.get(&location) == Some(&actual)
+                && actual.parent() == root.parent()
+                && path.is_symlink()
+            {
+                let node = load_fs_node(&location, &actual)?;
+                if !node.errors.is_empty() || node.package["name"] != node.name {
+                    return Err(Error::new("EINVALIDLOCATION", location));
+                }
+                inventory.add(node);
+                continue;
+            }
             let target = relative(root, &actual)?;
             if location != target {
                 let mut link = load_fs_node(&location, &actual)?;

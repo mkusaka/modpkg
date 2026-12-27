@@ -332,6 +332,20 @@ impl Config {
             .rev()
             .find_map(|(source, values)| values.contains_key(key).then_some(*source))
     }
+    /// Public definition names only. Never enumerate values, registry scopes
+    /// or project-specific configuration when completing command arguments.
+    pub fn definition_names() -> impl Iterator<Item = &'static str> {
+        save::DEFINITIONS.iter().map(|(name, _)| *name)
+    }
+
+    /// Read only the named layer, before applying the normal precedence chain.
+    pub fn get_all_at(&self, source: Source, key: &str) -> &[String] {
+        self.layers
+            .get(&source)
+            .and_then(|layer| layer.get(key))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
     pub fn get_all(&self, key: &str) -> &[String] {
         self.layers
             .values()

@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Flags {
-    pub yes: bool,
+    pub yes: Option<bool>,
     publish: bool,
     staged: bool,
-    values: BTreeMap<String, String>,
+    pub(super) values: BTreeMap<String, String>,
     contexts: Vec<String>,
 }
 
@@ -21,7 +21,14 @@ impl Flags {
                 .split_once('=')
                 .map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
             match key {
-                "--yes" | "-y" if value.is_none() => flags.yes = true,
+                "--yes" | "-y" => {
+                    flags.yes = Some(match value {
+                        None | Some("true") => true,
+                        Some("false") => false,
+                        _ => return Err("EUSAGE: invalid --yes value".into()),
+                    })
+                }
+                "--no-yes" if value.is_none() => flags.yes = Some(false),
                 "--allow-publish" if value.is_none() => flags.publish = true,
                 "--allow-stage-publish" | "--allow-staged-publish" if value.is_none() => {
                     flags.staged = true
@@ -140,28 +147,62 @@ impl Flags {
             {
                 return Err("Unexpected provider option".into());
             }
-            let file = self.require("file")?;
-            if file.contains(['/', '\\']) || !(file.ends_with(".yml") || file.ends_with(".yaml")) {
-                return Err("Expected a YAML filename without a directory".into());
-            }
-            let repository = &manifest["repository"];
-            let entity = self
+            let label = if github {
+                "GitHub Actions Workflow"
+            } else {
+                "GitLab CI/CD Pipeline"
+            };
+            let provider_entity = if github {
+                "GitHub repository"
+            } else {
+                "GitLab project"
+            };
+            let file = self
                 .values
-                .get(key)
-                .cloned()
-                .or_else(|| {
-                    if manifest["name"] != pkg {
-                        return None;
+                .get("file")
+                .ok_or_else(|| format!("{label} must be specified with the file option"))?;
+            if !(file.ends_with(".yml") || file.ends_with(".yaml")) {
+                return Err(format!("{label} must end in .yml or .yaml"));
+            }
+            if file.contains(['/', '\\']) {
+                return Err(format!("{label} must be just a file not a path"));
+            }
+            let repo = &manifest["repository"];
+            let matched = manifest["name"] == pkg;
+            let git = repo
+                .as_str()
+                .or_else(|| repo["url"].as_str())
+                .filter(|_| matched)
+                .and_then(modpkg_hosted_git_info::from_url);
+            let supplied = self.values.get(key);
+            let mut inferred = None;
+            if let Some(git) = git {
+                if git.provider != provider {
+                    let warning = format!("Repository in package.json is not a {provider_entity}");
+                    if supplied.is_none() {
+                        return Err(warning);
                     }
-                    let git = modpkg_hosted_git_info::from_url(
-                        repository.as_str().or_else(|| repository["url"].as_str())?,
-                    )?;
-                    if git.provider != provider {
-                        return None;
+                    eprintln!("mod warn trust {warning}");
+                } else if let Some(owner) = git.user {
+                    let name = format!("{owner}/{}", git.project);
+                    if let Some(other) = supplied.filter(|s| **s != name)
+                        && valid_entity(&name, 2)
+                    {
+                        eprintln!(
+                            "mod warn trust Repository in package.json ({name}) differs from provided {provider_entity} ({other})"
+                        );
                     }
-                    Some(format!("{}/{}", git.user?, git.project))
-                })
-                .ok_or_else(|| format!("{key} must be specified or inferred from package.json"))?;
+                    inferred = Some(name);
+                }
+            }
+            let entity = supplied.cloned().or(inferred).ok_or_else(|| {
+                let message = format!("{provider_entity} must be specified with {key} option");
+                if matched {
+                    format!("{message} or inferred from the package.json repository field")
+                } else {
+                    message
+                }
+            })?;
             if !valid_entity(&entity, 2) || github && entity.split('/').count() != 2 {
                 return Err("Invalid provider repository".into());
             }
