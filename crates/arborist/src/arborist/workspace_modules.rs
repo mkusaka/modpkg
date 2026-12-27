@@ -1,5 +1,5 @@
-//! Track the separate node_modules directories owned by declared workspaces.
-//! Nothing under an arbitrary file: dependency participates in this transaction.
+//! Track node_modules owned by workspaces and nested dependencies under
+//! explicitly linked project folders. Only workspaces participate in ci cleanup.
 use crate::{EdgeType, Error, Node};
 use std::{
     collections::BTreeSet,
@@ -15,6 +15,80 @@ pub(super) fn workspace_paths(root: &Node) -> BTreeSet<String> {
         // Root node_modules participates in the transaction separately.
         .filter(|location| !location.is_empty())
         .collect()
+}
+
+/// Include only validated project directories directly requested by the root.
+/// A lockfile link, retained link or transitive request alone grants no access.
+pub(super) fn module_paths(root: &Node, locals: &crate::Inventory) -> BTreeSet<String> {
+    let mut paths = workspace_paths(root);
+    for edge in root.edges_out.values() {
+        if let Some(target) = super::local::directory_request("", &edge.spec) {
+            if locals
+                .get(&format!("node_modules/{}", edge.name))
+                .and_then(|link| link.target.as_ref())
+                == Some(&target)
+                && locals
+                    .get(&target)
+                    .is_some_and(|node| node.target.is_none())
+            {
+                paths.insert(target);
+            }
+        }
+    }
+    paths
+}
+
+/// Do not inspect a linked directory's node_modules unless this installation
+/// actually needs to write a package there.
+pub(super) fn active_paths<'a>(
+    root: &Node,
+    locals: &crate::Inventory,
+    declared: &BTreeSet<String>,
+    locations: impl Iterator<Item = &'a str>,
+) -> BTreeSet<String> {
+    let mut paths = module_paths(root, locals);
+    if paths.len() != declared.len() {
+        let nested: std::collections::HashSet<_> = locations
+            .filter_map(|loc| loc.split_once("/node_modules/").map(|(base, _)| base))
+            .collect();
+        paths.retain(|path| declared.contains(path) || nested.contains(path.as_str()));
+    }
+    paths
+}
+
+/// An existing file: target is not an npm workspace. Keep unrelated children
+/// of its module directory, including siblings in an affected package scope.
+pub(super) fn preserve_linked(root: &Path, stage: &Path, location: &str) -> Result<(), Error> {
+    let modules = root.join(location).join("node_modules");
+    if !directory(&modules)? {
+        return Ok(());
+    }
+    let dest = stage.join(location).join("node_modules");
+    if !directory(&dest)? {
+        return Ok(());
+    }
+    let base = modules.canonicalize().map_err(io_error)?;
+    let mut dirs = vec![(modules, dest, true)];
+    while let Some((from, to, top)) = dirs.pop() {
+        for entry in fs::read_dir(from).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let name = entry.file_name();
+            let path = to.join(&name);
+            match path.symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    copy_unselected(&entry.path(), &path, &base)?
+                }
+                Err(e) => return Err(io_error(e)),
+                Ok(_) if top && (name.to_string_lossy().starts_with('@') || name == ".bin") => {
+                    if directory(&entry.path())? && directory(&path)? {
+                        dirs.push((entry.path(), path, false));
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn split<'a>(
@@ -43,7 +117,7 @@ fn directory(path: &Path) -> Result<bool, Error> {
     }
 }
 
-// The target directory must itself be a workspace, not a link or an alias.
+// The target directory must itself be a real directory, not a link or an alias.
 pub(super) fn check(root: &Path, workspaces: &BTreeSet<String>) -> Result<(), Error> {
     if workspaces.is_empty() {
         return Ok(());

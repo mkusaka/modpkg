@@ -26,9 +26,8 @@ pub fn edit(args: &[String]) -> Result<(), String> {
             _ => return Err(usage.into()),
         }
     }
-    let root = super::prefix::local_prefix()?
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let prefix = super::prefix::local_prefix()?;
+    let root = prefix.canonicalize().map_err(|e| e.to_string())?;
     let mut parts = spec.ok_or(usage)?.split('/');
     let mut dir = root.clone();
     while let Some(part) = parts.next() {
@@ -83,7 +82,9 @@ pub fn edit(args: &[String]) -> Result<(), String> {
     let mut argv = editor.split_whitespace();
     let status = Command::new(argv.next().ok_or(usage)?)
         .args(argv)
-        .arg(&dir)
+        // Keep the caller's path spelling for external editors. Canonical
+        // paths on Windows otherwise introduce a verbatim namespace.
+        .arg(prefix.join(dir.strip_prefix(&root).map_err(|_| usage)?))
         .status()
         .map_err(|e| e.to_string())?;
     if !status.success() {

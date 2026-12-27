@@ -1,0 +1,9 @@
+[
+  ["npm-registry-fetch", "test/auth.js", 307, "otp token passed through", "src/otp.rs::explicit_otp"],
+  ["npm-registry-fetch", "test/errors.js", 186, "OTP error with prompt", "src/otp.rs::otp_challenge"],
+  ["npm-registry-fetch", "test/errors.js", 212, "OTP error with prompt, expired OTP in settings", "src/otp.rs::otp_challenge"],
+  ["npm-registry-fetch", "test/errors.js", 242, "OTP error with prompt that fails", "src/otp.rs::cancelled_or_failed_prompt"],
+  ["npm-registry-fetch", "test/errors.js", 255, "OTP error with prompt that returns nothing", "src/otp.rs::cancelled_or_failed_prompt"],
+  ["pacote", "test/git.js", 696, "resolved is a git+ssh url for hosted repos that support it", "tests/git.rs::pinned_ssh_display_is_separate_from_transport"],
+  ["pacote", "test/git.js", 704, "resolved preserves git+ssh url for non-hosted repos", "tests/git.rs::pinned_ssh_display_is_separate_from_transport"]
+]

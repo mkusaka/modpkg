@@ -263,9 +263,9 @@ I/O measurements remain open.
 
 ## Upstream inventory
 
-After the platform, publication, edit, help and fetcher batches the reviewed
-literal count is 3,139 of 4,727, leaving 1,588 unmapped.
-29 dynamic sites have 768 reviewed cases tracked separately. The
+After the linked folder, registry, search and reify output batches the reviewed
+literal count is 3,200 of 4,727, leaving 1,527 unmapped.
+30 dynamic sites have 932 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

@@ -258,6 +258,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "-S" | "--save" => save = Some(true),
             "-E" | "--save-exact" => exact = true,
             "--lockfile-version"
+            | "--loglevel"
             | "--save-prefix"
             | "--os"
             | "--cpu"
@@ -879,7 +880,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     if !lock_only {
         reify(&cfg, Some(ideal), run_root, cmd)?
-    } else if cfg.get("json") == Some("true") {
+    } else if cfg.get("json") == Some("true") && cfg.get("loglevel") != Some("silent") {
         println!(
             "{}",
             serde_json::json!({"add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":0,"remove":[],"removed":0})

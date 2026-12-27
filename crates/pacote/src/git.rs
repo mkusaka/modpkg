@@ -182,6 +182,42 @@ pub fn add_git_sha(raw: &str, sha: &str) -> String {
     format!("{}#{sha}", host.render(repr, true, true))
 }
 
+/// Preserve a canonical SSH spelling for display only. This never chooses
+/// a transport. The archive path calls pinned() again and rejects all SSH
+/// URLs except the exact GitHub form translated to HTTPS.
+fn display_pin(spec: &PackageSpec, sha: &str) -> Option<String> {
+    if spec.kind != Kind::Git {
+        return None;
+    }
+    if let Some(host) = modpkg_hosted_git_info::from_url(&spec.raw_spec) {
+        if host.provider != "github" || host.auth.is_some() || host.representation == "https" {
+            return None;
+        }
+        let repo = host.render("sshurl", false, true);
+        let canonical = modpkg_hosted_git_info::github_lock_remote(&repo)?;
+        return (origin(spec).ok()? == canonical).then(|| format!("{repo}#{sha}"));
+    }
+    let (repo, fragment) = spec.raw_spec.split_once('#')?;
+    let url = url::Url::parse(repo).ok()?;
+    if fragment != sha
+        || !repo.starts_with("git+ssh://git@")
+        || url.as_str() != repo
+        || url.username() != "git"
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.query().is_some()
+        || url.host_str().is_none()
+        || !url.path().ends_with(".git")
+        || !url
+            .path()
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/-._".contains(&c))
+    {
+        return None;
+    }
+    Some(spec.raw_spec.clone())
+}
+
 /// A single request keeps its resolved commit and archive together. Git
 /// subdirectories are interpreted only in this explicit fetcher, never
 /// inferred from a lock record missing a subdirectory binding.
@@ -208,12 +244,16 @@ impl<'a> GitFetcher<'a> {
             .git_subdir
             .take()
             .map(|s| s.strip_prefix('/').unwrap_or(&s).to_owned());
-        let remote = origin(&request)?;
-        let resolved = request
+        let pin = request
             .git_committish
             .as_deref()
-            .filter(|sha| valid_sha(sha))
-            .map(|sha| format!("git+{remote}#{sha}"));
+            .filter(|sha| valid_sha(sha));
+        let resolved = if let Some(display) = pin.and_then(|sha| display_pin(&request, sha)) {
+            Some(display)
+        } else {
+            let remote = origin(&request)?;
+            pin.map(|sha| format!("git+{remote}#{sha}"))
+        };
         Ok(Self {
             config,
             request,

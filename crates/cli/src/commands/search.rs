@@ -11,6 +11,16 @@ fn plain(s: &str) -> String {
                     break;
                 }
             }
+        } else if c == '\x1b' && chars.next_if_eq(&']').is_some() {
+            // OSC spans end with BEL or ST. Do not expose their arguments.
+            while let Some(ch) = chars.next() {
+                if ch == '\x07'
+                    || ch == '\u{9c}'
+                    || (ch == '\x1b' && chars.next_if_eq(&'\\').is_some())
+                {
+                    break;
+                }
+            }
         } else if c == '\t' {
             out.push(' ');
         } else if !c.is_control() {
@@ -42,6 +52,60 @@ fn words(pkg: &Value) -> (String, Vec<String>) {
     };
     (maintainers, keywords)
 }
+fn paint(text: &str, color: u8, enabled: bool) -> String {
+    if enabled && !text.is_empty() {
+        format!("\x1b[{color}m{text}\x1b[39m")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn highlight(input: &str, terms: &[&str], blue: bool) -> String {
+    let mut fragments = vec![(input, false)];
+    for term in terms {
+        let mut next = vec![];
+        for (mut text, highlighted) in fragments {
+            if highlighted {
+                next.push((text, true));
+                continue;
+            }
+            let mut start = 0;
+            while start < text.len() {
+                if let Some(part) = text.get(start..start + term.len())
+                    && part.to_lowercase() == *term
+                {
+                    next.push((&text[..start], false));
+                    next.push((part, true));
+                    text = &text[start + part.len()..];
+                    start = 0;
+                } else {
+                    start += text[start..].chars().next().unwrap().len_utf8();
+                }
+            }
+            next.push((text, false));
+        }
+        fragments = next;
+    }
+    let mut out = String::new();
+    if blue {
+        out.push_str("\x1b[34m")
+    }
+    for (text, mark) in fragments {
+        if mark {
+            out.push_str(&paint(text, 36, true));
+            if blue {
+                out.push_str("\x1b[34m")
+            }
+        } else {
+            out.push_str(text)
+        }
+    }
+    if blue {
+        out.push_str("\x1b[39m")
+    }
+    out
+}
+
 pub fn search(args: &[String], json: bool) -> Result<(), String> {
     let args = args
         .iter()
@@ -78,6 +142,9 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
     let data = modpkg_libnpmsearch::search(&cfg, &query, &options)?;
     let mut packages = vec![];
     let parseable = cfg.get("parseable") == Some("true");
+    let color = matches!(cfg.get("color"), Some("true" | "always"));
+    let mut highlights = query.iter().map(String::as_str).collect::<Vec<_>>();
+    highlights.sort_by_key(|s| s.len());
     for obj in &data {
         let p = if options.detailed {
             &obj["package"]
@@ -112,22 +179,60 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
             columns.extend([date, version, keywords.join(",")]);
             println!("{}", columns.join("\t"));
         } else {
-            println!("{name}");
+            let title = if color && highlights.contains(&name.as_str()) {
+                paint(&name, 36, true)
+            } else if color {
+                highlight(&name, &highlights, true)
+            } else {
+                name.clone()
+            };
+            println!("{title}");
             if !description.is_empty() {
-                println!("{description}");
+                println!(
+                    "{}",
+                    if color {
+                        highlight(&description, &highlights, false)
+                    } else {
+                        description
+                    }
+                );
             }
-            let publisher = plain(p["publisher"]["username"].as_str().unwrap_or("???"));
+            let publisher = plain(p["publisher"]["username"].as_str().unwrap_or(""));
+            let publisher = if publisher.is_empty() {
+                paint("???", 33, color)
+            } else {
+                paint(&publisher, 34, color)
+            };
             println!(
-                "Version {version} published {date} by {publisher}\nMaintainers: {maintainers}"
+                "Version {} published {} by {publisher}\nMaintainers: {maintainers}",
+                paint(&version, 34, color),
+                paint(&date, 34, color)
             );
-            if !keywords.is_empty() {
-                println!("Keywords: {}", keywords.join(" "));
+            let joined = keywords
+                .iter()
+                .map(|k| paint(k, 36, color && highlights.contains(&k.as_str())))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !joined.is_empty() {
+                println!("Keywords: {joined}");
             }
-            println!("https://npm.im/{name}\n");
+            println!("{}\n", paint(&format!("https://npm.im/{name}"), 34, color));
         }
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&packages).unwrap());
+        // npm emits each JSON stream chunk through its line-oriented output API.
+        if packages.is_empty() {
+            println!("\n[]\n");
+        } else {
+            println!("[\n");
+            for (i, package) in packages.iter().enumerate() {
+                if i != 0 {
+                    println!("\n,\n");
+                }
+                println!("{package}");
+            }
+            println!("]\n");
+        }
     } else if packages.is_empty() && !parseable {
         println!(
             "No matches found for {}",

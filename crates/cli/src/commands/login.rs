@@ -14,8 +14,11 @@ fn login_web(
     let invalid = "ELOGIN: invalid web login response";
     let (registry, scope) = super::logout::registry(cfg)?;
     let url = super::ping::endpoint(registry.as_str(), "-/v1/login")?;
-    let Response::Complete(bytes) = request(&url, true)? else {
-        return Err(invalid.into());
+    let status_error = |status| format!("ELOGIN: registry login request failed with HTTP {status}");
+    let bytes = match request(&url, true)? {
+        Response::UnexpectedStatus(status) => return Err(status_error(status)),
+        Response::Pending(_) => return Err(invalid.into()),
+        Response::Complete(bytes) => bytes,
     };
     let start: Value = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
     let link = |name: &str| -> Result<Url, String> {
@@ -50,6 +53,7 @@ fn login_web(
             return Err("ETIMEDOUT: login expired".into());
         }
         match request(&done, false)? {
+            Response::UnexpectedStatus(status) => return Err(status_error(status)),
             Response::Pending(seconds) => std::thread::sleep(Duration::from_secs(seconds)),
             Response::Complete(bytes) => {
                 let mut result: Value = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
@@ -153,5 +157,66 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), saved);
         assert!(login_web(&cfg,|_,_|Ok(Response::Complete(br#"{"loginUrl":"https://example.invalid/challenge","doneUrl":"https://other.invalid/poll"}"#.to_vec())),|_|panic!()).is_err());
         assert_eq!(fs::read_to_string(file).unwrap(), saved);
+    }
+}
+
+#[cfg(test)]
+mod upstream {
+    use super::*;
+    use std::fs;
+    fn fixture() -> (tempfile::TempDir, Config) {
+        let d = tempfile::tempdir().unwrap();
+        let env = BTreeMap::from([
+            ("HOME".into(), d.path().display().to_string()),
+            ("PREFIX".into(), d.path().display().to_string()),
+        ]);
+        let cfg = Config::load_from(d.path(), &env, &BTreeMap::new(), None).unwrap();
+        (d, cfg)
+    }
+    #[test]
+    fn usage() {
+        assert!(
+            login(&["unexpected".into()])
+                .unwrap_err()
+                .contains("mod login")
+        );
+    }
+    #[test]
+    fn web() {
+        let (d, cfg) = fixture();
+        let mut opened = false;
+        login_web(&cfg,|url,initial|{
+            assert_eq!(url.host_str(),Some("registry.npmjs.org"));
+            if initial{
+                assert_eq!(url.path(),"/-/v1/login");
+                Ok(Response::Complete(br#"{"loginUrl":"https://www.npmjs.com/npm-cli-test/login/cli/00000000-0000-0000-0000-000000000000","doneUrl":"https://registry.npmjs.org/mock/poll"}"#.to_vec()))
+            }else{
+                assert_eq!(url.path(),"/mock/poll");
+                Ok(Response::Complete(br#"{"token":"synthetic-placeholder"}"#.to_vec()))
+            }
+        },|url|{
+            assert_eq!(url.path(),"/npm-cli-test/login/cli/00000000-0000-0000-0000-000000000000");
+            opened=true;
+        }).unwrap();
+        assert!(opened);
+        assert_eq!(
+            fs::read_to_string(d.path().join(".npmrc")).unwrap().trim(),
+            "//registry.npmjs.org/:_authToken=synthetic-placeholder"
+        );
+    }
+    #[test]
+    fn unavailable() {
+        let (d, cfg) = fixture();
+        let error = login_web(
+            &cfg,
+            |_, initial| {
+                assert!(initial);
+                Ok(Response::UnexpectedStatus(503))
+            },
+            |_| panic!(),
+        )
+        .unwrap_err();
+        assert_eq!(error, "ELOGIN: registry login request failed with HTTP 503");
+        assert!(!d.path().join(".npmrc").exists());
     }
 }

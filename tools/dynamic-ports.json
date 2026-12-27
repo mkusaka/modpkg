@@ -457,5 +457,14 @@
     "also": [
       "tests/ranges.rs::intersects_with_comparator_and_range_objects"
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/reify-output.js",
+    "line": 383,
+    "expression": "",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "matrix": "reify-output",
+    "rust": "tests/reify_output.rs::packages_changed_snapshots"
   }
 ]

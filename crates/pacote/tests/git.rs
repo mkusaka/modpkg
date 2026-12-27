@@ -353,3 +353,108 @@ fn replace_committish() {
         }
     }
 }
+
+#[test]
+fn pinned_ssh_display_is_separate_from_transport() {
+    let cfg = Config::default();
+    let sha = "0".repeat(40);
+    let hosted = spec(&format!("github:x/y#{sha}"));
+    let mut source = GitFetcher::new(&cfg, &hosted).unwrap();
+    let github = format!("git+ssh://git@github.com/x/y.git#{sha}");
+    assert_eq!(source.resolve().unwrap(), github);
+    assert!(matches_origin(&hosted, &github));
+    // The installer keeps its canonical HTTPS URL and never runs SSH.
+    assert_eq!(
+        resolve(&cfg, &hosted).unwrap(),
+        format!("git+https://github.com/x/y.git#{sha}")
+    );
+    let url = format!("git+ssh://git@test/x/y.git#{sha}");
+    let private = spec(&url);
+    let mut source = GitFetcher::new(&cfg, &private).unwrap();
+    assert_eq!(source.resolve().unwrap(), url);
+    assert!(!matches_origin(&private, &url));
+    assert!(source.tarball().unwrap_err().contains("EINVALIDGIT"));
+    for disallowed in [
+        url.replace("git@", "git:password@"),
+        url.replace("test/", "test:22/"),
+        url.replace(&sha, "main"),
+    ] {
+        let request = spec(&disallowed);
+        assert!(GitFetcher::new(&cfg, &request).is_err());
+    }
+}
+
+// Pinned pacote/test/git.js creates these repositories in setup. The
+// prepack-named fixture actually uses a prepare script in its manifest.
+#[test]
+fn git_preparation_fixtures_require_a_preparer() {
+    use serde_json::json;
+    for (name, hook) in [
+        ("workspaces-root", None),
+        ("prepack-root", Some("prepare")),
+        ("install-script-root", Some("install")),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path();
+        let url = local(repo);
+        let script = "echo prepared > foo";
+        let sha = if let Some(hook) = hook {
+            commit(
+                repo,
+                &json!({"name":name,"version":"1.0.0","scripts":{(hook):script}}).to_string(),
+            )
+        } else {
+            commit(
+                repo,
+                &json!({"name":name,"version":"1.2.3","workspaces":["a"]}).to_string(),
+            );
+            fs::create_dir(repo.join("a")).unwrap();
+            fs::write(
+                repo.join("a/package.json"),
+                json!({"name":"a","version":"1.0.0","scripts":{"prepare":script}}).to_string(),
+            )
+            .unwrap();
+            git(repo, &["add", "a/package.json"]);
+            git(repo, &["commit", "-m", "a/package.json"]);
+            git(repo, &["rev-parse", "HEAD"])
+        };
+        let request = spec(&format!("{url}#{sha}"));
+        let config = Config::default();
+        let mut fetcher = GitFetcher::new(&config, &request).unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let error = fetcher.extract(output.path()).unwrap_err();
+        assert!(
+            error.starts_with("ENOTSUP") && error.contains("preparation"),
+            "{error}"
+        );
+        assert!(fs::read_dir(output.path()).unwrap().next().is_none());
+        let opts = std::collections::BTreeMap::from([("ignore-scripts".into(), "true".into())]);
+        let ignore = Config::load_from(repo, &Default::default(), &opts, None).unwrap();
+        let mut archive = GitFetcher::new(&ignore, &request).unwrap();
+        assert_eq!(archive.manifest().unwrap()["name"], name);
+        archive.extract(output.path()).unwrap();
+        let checked = if hook.is_some() {
+            output.path().to_owned()
+        } else {
+            output.path().join("a")
+        };
+        assert!(checked.join("package.json").is_file());
+        assert!(!checked.join("foo").exists());
+    }
+}
+
+#[test]
+fn git_sha_shaped_branch_is_not_a_pin() {
+    let temp = tempfile::tempdir().unwrap();
+    let url = local(temp.path());
+    let actual = commit(temp.path(), r#"{"name":"repo","version":"0.0.0"}"#);
+    let sha = "b".repeat(40);
+    git(temp.path(), &["checkout", "-b", &sha]);
+    assert_ne!(sha, actual);
+    let cfg = Config::default();
+    let mut source = GitFetcher::new(&cfg, &spec(&format!("{url}#{sha}"))).unwrap();
+    let error = source.manifest().unwrap_err();
+    assert!(error.contains("EGITCHECKOUT"), "{error}");
+    assert_eq!(source.resolved_sha(), Some(sha.as_str()));
+    assert!(source.tarball().unwrap_err().contains("EGITCHECKOUT"));
+}

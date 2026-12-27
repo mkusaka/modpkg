@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 137, "a workspace with a conflicted nested duplicated dep", "tests/reify_linked_folders.rs::conflicted_nested_duplicated_dep"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 699, "deduped transitive deps with asymmetrical bin declaration", "tests/reify_linked_folders.rs::asymmetrical_bin_ideal"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 705, "deduped transitive deps with asymmetrical bin declaration", "tests/reify_linked_folders.rs::asymmetrical_bin_ideal_locked"],
+  ["arborist", "test/arborist/reify.js", 316, "a workspace with a duplicated nested conflicted dep", "tests/reify_linked_folders.rs::reify_conflicted_folder_and_replay"],
+  ["arborist", "test/arborist/reify.js", 378, "transitive deps containing asymmetrical bin no lockfile", "tests/reify_linked_folders.rs::asymmetrical_bin_reify"],
+  ["arborist", "test/arborist/reify.js", 393, "transitive deps containing asymmetrical bin with lockfile", "tests/reify_linked_folders.rs::asymmetrical_bin_reify_locked"]
+]

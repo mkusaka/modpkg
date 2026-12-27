@@ -1,0 +1,19 @@
+[
+  ["cli", "test/lib/commands/search.js", 8, "no args", "tests/search_upstream.rs::no_arguments"],
+  ["cli", "test/lib/commands/search.js", 17, "<name> text", "tests/search_upstream.rs::text_results"],
+  ["cli", "test/lib/commands/search.js", 29, "multiple terms text", "tests/search_upstream.rs::text_results"],
+  ["cli", "test/lib/commands/search.js", 41, "<name> --json", "tests/search_upstream.rs::json_results"],
+  ["cli", "test/lib/commands/search.js", 59, "<name> --parseable", "tests/search_upstream.rs::parseable"],
+  ["cli", "test/lib/commands/search.js", 71, "<name> --color", "tests/search_upstream.rs::colors"],
+  ["cli", "test/lib/commands/search.js", 83, "multiple terms --color", "tests/search_upstream.rs::colors"],
+  ["cli", "test/lib/commands/search.js", 95, "/<name>/--color", "tests/search_upstream.rs::colors"],
+  ["cli", "test/lib/commands/search.js", 107, "<name>", "tests/search_upstream.rs::missing_metadata"],
+  ["cli", "test/lib/commands/search.js", 156, "no publisher", "tests/search_upstream.rs::missing_metadata"],
+  ["cli", "test/lib/commands/search.js", 193, "empty search results", "tests/search_upstream.rs::empty_results"],
+  ["cli", "test/lib/commands/search.js", 206, "empty search results --json", "tests/search_upstream.rs::empty_results"],
+  ["cli", "test/lib/commands/search.js", 236, "exclude string", "tests/search_upstream.rs::exclusions"],
+  ["cli", "test/lib/commands/search.js", 251, "exclude string json", "tests/search_upstream.rs::json_results"],
+  ["cli", "test/lib/commands/search.js", 268, "exclude username with upper case letters", "tests/search_upstream.rs::exclusions"],
+  ["cli", "test/lib/commands/search.js", 280, "exclude regex", "tests/search_upstream.rs::exclusions"],
+  ["cli", "test/lib/commands/search.js", 292, "exclude forward slash", "tests/search_upstream.rs::exclusions"]
+]

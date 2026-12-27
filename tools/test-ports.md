@@ -89,3 +89,7 @@ bits against the tuple arrays included by the Rust tests.
 When upstream repeats the same title with different prerelease options,
 the report disambiguates by input tuple. An optional `also` list names the
 additional Rust tests needed to cover typed objects alongside string inputs.
+
+The CLI change-summary snapshots share an empty TAP title. The report lists
+the four counts, JSON flag and command as the case identity. The validator
+checks all 162 install combinations and the two additional audit rows.

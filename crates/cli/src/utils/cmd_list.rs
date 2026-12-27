@@ -212,6 +212,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--global"
             | "-s"
             | "--silent"
+            | "--long"
+            | "-l"
             | "--if-present"
             | "--no-if-present"
             | "--parseable"

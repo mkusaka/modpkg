@@ -86,6 +86,12 @@ pub(super) fn otp(url: &Url, config: &Config) -> io::Result<Option<HeaderValue>>
     ) {
         return Ok(None);
     }
+    check_otp_scope(url, config)?;
+    otp_value(code).map(Some)
+}
+
+pub(super) fn check_otp_scope(url: &Url, config: &Config) -> io::Result<()> {
+    use modpkg_config::Source;
     let denied = || {
         Error::new(
             ErrorKind::PermissionDenied,
@@ -106,11 +112,15 @@ pub(super) fn otp(url: &Url, config: &Config) -> io::Result<Option<HeaderValue>>
     {
         return Err(denied());
     }
+    Ok(())
+}
+
+pub(super) fn otp_value(code: &str) -> io::Result<HeaderValue> {
     let invalid = || Error::new(ErrorKind::InvalidInput, "invalid one-time password");
-    if code.contains("${") || !code.bytes().all(|b| b.is_ascii_graphic()) {
+    if code.is_empty() || code.contains("${") || !code.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(invalid());
     }
     let mut header = HeaderValue::from_str(code).map_err(|_| invalid())?;
     header.set_sensitive(true);
-    Ok(Some(header))
+    Ok(header)
 }

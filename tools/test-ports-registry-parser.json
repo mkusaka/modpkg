@@ -1,0 +1,4 @@
+[
+  ["npm-registry-fetch", "test/json-stream.js", 28, "JSONStream end invalid chunk throws JSONStreamError from parser", "tests/responses.rs::stream_invalid_final_chunk"],
+  ["npm-registry-fetch", "test/stream.js", 231, "fetch.json.stream encounters not json string data", "tests/responses.rs::json_stream_error"]
+]

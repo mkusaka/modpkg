@@ -1,0 +1,6 @@
+[
+  ["pacote", "test/git.js", 286, "create a repo with workspaces", "tests/git.rs::git_preparation_fixtures_require_a_preparer"],
+  ["pacote", "test/git.js", 311, "create a repo with only a prepack script", "tests/git.rs::git_preparation_fixtures_require_a_preparer"],
+  ["pacote", "test/git.js", 328, "create a repo with an install lifecycle script", "tests/git.rs::git_preparation_fixtures_require_a_preparer"],
+  ["pacote", "test/git.js", 871, "fails without arborist constructor", "tests/git.rs::git_preparation_fixtures_require_a_preparer"]
+]

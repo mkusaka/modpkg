@@ -10,11 +10,22 @@ use std::{fmt, io};
 
 /// Parser failures remain distinguishable from transport and HTTP errors.
 #[derive(Debug)]
-pub struct JsonStreamError(String);
+pub struct JsonStreamError {
+    summary: String,
+    message: Option<String>,
+}
 
 impl JsonStreamError {
     pub fn new(error: impl fmt::Display) -> Self {
-        Self(error.to_string())
+        Self {
+            summary: error.to_string(),
+            message: None,
+        }
+    }
+    /// The upstream parser includes a character from the input in errors.
+    /// Expose that separately from the safe, location-only Display text.
+    pub fn message(&self) -> &str {
+        self.message.as_deref().unwrap_or(&self.summary)
     }
     pub fn name(&self) -> &'static str {
         "JSONStreamError"
@@ -23,7 +34,7 @@ impl JsonStreamError {
 
 impl fmt::Display for JsonStreamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.summary)
     }
 }
 impl std::error::Error for JsonStreamError {}
@@ -172,29 +183,76 @@ pub fn select(
 ) -> io::Result<()> {
     request_with(raw, c, false, None, &super::GetOptions::default(), |body| {
         let reader = body.with_config().limit(256 * 1024 * 1024).reader();
-        let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(reader));
-        let parse = if path.is_empty() {
-            Value::deserialize(&mut de).map(|v| emit(&[], v))
-        } else {
-            (&mut de).deserialize_any(Selection {
-                path,
-                keys: &mut Vec::new(),
-                emit: &mut emit,
-            })
-        };
-        parse.and_then(|_| de.end()).map_err(|err| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                JsonStreamError::new(format!(
-                    "EJSONPARSE: invalid registry JSON at line {}, column {}",
-                    err.line(),
-                    err.column()
-                )),
-            )
-        })?;
+        select_reader(reader, path, &mut emit)?;
         Ok(Some(()))
     })
     .map(|_| ())
+}
+
+/// Feed a streaming HTTP body or local reader through identical selection
+/// logic. A failed reader remains an I/O failure, even after partial output.
+pub fn select_reader(
+    input: impl io::Read,
+    path: &[Selector<'_>],
+    mut emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    // Keep only the leading literal to diagnose invalid true/false/null
+    // tokens. BufReader avoids forcing the remainder of a stream into RAM.
+    struct Prefix<R> {
+        inner: R,
+        head: [u8; 5],
+        len: usize,
+    }
+    impl<R: io::Read> io::Read for Prefix<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            let keep = n.min(self.head.len() - self.len);
+            self.head[self.len..self.len + keep].copy_from_slice(&buf[..keep]);
+            self.len += keep;
+            Ok(n)
+        }
+    }
+    let mut input = Prefix {
+        inner: input,
+        head: [0; 5],
+        len: 0,
+    };
+    let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
+    let parse = if path.is_empty() {
+        Value::deserialize(&mut de).map(|v| emit(&[], v))
+    } else {
+        (&mut de).deserialize_any(Selection {
+            path,
+            keys: &mut Vec::new(),
+            emit: &mut emit,
+        })
+    };
+    parse.and_then(|_| de.end()).map_err(|err| {
+        if err.is_io() {
+            return io::Error::from(err);
+        }
+        let mut failure = JsonStreamError::new(format!(
+            "EJSONPARSE: invalid registry JSON at line {}, column {}",
+            err.line(),
+            err.column()
+        ));
+        let head = &input.head[..input.len];
+        let pos = err.column().saturating_sub(1);
+        if err.line() == 1
+            && pos > 0
+            && pos < head.len()
+            && [b"true".as_slice(), b"false", b"null"].iter().any(|word| {
+                word.starts_with(&head[..pos])
+                    && word.get(pos).is_some_and(|byte| *byte != head[pos])
+            })
+        {
+            failure.message = Some(format!(
+                "Unexpected {:?} at position {pos} in state STOP",
+                char::from(head[pos]).to_string()
+            ));
+        }
+        io::Error::new(io::ErrorKind::InvalidData, failure)
+    })
 }
 
 /// Dot paths support wildcards, keyed entries and recursive descent.

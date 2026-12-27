@@ -457,7 +457,13 @@ impl Arborist {
         )?;
         let locals = self.load_local_nodes(&mut root, overlays)?;
         let workspaces = workspace::workspace_paths(&root);
-        workspace::check(&self.path, &workspaces)?;
+        let module_paths = workspace::active_paths(
+            &root,
+            &locals,
+            &workspaces,
+            lock.packages.keys().map(String::as_str),
+        );
+        workspace::check(&self.path, &module_paths)?;
         for (location, node) in locals.iter() {
             let meta = lock.packages.get(location).ok_or_else(|| {
                 Error::new("EUSAGE", format!("Missing local dependency: {location}"))
@@ -523,7 +529,7 @@ impl Arborist {
                 continue;
             }
             check_supported(meta)?;
-            if let Some((base, relative)) = workspace::split(location, &workspaces) {
+            if let Some((base, relative)) = workspace::split(location, &module_paths) {
                 validate_parents(relative, |parent| {
                     lock.packages.contains_key(&format!("{base}/{parent}"))
                 })?;
@@ -531,7 +537,7 @@ impl Arborist {
                 validate_location(location, lock)?;
             }
             if location.match_indices("/node_modules/").any(|(i, _)| {
-                locals.get(&location[..i]).is_some() && !workspaces.contains(&location[..i])
+                locals.get(&location[..i]).is_some() && !module_paths.contains(&location[..i])
             }) {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
@@ -927,10 +933,10 @@ impl Arborist {
             }
         }
         tree.carry_registry_names();
-        let workspaces = workspace::workspace_paths(
-            tree.root()
-                .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?,
-        );
+        let root = tree
+            .root()
+            .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?;
+        let declared = workspace::workspace_paths(root);
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = tree.inert_with_flags(options, &flags)?;
         if self.frozen_locations.is_some() {
@@ -941,6 +947,15 @@ impl Arborist {
                     .map(|(loc, _)| loc.to_owned()),
             );
         }
+        let workspaces = workspace::active_paths(
+            root,
+            &tree.inventory,
+            &declared,
+            tree.inventory
+                .iter()
+                .map(|(loc, _)| loc)
+                .filter(|loc| !inert.contains(*loc)),
+        );
         // The root preinstall hook must see a clean tree. When there is
         // no such hook, keep the old installation until integrity checks
         // have succeeded and the staged tree can be published.
@@ -954,7 +969,7 @@ impl Arborist {
                     .is_some_and(|s| !s.is_empty())
             });
         if clean_before_preinstall {
-            workspace::clean(&self.path, &workspaces)?;
+            workspace::clean(&self.path, &declared)?;
         }
         self.root_script(&tree, "preinstall", options)?;
         // install.js dispatches the owner's preinstall first. Check only
@@ -1193,7 +1208,7 @@ impl Arborist {
             let Some(target) = tree.inventory.nodes[&task.location].target.as_deref() else {
                 continue;
             };
-            if !workspaces.contains(target) {
+            if !declared.contains(target) {
                 continue;
             }
             if let Some(meta) = hidden["packages"][target].as_object_mut() {
@@ -1251,11 +1266,20 @@ impl Arborist {
             workspace::preserve_unselected(self, &stage.0, &mut hidden)?;
         }
         if incremental || clean_before_preinstall {
-            workspace::preserve_unmanaged(&self.path, &stage.0, &active, incremental)?;
+            let selected = active.intersection(&declared).cloned().collect();
+            workspace::preserve_unmanaged(&self.path, &stage.0, &selected, incremental)?;
         }
         // Linked lifecycle scripts run against the proposed root and workspace
         // directories. On failure, restore every previous directory together.
         if !workspaces.is_empty() {
+            workspace::check(&self.path, &active)?;
+            for path in active.difference(&declared).cloned().collect::<Vec<_>>() {
+                if stage.0.join(&path).join("node_modules").is_dir() {
+                    workspace::preserve_linked(&self.path, &stage.0, &path)?;
+                } else {
+                    active.remove(&path);
+                }
+            }
             workspace::retain_workspace_dirs(&self.path, &stage.0, &active)?;
             for task in &mut staged {
                 task.path = self.path.join(&task.location);

@@ -423,4 +423,89 @@ fn json_stream_error() {
         .unwrap();
     assert_eq!(parse.name(), "JSONStreamError");
     assert!(parse.to_string().contains("line 1, column 2"));
+    assert_eq!(
+        parse.message(),
+        r#"Unexpected "o" at position 1 in state STOP"#
+    );
+}
+
+#[test]
+fn stream_invalid_final_chunk() {
+    use std::io::Read;
+    let reader = (&b"n"[..]).chain(&b"ot a valid chunk"[..]);
+    let error = json_stream::select_reader(reader, &[Selector::Any], |_, _| panic!()).unwrap_err();
+    let parse = error
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<json_stream::JsonStreamError>()
+        .unwrap();
+    assert_eq!(parse.name(), "JSONStreamError");
+    assert_eq!(
+        parse.message(),
+        r#"Unexpected "o" at position 1 in state STOP"#
+    );
+}
+
+#[test]
+fn stream_reader_failure() {
+    struct Rejected;
+    impl std::io::Read for Rejected {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("no body for you"))
+        }
+    }
+    let error =
+        json_stream::select_reader(Rejected, &[Selector::Any], |_, _| panic!()).unwrap_err();
+    assert_eq!(error.to_string(), "no body for you");
+    assert_eq!(error.kind(), std::io::ErrorKind::Other);
+}
+
+#[test]
+fn report_auth_for_scoped_registry_only() {
+    use modpkg_npm_registry_fetch::{GetOptions, get_with_options};
+    use std::{cell::RefCell, collections::BTreeMap};
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = BTreeMap::from([
+        (
+            "@scope:registry".into(),
+            "https://some-scope-registry.com/".into(),
+        ),
+        (
+            "//some-scope-registry.com/:_authToken".into(),
+            "fixture-token".into(),
+        ),
+    ]);
+    let cfg = Config::load_from(tmp.path(), &BTreeMap::new(), &settings, None).unwrap();
+    let logs = RefCell::new(Vec::new());
+    let record = |level: &str, heading: &str, message: &str| {
+        if level == "warn" {
+            logs.borrow_mut()
+                .push((heading.to_string(), message.to_string()));
+        }
+    };
+    let opts = GetOptions {
+        spec: Some("@scope/foo"),
+        log: Some(&record),
+        ..Default::default()
+    };
+    let raw = response("/?query=hidden", "400 Bad Request", "", "ok");
+    let err = get_with_options(&raw, &cfg, &opts).unwrap_err();
+    assert_eq!(
+        err.get_ref()
+            .unwrap()
+            .downcast_ref::<HttpError>()
+            .unwrap()
+            .code,
+        "E400"
+    );
+    let url = raw.split_once('?').unwrap().0;
+    assert_eq!(
+        *logs.borrow(),
+        vec![(
+            "registry".to_owned(),
+            format!(
+                "No auth for URI, but auth present for scoped registry.\n\nURI: {url}\nScoped Registry Key: //some-scope-registry.com/\n\nMore info here: https://github.com/npm/cli/wiki/No-auth-for-URI,-but-auth-present-for-scoped-registry"
+            )
+        )]
+    );
 }

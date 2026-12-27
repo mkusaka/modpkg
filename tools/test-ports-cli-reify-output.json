@@ -1,0 +1,16 @@
+[
+  ["cli", "test/lib/utils/reify-output.js", 31, "missing info", "tests/reify_output.rs::missing_funding"],
+  ["cli", "test/lib/utils/reify-output.js", 48, "even more missing info", "tests/reify_output.rs::missing_funding"],
+  ["cli", "test/lib/utils/reify-output.js", 62, "single package", "tests/reify_output.rs::single_funding"],
+  ["cli", "test/lib/utils/reify-output.js", 102, "no message when funding config is false", "tests/reify_output.rs::disabled_funding"],
+  ["cli", "test/lib/utils/reify-output.js", 131, "no message when installing globally", "tests/reify_output.rs::global_funding"],
+  ["cli", "test/lib/utils/reify-output.js", 160, "print appropriate message for many packages", "tests/reify_output.rs::many_funding"],
+  ["cli", "test/lib/utils/reify-output.js", 258, "no output when silent", "tests/reify_output.rs::silent"],
+  ["cli", "test/lib/utils/reify-output.js", 547, "prints unreviewed install scripts summary", "tests/reify_output.rs::scripts"],
+  ["cli", "test/lib/utils/reify-output.js", 585, "global install suggests --allow-scripts, not approve-scripts", "tests/reify_output.rs::global_scripts"],
+  ["cli", "test/lib/utils/reify-output.js", 618, "single unreviewed script uses singular wording", "tests/reify_output.rs::single_script"],
+  ["cli", "test/lib/utils/reify-output.js", 639, "optional dep with blocked scripts appears in the summary", "tests/reify_output.rs::optional_script"],
+  ["cli", "test/lib/utils/reify-output.js", 663, "json output includes unreviewedScripts", "tests/reify_output.rs::json_scripts"],
+  ["cli", "test/lib/utils/reify-output.js", 684, "unreviewed script with node.name only (no packageName) still renders", "tests/reify_output.rs::fallback_name"],
+  ["cli", "test/lib/utils/reify-output.js", 699, "json output includes node.name when packageName is missing", "tests/reify_output.rs::json_scripts"]
+]

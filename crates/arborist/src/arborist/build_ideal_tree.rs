@@ -66,7 +66,7 @@ impl Arborist {
             }
         }
         let locals = self.load_local_nodes(&mut root_node, &self.overlays)?;
-        let workspaces = super::workspace_modules::workspace_paths(&root_node);
+        let module_paths = super::workspace_modules::module_paths(&root_node, &locals);
         inventory.add(root_node);
         if let Some(locked) = lock {
             let previous_bundle = locked.project_bundle_members()?;
@@ -77,7 +77,7 @@ impl Arborist {
                 if node.inert()
                     || node.target.is_some()
                     || (!loc.starts_with("node_modules/")
-                        && super::workspace_modules::split(loc, &workspaces).is_none())
+                        && super::workspace_modules::split(loc, &module_paths).is_none())
                 {
                     continue;
                 }
@@ -453,7 +453,7 @@ impl Arborist {
             }
             if !loc.starts_with("node_modules/")
                 && loc.contains("/node_modules/")
-                && super::workspace_modules::split(loc, &workspaces).is_none()
+                && super::workspace_modules::split(loc, &module_paths).is_none()
             {
                 return Err(Error::new(
                     "ENOTSUP",

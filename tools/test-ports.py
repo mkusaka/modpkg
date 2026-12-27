@@ -1,6 +1,7 @@
 """Report audited Rust test mappings against pinned TAP registration sites."""
 import argparse
 import ast
+import itertools
 import json
 from pathlib import Path
 import re
@@ -59,7 +60,19 @@ def dynamic_mappings():
             raise ValueError(f"SemVer fixture changed: {name}")
     for group in json.loads((tools / "dynamic-ports.json").read_text()):
         key = tuple(group[k] for k in ("crate", "file", "line", "expression", "revision"))
-        if "matrix" in group:
+        if group.get("matrix") == "reify-output":
+            if key[:3] != ("cli", "test/lib/utils/reify-output.js", 383) or "cases" in group:
+                raise ValueError(f"Invalid change summary registration: {key}")
+            rows = json.loads((root / "crates/cli/tests/fixtures/reify-output.json").read_text())
+            fields = ("added", "removed", "changed", "audited", "json", "command")
+            expected = set(itertools.product(range(3), range(3), range(3), range(3),
+                                             [True, False], ["install"]))
+            expected.update((0, 0, 0, 2, flag, "audit") for flag in (True, False))
+            if {tuple(row[k] for k in fields) for row in rows} != expected:
+                raise ValueError("Missing or unexpected reify output snapshots")
+            cases = [{"name": "", "inputs": [row[k] for k in fields], "rust": group["rust"]}
+                     for row in rows]
+        elif "matrix" in group:
             if "cases" in group or group["crate"] != "node-semver":
                 raise ValueError(f"Invalid matrix registration: {key}")
             cases = [{"name": title, "rust": group["rust"], "inputs": inputs,

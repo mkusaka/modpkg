@@ -133,13 +133,20 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
             .map_err(|e| e.to_string())?;
         return Ok(name);
     }
-    arb.reify_parallel(
-        Some(ideal),
-        options,
-        if cfg.offline() { 1 } else { 8 },
-        extract,
-    )
-    .map_err(|e| e.to_string())?;
+    let (tree, _) = arb
+        .reify_parallel(
+            Some(ideal),
+            options,
+            if cfg.offline() { 1 } else { 8 },
+            extract,
+        )
+        .map_err(|e| e.to_string())?;
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+        && cfg.get("json") != Some("true")
+        && let Some(message) = crate::utils::reify_output::warning(&tree.unreviewed_scripts, true)
+    {
+        eprintln!("mod warn install-scripts {message}");
+    }
     let source = dir.join("node_modules").join(&name);
     let manifest = PackageJson::load(&source)?.content;
     if !options.no_bin_links {

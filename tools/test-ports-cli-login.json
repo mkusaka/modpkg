@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/commands/login.js", 39, "usage", "src/commands/login.rs::usage"],
+  ["cli", "test/lib/commands/login.js", 120, "basic login", "src/commands/login.rs::web"],
+  ["cli", "test/lib/commands/login.js", 145, "server error", "src/commands/login.rs::unavailable"]
+]

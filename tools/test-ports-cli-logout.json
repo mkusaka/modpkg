@@ -1,0 +1,8 @@
+[
+  ["cli", "test/lib/commands/logout.js", 7, "token logout - user config", "src/commands/logout.rs::user_token"],
+  ["cli", "test/lib/commands/logout.js", 29, "token scoped logout - user config", "src/commands/logout.rs::scoped_registry"],
+  ["cli", "test/lib/commands/logout.js", 57, "user/pass logout - user config", "src/commands/logout.rs::basic"],
+  ["cli", "test/lib/commands/logout.js", 79, "missing credentials", "src/commands/logout.rs::missing"],
+  ["cli", "test/lib/commands/logout.js", 92, "ignore invalid scoped registry config", "src/commands/logout.rs::user_token"],
+  ["cli", "test/lib/commands/logout.js", 117, "token logout - project config", "src/commands/logout.rs::project_token"]
+]

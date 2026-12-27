@@ -1,7 +1,9 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
 mod options;
+mod otp;
 pub use options::{GetOptions, get_with_options};
+pub use otp::get_with_otp_prompt;
 pub mod errors;
 pub mod json_stream;
 mod request;

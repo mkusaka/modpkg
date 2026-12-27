@@ -13,6 +13,9 @@ type Logger<'a> = &'a dyn Fn(&str, &str, &str);
 #[derive(Default)]
 pub struct GetOptions<'a> {
     pub ignore_body: bool,
+    /// Used only for diagnostics. The actual request URL still determines
+    /// which credentials, if any, are allowed on the wire.
+    pub spec: Option<&'a str>,
     /// Ask for npm's abbreviated install metadata. Other requests retain
     /// their normal Accept header, including full packument retries.
     pub install_metadata: bool,
@@ -28,7 +31,7 @@ pub fn get_with_options(
     c: &Config,
     options: &GetOptions<'_>,
 ) -> io::Result<Option<Vec<u8>>> {
-    request_with(raw, c, false, None, options, |body| {
+    request_with(raw, c, false, options.spec, options, |body| {
         let body = body.with_config().limit(256 * 1024 * 1024);
         if options.ignore_body {
             io::copy(&mut body.reader(), &mut io::sink())?;
@@ -42,9 +45,78 @@ pub fn get_with_options(
         }
     })
     .map(|p| p.0)
+    .inspect_err(|err| {
+        if err
+            .get_ref()
+            .is_some_and(|e| e.is::<super::errors::HttpError>())
+        {
+            options.report_scope_mismatch(raw, c);
+        }
+    })
+}
+
+// Only look up the names of config entries. A scoped registry on a
+// different origin must never cause a credential value to be loaded.
+fn auth_setting(url: &Url, c: &Config) -> Option<(String, &'static str)> {
+    use url::Position;
+    let mut key = format!("//{}", &url[Position::BeforeHost..Position::AfterPath]);
+    while key.len() > 2 {
+        let present = |name: &str| c.source(&format!("{key}:{name}")).is_some();
+        for field in ["_authToken", "_auth", "username"] {
+            if present(field) && (field != "username" || present("_password")) {
+                return Some((key, field));
+            }
+        }
+        if key.ends_with('/') {
+            key.pop();
+        } else {
+            key.truncate(key.rfind('/').unwrap_or(0) + 1);
+        }
+    }
+    None
+}
+
+fn scope_auth_key(spec: &str, url: &Url, c: &Config) -> Option<(String, &'static str)> {
+    let target = spec.rsplit_once("@npm:").map_or(spec, |(_, name)| name);
+    let scope = target.strip_prefix('@')?.split_once('/')?.0;
+    if scope.is_empty()
+        || !scope
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || b"-_.".contains(&ch))
+    {
+        return None;
+    }
+    let setting = format!("@{scope}:registry");
+    if c.interpolated(&setting) || auth_setting(url, c).is_some() {
+        return None;
+    }
+    let registry = super::endpoint(c.get(&setting)?, "").ok()?;
+    if registry.scheme() != "https" || registry.origin() == url.origin() {
+        return None;
+    }
+    auth_setting(&registry, c)
 }
 
 impl GetOptions<'_> {
+    fn report_scope_mismatch(&self, raw: &str, c: &Config) {
+        let (Some(log), Some(spec), Ok(mut url)) = (self.log, self.spec, super::checked_url(raw))
+        else {
+            return;
+        };
+        let Some((key, _)) = scope_auth_key(spec, &url, c) else {
+            return;
+        };
+        url.set_query(None);
+        url.set_fragment(None);
+        log(
+            "warn",
+            "registry",
+            &redact(&format!(
+                "No auth for URI, but auth present for scoped registry.\n\nURI: {url}\nScoped Registry Key: {key}\n\nMore info here: https://github.com/npm/cli/wiki/No-auth-for-URI,-but-auth-present-for-scoped-registry"
+            )),
+        );
+    }
+
     pub(super) fn check(&self) -> io::Result<()> {
         if self.signal.is_some_and(|s| s.load(Ordering::Acquire)) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "AbortError"));
@@ -139,5 +211,51 @@ mod tests {
             logs.iter()
                 .all(|s| !s.contains("password") && !s.contains("hidden") && !s.contains("aaaa"))
         );
+    }
+}
+
+#[cfg(test)]
+mod scoped {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn scope_auth_key_aliases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let opts = BTreeMap::from([
+            (
+                "@other-scope:registry".into(),
+                "https://other-scope-registry.com/".into(),
+            ),
+            (
+                "//other-scope-registry.com/:_authToken".into(),
+                "fixture-one".into(),
+            ),
+            ("@scope:registry".into(), "https://scope-host.com/".into()),
+            ("//scope-host.com/:_authToken".into(), "fixture-two".into()),
+        ]);
+        let cfg = Config::load_from(tmp.path(), &BTreeMap::new(), &opts, None).unwrap();
+        let url = Url::parse("https://tarball-host.com/foo/foo.tgz").unwrap();
+        for spec in [
+            "@scope/foo@latest",
+            "foo@npm:@scope/foo@latest",
+            "@other-scope/foo@npm:@scope/foo@latest",
+        ] {
+            assert_eq!(
+                scope_auth_key(spec, &url, &cfg),
+                Some(("//scope-host.com/".into(), "_authToken"))
+            );
+            assert!(
+                super::super::get_auth(url.as_str(), &cfg)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(
+            scope_auth_key("@scope/foo@npm:foo@latest", &url, &cfg),
+            None
+        );
+        let same = Url::parse("https://scope-host.com/foo.tgz").unwrap();
+        assert_eq!(scope_auth_key("@scope/foo", &same, &cfg), None);
     }
 }

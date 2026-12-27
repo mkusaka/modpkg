@@ -11,6 +11,14 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
         if arg == "--no-update-notifier" {
             continue;
         }
+        if matches!(arg.as_str(), "-s" | "--silent") {
+            cli.insert("loglevel".into(), "silent".into());
+            continue;
+        }
+        if arg == "-l" {
+            cli.insert("long".into(), "true".into());
+            continue;
+        }
         if arg == "-f" {
             cli.insert("force".into(), "true".into());
             continue;
@@ -39,6 +47,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "strict-peer-deps"
                     | "dry-run"
                     | "json"
+                    | "long"
                     | "strict-allow-scripts"
                     | "package-lock"
                     | "allow-unused-patches"
@@ -71,6 +80,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
             "--lockfile-version"
+            | "--loglevel"
             | "--os"
             | "--cpu"
             | "--libc"
@@ -513,7 +523,10 @@ pub(super) fn reify_selected(
     if quiet {
         return Ok(());
     }
+    use crate::utils::reify_output;
+    let silent = cfg.get("loglevel") == Some("silent");
     let json = cfg.get("json") == Some("true");
+    let show_diff = !json && !silent && (dry || cfg.get("long") == Some("true"));
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let describe = |n: &modpkg_arborist::Node| {
         let mut item = serde_json::json!({"name":n.name,"path":cwd.join(&n.location)});
@@ -547,6 +560,13 @@ pub(super) fn reify_selected(
             }
             match actual.as_ref().and_then(|t| t.inventory.get(loc)) {
                 None => {
+                    if show_diff {
+                        println!(
+                            "add {} {}",
+                            n.name,
+                            n.version.as_deref().unwrap_or("undefined")
+                        );
+                    }
                     added += 1;
                     if json {
                         add.push(describe(n));
@@ -557,6 +577,14 @@ pub(super) fn reify_selected(
                         || old.package_name() != n.package_name()
                         || old.target != n.target =>
                 {
+                    if show_diff {
+                        println!(
+                            "change {} {} => {}",
+                            old.name,
+                            old.version.as_deref().unwrap_or("undefined"),
+                            n.version.as_deref().unwrap_or("undefined")
+                        );
+                    }
                     changed += 1;
                     if json {
                         change.push(serde_json::json!({"from":describe(old),"to":describe(n)}));
@@ -575,6 +603,13 @@ pub(super) fn reify_selected(
                 if (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))
                     && (tree.inventory.get(loc).is_none() || omitted(loc))
                 {
+                    if show_diff {
+                        println!(
+                            "remove {} {}",
+                            node.name,
+                            node.version.as_deref().unwrap_or("undefined")
+                        );
+                    }
                     removed += 1;
                     if json {
                         remove.push(describe(node));
@@ -593,70 +628,41 @@ pub(super) fn reify_selected(
     } else {
         0
     };
+    if silent {
+        return Ok(());
+    }
+    let funding = if cfg.get("fund") == Some("false") {
+        0
+    } else {
+        modpkg_libnpmfund::read_tree_with_options(&tree, None, true, None)?["length"]
+            .as_u64()
+            .unwrap_or(0)
+    };
     if json {
-        let funding = if cfg.get("fund") == Some("false") {
-            0
-        } else {
-            modpkg_libnpmfund::read_tree(&tree)?["length"]
-                .as_u64()
-                .unwrap_or(0)
-        };
-        add.reverse();
-        change.reverse();
-        remove.reverse();
-        let mut result = serde_json::json!({"add":add,"added":added,"audited":audited,"change":change,"changed":changed,"funding":funding,"remove":remove,"removed":removed});
-        if let Some(metadata) = audit {
-            result["audit"] = metadata;
-        }
-        if !tree.unreviewed_scripts.is_empty() {
-            let mut entries = tree.unreviewed_scripts.clone();
-            for item in &mut entries {
-                if let Some(path) = item["path"].as_str() {
-                    item["path"] = serde_json::json!(cwd.join(path));
-                }
-            }
-            result["unreviewedScripts"] = entries.into();
-        }
+        let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);
+        reify_output::include_scripts(&mut result, &tree.unreviewed_scripts, &cwd);
         println!("{result}");
     } else {
-        if !tree.unreviewed_scripts.is_empty()
-            && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
-        {
-            let count = tree.unreviewed_scripts.len();
-            let label = if count == 1 { "package" } else { "packages" };
-            eprintln!(
-                "mod warn install-scripts {count} {label} had install scripts blocked because they are not covered by allowScripts:"
-            );
-            for entry in &tree.unreviewed_scripts {
-                let name = entry["name"].as_str().unwrap_or("<unknown>");
-                let version = entry["version"].as_str().unwrap_or("");
-                eprintln!("mod warn install-scripts   {name}@{version}");
-            }
-        }
-        let parts: Vec<_> = [("added", added), ("removed", removed), ("changed", changed)]
-            .into_iter()
-            .filter(|(_, n)| *n > 0)
-            .map(|(verb, n)| format!("{verb} {n} package{}", if n == 1 { "" } else { "s" }))
-            .collect();
-        let summary = match parts.split_last() {
-            None => "up to date".to_owned(),
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
-        };
-        if let Some(metadata) = audit {
-            let plural = if audited == 1 { "" } else { "s" };
-            println!(
-                "{summary}, and audited {audited} package{plural} in {}ms",
+        println!(
+            "{}",
+            reify_output::summary(
+                added,
+                removed,
+                changed,
+                audited,
                 started.elapsed().as_millis()
-            );
-            if let Some(count) = metadata["vulnerabilities"]["total"].as_u64() {
-                println!(
-                    "found {count} vulnerabilit{}",
-                    if count == 1 { "y" } else { "ies" }
-                );
-            }
-        } else {
-            println!("{summary} in {}ms", started.elapsed().as_millis());
+            )
+        );
+        if let Some(message) = reify_output::funding(funding, cfg.get("global") == Some("true")) {
+            println!("{message}");
+        }
+        if let Some(message) = audit.as_ref().and_then(reify_output::vulnerability_count) {
+            println!("{message}");
+        }
+        if cfg.get("loglevel") != Some("error")
+            && let Some(message) = reify_output::warning(&tree.unreviewed_scripts, false)
+        {
+            eprintln!("mod warn install-scripts {message}");
         }
     }
     Ok(())

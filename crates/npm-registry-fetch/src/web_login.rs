@@ -6,6 +6,7 @@ use std::io::{Error, ErrorKind, Result};
 pub enum Response {
     Complete(Vec<u8>),
     Pending(u64),
+    UnexpectedStatus(u16),
 }
 pub fn request(raw: &str, config: &Config, start: bool) -> Result<Response> {
     if config.offline() {
@@ -48,6 +49,6 @@ pub fn request(raw: &str, config: &Config, start: bool) -> Result<Response> {
                 .unwrap_or(1)
                 .clamp(1, 30),
         )),
-        _ => Err(Error::other("ELOGIN: unexpected login response")),
+        status => Ok(Response::UnexpectedStatus(status)),
     }
 }
