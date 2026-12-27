@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify-npm-extension.js", 215, "provenance round-trips under install-strategy=linked", "tests/reify_npm_extension.rs::linked_provenance"]
+]

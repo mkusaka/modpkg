@@ -77,3 +77,59 @@ fn dedupe_and_preview() {
         );
     }
 }
+
+#[test]
+fn partial_prune_preserves_only_matching_locked_sources() {
+    for drift in ["none", "version", "dependencies"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let modules = root.join("node_modules");
+        let host = serde_json::json!({
+            "name":"host","version":"1.0.0","dependencies":{"keep":"1"},
+            "devDependencies":{"tool":"2"}
+        });
+        let resolved = "https://registry.npmjs.org/keep/-/keep-1.0.0.tgz";
+        let public = serde_json::json!({
+            "name":"host","version":"1.0.0","lockfileVersion":3,"requires":true,
+            "packages":{"":host,"node_modules/keep":{"version":"1.0.0","resolved":resolved},
+                "node_modules/tool":{"version":"2.0.0","dev":true}}
+        });
+        let mut keep = serde_json::json!({
+            "name":"keep","version":"1.0.0","_resolved":"https://invalid.example/local"
+        });
+        if drift == "version" {
+            keep["version"] = "1.0.1".into();
+        } else if drift == "dependencies" {
+            keep["dependencies"] = serde_json::json!({"other":"1"});
+        }
+        let tool = serde_json::json!({"name":"tool","version":"2.0.0"});
+        for pkg in [keep, tool] {
+            let dir = modules.join(pkg["name"].as_str().unwrap());
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        }
+        let hidden = modules.join(".package-lock.json");
+        fs::write(&hidden, "{}").unwrap();
+        fs::write(root.join("package.json"), host.to_string()).unwrap();
+        let lock = root.join("package-lock.json");
+        fs::write(&lock, public.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["prune", "--omit=dev"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{drift}: {out:?}");
+        assert!(!modules.join("tool").exists());
+        assert!(modules.join("keep/package.json").is_file());
+        assert_eq!(fs::read_to_string(&lock).unwrap(), public.to_string());
+        if drift == "none" {
+            let data: serde_json::Value =
+                serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+            assert_eq!(data["lockfileVersion"], 3);
+            assert_eq!(data["packages"].as_object().unwrap().len(), 1);
+            assert_eq!(data["packages"]["node_modules/keep"]["resolved"], resolved);
+        } else {
+            assert!(!hidden.exists(), "{drift}");
+        }
+    }
+}

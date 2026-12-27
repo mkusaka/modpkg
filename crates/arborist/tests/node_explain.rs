@@ -96,6 +96,7 @@ fn cycle() {
     let first = json!({"name":"b","version":"1.1.1"});
     let root = json!({"location":"/cy/cle"});
     let c = why("c", "1.1.1", &[dependency("c", "1", &root)]);
+    // The cyclic reference is first because b was inserted before c.
     let parents = [dependency("a", "1", &first), dependency("a", "1", &c)];
     let a = why("a", "1.1.1", &parents);
     let b = why("b", "1.1.1", &[dependency("b", "1", &a)]);

@@ -108,10 +108,19 @@ pub type Runner<'a> = dyn Fn(&Path, &Value) -> io::Result<()> + 'a;
 
 #[derive(Clone, Copy)]
 struct Preparation<'a> {
+    hosted: Option<&'a [u8]>,
     run: Option<&'a Runner<'a>>,
     links: &'a [(&'a str, &'a str)],
     parent: Option<&'a Path>,
     list: &'a super::dir::Packlist<'a>,
+}
+
+/// An explicitly authorized provider archive, independently pinned by
+/// the caller. The archive digest does not replace the Git revision.
+pub struct HostedArchive<'a> {
+    pub resolved: &'a str,
+    pub data: &'a [u8],
+    pub integrity: &'a str,
 }
 
 enum Packing<'a> {
@@ -154,7 +163,6 @@ fn fetch(
         }
         (dir, Vec::new())
     } else {
-        let data = archive_tree(&repo, sha, c.offline(), subdir)?;
         let dir = if let Some(parent) = parent {
             tempfile::Builder::new()
                 .prefix("git-clone")
@@ -163,8 +171,19 @@ fn fetch(
             tempfile::tempdir()?
         };
         // Keep both ignore files until npm-packlist has selected the files.
-        super::visit_archive(&data[..], dir.path(), super::ArchiveMode::Checkout)?;
-        (dir, data)
+        let mode = super::ArchiveMode::Checkout;
+        if let Packing::Prepared(Preparation {
+            hosted: Some(data), ..
+        }) = &packing
+        {
+            let reader = flate2::bufread::GzDecoder::new(*data);
+            super::visit_archive(reader, dir.path(), mode)?;
+            (dir, Vec::new())
+        } else {
+            let data = archive_tree(&repo, sha, c.offline(), subdir)?;
+            super::visit_archive(&data[..], dir.path(), mode)?;
+            (dir, data)
+        }
     };
     let mut pkg: Value = serde_json::from_slice(&fs::read(dir.path().join("package.json"))?)?;
     let invalid = || Error::other("EINVALIDPACKAGEDATA: git dependency requires name and version");
@@ -388,6 +407,17 @@ impl<'a> GitFetcher<'a> {
         target: impl FnOnce(&modpkg_hosted_git_info::GitHost) -> Option<String>,
     ) -> Result<Self, String> {
         let invalid = || "EINVALIDGIT: invalid hosted shorthand".to_string();
+        let (prefix, _) = shorthand.split_once(':').ok_or_else(invalid)?;
+        let (name, shorthand) = if let Some((name, _)) = prefix.rsplit_once('@') {
+            if name.is_empty()
+                || modpkg_npm_package_arg::resolve(Some(name), "*", Path::new(".")).is_err()
+            {
+                return Err(invalid());
+            }
+            (Some(name), &shorthand[name.len() + 1..])
+        } else {
+            (None, shorthand)
+        };
         let (base, fragment) = shorthand.split_once('#').unwrap_or((shorthand, ""));
         let (provider, path) = base.split_once(':').ok_or_else(invalid)?;
         if provider.is_empty()
@@ -420,11 +450,40 @@ impl<'a> GitFetcher<'a> {
             spec.push_str(fragment);
         }
         let request =
-            modpkg_npm_package_arg::resolve(None, &spec, Path::new(".")).map_err(|_| invalid())?;
+            modpkg_npm_package_arg::resolve(name, &spec, Path::new(".")).map_err(|_| invalid())?;
         if origin(&request)? != remote.as_str() {
             return Err("EINVALIDGIT: hosted target changed origin".into());
         }
         Self::new(config, &request)
+    }
+
+    /// Use a trusted provider snapshot without enabling network access,
+    /// registry fallback or implicit script execution. Both the canonical
+    /// resolved URL including the commit and the SHA-512 digest are required.
+    pub fn from_hosted_archive(
+        config: &'a Config,
+        registry: &modpkg_hosted_git_info::HostRegistry,
+        shorthand: &str,
+        target: impl FnOnce(&modpkg_hosted_git_info::GitHost) -> Option<String>,
+        archive: HostedArchive<'a>,
+        list: &'a super::dir::Packlist<'a>,
+    ) -> Result<Self, String> {
+        let mut source = Self::from_hosted(config, registry, shorthand, target)?;
+        if source.resolved.as_deref() != Some(archive.resolved) || source.subdir.is_some() {
+            return Err("EGITCHECKOUT: hosted archive requires matching origin and commit".into());
+        }
+        let digest = modpkg_ssri::from_data(archive.data, "sha512").map_err(|e| e.to_string())?;
+        if digest.to_string() != archive.integrity {
+            return Err("EINTEGRITY: hosted archive digest mismatch".into());
+        }
+        source.preparation = Some(Preparation {
+            hosted: Some(archive.data),
+            run: None,
+            links: &[],
+            parent: None,
+            list,
+        });
+        Ok(source)
     }
 
     /// npm RFC 525. A caller's tarball integrity cannot identify a Git
@@ -442,6 +501,7 @@ impl<'a> GitFetcher<'a> {
         list: &'a super::dir::Packlist<'a>,
     ) -> Self {
         self.preparation = Some(Preparation {
+            hosted: self.preparation.and_then(|plan| plan.hosted),
             run: Some(run),
             parent: self.preparation.and_then(|plan| plan.parent),
             list,
@@ -474,6 +534,7 @@ impl<'a> GitFetcher<'a> {
         list: &'a super::dir::Packlist<'a>,
     ) -> Result<Self, String> {
         if self.subdir.is_some()
+            || self.preparation.is_some_and(|plan| plan.hosted.is_some())
             || !origin(&self.request)?.starts_with("file:///")
             || links.is_empty()
             || links
@@ -483,6 +544,7 @@ impl<'a> GitFetcher<'a> {
             return Err("ENOTSUP: local gitlinks require explicit file URLs".into());
         }
         self.preparation = Some(Preparation {
+            hosted: None,
             run: self.preparation.and_then(|plan| plan.run),
             parent: self.preparation.and_then(|plan| plan.parent),
             links,
@@ -532,6 +594,12 @@ impl<'a> GitFetcher<'a> {
             )
             .into();
             pkg["_resolved"] = resolved.into();
+            if self.preparation.is_some_and(|plan| plan.hosted.is_some()) {
+                pkg["_integrity"] = modpkg_ssri::from_data(&data, "sha512")
+                    .map_err(|e| e.to_string())?
+                    .to_string()
+                    .into();
+            }
             self.package = Some((data, pkg));
         }
         Ok(self.package.as_ref().unwrap())

@@ -1,0 +1,3 @@
+[
+  ["npm-registry-fetch", "test/json-stream.js", 13, "JSONStream write error from numerical (not string not buffer)", "tests/json_stream.rs::numerical_write_is_a_type_error"]
+]

@@ -6977,5 +6977,403 @@
         "rust": "tests/actual_snapshots.rs::diff_follows_root_target"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 601,
+    "expression": "`strictAllowScripts=${strictAllowScripts}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "strictAllowScripts=false",
+        "rust": "tests/rebuild_strategy_ports.rs::linked_root_lifecycle_belongs_to_the_command"
+      },
+      {
+        "name": "strictAllowScripts=true",
+        "rust": "tests/rebuild_strategy_ports.rs::linked_root_lifecycle_belongs_to_the_command"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 650,
+    "expression": "installStrategy",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "hoisted",
+        "rust": "tests/rebuild_strategy_ports.rs::strict_local_approval"
+      },
+      {
+        "name": "linked",
+        "rust": "tests/rebuild_strategy_ports.rs::strict_local_approval"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 822,
+    "expression": "label",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "unreviewed",
+        "rust": "tests/rebuild_strategy_ports.rs::linked_native_local_policy"
+      },
+      {
+        "name": "denied",
+        "rust": "tests/rebuild_strategy_ports.rs::linked_native_local_policy"
+      },
+      {
+        "name": "approved",
+        "rust": "tests/rebuild_strategy_ports.rs::linked_native_local_policy"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1423,
+    "expression": "name",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "reviewed root bundle dependency",
+        "rust": "tests/rebuild_strategy_ports.rs::declared_bundle_and_nested_native_payload"
+      },
+      {
+        "name": "unreviewed root bundle dependency",
+        "rust": "tests/rebuild_strategy_ports.rs::declared_bundle_and_nested_native_payload"
+      },
+      {
+        "name": "third-party bundle payload",
+        "rust": "tests/rebuild_strategy_ports.rs::declared_bundle_and_nested_native_payload"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1549,
+    "expression": "label",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "default mode",
+        "rust": "tests/rebuild_strategy_ports.rs::recorded_payload_ignores_name_approval_but_links_bins"
+      },
+      {
+        "name": "strict mode",
+        "rust": "tests/rebuild_strategy_ports.rs::recorded_payload_ignores_name_approval_but_links_bins"
+      },
+      {
+        "name": "dangerously allow all scripts",
+        "rust": "tests/rebuild_strategy_ports.rs::recorded_payload_ignores_name_approval_but_links_bins"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1710,
+    "expression": "localDependency ? 'unreviewed local dependency' : 'owner workspace'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "owner workspace",
+        "rust": "tests/rebuild_strategy_ports.rs::linked_distinguishes_owner_from_local"
+      },
+      {
+        "name": "unreviewed local dependency",
+        "rust": "tests/rebuild_strategy_ports.rs::linked_distinguishes_owner_from_local"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/explain-dep.js",
+    "line": 296,
+    "expression": "name",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "prodDep",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "deepDev",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "optional",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "peer",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "bundled",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "extraneous",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "overridden",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "packageExtensions",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "npmExtension",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "manyDeps",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      },
+      {
+        "name": "workspaces",
+        "rust": "tests/explain_dep.rs::dependency_snapshots"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 977,
+    "expression": "label",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "approved for review",
+        "rust": "tests/rebuild_review.rs::review_does_not_grant_execution"
+      },
+      {
+        "name": "not reviewed",
+        "rust": "tests/rebuild_review.rs::review_does_not_grant_execution"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/install.js",
+    "line": 778,
+    "expression": "args.length ? 'install <pkg>' : 'bare install'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "bare install",
+        "rust": "tests/ci.rs::linked_strict_root_lifecycle"
+      },
+      {
+        "name": "install <pkg>",
+        "rust": "tests/ci.rs::linked_strict_root_lifecycle"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/reify-output.js",
+    "line": 287,
+    "expression": "set exit code when cmd is audit",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "set exit code when cmd is audit",
+        "inputs": [
+          "json=false"
+        ],
+        "rust": "tests/audit.rs::audit_sets_exit_status"
+      },
+      {
+        "name": "set exit code when cmd is audit",
+        "inputs": [
+          "json=true"
+        ],
+        "rust": "tests/audit.rs::audit_sets_exit_status"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/reify-output.js",
+    "line": 301,
+    "expression": "do not set exit code when cmd is install",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "do not set exit code when cmd is install",
+        "inputs": [
+          "json=false"
+        ],
+        "rust": "tests/audit.rs::install_keeps_success_status"
+      },
+      {
+        "name": "do not set exit code when cmd is install",
+        "inputs": [
+          "json=true"
+        ],
+        "rust": "tests/audit.rs::install_keeps_success_status"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1156,
+    "expression": "label",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "previous link is valid",
+        "rust": "tests/rebuild_optional_reify.rs::strict_upgrade_restores_link"
+      },
+      {
+        "name": "previous link is dangling",
+        "rust": "tests/rebuild_optional_reify.rs::strict_upgrade_restores_dangling_link"
+      },
+      {
+        "name": "restoration fails",
+        "rust": "src/arborist/workspace_modules/rollback.rs::failed_upgrade_preserves_retired_link"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 953,
+    "expression": "`strict=${strictAllowScripts}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "strict=false",
+        "rust": "tests/rebuild_review.rs::denied_missing_manifest_preserves_native_detection"
+      },
+      {
+        "name": "strict=true",
+        "rust": "tests/rebuild_review.rs::denied_missing_manifest_preserves_native_detection"
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/git.js",
+    "line": 571,
+    "expression": "with repo@ on the spec",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "cases": [
+      {
+        "name": "with repo@ on the spec",
+        "inputs": [
+          "localhost"
+        ],
+        "rust": "tests/git.rs::hosted_archive_metadata_and_extraction"
+      },
+      {
+        "name": "with repo@ on the spec",
+        "inputs": [
+          "localhostssh"
+        ],
+        "rust": "tests/git.rs::hosted_archive_metadata_and_extraction"
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/git.js",
+    "line": 572,
+    "expression": "without repo@on the spec",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "cases": [
+      {
+        "name": "without repo@on the spec",
+        "inputs": [
+          "localhost"
+        ],
+        "rust": "tests/git.rs::hosted_archive_metadata_and_extraction"
+      },
+      {
+        "name": "without repo@on the spec",
+        "inputs": [
+          "localhostssh"
+        ],
+        "rust": "tests/git.rs::hosted_archive_metadata_and_extraction"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify-npm-extension.js",
+    "line": 67,
+    "expression": "`installs the transform-created edge under install-strategy=${installStrategy}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "installs the transform-created edge under install-strategy=hoisted",
+        "rust": "tests/reify_npm_extension.rs::transform_install_strategies"
+      },
+      {
+        "name": "installs the transform-created edge under install-strategy=nested",
+        "rust": "tests/reify_npm_extension.rs::transform_install_strategies"
+      },
+      {
+        "name": "installs the transform-created edge under install-strategy=shallow",
+        "rust": "tests/reify_npm_extension.rs::transform_install_strategies"
+      },
+      {
+        "name": "installs the transform-created edge under install-strategy=linked",
+        "rust": "tests/reify_npm_extension.rs::transform_install_strategies"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify-package-extensions.js",
+    "line": 54,
+    "expression": "`installs the extension-created edge under install-strategy=${installStrategy}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "installs the extension-created edge under install-strategy=hoisted",
+        "rust": "tests/reify_npm_extension.rs::declarative_install_strategies"
+      },
+      {
+        "name": "installs the extension-created edge under install-strategy=nested",
+        "rust": "tests/reify_npm_extension.rs::declarative_install_strategies"
+      },
+      {
+        "name": "installs the extension-created edge under install-strategy=shallow",
+        "rust": "tests/reify_npm_extension.rs::declarative_install_strategies"
+      },
+      {
+        "name": "installs the extension-created edge under install-strategy=linked",
+        "rust": "tests/reify_npm_extension.rs::declarative_install_strategies"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1347,
+    "expression": "nestedDependency ? 'nested dependency' : 'owner only'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "owner only",
+        "rust": "tests/rebuild_global_owner.rs::owner_exemption_is_exact"
+      },
+      {
+        "name": "nested dependency",
+        "rust": "tests/rebuild_global_owner.rs::owner_exemption_is_exact"
+      }
+    ]
   }
 ]

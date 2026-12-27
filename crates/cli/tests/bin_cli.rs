@@ -71,3 +71,64 @@ assert.equal(calls, 1)
     let version = format!("{}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(out.stdout, version.as_bytes());
 }
+
+// npm/cli test/index.js loads the package's executable entry point.
+#[test]
+fn index_loads_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), METADATA).unwrap();
+    fs::create_dir(root.join("bin")).unwrap();
+    fs::write(root.join("bin/mod.cjs"), LAUNCHER).unwrap();
+    let node = || {
+        let mut command = Command::new("node");
+        command
+            .current_dir(root)
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true");
+        command
+    };
+    let setup = node()
+        .env("NATIVE_TEST_BIN", env!("CARGO_BIN_EXE_mod"))
+        .arg("-e")
+        .arg(
+            r#"
+const fs = require('node:fs')
+const path = require('node:path')
+const { platform, arch } = process
+const suffix = platform === 'linux'
+  ? (process.report.getReport().header.glibcVersionRuntime ? '-gnu' : '-musl')
+  : platform === 'win32' ? '-msvc' : ''
+const name = '@modpkg/cli-' + platform + '-' + arch + suffix
+const dir = path.resolve('node_modules', name)
+const binary = path.join(dir, platform === 'win32' ? 'mod.exe' : 'mod')
+fs.mkdirSync(dir, { recursive: true })
+try {
+  fs.linkSync(process.env.NATIVE_TEST_BIN, binary)
+} catch {
+  fs.copyFileSync(process.env.NATIVE_TEST_BIN, binary)
+}
+"#,
+        )
+        .output()
+        .unwrap();
+    assert!(setup.status.success(), "{setup:?}");
+    let package: serde_json::Value = serde_json::from_str(METADATA).unwrap();
+    let output = node()
+        .arg(package["bin"]["mod"].as_str().unwrap())
+        .args(["ls", "-h", "--cache"])
+        .arg(root.join("cache"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap().replace("\r\n", "\n");
+    let usage = concat!(
+        "Inspect the local dependency tree.\n\nUsage\n",
+        "  mod ls [package...] [--all] [--depth n] [--package-lock-only] ",
+        "[--omit type] [--link] [-w name] [--json]"
+    );
+    assert!(stdout.contains(usage), "{stdout}");
+}

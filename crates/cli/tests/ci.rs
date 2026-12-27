@@ -2308,3 +2308,56 @@ fn install_prefers_shared_version_only_when_requested() {
         assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
     }
 }
+
+// npm/cli test/lib/commands/install.js:778. Use shell built-ins so the
+// recording hooks require no binaries, registry or network access.
+#[test]
+fn linked_strict_root_lifecycle() {
+    for explicit in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let project = json!({
+            "name":"project","version":"1.0.0",
+            "scripts":{
+                "preinstall":"echo preinstall >> events",
+                "install":"echo install >> events",
+                "postinstall":"echo postinstall >> events"
+            }
+        });
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        fs::create_dir(root.join("dep")).unwrap();
+        fs::write(
+            root.join("dep/package.json"),
+            r#"{"name":"dep","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", root.join("cache"))
+            .args([
+                "install",
+                "--strict-allow-scripts",
+                "--install-strategy=linked",
+                "--offline",
+                "--no-audit",
+                "--no-fund",
+            ]);
+        if explicit {
+            cmd.arg("./dep");
+        }
+        let result = cmd.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let events = root.join("events");
+        if explicit {
+            assert!(!events.exists());
+        } else {
+            let rows = fs::read_to_string(events).unwrap();
+            assert_eq!(
+                rows.lines().map(str::trim).collect::<Vec<_>>(),
+                ["preinstall", "install", "postinstall"]
+            );
+        }
+    }
+}

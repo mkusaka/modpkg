@@ -65,6 +65,7 @@ pub struct Arborist {
     rebuild_bundle: bool,
     global_scripts: bool,
     script_policy: Option<serde_json::Value>,
+    strict_review_policy: Option<serde_json::Value>,
     install_links: bool,
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
@@ -102,6 +103,13 @@ impl Arborist {
     /// persisting environment or npmrc values in the project or its lock.
     pub fn with_script_policy(mut self, policy: serde_json::Value) -> Self {
         self.script_policy = Some(policy);
+        self
+    }
+
+    /// Use a separate policy for strict review, as in strictAllowScriptsPolicy.
+    /// This policy can never authorize or veto script execution.
+    pub fn with_strict_script_review_policy(mut self, policy: serde_json::Value) -> Self {
+        self.strict_review_policy = (!policy.is_null()).then_some(policy);
         self
     }
 
@@ -251,6 +259,7 @@ impl Arborist {
             rebuild_bundle: true,
             global_scripts: false,
             script_policy: None,
+            strict_review_policy: None,
             install_links: false,
             allow_root_directories: false,
             locked_directories: None,

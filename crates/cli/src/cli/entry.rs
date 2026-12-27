@@ -7,6 +7,26 @@ use std::sync::mpsc::Receiver;
 mod session_exit;
 pub use session_exit::{CommandFailure, SessionExit};
 
+/// npm/cli lib/cli.js for an embedding Node host. Load configuration and
+/// expose the sanitized diagnostics before handing the original invocation
+/// to the caller. The binary keeps its own native startup path.
+pub fn cli<R>(
+    npm: &mut crate::npm::Npm,
+    options: &std::collections::BTreeMap<String, String>,
+    invocation: &[String],
+    runtime: &mut impl crate::npm::Runtime,
+    node: &str,
+    entry: impl FnOnce(&mut crate::npm::Npm, &[String]) -> R,
+) -> std::io::Result<R> {
+    npm.load_with_runtime(options, invocation, runtime, |_, _| {})?;
+    runtime.info(&format!("using npm@{}", npm.version));
+    let version = node.strip_prefix('v').unwrap_or(node);
+    if let Ok(version) = modpkg_node_semver::SemVer::parse(version) {
+        runtime.info(&format!("using node@v{version}"));
+    }
+    Ok(entry(npm, invocation))
+}
+
 /// Preserve load/command errors verbatim. Notifications are best effort:
 /// an unavailable result must never delay the command's exit.
 pub fn finish<E, N, R>(

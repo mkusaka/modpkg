@@ -1,0 +1,3 @@
+[
+  ["pacote", "test/remote.js", 18, "start server", "tests/remote.rs::start_server"]
+]

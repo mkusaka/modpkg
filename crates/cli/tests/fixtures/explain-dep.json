@@ -1,0 +1,433 @@
+{
+  "prodDep": {
+    "input": {
+      "name": "prod-dep",
+      "version": "1.2.3",
+      "location": "node_modules/prod-dep",
+      "dependents": [
+        {
+          "type": "prod",
+          "name": "prod-dep",
+          "spec": "1.x",
+          "from": {
+            "location": "/path/to/project"
+          }
+        }
+      ]
+    },
+    "explain color deep": "prod-dep@1.2.3\u001b[2m\u001b[22m\n\u001b[2mnode_modules/prod-dep\u001b[22m\n  prod-dep@\"1.x\" from the root project",
+    "explain nocolor shallow": "prod-dep@1.2.3\nnode_modules/prod-dep\n  prod-dep@\"1.x\" from the root project",
+    "print color": "prod-dep@1.2.3\u001b[2m\u001b[22m\n\u001b[2mnode_modules/prod-dep\u001b[22m",
+    "print nocolor": "prod-dep@1.2.3\nnode_modules/prod-dep"
+  },
+  "deepDev": {
+    "input": {
+      "name": "deep-dev",
+      "version": "2.3.4",
+      "location": "node_modules/deep-dev",
+      "dev": true,
+      "dependents": [
+        {
+          "type": "prod",
+          "name": "deep-dev",
+          "spec": "2.x",
+          "from": {
+            "name": "metadev",
+            "version": "3.4.5",
+            "location": "node_modules/dev/node_modules/metadev",
+            "dependents": [
+              {
+                "type": "prod",
+                "name": "metadev",
+                "spec": "3.x",
+                "from": {
+                  "name": "topdev",
+                  "version": "4.5.6",
+                  "location": "node_modules/topdev",
+                  "dependents": [
+                    {
+                      "type": "dev",
+                      "name": "topdev",
+                      "spec": "4.x",
+                      "from": {
+                        "location": "/path/to/project"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "explain color deep": "deep-dev@2.3.4 \u001b[34mdev\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/deep-dev\u001b[22m\n  deep-dev@\"2.x\" from metadev@3.4.5\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/dev/node_modules/metadev\u001b[22m\n    metadev@\"3.x\" from topdev@4.5.6\u001b[2m\u001b[22m\n    \u001b[2mnode_modules/topdev\u001b[22m\n      \u001b[34mdev\u001b[39m topdev@\"4.x\" from the root project",
+    "explain nocolor shallow": "deep-dev@2.3.4 dev\nnode_modules/deep-dev\n  deep-dev@\"2.x\" from metadev@3.4.5\n  node_modules/dev/node_modules/metadev\n    metadev@\"3.x\" from topdev@4.5.6\n    node_modules/topdev",
+    "print color": "deep-dev@2.3.4 \u001b[34mdev\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/deep-dev\u001b[22m",
+    "print nocolor": "deep-dev@2.3.4 dev\nnode_modules/deep-dev"
+  },
+  "optional": {
+    "input": {
+      "name": "optdep",
+      "version": "1.0.0",
+      "location": "node_modules/optdep",
+      "optional": true,
+      "dependents": [
+        {
+          "type": "optional",
+          "name": "optdep",
+          "spec": "1.0.0",
+          "from": {
+            "location": "/path/to/project"
+          }
+        }
+      ]
+    },
+    "explain color deep": "optdep@1.0.0 \u001b[35moptional\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/optdep\u001b[22m\n  \u001b[35moptional\u001b[39m optdep@\"1.0.0\" from the root project",
+    "explain nocolor shallow": "optdep@1.0.0 optional\nnode_modules/optdep\n  optional optdep@\"1.0.0\" from the root project",
+    "print color": "optdep@1.0.0 \u001b[35moptional\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/optdep\u001b[22m",
+    "print nocolor": "optdep@1.0.0 optional\nnode_modules/optdep"
+  },
+  "peer": {
+    "input": {
+      "name": "peer",
+      "version": "1.0.0",
+      "location": "node_modules/peer",
+      "peer": true,
+      "dependents": [
+        {
+          "type": "peer",
+          "name": "peer",
+          "spec": "1.0.0",
+          "from": {
+            "location": "/path/to/project"
+          }
+        }
+      ]
+    },
+    "explain color deep": "peer@1.0.0 \u001b[95mpeer\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/peer\u001b[22m\n  \u001b[95mpeer\u001b[39m peer@\"1.0.0\" from the root project",
+    "explain nocolor shallow": "peer@1.0.0 peer\nnode_modules/peer\n  peer peer@\"1.0.0\" from the root project",
+    "print color": "peer@1.0.0 \u001b[95mpeer\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/peer\u001b[22m",
+    "print nocolor": "peer@1.0.0 peer\nnode_modules/peer"
+  },
+  "bundled": {
+    "input": {
+      "name": "bundle-of-joy",
+      "version": "1.0.0",
+      "location": "node_modules/bundle-of-joy",
+      "bundled": true,
+      "dependents": [
+        {
+          "type": "prod",
+          "name": "prod-dep",
+          "spec": "1.x",
+          "bundled": true,
+          "from": {
+            "location": "/path/to/project"
+          }
+        }
+      ]
+    },
+    "explain color deep": "bundle-of-joy@1.0.0 \u001b[4m\u001b[36mbundled\u001b[39m\u001b[24m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/bundle-of-joy\u001b[22m\n  \u001b[4m\u001b[36mbundled\u001b[39m\u001b[24m prod-dep@\"1.x\" from the root project",
+    "explain nocolor shallow": "bundle-of-joy@1.0.0 bundled\nnode_modules/bundle-of-joy\n  bundled prod-dep@\"1.x\" from the root project",
+    "print color": "bundle-of-joy@1.0.0 \u001b[4m\u001b[36mbundled\u001b[39m\u001b[24m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/bundle-of-joy\u001b[22m",
+    "print nocolor": "bundle-of-joy@1.0.0 bundled\nnode_modules/bundle-of-joy"
+  },
+  "extraneous": {
+    "input": {
+      "name": "extra-neos",
+      "version": "1337.420.69-lol",
+      "location": "node_modules/extra-neos",
+      "dependents": [],
+      "extraneous": true
+    },
+    "explain color deep": "extra-neos@1337.420.69-lol \u001b[31mextraneous\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/extra-neos\u001b[22m",
+    "explain nocolor shallow": "extra-neos@1337.420.69-lol extraneous\nnode_modules/extra-neos",
+    "print color": "extra-neos@1337.420.69-lol \u001b[31mextraneous\u001b[39m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/extra-neos\u001b[22m",
+    "print nocolor": "extra-neos@1337.420.69-lol extraneous\nnode_modules/extra-neos"
+  },
+  "overridden": {
+    "input": {
+      "name": "overridden-root",
+      "version": "1.0.0",
+      "location": "node_modules/overridden-root",
+      "overridden": true,
+      "dependents": [
+        {
+          "type": "prod",
+          "name": "overridden-dep",
+          "spec": "1.0.0",
+          "rawSpec": "^2.0.0",
+          "overridden": true,
+          "from": {
+            "location": "/path/to/project"
+          }
+        }
+      ]
+    },
+    "explain color deep": "overridden-root@1.0.0 \u001b[2moverridden\u001b[22m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/overridden-root\u001b[22m\n  \u001b[2moverridden\u001b[22m overridden-dep@\"1.0.0\" (was \"^2.0.0\") from the root project",
+    "explain nocolor shallow": "overridden-root@1.0.0 overridden\nnode_modules/overridden-root\n  overridden overridden-dep@\"1.0.0\" (was \"^2.0.0\") from the root project",
+    "print color": "overridden-root@1.0.0 \u001b[2moverridden\u001b[22m\u001b[2m\u001b[22m\n\u001b[2mnode_modules/overridden-root\u001b[22m",
+    "print nocolor": "overridden-root@1.0.0 overridden\nnode_modules/overridden-root"
+  },
+  "packageExtensions": {
+    "input": {
+      "name": "bar",
+      "version": "1.2.3",
+      "location": "node_modules/bar",
+      "dependents": [
+        {
+          "type": "prod",
+          "name": "bar",
+          "spec": "^1.0.0",
+          "packageExtensions": {
+            "selector": "foo@1",
+            "field": "dependencies"
+          },
+          "from": {
+            "name": "foo",
+            "version": "1.0.0",
+            "location": "node_modules/foo"
+          }
+        }
+      ]
+    },
+    "explain color deep": "bar@1.2.3\u001b[2m\u001b[22m\n\u001b[2mnode_modules/bar\u001b[22m\n  bar@\"^1.0.0\" from foo@1.0.0\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/foo\u001b[22m\u001b[2m (added by packageExtensions[\"foo@1\"].dependencies.bar)\u001b[22m",
+    "explain nocolor shallow": "bar@1.2.3\nnode_modules/bar\n  bar@\"^1.0.0\" from foo@1.0.0\n  node_modules/foo (added by packageExtensions[\"foo@1\"].dependencies.bar)",
+    "print color": "bar@1.2.3\u001b[2m\u001b[22m\n\u001b[2mnode_modules/bar\u001b[22m",
+    "print nocolor": "bar@1.2.3\nnode_modules/bar"
+  },
+  "npmExtension": {
+    "input": {
+      "name": "bar",
+      "version": "1.2.3",
+      "location": "node_modules/bar",
+      "dependents": [
+        {
+          "type": "prod",
+          "name": "bar",
+          "spec": "^1.0.0",
+          "npmExtension": {
+            "extensionPoint": "transformManifest",
+            "field": "dependencies"
+          },
+          "from": {
+            "name": "foo",
+            "version": "1.0.0",
+            "location": "node_modules/foo"
+          }
+        }
+      ]
+    },
+    "explain color deep": "bar@1.2.3\u001b[2m\u001b[22m\n\u001b[2mnode_modules/bar\u001b[22m\n  bar@\"^1.0.0\" from foo@1.0.0\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/foo\u001b[22m\u001b[2m (changed by .npm-extension transformManifest dependencies.bar)\u001b[22m",
+    "explain nocolor shallow": "bar@1.2.3\nnode_modules/bar\n  bar@\"^1.0.0\" from foo@1.0.0\n  node_modules/foo (changed by .npm-extension transformManifest dependencies.bar)",
+    "print color": "bar@1.2.3\u001b[2m\u001b[22m\n\u001b[2mnode_modules/bar\u001b[22m",
+    "print nocolor": "bar@1.2.3\nnode_modules/bar"
+  },
+  "manyDeps": {
+    "input": {
+      "name": "manydep",
+      "version": "1.0.0",
+      "dependents": [
+        {
+          "type": "prod",
+          "name": "manydep",
+          "spec": "1.0.0",
+          "from": {
+            "name": "prod-dep",
+            "version": "1.2.3",
+            "location": "node_modules/prod-dep",
+            "dependents": [
+              {
+                "type": "prod",
+                "name": "prod-dep",
+                "spec": "1.x",
+                "from": {
+                  "location": "/path/to/project"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "optional",
+          "name": "manydep",
+          "spec": "1.x",
+          "from": {
+            "name": "optdep",
+            "version": "1.0.0",
+            "location": "node_modules/optdep",
+            "optional": true,
+            "dependents": [
+              {
+                "type": "optional",
+                "name": "optdep",
+                "spec": "1.0.0",
+                "from": {
+                  "location": "/path/to/project"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "prod",
+          "name": "manydep",
+          "spec": "1.0.x",
+          "from": {
+            "name": "extra-neos",
+            "version": "1337.420.69-lol",
+            "location": "node_modules/extra-neos",
+            "dependents": [],
+            "extraneous": true
+          }
+        },
+        {
+          "type": "dev",
+          "name": "manydep",
+          "spec": "*",
+          "from": {
+            "name": "deep-dev",
+            "version": "2.3.4",
+            "location": "node_modules/deep-dev",
+            "dev": true,
+            "dependents": [
+              {
+                "type": "prod",
+                "name": "deep-dev",
+                "spec": "2.x",
+                "from": {
+                  "name": "metadev",
+                  "version": "3.4.5",
+                  "location": "node_modules/dev/node_modules/metadev",
+                  "dependents": [
+                    {
+                      "type": "prod",
+                      "name": "metadev",
+                      "spec": "3.x",
+                      "from": {
+                        "name": "topdev",
+                        "version": "4.5.6",
+                        "location": "node_modules/topdev",
+                        "dependents": [
+                          {
+                            "type": "dev",
+                            "name": "topdev",
+                            "spec": "4.x",
+                            "from": {
+                              "location": "/path/to/project"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "peer",
+          "name": "manydep",
+          "spec": ">1.0.0-beta <1.0.1",
+          "from": {
+            "name": "peer",
+            "version": "1.0.0",
+            "location": "node_modules/peer",
+            "peer": true,
+            "dependents": [
+              {
+                "type": "peer",
+                "name": "peer",
+                "spec": "1.0.0",
+                "from": {
+                  "location": "/path/to/project"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "prod",
+          "name": "manydep",
+          "spec": ">1.0.0-beta <1.0.1",
+          "from": {
+            "location": "/path/to/project"
+          }
+        },
+        {
+          "type": "prod",
+          "name": "manydep",
+          "spec": "1",
+          "from": {
+            "name": "a package with a pretty long name",
+            "version": "1.2.3",
+            "dependents": {
+              "location": "/path/to/project"
+            }
+          }
+        },
+        {
+          "type": "prod",
+          "name": "manydep",
+          "spec": "1",
+          "from": {
+            "name": "another package with a pretty long name",
+            "version": "1.2.3",
+            "dependents": {
+              "location": "/path/to/project"
+            }
+          }
+        },
+        {
+          "type": "prod",
+          "name": "manydep",
+          "spec": "1",
+          "from": {
+            "name": "yet another a package with a pretty long name",
+            "version": "1.2.3",
+            "dependents": {
+              "location": "/path/to/project"
+            }
+          }
+        }
+      ]
+    },
+    "explain color deep": "manydep@1.0.0\n  manydep@\"1.0.0\" from prod-dep@1.2.3\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/prod-dep\u001b[22m\n    prod-dep@\"1.x\" from the root project\n  \u001b[35moptional\u001b[39m manydep@\"1.x\" from optdep@1.0.0 \u001b[35moptional\u001b[39m\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/optdep\u001b[22m\n    \u001b[35moptional\u001b[39m optdep@\"1.0.0\" from the root project\n  manydep@\"1.0.x\" from extra-neos@1337.420.69-lol \u001b[31mextraneous\u001b[39m\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/extra-neos\u001b[22m\n  \u001b[34mdev\u001b[39m manydep@\"*\" from deep-dev@2.3.4 \u001b[34mdev\u001b[39m\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/deep-dev\u001b[22m\n    deep-dev@\"2.x\" from metadev@3.4.5\u001b[2m\u001b[22m\n    \u001b[2mnode_modules/dev/node_modules/metadev\u001b[22m\n      metadev@\"3.x\" from topdev@4.5.6\u001b[2m\u001b[22m\n      \u001b[2mnode_modules/topdev\u001b[22m\n        \u001b[34mdev\u001b[39m topdev@\"4.x\" from the root project\n  \u001b[95mpeer\u001b[39m manydep@\">1.0.0-beta <1.0.1\" from peer@1.0.0 \u001b[95mpeer\u001b[39m\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/peer\u001b[22m\n    \u001b[95mpeer\u001b[39m peer@\"1.0.0\" from the root project\n  manydep@\">1.0.0-beta <1.0.1\" from the root project\n  manydep@\"1\" from a package with a pretty long name@1.2.3\n  manydep@\"1\" from another package with a pretty long name@1.2.3\n  manydep@\"1\" from yet another a package with a pretty long name@1.2.3",
+    "explain nocolor shallow": "manydep@1.0.0\n  manydep@\"1.0.0\" from prod-dep@1.2.3\n  node_modules/prod-dep\n    prod-dep@\"1.x\" from the root project\n  8 more (optdep, extra-neos, deep-dev, peer, the root project, ...)",
+    "print color": "manydep@1.0.0",
+    "print nocolor": "manydep@1.0.0"
+  },
+  "workspaces": {
+    "input": {
+      "name": "a",
+      "version": "1.0.0",
+      "location": "a",
+      "isWorkspace": true,
+      "dependents": [],
+      "linksIn": [
+        {
+          "name": "a",
+          "version": "1.0.0",
+          "location": "node_modules/a",
+          "isWorkspace": true,
+          "dependents": [
+            {
+              "type": "workspace",
+              "name": "a",
+              "spec": "file:/project/a",
+              "from": {
+                "location": "/project"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "explain color deep": "\u001b[94ma@1.0.0\u001b[39m\u001b[2m\u001b[22m\n\u001b[2ma\u001b[22m\n  \u001b[94ma@1.0.0\u001b[39m\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/a\u001b[22m\n    \u001b[94mworkspace\u001b[39m \u001b[1ma\u001b[22m from the root project",
+    "explain nocolor shallow": "a@1.0.0\na\n  a@1.0.0\n  node_modules/a\n    workspace a from the root project",
+    "print color": "\u001b[94ma@1.0.0\u001b[39m\u001b[2m\u001b[22m\n\u001b[2ma\u001b[22m",
+    "print nocolor": "a@1.0.0\na"
+  }
+}

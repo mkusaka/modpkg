@@ -308,8 +308,8 @@ remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 4,485 of 4,730, leaving 245 unmapped.
-248 dynamic sites have 2,672 reviewed cases tracked separately. The
+literal count is 4,493 of 4,730, leaving 237 unmapped.
+266 dynamic sites have 2,725 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 28 exercise direct assertions
 and 4 are helpers in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
@@ -366,7 +366,7 @@ an existing tree and linked store reuse. Explicitly trusted JavaScript
 extension files have a separate library loader and an install API.
 The latter returns a public v4 lock to the caller and preserves the extracted
 manifest. Registry replay verifies original pins before restoring transforms.
-A changed function triggers a fresh resolution. Linked replay is still open. The CLI does not automatically
+A changed function triggers a fresh resolution. The linked replay test checks store and link annotations on a full rescan. The CLI does not automatically
 execute these modules. Registry mutation tests for stage use disposable
 loopback servers and exclude production authentication. The Rust command
 parser checks npmrc keys for commands using the shared option parser and
@@ -374,7 +374,8 @@ installation configuration. Other command-specific parsers still need review.
 
 Pruning an ordinary registry tree can recover an absent public lock before
 omitting development dependencies. A fully pruned installation gets an empty
-hidden lock. Partial trees still need hidden lock regeneration. Windows bin
+hidden lock. Partial registry trees reuse public v2/v3 lock metadata only when the retained
+packages match. Linked trees and mismatched declarations remain uncached. Windows bin
 cleanup preserves unrelated files, including foreign plain .cmd files.
 
 Git executable discovery uses absolute PATH entries and looks for git.exe

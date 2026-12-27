@@ -28,13 +28,14 @@ pub fn matches_origin(spec: &PackageSpec, resolved: &str) -> bool {
 /// Resolve the first download from an explicit root URL. Compute the lock SRI
 /// from the actual archive, ignoring any integrity declared inside it.
 pub fn manifest(config: &Config, spec: &PackageSpec) -> Result<Value, String> {
-    manifest_with_pin(config, spec, None)
+    manifest_with_pin(config, spec, None, &[])
 }
 
 fn manifest_with_pin(
     config: &Config,
     spec: &PackageSpec,
     pin: Option<&str>,
+    headers: &[(&str, &str)],
 ) -> Result<Value, String> {
     let resolved = spec
         .fetch_spec
@@ -44,11 +45,15 @@ fn manifest_with_pin(
     if let Some(pin) = pin {
         // The same source policy applies before a cache hit or a network
         // request. Read the manifest only from verified archive bytes.
-        let data = tarball(config, resolved, pin).map_err(|e| e.to_string())?;
+        allowed(config, resolved).map_err(|e| e.to_string())?;
+        let data = verified_download(config, resolved, pin, true, headers)
+            .and_then(VerifiedContent::into_bytes)
+            .map_err(|e| e.to_string())?;
         return super::file::manifest_from_bytes(Path::new("."), &data, resolved);
     }
     allowed(config, resolved).map_err(|e| e.to_string())?;
-    let data = get_remote(resolved, config).map_err(|e| e.to_string())?;
+    let data = modpkg_npm_registry_fetch::get_remote_with_headers(resolved, config, headers)
+        .map_err(|e| e.to_string())?;
     let pkg = super::file::manifest_from_bytes(Path::new("."), &data, resolved)?;
     let sri = Integrity::parse(
         pkg["integrity"]
@@ -67,6 +72,7 @@ pub struct RemoteFetcher<'a> {
     spec: &'a PackageSpec,
     metadata: Option<Value>,
     pin: Option<String>,
+    headers: &'a [(&'a str, &'a str)],
 }
 
 impl<'a> RemoteFetcher<'a> {
@@ -76,7 +82,17 @@ impl<'a> RemoteFetcher<'a> {
             spec,
             metadata: None,
             pin: None,
+            headers: &[],
         }
+    }
+
+    /// Attach public diagnostics only to this direct request. The transport
+    /// validates fields against an allowlist and requires the caller to set
+    /// a registry matching the target's origin and path explicitly.
+    pub fn with_headers(mut self, headers: &'a [(&'a str, &'a str)]) -> Self {
+        self.metadata = None;
+        self.headers = headers;
+        self
     }
 
     /// Reuse the content-addressed archive across fetchers when the caller
@@ -89,7 +105,8 @@ impl<'a> RemoteFetcher<'a> {
 
     pub fn manifest(&mut self) -> Result<&Value, String> {
         if self.metadata.is_none() {
-            let mut doc = manifest_with_pin(self.config, self.spec, self.pin.as_deref())?;
+            let mut doc =
+                manifest_with_pin(self.config, self.spec, self.pin.as_deref(), self.headers)?;
             doc["_id"] = format!(
                 "{}@{}",
                 doc["name"].as_str().unwrap(),
@@ -348,7 +365,7 @@ pub fn extract(
 /// Resolve an explicitly authorized, integrity-pinned remote dependency.
 pub fn verified_remote(config: &Config, url: &str, sri: &str) -> io::Result<VerifiedContent> {
     allowed(config, url)?;
-    verified_download(config, url, sri, true)
+    verified_download(config, url, sri, true, &[])
 }
 
 /// Apply the same host and origin checks as registry_download before any
@@ -371,7 +388,7 @@ fn verified_origin(
     sri: &str,
 ) -> io::Result<VerifiedContent> {
     if modpkg_npm_registry_fetch::in_registry(registry, url) {
-        verified_download(config, url, sri, false)
+        verified_download(config, url, sri, false, &[])
     } else if config.get("allow-remote") == Some("all") {
         verified_remote(config, url, sri)
     } else {
@@ -387,6 +404,7 @@ fn verified_download(
     url: &str,
     sri: &str,
     remote: bool,
+    headers: &[(&str, &str)],
 ) -> io::Result<VerifiedContent> {
     let key = Integrity::parse(sri)?;
     let cache = config.cache();
@@ -411,7 +429,9 @@ fn verified_download(
     if let Some(data) = cached()? {
         return Ok(data);
     }
-    let (mut data, _) = modpkg_npm_registry_fetch::get_verified_archive(url, config, remote, &key)?;
+    let (mut data, _) = modpkg_npm_registry_fetch::get_verified_archive_with_headers(
+        url, config, remote, &key, headers,
+    )?;
     // Only the verified content address is stored, never the URL or headers.
     data.publish(&cache)?;
     Ok(data)

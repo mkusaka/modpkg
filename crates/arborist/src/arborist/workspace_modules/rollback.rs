@@ -146,3 +146,41 @@ fn unexpected_current_directory_survives_a_failed_restore() {
     assert!(backup(root).join("old").is_file());
     assert!(!root.join("node_modules/old").exists());
 }
+
+// npm/cli rebuild.js:1156, "restoration fails". npm retires a single
+// link. This transaction retires its enclosing node_modules directory.
+#[test]
+fn failed_upgrade_preserves_retired_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let stage = root.join("stage");
+    let old = root.join("previous");
+    let new = root.join("upgrade");
+    let link = root.join("node_modules/dep");
+    fs::create_dir(&old).unwrap();
+    fs::create_dir(&new).unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    fs::create_dir_all(stage.join("node_modules")).unwrap();
+    symlink(&old, &link);
+    symlink(&new, &stage.join("node_modules/dep"));
+    let original = link.read_link().unwrap();
+    let manifest = root.join("package.json");
+    let lock = root.join("package-lock.json");
+    let before = r#"{"name":"project","dependencies":{"dep":"1.0.0"}}"#;
+    let data = r#"{"lockfileVersion":3,"packages":{"node_modules/dep":{"version":"1.0.0"}}}"#;
+    fs::write(&manifest, before).unwrap();
+    fs::write(&lock, data).unwrap();
+    let err = publish(root, &stage, &BTreeSet::new(), || {
+        assert_eq!(link.canonicalize().unwrap(), new.canonicalize().unwrap());
+        // The new installation cannot move back to its original staging
+        // directory, so the retired link must remain available for recovery.
+        fs::create_dir(stage.join("node_modules")).unwrap();
+        rejected()
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    assert!(err.message.contains("ESTRICTALLOWSCRIPTS"));
+    assert_eq!(backup(root).join("dep").read_link().unwrap(), original);
+    assert_eq!(fs::read_to_string(manifest).unwrap(), before);
+    assert_eq!(fs::read_to_string(lock).unwrap(), data);
+}

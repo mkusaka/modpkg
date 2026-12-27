@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, io};
 /// mark known public literals as visible, never approve arbitrary arguments.
 pub trait Runtime {
     fn set_title(&mut self, title: &str);
+    fn info(&mut self, _message: &str) {}
     fn verbose(&mut self, key: &str, value: &str);
 
     /// A short public identifier (e.g. a command, token label or username)

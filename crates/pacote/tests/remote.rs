@@ -30,9 +30,17 @@ fn config(d: &Path, url: &str, allow: &str, offline: bool) -> Config {
     Config::load_from(d, &env, &opts, None).unwrap()
 }
 
-fn serve(data: Vec<u8>, status: &'static str) -> (String, std::thread::JoinHandle<()>) {
+fn serve(data: Vec<u8>, status: &'static str) -> (String, std::thread::JoinHandle<String>) {
+    serve_path("/example.tgz", data, status)
+}
+
+fn serve_path(
+    path: &'static str,
+    data: Vec<u8>,
+    status: &'static str,
+) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/example.tgz", listener.local_addr().unwrap());
+    let url = format!("http://{}{path}", listener.local_addr().unwrap());
     let join = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut buffer = [0; 4096];
@@ -43,15 +51,24 @@ fn serve(data: Vec<u8>, status: &'static str) -> (String, std::thread::JoinHandl
             n += count;
         }
         let request = String::from_utf8_lossy(&buffer[..n]).to_ascii_lowercase();
-        assert!(request.starts_with("get /example.tgz "));
+        assert!(request.starts_with(&format!("get {path} ")));
         assert!(!request.contains("authorization") && !request.contains("fixture-secret"));
+        let content_type = if path == "/404" {
+            "application/json"
+        } else {
+            "application/octet-stream"
+        };
         write!(
             stream,
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nCache-Control: max-age=432000\r\n\
+             Accept-Ranges: bytes\r\nETag: \"a2177e7d2ad8d263e6c38e6fe8dd6f79\"\r\n\
+             Last-Modified: Sat, 26 May 2018 16:03:07 GMT\r\nVary: Accept-Encoding\r\n\
+             Content-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             data.len()
         )
         .unwrap();
         stream.write_all(&data).unwrap();
+        request
     });
     (url, join)
 }
@@ -186,7 +203,7 @@ fn known_integrity() {
 fn missing_tarball() {
     let d = tempfile::tempdir().unwrap();
     let body = json!({"error":"not found"});
-    let (url, server) = serve(body.to_string().into_bytes(), "404 Not Found");
+    let (url, server) = serve_path("/404", body.to_string().into_bytes(), "404 Not Found");
     let cfg = config(d.path(), &url, "root", false);
     let err = modpkg_pacote::remote::extract(&cfg, &url, None, d.path()).unwrap_err();
     server.join().unwrap();
@@ -206,7 +223,7 @@ fn not_a_tarball() {
     let d = tempfile::tempdir().unwrap();
     let mut body = b"this is lovely data but not a tarball".to_vec();
     body.resize(body.len() + 2048, 0);
-    let (url, server) = serve(body, "200 OK");
+    let (url, server) = serve_path("/not-tgz", body, "200 OK");
     let cfg = config(d.path(), &url, "root", false);
     let err = modpkg_pacote::remote::extract(&cfg, &url, None, d.path()).unwrap_err();
     server.join().unwrap();
@@ -335,4 +352,110 @@ fn pinned_packument_is_reused_across_remote_fetchers() {
     let denied = config(dir.path(), &url, "none", true);
     let mut blocked = RemoteFetcher::new(&denied, &named).with_integrity(pin);
     assert!(blocked.manifest().unwrap_err().contains("EALLOWREMOTE"));
+}
+
+// test/remote.js:18. Each case owns a loopback listener with one request,
+// including /404 and /not-tgz above. The timeout case never sends a response.
+#[test]
+fn start_server() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, server) = serve_path("/abbrev.tgz", ABBREV.to_vec(), "200 OK");
+    let cfg = config(tmp.path(), &url, "root", false);
+    let data = modpkg_npm_registry_fetch::get_remote(&url, &cfg).unwrap();
+    let log = server.join().unwrap();
+    assert!(log.starts_with("get /abbrev.tgz "));
+    assert_eq!(data, ABBREV);
+    let pin = modpkg_ssri::from_data(ABBREV, "sha512").unwrap();
+    pin.check_data(&data).unwrap();
+}
+
+fn diagnostics_config(root: &Path, registry: &str) -> Config {
+    let env = BTreeMap::from([
+        ("HOME".into(), root.display().to_string()),
+        ("PREFIX".into(), root.display().to_string()),
+    ]);
+    let opts = BTreeMap::from([
+        ("registry".into(), registry.into()),
+        ("allow-remote".into(), "root".into()),
+        ("cache".into(), root.join("cache").display().to_string()),
+        ("fetch-retries".into(), "0".into()),
+        ("fetch-timeout".into(), "2000".into()),
+        ("npm-session".into(), "ambient-session".into()),
+        ("scope".into(), "@ambient".into()),
+    ]);
+    Config::load_from(root, &env, &opts, None).unwrap()
+}
+
+// test/remote.js:53. Preserve the native user agent. Replaying a remote
+// archive in another fetcher continues to require an explicit content pin.
+#[test]
+fn direct_packument_request_metadata() {
+    use modpkg_pacote::RemoteFetcher;
+    let headers = [
+        ("npm-session", "foobarbaz"),
+        ("npm-scope", "@npmcli"),
+        ("not-referer", "http://example.com"),
+    ];
+    for pinned in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (url, server) = serve_path("/abbrev.tgz", ABBREV.to_vec(), "200 OK");
+        let registry = url.strip_suffix("abbrev.tgz").unwrap();
+        let cfg = diagnostics_config(tmp.path(), registry);
+        let anonymous = resolve(None, &url, tmp.path()).unwrap();
+        let mut first = RemoteFetcher::new(&cfg, &anonymous).with_headers(&headers);
+        let pin = modpkg_ssri::from_data(ABBREV, "sha512")
+            .unwrap()
+            .to_string();
+        if pinned {
+            first = first.with_integrity(&pin);
+        }
+        let pack = first.packument("latest").unwrap();
+        let request = server.join().unwrap();
+        for (name, value) in headers {
+            assert!(request.contains(&format!("\r\n{name}: {value}\r\n")));
+        }
+        assert!(!request.contains("ambient"));
+        assert!(request.contains("\r\npacote-req-type: tarball\r\n"));
+        assert!(request.contains(&format!("\r\npacote-pkg-id: remote:{url}\r\n")));
+        assert!(request.contains("\r\naccept: */*\r\n"));
+        assert_eq!(pack["versions"]["1.1.1"]["dist"]["integrity"], pin);
+        let named = resolve(Some("abbrev"), &url, tmp.path()).unwrap();
+        let mut again = RemoteFetcher::new(&cfg, &named).with_integrity(&pin);
+        assert_eq!(again.packument("latest").unwrap(), pack);
+    }
+}
+
+#[test]
+fn direct_metadata_is_scoped_and_restricted() {
+    use modpkg_npm_registry_fetch::get_remote_with_headers;
+    use std::io::ErrorKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let registry = format!("http://{}/team/", listener.local_addr().unwrap());
+    let cfg = diagnostics_config(tmp.path(), &registry);
+    let url = format!("{registry}abbrev.tgz");
+    for field in [
+        ("authorization", "private"),
+        ("cookie", "private"),
+        ("host", "example.com"),
+        ("npm-session", "value\r\nother: data"),
+        ("traceparent", "bad value"),
+    ] {
+        let err = get_remote_with_headers(&url, &cfg, &[field]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert!(!err.to_string().contains(field.1));
+    }
+    let field = ("npm-session", "explicit");
+    let duplicate = get_remote_with_headers(&url, &cfg, &[field, field]).unwrap_err();
+    assert_eq!(duplicate.kind(), ErrorKind::PermissionDenied);
+    for other in [
+        url.replace("/team/", "/teammate/"),
+        url.replace("/team/", "/team/%2f/"),
+        url.replace("127.0.0.1", "localhost"),
+    ] {
+        let err = get_remote_with_headers(&other, &cfg, &[field]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    }
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }

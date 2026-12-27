@@ -19,6 +19,7 @@ fn style(value: &str, kind: &str, color: bool) -> String {
         "peer" => ("95", "39"),
         "workspace" => ("94", "39"),
         "overridden" => ("2", "22"),
+        "path" => ("1", "22"),
         "bundled" => ("4m\x1b[36", "39m\x1b[24"),
         _ => return value.to_owned(),
     };
@@ -130,7 +131,14 @@ impl Renderer {
         }
         let name = field(value, "name");
         let spec = field(value, "spec");
-        let mut dep = format!("{name}@\"{spec}\"");
+        let mut dep = if kind == "workspace" {
+            let target = std::path::Path::new(spec.strip_prefix("file:").unwrap_or(spec));
+            let root = std::path::Path::new(field(&value["from"], "location"));
+            let path = target.strip_prefix(root).unwrap_or(target);
+            style(&path.to_string_lossy(), "path", self.color)
+        } else {
+            format!("{name}@\"{spec}\"")
+        };
         if value["overridden"] == true {
             parts.push(style("overridden", "overridden", self.color));
             dep.push_str(&format!(" (was \"{}\")", field(value, "rawSpec")));
@@ -138,8 +146,35 @@ impl Renderer {
         parts.push(dep);
         parts.push("from".into());
         parts.push(self.origin(&value["from"], depth));
-        parts.join(" ")
+        let mut message = parts.join(" ");
+        let repair = &value["packageExtensions"];
+        if repair.is_object() {
+            let selector = field(repair, "selector");
+            let section = field(repair, "field");
+            let label = format!(" (added by packageExtensions[\"{selector}\"].{section}.{name})");
+            message.push_str(&style(&label, "overridden", self.color));
+        }
+        let extension = &value["npmExtension"];
+        if extension.is_object() {
+            let point = field(extension, "extensionPoint");
+            let section = field(extension, "field");
+            let label = format!(" (changed by .npm-extension {point} {section}.{name})");
+            message.push_str(&style(&label, "overridden", self.color));
+        }
+        message
     }
+}
+
+/// Render a standalone dependency. At depth zero this is npm's printNode,
+/// with neither dependents nor incoming links expanded.
+pub fn explain_node(node: &Value, color: bool, depth: usize) -> String {
+    let mut renderer = Renderer {
+        color,
+        active: HashSet::new(),
+        full: depth == usize::MAX,
+    };
+    let rendered = renderer.node(node, depth.min(128));
+    crate::error_message::terminal(&rendered).into_owned()
 }
 
 /// Limit recursion independently of the maximum number of edges displayed.

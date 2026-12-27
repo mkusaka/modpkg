@@ -13,7 +13,12 @@ fn io_error(e: io::Error) -> Error {
 impl Arborist {
     /// Omission applies to disk only. Recompute reachability from the public
     /// lock so an omitted dev tree survives even when it was never installed.
-    fn prune_lock(&self, root: &Path, actual: &Tree) -> Result<Option<LockfileEditor>, Error> {
+    fn prune_lock(
+        &self,
+        root: &Path,
+        actual: &Tree,
+        baseline: &mut Option<Tree>,
+    ) -> Result<Option<LockfileEditor>, Error> {
         let shrinkwrap = root.join("npm-shrinkwrap.json");
         if !self.save || self.linked || shrinkwrap.try_exists().map_err(io_error)? {
             return Ok(None);
@@ -97,6 +102,7 @@ impl Arborist {
                 }
             }
         }
+        *baseline = Some(tree);
         Ok(changed.then_some(editor))
     }
 
@@ -143,10 +149,11 @@ impl Arborist {
         if dry_run {
             return Ok(removals);
         }
+        let mut baseline = None;
         let lock = if removals.is_empty() && !root.join("package-lock.json").is_file() {
             None
         } else {
-            self.prune_lock(&root, &tree)?
+            self.prune_lock(&root, &tree, &mut baseline)?
         };
         if removals.is_empty() {
             if let Some(editor) = lock {
@@ -206,9 +213,17 @@ impl Arborist {
             Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             _ => false,
         };
-        let cache = if cacheable && tree.inventory.iter().len() == removals.len() + 1 {
+        let data = if !cacheable {
+            None
+        } else if tree.inventory.iter().len() == removals.len() + 1 {
             let inert = removals.iter().cloned().collect();
-            let data = tree.hidden_lockfile_for(&flags, &inert)?;
+            Some(tree.hidden_lockfile_for(&flags, &inert)?)
+        } else {
+            baseline
+                .as_ref()
+                .and_then(|ideal| ideal.pruned_hidden(&tree, &removals))
+        };
+        let cache = if let Some(data) = data {
             let reference = fs::read(root.join("package.json")).map_err(io_error)?;
             Some((data, reference))
         } else {
@@ -221,6 +236,49 @@ impl Arborist {
 }
 
 impl Tree {
+    // Retain source metadata only from the validated public v2/v3 lock.
+    // Never copy _resolved or _integrity out of installed package manifests.
+    fn pruned_hidden(&self, actual: &Tree, removals: &[String]) -> Option<serde_json::Value> {
+        let flags = self.calc_dep_flags(Flags::default());
+        let mut inert = indexmap::IndexSet::new();
+        for (loc, _) in self.inventory.iter() {
+            if !loc.is_empty()
+                && (actual.inventory.get(loc).is_none()
+                    || removals.binary_search_by(|s| s.as_str().cmp(loc)).is_ok())
+            {
+                inert.insert(loc.to_owned());
+            }
+        }
+        for (loc, installed) in actual.inventory.iter() {
+            if loc.is_empty() || removals.binary_search_by(|s| s.as_str().cmp(loc)).is_ok() {
+                continue;
+            }
+            let locked = self.inventory.get(loc)?;
+            if flags[loc].extraneous
+                || locked.version.is_none()
+                || installed.version != locked.version
+                || installed.package_name() != locked.package_name()
+                || !locked.errors.is_empty()
+                || locked.has_install_script() != installed.has_install_script()
+                || modpkg_bin_links::bins(&locked.package)
+                    != modpkg_bin_links::bins(&installed.package)
+            {
+                return None;
+            }
+            for key in [
+                "dependencies",
+                "optionalDependencies",
+                "peerDependencies",
+                "peerDependenciesMeta",
+            ] {
+                if !crate::diff::same_declarations(&installed.package[key], &locked.package[key]) {
+                    return None;
+                }
+            }
+        }
+        self.hidden_lockfile_for(&flags, &inert).ok()
+    }
+
     // Keep shared providers reached from the root without passing through a
     // workspace, independently of the original tree's omission flags.
     fn non_workspace_closure(&self) -> HashSet<&str> {

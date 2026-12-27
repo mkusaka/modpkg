@@ -1,0 +1,3 @@
+[
+  ["pacote", "test/git.js", 607, "include .gitignore in hosted tarballs for preparation", "tests/git.rs::hosted_archive_preserves_gitignore_for_preparation"]
+]

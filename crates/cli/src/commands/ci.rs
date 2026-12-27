@@ -785,7 +785,12 @@ pub(super) fn reify_selected(
             }
         }
     }
-    let audit = if !dry && command == "ci" {
+    // Install advisory reporting is opt-in. A report never changes the
+    // success of the install, even at a low audit threshold.
+    let requested = command == "install"
+        && cfg.source("audit") == Some(modpkg_config::Source::Cli)
+        && cfg.get("audit") == Some("true");
+    let audit = if !dry && (command == "ci" || requested) {
         super::audit::installation(cfg, &tree)
     } else {
         None

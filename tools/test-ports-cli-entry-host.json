@@ -1,0 +1,6 @@
+[
+  ["cli", "test/index.js", 12, "loading as main module will load the cli", "tests/bin_cli.rs::index_loads_cli"],
+  ["cli", "test/lib/cli.js", 4, "returns cli-entry function", "tests/entry_host.rs::returns_entry_value"],
+  ["cli", "test/lib/cli/entry.js", 39, "print the version ", "tests/entry_host.rs::root_startup"],
+  ["cli", "test/lib/cli/entry.js", 55, "calling with --versions calls npm version with no args", "tests/entry_host.rs::versions_startup"]
+]

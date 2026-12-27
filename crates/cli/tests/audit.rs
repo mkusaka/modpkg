@@ -73,6 +73,10 @@ fn prerequisites() {
 }
 
 fn registry(response: &str, level: &str) -> Output {
+    audit_output(response, level, true)
+}
+
+fn audit_output(response: &str, level: &str, json: bool) -> Output {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     project(d);
@@ -111,10 +115,11 @@ fn registry(response: &str, level: &str) -> Output {
         assert_eq!(data, json!({"example":["1.2.0","2.0.0"]}));
         write!(input.get_mut(),"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
     });
-    let out = invoke(
-        d,
-        &["audit", "--omit=dev", "--json", "--audit-level", level],
-    );
+    let mut flags = vec!["audit", "--omit=dev", "--audit-level", level];
+    if json {
+        flags.push("--json");
+    }
+    let out = invoke(d, &flags);
     assert!(
         !out.stdout.is_empty() || String::from_utf8_lossy(&out.stderr).contains("EAUDIT"),
         "{out:?}"
@@ -362,4 +367,84 @@ fn release_age_blocks_repair_once() {
     assert_eq!(detail["fixBlockedByReleaseAge"]["version"], "0.5.5");
     assert_eq!(fs::read_to_string(path).unwrap(), lock.to_string());
     worker.join().unwrap();
+}
+
+// npm/cli test/lib/utils/reify-output.js:287,301. The same synthetic
+// advisory fails a dedicated audit, but only informs an explicit install.
+fn low_advisory() -> Value {
+    json!({"example":[{
+        "id":17,"title":"Synthetic advisory","severity":"low",
+        "vulnerable_versions":"<2.0.0","url":"https://example.invalid/17"
+    }]})
+}
+
+#[test]
+fn audit_sets_exit_status() {
+    for json in [true, false] {
+        let output = audit_output(&low_advisory().to_string(), "low", json);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        if json {
+            let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(data["metadata"]["vulnerabilities"]["low"], 1);
+        } else {
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 low severity vulnerability")
+            );
+        }
+    }
+}
+
+#[path = "support/registry.rs"]
+mod loopback;
+
+#[test]
+fn install_keeps_success_status() {
+    for json in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        fs::write(
+            root.join(".npmrc"),
+            format!("registry={base}\naudit-level=low\nfetch-retries=0\nfetch-timeout=3000\n"),
+        )
+        .unwrap();
+        fs::create_dir(root.join("dep")).unwrap();
+        fs::write(
+            root.join("dep/package.json"),
+            r#"{"name":"example","version":"1.2.0"}"#,
+        )
+        .unwrap();
+        let pack = invoke(root, &["pack", "./dep", "--ignore-scripts", "--offline"]);
+        assert!(pack.status.success(), "{pack:?}");
+        let bytes = fs::read(root.join("example-1.2.0.tgz")).unwrap();
+        let digest = modpkg_ssri::from_data(&bytes, "sha512").unwrap().to_string();
+        let sri = modpkg_ssri::Integrity::parse(&digest).unwrap();
+        modpkg_cacache::write(&root.join("cache/_cacache"), &sri, &bytes).unwrap();
+        let pkg = json!({"name":"root","version":"1.0.0","dependencies":{"example":"1.2.0"}});
+        let lock = json!({"lockfileVersion":3,"requires":true,"packages":{
+            "":pkg,"node_modules/example":{
+                "version":"1.2.0","integrity":digest,
+                "resolved":format!("{base}example/-/example-1.2.0.tgz")
+            }
+        }});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        let worker = loopback::serve(listener, vec![("200 OK", low_advisory())]);
+        let mut args = vec!["install", "--ignore-scripts", "--audit", "--registry", &base];
+        if json {
+            args.push("--json");
+        }
+        let output = invoke(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        let requests = worker.join().unwrap();
+        assert_eq!(requests[0].0, "POST /-/npm/v1/security/advisories/bulk");
+        assert_eq!(requests[0].1, json!({"example":["1.2.0"]}));
+        if json {
+            let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(data["audit"]["vulnerabilities"]["low"], 1);
+        } else {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("found 1 vulnerability"));
+        }
+    }
 }

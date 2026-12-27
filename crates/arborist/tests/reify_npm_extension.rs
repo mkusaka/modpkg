@@ -34,6 +34,17 @@ fn trusted(root: &Path) -> Result<NpmExtension, Error> {
 fn install(
     root: &Path,
     format: &str,
+    pkg: Value,
+    ignore: bool,
+    mismatch: bool,
+) -> Result<(Tree, Value), Error> {
+    install_with(Arborist::new(root), root, format, pkg, ignore, mismatch)
+}
+
+fn install_with(
+    arb: Arborist,
+    root: &Path,
+    format: &str,
     mut pkg: Value,
     ignore: bool,
     mismatch: bool,
@@ -49,7 +60,8 @@ fn install(
     if !ignore {
         extension = trusted(root)?;
     }
-    Arborist::new(root).reify_with_extension(
+    let expects_bar = !ignore || pkg["packageExtensions"]["foo@1"]["dependencies"]["bar"].is_string();
+    arb.reify_with_extension(
         pkg,
         &mut extension,
         Default::default(),
@@ -57,7 +69,7 @@ fn install(
             let name = &edge.name;
             let version = match name.as_str() {
                 "foo" => "1.0.0",
-                "bar" if !ignore => "1.2.3",
+                "bar" if expects_bar => "1.2.3",
                 "baz" => "3.0.0",
                 _ => panic!("unexpected request {name}"),
             };
@@ -269,4 +281,70 @@ fn replay_checks_original_pin() {
     let err = install(root, "cjs", json!({}), false, false).unwrap_err();
     assert_eq!(err.code, "EINTEGRITY");
     assert!(root.join("node_modules/bar/package.json").is_file());
+}
+
+fn check_strategy_edges(transform: bool) {
+    for strategy in ["hoisted", "nested", "shallow", "linked"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let arb = Arborist::new(root).with_install_strategy(strategy.parse().unwrap());
+        let pkg = if transform {
+            json!({})
+        } else {
+            json!({"packageExtensions":{"foo@1":{"dependencies":{"bar":"^1.0.0"}}}})
+        };
+        let (tree, _) = install_with(arb, root, "cjs", pkg, !transform, false).unwrap();
+        let foo = tree.inventory.get("node_modules/foo").unwrap();
+        let edge = &foo.edges_out["bar"];
+        assert!(tree.edge_valid(edge), "{strategy}");
+        let bar = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
+        assert_eq!(bar.version.as_deref(), Some("1.2.3"), "{strategy}");
+        let local = root.join("node_modules/foo/node_modules/bar/package.json");
+        let target = if local.is_file() {
+            local
+        } else {
+            root.join("node_modules/bar/package.json")
+        };
+        let manifest: Value = serde_json::from_slice(&fs::read(target).unwrap()).unwrap();
+        assert_eq!(manifest["version"], "1.2.3", "{strategy}");
+    }
+}
+
+#[test]
+fn transform_install_strategies() {
+    check_strategy_edges(true);
+}
+
+#[test]
+fn declarative_install_strategies() {
+    check_strategy_edges(false);
+}
+
+#[test]
+fn linked_provenance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let linked = || Arborist::new(root).with_install_strategy("linked".parse().unwrap());
+    let field = "npmExtensionApplied";
+    let meta = json!({"extensionPoint":"transformManifest","dependencies":["bar"]});
+    for _ in 0..2 {
+        let (tree, lock) = install_with(linked(), root, "cjs", json!({}), false, false).unwrap();
+        let foo = tree.inventory.get("node_modules/foo").unwrap();
+        assert_eq!(foo.package[field], meta);
+        let hidden = read(root, "node_modules/.package-lock.json");
+        let packages = &hidden["packages"];
+        let link = &packages["node_modules/foo"];
+        assert_eq!(link["link"], true);
+        let target = link["resolved"].as_str().unwrap();
+        assert_eq!(packages[target][field], meta);
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    }
+    fs::remove_file(root.join("node_modules/.package-lock.json")).unwrap();
+    let actual = linked()
+        .load_actual_with_extension(&mut trusted(root).unwrap())
+        .unwrap();
+    let link = actual.inventory.get("node_modules/foo").unwrap();
+    let target = actual.inventory.get(link.target.as_deref().unwrap()).unwrap();
+    assert_eq!(link.package[field], meta);
+    assert_eq!(target.package[field], meta);
 }

@@ -1,5 +1,8 @@
 //! Ports from npm/cli workspaces/arborist/test/arborist/rebuild.js.
+#[path = "support/native_stub.rs"]
+mod native;
 use modpkg_arborist::{Arborist, ReifyOptions};
+use native::{assert_native, native_stub};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
@@ -164,50 +167,6 @@ fn denied_bin_survives_strict_rebuild() {
         .unwrap_err();
     assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
     assert!(!dep.join("marker").exists());
-}
-
-// Shadow node-gyp with a local recorder. No compilation or network access.
-fn native_stub(dir: &Path) {
-    fs::write(dir.join("binding.gyp"), "{}").unwrap();
-    fs::write(
-        dir.join("probe.js"),
-        r#"const env = process.env
-        const keys = ['dev', 'optional', 'peer', 'dev_optional', 'integrity', 'resolved', 'json']
-        const pkg = Object.fromEntries(keys.map(k => [k, env['npm_package_' + k] ?? null]))
-        require('fs').writeFileSync('probe.json', JSON.stringify({
-            args: process.argv.slice(2), event: env.npm_lifecycle_event,
-            script: env.npm_lifecycle_script, pkg
-        }))"#,
-    )
-    .unwrap();
-    let bin = dir.join("node_modules/.bin");
-    fs::create_dir_all(&bin).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let shim = bin.join("node-gyp");
-        fs::write(&shim, "#!/bin/sh\nexec node probe.js \"$@\"\n").unwrap();
-        fs::set_permissions(shim, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        let shim = "@node probe.js %*\r\n";
-        fs::write(bin.join("node-gyp.cmd"), shim).unwrap();
-        fs::write(dir.join("node-gyp.cmd"), shim).unwrap();
-    }
-}
-
-fn assert_native(dir: &Path) {
-    let raw = fs::read(dir.join("probe.json")).unwrap();
-    let probe: Value = serde_json::from_slice(&raw).unwrap();
-    assert_eq!(probe["args"], json!(["rebuild"]));
-    assert_eq!(probe["event"], "install");
-    assert_eq!(probe["script"], "node-gyp rebuild");
-    let path = Path::new(probe["pkg"]["json"].as_str().unwrap());
-    assert_eq!(
-        path.canonicalize().unwrap(),
-        dir.join("package.json").canonicalize().unwrap()
-    );
 }
 
 #[test]

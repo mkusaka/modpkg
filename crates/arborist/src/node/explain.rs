@@ -156,7 +156,12 @@ impl<'a> Explainer<'a> {
             let error = origin.tree.edge_error(edge);
             dependents.push(parent.explain_edge(edge, Some(from), error));
         } else {
-            for (source, key) in &node.edges_in {
+            // Virtual graph construction can connect incoming edges in
+            // traversal order. Explain parents in package insertion order,
+            // as if npm had attached each Node to the root in turn.
+            let mut incoming: Vec<_> = node.edges_in.iter().collect();
+            incoming.sort_by_key(|(source, _)| tree.inventory.nodes.get_index_of(source));
+            for (source, key) in incoming {
                 let Some(parent) = tree.inventory.get(source) else {
                     continue;
                 };

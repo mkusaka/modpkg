@@ -328,6 +328,19 @@ impl Layout<'_> {
                     task.manifest["directories"] = Value::Null;
                 }
             }
+            // The isolated reifier creates owner links for bin placement.
+            // They do not enter the dependency script queue by default.
+            // A file: dependency is still subject to the normal review gate.
+            if !self.arb.allow_all_scripts {
+                installed.retain(|task| {
+                    !task.link
+                        || !self
+                            .tree
+                            .inventory
+                            .get(&task.location)
+                            .is_some_and(|node| self.tree.is_workspace(node))
+                });
+            }
             installed.extend(self.owner_task());
             unreviewed = self
                 .tree

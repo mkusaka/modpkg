@@ -873,6 +873,209 @@ mod local_packages {
         }
         check_submodule(base, &url, &head);
     }
+
+    fn origins() -> modpkg_hosted_git_info::HostRegistry {
+        use modpkg_hosted_git_info::{Host, HostRegistry};
+        let mut registry = HostRegistry::default();
+        for provider in ["localhost", "localhostssh"] {
+            registry.add_host(Host {
+                provider,
+                domain: provider,
+                protocols: &["git+https", "git+ssh"],
+                extract: |_| None,
+            });
+        }
+        registry
+    }
+
+    // npm/pacote test/git.js:571,572. Both mock providers use the same
+    // local Git origin, corresponding to the shared daemon in the JS suite.
+    #[test]
+    fn hosted_archive_metadata_and_extraction() {
+        use modpkg_pacote::git::HostedArchive;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let (url, head, package) = create_repo(base);
+        let resolved = format!("{url}#{head}");
+        let data = fs::read(base.join("repo-HEAD.tgz")).unwrap();
+        let integrity = modpkg_ssri::from_data(&data, "sha512").unwrap().to_string();
+        let cfg = Config::default();
+        let registry = origins();
+        let prepare = |dir: &Path, pkg: &Value| -> io::Result<()> {
+            assert_eq!(pkg, &package);
+            let dest = dir.join("node_modules/abbrev");
+            fs::create_dir_all(&dest)?;
+            modpkg_pacote::file::extract(&fs::read(base.join("abbrev.tgz"))?, &dest)?;
+            let mut opts = RunOptions::new(dir, "prepare");
+            opts.cmd = Some("node prepare.js".into());
+            opts.script_shell = Some("/bin/sh".into());
+            assert_eq!(run_script_pkg(&opts, pkg)?.code, 0);
+            Ok(())
+        };
+        // Only the authorized provider snapshot may be used from here.
+        fs::remove_dir_all(base.join("repo")).unwrap();
+        for provider in ["localhost", "localhostssh"] {
+            for prefix in ["repo@", ""] {
+                let raw = format!("{prefix}{provider}:repo/x#{head}");
+                let mut source = GitFetcher::from_hosted_archive(
+                    &cfg,
+                    &registry,
+                    &raw,
+                    |host| {
+                        assert_eq!(host.provider, provider);
+                        assert_eq!(host.project, "x");
+                        assert_eq!(host.user.as_deref(), Some("repo"));
+                        url.strip_prefix("git+").map(str::to_owned)
+                    },
+                    HostedArchive {
+                        resolved: &resolved,
+                        data: &data,
+                        integrity: &integrity,
+                    },
+                    &packlist_with_global,
+                )
+                .unwrap()
+                .with_preparer(&prepare, &packlist_with_global);
+                let manifest = source.manifest().unwrap().clone();
+                let pack = source.packument("latest").unwrap();
+                assert_eq!(pack["name"], "repo");
+                assert_eq!(pack["dist-tags"]["latest"], "1.0.0");
+                let version = &pack["versions"]["1.0.0"];
+                assert!(version["dist"].is_object());
+                let pin = modpkg_ssri::from_data(source.tarball().unwrap(), "sha512")
+                    .unwrap()
+                    .to_string();
+                for doc in [&manifest, version] {
+                    for (key, value) in package.as_object().unwrap() {
+                        assert_eq!(&doc[key], value);
+                    }
+                    assert_eq!(doc["_id"], "repo@1.0.0");
+                    assert_eq!(doc["_resolved"], resolved);
+                    assert_eq!(doc["_integrity"], pin);
+                }
+                let out = tempfile::tempdir().unwrap();
+                source.extract(out.path()).unwrap();
+                assert!(!out.path().join("prepare.js").exists());
+                assert_eq!(
+                    fs::read_to_string(out.path().join("index.js")).unwrap(),
+                    r#"console.log("ok")"#
+                );
+            }
+        }
+    }
+
+    // npm/pacote test/git.js:607. A checkout contains the original ignore
+    // file. Only the final package must exclude it.
+    #[test]
+    fn hosted_archive_preserves_gitignore_for_preparation() {
+        use modpkg_pacote::git::HostedArchive;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let url = local(&repo);
+        add(&repo, ".gitignore", "unused.js\n");
+        add(&repo, "index.js", "module.exports = 42");
+        let pkg = json!({
+            "name":"prepare-requires-gitignore","version":"1.2.3",
+            "scripts":{"prepare":"test -f .gitignore && touch prepare_ran_successfully"}
+        });
+        let head = commit(&repo, &pkg.to_string());
+        git(
+            &repo,
+            &[
+                "archive",
+                "--format=tar.gz",
+                "--prefix=repo/",
+                "-o",
+                "../source.tgz",
+                "HEAD",
+            ],
+        );
+        let bytes = fs::read(tmp.path().join("source.tgz")).unwrap();
+        let digest = modpkg_ssri::from_data(&bytes, "sha512").unwrap().to_string();
+        let cfg = Config::default();
+        let registry = origins();
+        let raw = format!("localhost:foo/y#{head}");
+        let resolved = format!("{url}#{head}");
+        let target = |_: &modpkg_hosted_git_info::GitHost| {
+            url.strip_prefix("git+").map(str::to_owned)
+        };
+        let archive = || HostedArchive {
+            resolved: &resolved,
+            data: &bytes,
+            integrity: &digest,
+        };
+        let mut source = GitFetcher::from_hosted_archive(
+            &cfg,
+            &registry,
+            &raw,
+            target,
+            archive(),
+            &packlist_with_global,
+        )
+        .unwrap();
+        assert!(source.manifest().unwrap_err().contains("ENOTSUP"));
+        let run = |dir: &Path, package: &Value| -> io::Result<()> {
+            assert_eq!(package, &pkg);
+            let mut opts = RunOptions::new(dir, "prepare");
+            opts.script_shell = Some("/bin/sh".into());
+            assert_eq!(run_script_pkg(&opts, package)?.code, 0);
+            Ok(())
+        };
+        let out = tempfile::tempdir().unwrap();
+        source
+            .with_preparer(&run, &packlist_with_global)
+            .extract(out.path())
+            .unwrap();
+        let mut names = fs::read_dir(out.path())
+            .unwrap()
+            .map(|item| item.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, ["index.js", "package.json", "prepare_ran_successfully"]);
+
+        let wrong_origin = format!("{url}-other#{head}");
+        let wrong_commit = format!("{url}#{}", "0".repeat(40));
+        for bad in [&wrong_origin, &wrong_commit] {
+            let result = GitFetcher::from_hosted_archive(
+                &cfg,
+                &registry,
+                &raw,
+                target,
+                HostedArchive {
+                    resolved: bad,
+                    ..archive()
+                },
+                &packlist_with_global,
+            );
+            assert!(matches!(result, Err(e) if e.starts_with("EGITCHECKOUT")));
+        }
+        let corrupt = b"not an archive";
+        let corrupt_digest = modpkg_ssri::from_data(corrupt, "sha512").unwrap().to_string();
+        for pin in [&digest, &corrupt_digest] {
+            let result = GitFetcher::from_hosted_archive(
+                &cfg,
+                &registry,
+                &raw,
+                target,
+                HostedArchive {
+                    data: corrupt,
+                    integrity: pin,
+                    ..archive()
+                },
+                &packlist_with_global,
+            );
+            if pin == &digest {
+                assert!(matches!(result, Err(e) if e.starts_with("EINTEGRITY")));
+            } else {
+                let never = |_: &Path, _: &Value| -> io::Result<()> {
+                    panic!("invalid archive reached preparation")
+                };
+                let mut source = result.unwrap().with_preparer(&never, &packlist_with_global);
+                assert!(source.manifest().is_err());
+            }
+        }
+    }
 }
 
 // npm/pacote test/git.js registers a provider only for these requests.

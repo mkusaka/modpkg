@@ -1,5 +1,6 @@
 //! The preinstall, bins, install and postinstall queues of lib/arborist/rebuild.js.
 mod global_bins;
+mod global_owner;
 mod sibling;
 use crate::{
     script_allowed::is_script_allowed, Arborist, Error, Flags, ReifyOptions, Shrinkwrap, Tree,
@@ -70,6 +71,7 @@ struct Dispatch<'a> {
 #[derive(Default)]
 struct Selection<'a> {
     global_force: Option<bool>,
+    owner_paths: &'a [PathBuf],
     skip_bundles: bool,
     removed: &'a [&'a str],
     payloads: &'a [&'a str],
@@ -416,6 +418,26 @@ impl Tree {
         decision
     }
 
+    // A positive review can acknowledge a lockless registry request by
+    // name. It cannot turn that name into an authenticated execution grant.
+    fn reviewed(&self, task: &Task, policy: &Value, global: bool) -> bool {
+        if self.script_decision(task, policy, global).is_some() {
+            return true;
+        }
+        if task.link || task.flags.extraneous || task.metadata.get("resolved").is_some() {
+            return false;
+        }
+        let Some(node) = self.inventory.get(&task.location) else {
+            return false;
+        };
+        let names = self.registry_package_names(node);
+        let [name] = names.as_slice() else {
+            return false;
+        };
+        node.package_name() == name
+            && crate::install_scripts::omitted_decision(policy, name).is_some()
+    }
+
     pub(super) fn build_queues(
         &self,
         arb: &Arborist,
@@ -492,11 +514,20 @@ impl Tree {
                             .inventory
                             .get(&task.location)
                             .is_some_and(|node| self.is_archive_member(node)));
-                match self.script_decision(&task, policy, global.is_some()) {
-                    _ if arb.allow_all_scripts => run = true,
-                    _ if bundled => (),
-                    Some(allowed) => run = allowed,
-                    None => {
+                if arb.allow_all_scripts {
+                    run = true;
+                } else if !bundled {
+                    let decision = self.script_decision(&task, policy, global.is_some());
+                    run = decision == Some(true);
+                    let review = arb
+                        .strict_review_policy
+                        .as_ref()
+                        .filter(|_| options.strict_allow_scripts);
+                    let reviewed = review.map_or_else(
+                        || decision.is_some(),
+                        |policy| self.reviewed(&task, policy, global.is_some()),
+                    );
+                    if !reviewed {
                         report.unreviewed.push(task.location.clone());
                         report.unreviewed_scripts.push(task.script_details(self));
                     }
@@ -514,17 +545,15 @@ impl Tree {
                 }
                 let source = crate::script_allowed::PolicySource::from_node(&task.metadata);
                 let display = source.trusted_display(&task.manifest);
-                let unnamed = self
-                    .inventory
-                    .get(&task.location)
-                    .filter(|node| node.unnamed_local)
-                    .and_then(|node| node.target.as_deref());
+                let node = self.inventory.get(&task.location);
+                let target = node.and_then(|node| node.target.as_deref());
+                let unnamed = target.filter(|_| node.is_some_and(|node| node.unnamed_local));
                 let name = unnamed
                     .or_else(|| display["name"].as_str())
                     .unwrap_or(&task.location);
                 let version = display["version"].as_str().unwrap_or("");
                 if let Some(mut key) = source.source_key() {
-                    if let Some(target) = unnamed {
+                    if let Some(target) = target.filter(|target| !target.is_empty()) {
                         let relative = format!("file:./{target}");
                         let policy = serde_json::json!({(relative.clone()):true});
                         if source.decision(&policy) == Some(true) {
@@ -778,6 +807,22 @@ impl Arborist {
         self.rebuild_global_filtered_with_force(options, false, selected)
     }
 
+    /// Strict global review may explicitly identify a project's real path
+    /// as owner-managed. This only exempts the owner from review, never its
+    /// dependencies. External execution and bin mutation remain unsupported.
+    pub fn rebuild_global_with_owner_paths(
+        &self,
+        options: ReifyOptions,
+        paths: &[PathBuf],
+    ) -> Result<RebuildReport, Error> {
+        let selection = Selection {
+            global_force: Some(false),
+            owner_paths: paths,
+            ..Default::default()
+        };
+        self.rebuild_at_prefix(options, selection, |_, _| true)
+    }
+
     /// Force applies to the global executable destinations only. It never
     /// changes script permission or the set of selected packages.
     pub fn rebuild_global_filtered_with_force(
@@ -793,6 +838,52 @@ impl Arborist {
         self.rebuild_at_prefix(options, selection, selected)
     }
 
+    // A missing manifest normally prevents rebuilding. The one exception
+    // here is an explicitly denied native install, for an unconstrained
+    // direct dependency with no manifest, no aliases and no link target.
+    // Do not create a task or infer any permission from its directory name.
+    fn denied_native(
+        &self,
+        project: &crate::Node,
+        node: &crate::Node,
+        path: &Path,
+        options: ReifyOptions,
+    ) -> bool {
+        if self.allow_all_scripts
+            || node.target.is_some()
+            || node.location != format!("node_modules/{}", node.name)
+            || !project.edges_out.get(&node.name).is_some_and(|edge| {
+                matches!(edge.kind, crate::EdgeType::Prod | crate::EdgeType::Dev)
+                    && edge.raw_spec == "*"
+                    && edge.spec == edge.raw_spec
+                    && edge.to.as_deref() == Some(node.location.as_str())
+            })
+        {
+            return false;
+        }
+        let policy = self
+            .script_policy
+            .as_ref()
+            .unwrap_or(&project.package["allowScripts"]);
+        let denied = |policy: &Value| {
+            crate::install_scripts::omitted_decision(policy, &node.name) == Some(false)
+        };
+        denied(policy)
+            && (!options.strict_allow_scripts
+                || self.strict_review_policy.as_ref().is_none_or(denied))
+            && path.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            && path
+                .join("package.json")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            && path
+                .join("binding.gyp")
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file())
+            && script_command(&RunOptions::new(path, "install"), &node.package)
+                == Some("node-gyp rebuild")
+    }
+
     fn rebuild_at_prefix(
         &self,
         options: ReifyOptions,
@@ -806,6 +897,16 @@ impl Arborist {
             .transpose()?;
         let (tree, siblings) = match self.load_actual() {
             Ok(tree) => (tree, Default::default()),
+            Err(error)
+                if error.code == "EINVALIDLOCATION"
+                    && global.is_some()
+                    && !selection.owner_paths.is_empty()
+                    && options.strict_allow_scripts
+                    && !self.allow_all_scripts
+                    && !options.ignore_scripts =>
+            {
+                global_owner::scan(self, &root, selection.owner_paths)?
+            }
             Err(error)
                 if error.code == "EINVALIDLOCATION"
                     && global.is_none()
@@ -916,6 +1017,13 @@ impl Arborist {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
             if let Some(error) = node.errors.first() {
+                if error.code == "ENOENT"
+                    && global.is_none()
+                    && !in_bundle
+                    && self.denied_native(project, node, &path, options)
+                {
+                    continue;
+                }
                 // A bundled directory may have been trimmed after extraction.
                 // Without its manifest there are no bins or scripts to rebuild.
                 if error.code == "ENOENT"
@@ -928,6 +1036,10 @@ impl Arborist {
                 return Err(error.clone());
             }
             if let Some(sibling) = siblings.get(location) {
+                if global.is_some() {
+                    // Exact owner path, nested dependencies already reviewed.
+                    continue;
+                }
                 // External links cannot inherit identity or script approval
                 // from a public or hidden lock. Only the explicit bypass or
                 // ignore-scripts path above permits this task.
@@ -1088,7 +1200,14 @@ impl Arborist {
                 flags: flags[loc],
                 link: false,
             };
-            if tree.script_decision(&task, policy, false).is_some() {
+            let review = self
+                .strict_review_policy
+                .as_ref()
+                .filter(|_| options.strict_allow_scripts);
+            if review.map_or_else(
+                || tree.script_decision(&task, policy, false).is_some(),
+                |policy| tree.reviewed(&task, policy, false),
+            ) {
                 continue;
             }
             let safe = super::reify::validate_parents(loc, |_| true).is_ok()

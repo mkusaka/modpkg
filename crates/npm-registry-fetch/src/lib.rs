@@ -339,9 +339,59 @@ pub fn validate_remote_url(raw: &str) -> io::Result<()> {
     Ok(())
 }
 pub fn get_remote(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
-    validate_remote_url(raw)?;
-    request_get(raw, c, true).map(|p| p.0)
+    get_remote_with_headers(raw, c, &[])
 }
+
+/// Allow explicit diagnostic metadata only for direct requests inside the
+/// configured registry. Never derive these values from project settings.
+pub fn get_remote_with_headers(
+    raw: &str,
+    c: &Config,
+    headers: &[(&str, &str)],
+) -> io::Result<Vec<u8>> {
+    validate_remote_url(raw)?;
+    let options = GetOptions::default();
+    request_with_headers(raw, c, true, None, &options, headers, buffered).map(|p| p.0)
+}
+
+fn check_remote_headers(
+    raw: &str,
+    c: &Config,
+    remote: bool,
+    headers: &[(&str, &str)],
+) -> io::Result<()> {
+    if headers.is_empty() {
+        return Ok(());
+    }
+    let denied = || Error::new(ErrorKind::PermissionDenied, "invalid direct download metadata");
+    let registry = c.get("registry").ok_or_else(denied)?;
+    if !remote
+        || c.source("registry") != Some(modpkg_config::Source::Cli)
+        || c.interpolated("registry")
+        || !in_registry(registry, raw)
+        || raw.contains('%')
+    {
+        return Err(denied());
+    }
+    // Only public tracing and attribution fields. No cookies, credentials,
+    // proxy headers, content negotiation, or transport overrides.
+    for (idx, &(name, value)) in headers.iter().enumerate() {
+        if !matches!(
+            name,
+            "npm-session" | "npm-scope" | "not-referer" | "traceparent" | "x-request-id"
+                | "x-correlation-id"
+        ) || value.len() > 1024
+            || value.is_empty()
+            || !value.bytes().all(|b| b.is_ascii_graphic())
+            || value.contains("${")
+            || headers[..idx].iter().any(|(key, _)| *key == name)
+        {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
 fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool)> {
     get_buffered(raw, c, remote, None, &GetOptions::default())
         .map(|(bytes, policy)| (bytes, policy.cacheable))
@@ -357,13 +407,15 @@ fn get_buffered(
     spec: Option<&str>,
     options: &GetOptions<'_>,
 ) -> io::Result<(Vec<u8>, metadata::CachePolicy)> {
-    request_with(raw, c, remote, spec, options, |body| {
-        match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) => Ok(None),
-            Err(_) => Err(Error::other("failed to read registry response")),
-        }
-    })
+    request_with(raw, c, remote, spec, options, buffered)
+}
+
+fn buffered(body: &mut ureq::Body) -> io::Result<Option<Vec<u8>>> {
+    match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) => Ok(None),
+        Err(_) => Err(Error::other("failed to read registry response")),
+    }
 }
 // None requests a retry after a buffered body read failed. A streaming
 // consumer may already have emitted values, so it must never request replay.
@@ -373,8 +425,21 @@ fn request_with<T>(
     remote: bool,
     spec: Option<&str>,
     options: &GetOptions<'_>,
+    consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
+) -> io::Result<(T, metadata::CachePolicy)> {
+    request_with_headers(raw, c, remote, spec, options, &[], consume)
+}
+
+fn request_with_headers<T>(
+    raw: &str,
+    c: &Config,
+    remote: bool,
+    spec: Option<&str>,
+    options: &GetOptions<'_>,
+    headers: &[(&str, &str)],
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, metadata::CachePolicy)> {
+    check_remote_headers(raw, c, remote, headers)?;
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
@@ -404,8 +469,12 @@ fn request_with<T>(
                 );
             }
             if remote {
-                // Direct tarballs never receive credentials or caller-defined
-                // headers. Report only this request's public, validated URL.
+                // Never forward credentials, registry defaults or metadata on redirects.
+                if hop == 0 {
+                    for &(name, value) in headers {
+                        request = request.header(name, value);
+                    }
+                }
                 request = request
                     .header("pacote-req-type", "tarball")
                     .header("pacote-version", env!("CARGO_PKG_VERSION"))
@@ -498,10 +567,21 @@ pub fn get_verified_archive(
     remote: bool,
     pin: &modpkg_ssri::Integrity,
 ) -> io::Result<(modpkg_cacache::VerifiedContent, bool)> {
+    get_verified_archive_with_headers(raw, c, remote, pin, &[])
+}
+
+pub fn get_verified_archive_with_headers(
+    raw: &str,
+    c: &Config,
+    remote: bool,
+    pin: &modpkg_ssri::Integrity,
+    headers: &[(&str, &str)],
+) -> io::Result<(modpkg_cacache::VerifiedContent, bool)> {
     if remote {
         validate_remote_url(raw)?;
     }
-    request_with(raw, c, remote, None, &GetOptions::default(), |body| {
+    let options = GetOptions::default();
+    request_with_headers(raw, c, remote, None, &options, headers, |body| {
         let length = body.content_length();
         let response = body.with_config().limit(256 * 1024 * 1024);
         match modpkg_cacache::VerifiedContent::from_reader(response.reader(), pin, length) {

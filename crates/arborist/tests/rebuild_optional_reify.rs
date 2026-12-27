@@ -133,3 +133,66 @@ fn late_strict_upgrade_preserves_the_old_directory() {
         original.to_string()
     );
 }
+
+// npm/cli workspaces/arborist/test/arborist/rebuild.js:1156. The third
+// case injects a failed restore directly at workspace_modules::publish.
+fn linked_upgrade(broken: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let original = lock("1.0.0", false);
+    write_project(root, &original);
+    let arb = Arborist::new(root).with_install_strategy(InstallStrategy::Linked);
+    arb.reify_with_options(strict(), |_, dest| {
+        let pkg = json!({"name":"dep","version":"1.0.0"});
+        fs::write(dest.join("package.json"), pkg.to_string()).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let link = root.join(DEP);
+    let previous = link.read_link().unwrap();
+    let public = fs::read(root.join("package-lock.json")).unwrap();
+    let manifest = fs::read(root.join("package.json")).unwrap();
+    let hidden = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+    if broken {
+        let target = link.canonicalize().unwrap();
+        assert!(target.starts_with(root.canonicalize().unwrap()));
+        fs::remove_dir_all(target).unwrap();
+    }
+    let next = Shrinkwrap::from_json(lock("2.0.0", false)).unwrap();
+    let ideal = Arborist::load_from_shrinkwrap(next, None).unwrap();
+    let mut extracted = 0;
+    let err = arb
+        .reify_tree(ideal, strict(), |node, dest| {
+            assert_eq!(node.version(), "2.0.0");
+            extracted += 1;
+            let pkg = json!({"name":"dep","version":"2.0.0"});
+            fs::write(dest.join("package.json"), pkg.to_string()).unwrap();
+            fs::write(dest.join("binding.gyp"), "{}").unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(extracted, 1);
+    assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
+    assert_eq!(link.read_link().unwrap(), previous);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
+    assert_eq!(fs::read(root.join("package.json")).unwrap(), manifest);
+    let cache = root.join("node_modules/.package-lock.json");
+    assert_eq!(fs::read(cache).unwrap(), hidden);
+    if broken {
+        assert!(!link.exists());
+    } else {
+        let bytes = fs::read(link.join("package.json")).unwrap();
+        let pkg: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(pkg["version"], "1.0.0");
+    }
+}
+
+#[test]
+fn strict_upgrade_restores_link() {
+    linked_upgrade(false);
+}
+
+#[test]
+fn strict_upgrade_restores_dangling_link() {
+    linked_upgrade(true);
+}

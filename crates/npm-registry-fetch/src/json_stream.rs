@@ -189,6 +189,65 @@ pub fn select(
     .map(|_| ())
 }
 
+/// A dynamically typed input must be a string. A byte buffer is a
+/// separate input kind, even when it contains a partial UTF-8 character.
+pub enum Chunk<'a> {
+    Buffer(&'a [u8]),
+    Value(&'a Value),
+}
+
+#[derive(Debug)]
+pub struct ChunkTypeError;
+
+impl ChunkTypeError {
+    pub fn name(&self) -> &'static str {
+        "TypeError"
+    }
+}
+
+impl fmt::Display for ChunkTypeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Can only parse JSON from string or buffer input")
+    }
+}
+
+impl std::error::Error for ChunkTypeError {}
+
+/// Pull one chunk at a time without concatenating or stringifying input.
+/// Keep invalid input types distinct from malformed JSON documents.
+pub fn select_chunks<'a>(
+    chunks: impl IntoIterator<Item = Chunk<'a>>,
+    path: &[Selector<'_>],
+    emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    struct Reader<'a, I> {
+        chunks: I,
+        pending: &'a [u8],
+    }
+
+    impl<'a, I: Iterator<Item = Chunk<'a>>> io::Read for Reader<'a, I> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            while self.pending.is_empty() && !buf.is_empty() {
+                self.pending = match self.chunks.next() {
+                    Some(Chunk::Buffer(bytes)) => bytes,
+                    Some(Chunk::Value(Value::String(text))) => text.as_bytes(),
+                    Some(Chunk::Value(_)) => {
+                        return Err(io::Error::new(io::ErrorKind::InvalidInput, ChunkTypeError));
+                    }
+                    None => return Ok(0),
+                };
+            }
+            io::Read::read(&mut self.pending, buf)
+        }
+    }
+
+    let reader = Reader {
+        chunks: chunks.into_iter(),
+        pending: &[],
+    };
+    select_reader(reader, path, emit)
+}
+
 /// Feed a streaming HTTP body or local reader through identical selection
 /// logic. A failed reader remains an I/O failure, even after partial output.
 pub fn select_reader(
