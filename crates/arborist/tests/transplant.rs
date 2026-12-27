@@ -37,7 +37,10 @@ fn transplant_unlinked_targets() {
             let location = format!("packages/{name}");
             let present = root.inventory.get(&location).is_some();
             assert_eq!(present, !filter || name != "a");
-            assert!(root.inventory.get(&format!("node_modules/{name}")).is_none());
+            assert!(root
+                .inventory
+                .get(&format!("node_modules/{name}"))
+                .is_none());
         }
     }
 }

@@ -252,7 +252,7 @@ impl PackageExtensions {
     /// then require the current root policy to reproduce the same provenance.
     pub(crate) fn installed(
         &self,
-        mut pkg: Value,
+        pkg: Value,
         recorded: impl FnOnce() -> Option<Value>,
     ) -> Result<Value, Error> {
         let name = pkg["name"].as_str().unwrap_or_default();
@@ -278,21 +278,21 @@ impl PackageExtensions {
         {
             return self.candidate(pkg);
         }
-        let original = pkg.clone();
+        let mut replay = pkg.clone();
         for field in &FIELDS[..2] {
             if let Some(deps) = rule.extension[*field].as_object() {
                 for (dep, spec) in deps {
                     if pkg[*field].get(dep) == Some(spec) && meta[*field].get(dep) == Some(spec) {
-                        if let Some(map) = pkg[*field].as_object_mut() {
+                        if let Some(map) = replay[*field].as_object_mut() {
                             map.shift_remove(dep);
                         }
                     }
                 }
             }
         }
-        let repaired = self.candidate(pkg)?;
+        let repaired = self.candidate(replay)?;
         if repaired["packageExtensionsApplied"] != *applied {
-            return self.candidate(original);
+            return self.candidate(pkg);
         }
         Ok(repaired)
     }
