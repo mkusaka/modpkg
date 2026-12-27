@@ -189,6 +189,9 @@ impl Arborist {
                     }
                     continue;
                 }
+                if directory && edge.optional() && self.directory_blocked(&edge) {
+                    continue;
+                }
                 if edge.kind == crate::EdgeType::Workspace || directory {
                     return Err(Error::new(
                         "ERESOLVE",

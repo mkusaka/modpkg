@@ -93,6 +93,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             | "--maxsockets"
             | "--allow-remote"
             | "--allow-git"
+            | "--allow-directory"
             | "--allow-file"
             | "--omit"
             | "--include"
@@ -163,6 +164,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    if cfg.get("allow-directory") == Some("none") {
+        arb = arb.with_locked_directories(lock.as_ref());
+    }
     let mut updates = Vec::new();
     let mut selected = std::collections::HashMap::new();
     let sections = [
@@ -258,6 +262,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 continue;
             }
             if cmd == "install" && arg.kind == Kind::Directory {
+                if cfg.get("allow-directory") == Some("none") {
+                    return Err(r#"EALLOWDIRECTORY: Fetching packages of type "directory" have been disabled"#.into());
+                }
                 let (target, manifest) = arb
                     .local_package(&arg.raw_spec)
                     .map_err(|e| e.to_string())?;

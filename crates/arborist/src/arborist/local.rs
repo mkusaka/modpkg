@@ -21,6 +21,28 @@ pub(crate) fn workspace_root_spec(from: &str, spec: &str) -> bool {
 }
 
 impl Arborist {
+    /// With allow-directory=none npm still reuses matching links already
+    /// resolved in the lock. New directory targets must not be loaded.
+    pub fn with_locked_directories(mut self, lock: Option<&crate::Tree>) -> Self {
+        self.locked_directories = Some(
+            lock.into_iter()
+                .flat_map(|tree| tree.inventory.iter())
+                .filter_map(|(location, node)| Some((location.to_owned(), node.target.clone()?)))
+                .collect(),
+        );
+        self
+    }
+
+    pub(super) fn directory_blocked(&self, edge: &crate::Edge) -> bool {
+        let Some(locked) = &self.locked_directories else {
+            return false;
+        };
+        let target = edge.spec.strip_prefix("file:").unwrap_or(&edge.spec);
+        !locked
+            .get(&format!("node_modules/{}", edge.name))
+            .is_some_and(|path| Path::new(path) == Path::new(target.trim_start_matches("./")))
+    }
+
     fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
         let raw = spec.strip_prefix("file:").unwrap_or(spec);
         let invalid = || Error::new("EINVALIDLOCATION", spec);
@@ -162,6 +184,15 @@ impl Arborist {
             if is_tarball(&edge.spec) && edge.kind != EdgeType::Workspace {
                 self.validate_tarball(&edge.spec)?;
                 continue;
+            }
+            if self.directory_blocked(edge) {
+                if edge.optional() {
+                    continue;
+                }
+                return Err(Error::new(
+                    "EALLOWDIRECTORY",
+                    r#"Fetching packages of type "directory" have been disabled"#,
+                ));
             }
             let (target, mut pkg) = self.local_package(&edge.spec)?;
             if let Some((original, edited)) = overlays.get(&target) {

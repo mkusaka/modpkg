@@ -83,6 +83,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             | "--maxsockets"
             | "--allow-remote"
             | "--allow-git"
+            | "--allow-directory"
             | "--allow-file"
             | "--omit"
             | "--include"
@@ -112,6 +113,12 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
     }
     let cfg =
         modpkg_config::Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    if !matches!(
+        cfg.get("allow-directory"),
+        None | Some("all" | "root" | "none")
+    ) {
+        return Err("EUSAGE: --allow-directory expects all, root or none".into());
+    }
     strategy(&cfg)?;
     Ok(cfg)
 }
@@ -328,8 +335,11 @@ pub fn reify_quiet(
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
     let extract = |node: &modpkg_arborist::Node, dest: &Path| extract_node(cfg, &root, node, dest);
-    let arb = script_arborist(cfg, command)?
+    let mut arb = script_arborist(cfg, command)?
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    if ideal.is_some() && cfg.get("allow-directory") == Some("none") {
+        arb = arb.with_locked_directories(ideal.as_ref());
+    }
     let dry = cfg.get("dry-run") == Some("true");
     let actual = if ideal.is_some() {
         arb.load_actual().ok()
