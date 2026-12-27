@@ -1,5 +1,6 @@
 //! Directory package selection from npm-packlist/lib/index.js.
 mod bundles;
+pub use bundles::check_bundle_overrides;
 use globset::{GlobBuilder, GlobMatcher};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::Value;

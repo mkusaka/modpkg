@@ -1,10 +1,12 @@
 //! Local directory packing from libnpmpack, pacote/lib/dir and npm/cli/lib/utils/tar.
 mod inspect;
+mod source;
 use flate2::{Compression, write::GzEncoder};
 pub use inspect::{inspect, inspect_manifest};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::{Value, json};
+pub use source::Source;
 use std::{
     fs,
     io::{self, Write},
@@ -41,13 +43,25 @@ fn read_manifest(root: &Path) -> io::Result<PackageJson> {
     PackageJson::load(root).map_err(io::Error::other)
 }
 
+fn flat_name(name: &str) -> String {
+    name.trim_start_matches('@').replace(['/', '\\'], "-")
+}
+
 impl Package {
     pub fn load(dir: &Path) -> io::Result<Self> {
+        Self::load_directory(dir, false)
+    }
+
+    fn load_directory(dir: &Path, explicit_pack: bool) -> io::Result<Self> {
         let root = dir.canonicalize()?;
         let manifest = read_manifest(&root)?.content;
         let name = manifest["name"].as_str().unwrap_or_default();
         let version = manifest["version"].as_str().unwrap_or_default();
-        if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
+        // Explicit directory packing also supports unpublished names with
+        // separators. Publication and downloaded manifests remain strict.
+        let valid = |s: &str| modpkg_validate_npm_package_name::validate(s).valid_for_old_packages;
+        let local_name = explicit_pack && name.contains(['/', '\\']) && valid(&flat_name(name));
+        if !(valid(name) || local_name)
             || modpkg_node_semver::valid(version).is_none()
             || version.contains(['/', '\\', ':'])
         {
@@ -64,11 +78,7 @@ impl Package {
     }
 
     pub fn filename(&self) -> String {
-        format!(
-            "{}-{}.tgz",
-            self.name.trim_start_matches('@').replace('/', "-"),
-            self.version
-        )
+        format!("{}-{}.tgz", flat_name(&self.name), self.version)
     }
 
     fn lifecycle(
@@ -126,6 +136,7 @@ impl Package {
         workspaces: &[PathBuf],
         write: bool,
     ) -> io::Result<Archive> {
+        modpkg_npm_packlist::check_bundle_overrides(&self.root, &self.manifest)?;
         self.lifecycle("prepack", &self.manifest, options, None)?;
         self.lifecycle(
             "prepare",

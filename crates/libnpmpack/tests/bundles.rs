@@ -1,0 +1,115 @@
+//! Port of the bundle override cases in workspaces/libnpmpack/test/index.js.
+use modpkg_libnpmpack::{Options, Package};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+fn write(root: &Path, path: &str, pkg: Value) {
+    let dir = root.join(path);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+}
+
+fn pack(root: &Path, mut pkg: Value) -> std::io::Result<Value> {
+    pkg["name"] = "my-cool-pkg".into();
+    pkg["version"] = "1.0.0".into();
+    write(root, "", pkg);
+    Package::load(root)?.pack(&Options {
+        destination: root.to_owned(),
+        workspace_prefix: None,
+        global_ignore_file: None,
+        dry_run: true,
+        ignore_scripts: false,
+        foreground: false,
+    })
+}
+
+#[test]
+fn affected_bundles_fail_before_prepack() {
+    for (key, multiple) in [
+        ("bundledDependencies", false),
+        ("bundledDependencies", true),
+        ("bundleDependencies", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut pkg = json!({
+            (key):["foo"],
+            "dependencies":{"foo":"1.0.0"},
+            "overrides":{"bar":"2.0.0"},
+            "scripts":{"prepack":"echo prepack > hook"}
+        });
+        let mut foo = json!({"name":"foo","version":"1.0.0","dependencies":{"bar":"^1.0.0"}});
+        if multiple {
+            pkg["overrides"]["baz"] = "3.0.0".into();
+            foo["dependencies"]["baz"] = "^1.0.0".into();
+            write(
+                root,
+                "node_modules/foo/node_modules/baz",
+                json!({"name":"baz","version":"3.0.0"}),
+            );
+        }
+        write(root, "node_modules/foo", foo);
+        write(
+            root,
+            "node_modules/foo/node_modules/bar",
+            json!({"name":"bar","version":"2.0.0"}),
+        );
+        let err = pack(root, pkg).unwrap_err().to_string();
+        let message = if multiple {
+            "affect bundled packages (bar, baz)"
+        } else {
+            "affects a bundled package (bar)"
+        };
+        assert!(
+            err.starts_with("EBUNDLEOVERRIDE:") && err.contains(message),
+            "{err}"
+        );
+        assert!(!root.join("hook").exists());
+    }
+}
+
+#[test]
+fn unrelated_overrides_are_allowed() {
+    for (bundled, outside, transitive, dev) in [
+        ("keep", "dev", "transdev", true),
+        ("foo", "qux", "baz", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut pkg = json!({"bundledDependencies":[bundled],"dependencies":{(bundled):"1.0.0"},"overrides":{(transitive):"2.0.0"}});
+        if dev {
+            pkg["devDependencies"] = json!({(outside):"1.0.0"})
+        } else {
+            pkg["dependencies"][outside] = "^1.0.0".into()
+        }
+        write(
+            root,
+            &format!("node_modules/{bundled}"),
+            json!({"name":bundled,"version":"1.0.0"}),
+        );
+        write(
+            root,
+            &format!("node_modules/{outside}"),
+            json!({"name":outside,"version":"1.0.0","dependencies":{(transitive):"^1.0.0"}}),
+        );
+        write(
+            root,
+            &format!("node_modules/{outside}/node_modules/{transitive}"),
+            json!({"name":transitive,"version":"2.0.0"}),
+        );
+        let result = pack(root, pkg).unwrap();
+        assert_eq!(result["bundled"], json!([bundled]));
+        assert_eq!(result["entryCount"], 2);
+    }
+}
+
+#[test]
+fn either_field_alone_is_allowed() {
+    for pkg in [
+        json!({"bundledDependencies":[]}),
+        json!({"overrides":{"lru-cache":"6.0.0"}}),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(pack(tmp.path(), pkg).unwrap()["entryCount"], 1);
+    }
+}

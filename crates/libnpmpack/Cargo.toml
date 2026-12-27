@@ -12,6 +12,9 @@ path = "workspaces/libnpmpack"
 revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
 
 [dependencies]
+modpkg-config = { path = "../config" }
+modpkg-npm-package-arg = { path = "../npm-package-arg" }
+modpkg-pacote = { path = "../pacote" }
 modpkg-run-script = { path = "../run-script" }
 modpkg-package-json = { path = "../package-json" }
 modpkg-npm-packlist = { path = "../npm-packlist" }

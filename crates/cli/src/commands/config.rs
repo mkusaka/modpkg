@@ -63,6 +63,8 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             "cache"
             | "registry"
             | "allow-remote"
+            | "allow-git"
+            | "allow-directory"
             | "replace-registry-host"
             | "prefix"
             | "scope"

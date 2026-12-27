@@ -1,26 +1,7 @@
-//! Directory, tarball and registry subset of npm/cli lib/commands/pack.js.
-use modpkg_libnpmpack::{Options, Package};
-use modpkg_npm_package_arg::{Kind, npa};
-use serde_json::{Map, Value};
-use std::io::Write;
+//! Directory, tarball, Git and registry subset of npm/cli lib/commands/pack.js.
+use modpkg_libnpmpack::{Options, Package, Source};
+use serde_json::Map;
 use std::path::Path;
-
-enum Source {
-    Directory(Package),
-    Tarball { bytes: Vec<u8>, contents: Value },
-}
-
-fn tarball(bytes: Vec<u8>, expected: Option<&Value>) -> Result<Source, String> {
-    let contents = modpkg_libnpmpack::inspect(&bytes).map_err(|e| format!("ETAR: {e}"))?;
-    if let Some(expected) = expected
-        && (expected["name"] != contents["name"] || expected["version"] != contents["version"])
-    {
-        return Err(
-            "EMANIFESTMISMATCH: downloaded tarball does not match registry metadata".into(),
-        );
-    }
-    Ok(Source::Tarball { bytes, contents })
-}
 
 pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut registry_args = vec![];
@@ -123,62 +104,13 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     for root in roots {
-        let spec = npa(root, Path::new(".")).map_err(|e| e.to_string())?;
-        let package = match spec.kind {
-            Kind::Directory => Source::Directory(
-                Package::load(Path::new(
-                    &spec.fetch_spec.ok_or("EUSAGE: missing directory")?,
-                ))
-                .map_err(|e| e.to_string())?,
-            ),
-            Kind::File => {
-                let path = spec.fetch_spec.ok_or("EUSAGE: missing tarball path")?;
-                if !std::fs::symlink_metadata(&path)
-                    .map_err(|e| e.to_string())?
-                    .is_file()
-                {
-                    return Err("Expected regular tarball file".into());
-                }
-                tarball(std::fs::read(path).map_err(|e| e.to_string())?, None)?
-            }
-            Kind::Range | Kind::Version | Kind::Tag => {
-                let name = spec.name.ok_or("EUSAGE: expected registry package name")?;
-                let manifest = modpkg_pacote::registry::manifest(&config, &name, &spec.raw_spec)?;
-                let url = manifest["resolved"].as_str().ok_or("Missing tarball URL")?;
-                let sri = manifest["integrity"].as_str().ok_or("Missing integrity")?;
-                let (_, bytes) = super::ci::registry_download(&config, &name, url, sri)
-                    .map_err(|e| e.to_string())?;
-                tarball(bytes, Some(&manifest))?
-            }
-            _ => {
-                return Err(
-                    "ENOTSUP: expected a local directory, tarball or registry package".into(),
-                );
-            }
-        };
+        let package = Source::load(root, Path::new("."), &config, super::ci::registry_download)?;
         packages.push(package);
     }
     let mut results = Map::new();
     let mut filenames = vec![];
     for package in packages {
-        let data = match package {
-            Source::Directory(package) => package
-                .pack_workspaces(&options, &workspace_paths)
-                .map_err(|e| e.to_string())?,
-            Source::Tarball { bytes, contents } => {
-                if !options.dry_run {
-                    let filename = contents["filename"]
-                        .as_str()
-                        .ok_or("Invalid tarball filename")?;
-                    let mut file = tempfile::NamedTempFile::new_in(&options.destination)
-                        .map_err(|e| e.to_string())?;
-                    file.write_all(&bytes).map_err(|e| e.to_string())?;
-                    file.persist(options.destination.join(filename))
-                        .map_err(|e| e.to_string())?;
-                }
-                contents
-            }
-        };
+        let data = package.pack(&options, &workspace_paths)?;
         filenames.push(
             data["filename"]
                 .as_str()

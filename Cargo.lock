@@ -730,9 +730,12 @@ name = "modpkg-libnpmpack"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "modpkg-config",
  "modpkg-node-semver",
+ "modpkg-npm-package-arg",
  "modpkg-npm-packlist",
  "modpkg-package-json",
+ "modpkg-pacote",
  "modpkg-run-script",
  "modpkg-ssri",
  "modpkg-validate-npm-package-name",

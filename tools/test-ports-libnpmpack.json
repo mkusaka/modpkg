@@ -1,0 +1,17 @@
+[
+  ["libnpmpack", "test/index.js", 20, "packs from local directory", "tests/index.rs::default_directory_and_silent"],
+  ["libnpmpack", "test/index.js", 53, "flattens path separators in name so tarball stays in packDestination", "tests/index.rs::flattened_filename"],
+  ["libnpmpack", "test/index.js", 76, "writes tarball to file when dryRun === false", "tests/index.rs::write_between_hooks"],
+  ["libnpmpack", "test/index.js", 113, "packs from local directory with silent", "tests/index.rs::default_directory_and_silent"],
+  ["libnpmpack", "test/index.js", 132, "packs from registry spec", "tests/index.rs::registry_spec"],
+  ["libnpmpack", "test/index.js", 174, "packs from git spec", "tests/index.rs::git_spec"],
+  ["libnpmpack", "test/index.js", 187, "runs scripts in foreground when foregroundScripts === true", "tests/index.rs::foreground_and_ignore_scripts"],
+  ["libnpmpack", "test/index.js", 223, "doesn't run scripts when ignoreScripts === true", "tests/index.rs::foreground_and_ignore_scripts"],
+  ["libnpmpack", "test/index.js", 253, "refuses to pack when overrides affect a bundled package", "tests/bundles.rs::affected_bundles_fail_before_prepack"],
+  ["libnpmpack", "test/index.js", 293, "lists all offenders when multiple bundled packages are overridden", "tests/bundles.rs::affected_bundles_fail_before_prepack"],
+  ["libnpmpack", "test/index.js", 336, "refuses to pack with bundleDependencies (alt spelling) + affected override", "tests/bundles.rs::affected_bundles_fail_before_prepack"],
+  ["libnpmpack", "test/index.js", 372, "packs when overrides target only a dev dependency (not bundled)", "tests/bundles.rs::unrelated_overrides_are_allowed"],
+  ["libnpmpack", "test/index.js", 409, "packs when overrides target a package outside the bundled subtree", "tests/bundles.rs::unrelated_overrides_are_allowed"],
+  ["libnpmpack", "test/index.js", 445, "packs with only bundledDependencies (no overrides)", "tests/bundles.rs::either_field_alone_is_allowed"],
+  ["libnpmpack", "test/index.js", 462, "packs with only overrides (no bundled)", "tests/bundles.rs::either_field_alone_is_allowed"]
+]

@@ -1,0 +1,251 @@
+//! Directory, lifecycle and fetch cases from npm/cli workspaces/libnpmpack/test/index.js.
+use modpkg_config::Config;
+use modpkg_libnpmpack::{Options, Package, Source};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    path::Path,
+    process::Command,
+    time::Duration,
+};
+
+fn config(dir: &Path, values: &[(&str, &str)]) -> Config {
+    let env = BTreeMap::from([
+        ("PREFIX".into(), dir.display().to_string()),
+        ("HOME".into(), dir.display().to_string()),
+    ]);
+    let cli = values
+        .iter()
+        .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    Config::load_from(dir, &env, &cli, None).unwrap()
+}
+
+fn options(dir: &Path) -> Options {
+    Options {
+        destination: dir.to_owned(),
+        dry_run: true,
+        ignore_scripts: false,
+        foreground: false,
+        workspace_prefix: None,
+        global_ignore_file: None,
+    }
+}
+fn local(spec: &str, dir: &Path, cfg: &Config, opts: &Options) -> Result<Value, String> {
+    Source::load(spec, dir, cfg, |_, _, _, _| {
+        panic!("unexpected registry fetch")
+    })?
+    .pack(opts, &[])
+}
+fn manifest(dir: &Path, scripts: Value) {
+    fs::write(
+        dir.join("package.json"),
+        json!({"name":"my-cool-pkg","version":"1.0.0","scripts":scripts}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn default_directory_and_silent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({}));
+    for spec in [".", "file:", "file:."] {
+        for allow in ["none", "root"] {
+            let cfg = config(root, &[("allow-directory", allow)]);
+            let result = local(spec, root, &cfg, &options(root)).unwrap();
+            assert_eq!(result["filename"], "my-cool-pkg-1.0.0.tgz");
+            assert_eq!(result["entryCount"], 1);
+            assert!(!root.join("my-cool-pkg-1.0.0.tgz").exists());
+        }
+    }
+}
+
+#[test]
+fn flattened_filename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let src = root.join("src");
+    let dest = root.join("dest");
+    fs::create_dir(&src).unwrap();
+    fs::create_dir(&dest).unwrap();
+    let mut opts = options(&dest);
+    opts.dry_run = false;
+    let cfg = config(root, &[]);
+    for name in [
+        "x/../../../../../../escaped",
+        r"x\..\..\..\..\..\..\escaped",
+    ] {
+        fs::write(
+            src.join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+        assert!(
+            Package::load(&src).is_err(),
+            "publication must reject invalid names"
+        );
+        local("file:./src", root, &cfg, &opts).unwrap();
+        let files: Vec<_> = fs::read_dir(&dest)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["x-..-..-..-..-..-..-escaped-1.0.0.tgz"]);
+        assert!(!root.join("escaped-1.0.0.tgz").exists());
+    }
+}
+
+#[test]
+fn write_between_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = "my-cool-pkg-1.0.0.tgz";
+    let (pre, post) = if cfg!(windows) {
+        (
+            "if not exist my-cool-pkg-1.0.0.tgz (echo pre>prepack)",
+            "if exist my-cool-pkg-1.0.0.tgz (echo post>postpack)",
+        )
+    } else {
+        (
+            "test ! -f my-cool-pkg-1.0.0.tgz && echo pre >prepack",
+            "test -s my-cool-pkg-1.0.0.tgz && echo post >postpack",
+        )
+    };
+    manifest(root, json!({"prepack":pre,"postpack":post}));
+    let mut opts = options(root);
+    opts.dry_run = false;
+    let result = local("file:.", root, &config(root, &[]), &opts).unwrap();
+    let bytes = fs::read(root.join(file)).unwrap();
+    assert_eq!(
+        modpkg_ssri::from_data(&bytes, "sha512")
+            .unwrap()
+            .to_string(),
+        result["integrity"]
+    );
+    assert!(root.join("prepack").is_file() && root.join("postpack").is_file());
+    let files = result["files"].as_array().unwrap();
+    assert!(files.iter().any(|entry| entry["path"] == "prepack"));
+    assert!(!files.iter().any(|entry| entry["path"] == "postpack"));
+}
+
+#[test]
+fn foreground_and_ignore_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"prepack":"echo prepack > prepack"}));
+    let mut opts = options(root);
+    opts.foreground = true;
+    let cfg = config(root, &[]);
+    for ignore in [true, false] {
+        opts.ignore_scripts = ignore;
+        local("file:.", root, &cfg, &opts).unwrap();
+        assert_eq!(root.join("prepack").is_file(), !ignore);
+    }
+}
+
+#[test]
+fn registry_spec() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({}));
+    let mut opts = options(root);
+    let archive = Package::load(root).unwrap().archive(&opts, &[]).unwrap();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let registry = format!("http://{}/", server.local_addr().unwrap());
+    let cfg = config(
+        root,
+        &[
+            ("registry", &registry),
+            ("fetch-retries", "0"),
+            ("fetch-timeout", "4000"),
+        ],
+    );
+    let tar_path = "/my-cool-pkg/-/my-cool-pkg-1.0.0.tgz";
+    let data=json!({"name":"my-cool-pkg","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":"my-cool-pkg","version":"1.0.0","dist":{"tarball":format!("{}{tar_path}",registry.trim_end_matches('/')),"integrity":archive.contents["integrity"]}}}}).to_string();
+    let bytes = archive.data.clone();
+    let worker = std::thread::spawn(move || {
+        for (path, body) in [("/my-cool-pkg", data.as_bytes()), (tar_path, &bytes[..])] {
+            let (socket, _) = server.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut conn = BufReader::new(socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(conn.read_line(&mut headers).unwrap(), 0);
+            }
+            assert!(headers.starts_with(&format!("GET {path} ")));
+            write!(
+                conn.get_mut(),
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            conn.get_mut().write_all(body).unwrap();
+        }
+    });
+    let source = Source::load("my-cool-pkg", root, &cfg, |cfg, name, url, sri| {
+        let bytes = modpkg_pacote::remote::registry_tarball(cfg, cfg.registry_for(name), url, sri)?;
+        Ok((url.to_owned(), bytes))
+    })
+    .unwrap();
+    opts.dry_run = false;
+    let result = source.pack(&opts, &[]).unwrap();
+    worker.join().unwrap();
+    assert_eq!(result["integrity"], archive.contents["integrity"]);
+    assert_eq!(
+        fs::read(root.join("my-cool-pkg-1.0.0.tgz")).unwrap(),
+        archive.data
+    );
+}
+
+#[test]
+fn git_spec() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("empty"))
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "--quiet", "--template="]);
+    manifest(root, json!({"postpack":"exit 93"}));
+    fs::write(root.join(".npmrc"), "audit=false").unwrap();
+    git(&["add", "-f", "--", "package.json", ".npmrc"]);
+    git(&["commit", "-m", "fixture"]);
+    let sha = git(&["rev-parse", "HEAD"]);
+    let path = root
+        .to_str()
+        .unwrap()
+        .replace('\\', "/")
+        .replace(' ', "%20");
+    let spec = format!("git+file:///{}#{sha}", path.trim_start_matches('/'));
+    let opts = options(root);
+    assert!(
+        local(&spec, root, &config(root, &[("offline", "true")]), &opts)
+            .unwrap_err()
+            .starts_with("EALLOWGIT")
+    );
+    let cfg = config(root, &[("allow-git", "root"), ("offline", "true")]);
+    let result = local(&spec, root, &cfg, &opts).unwrap();
+    assert_eq!(result["filename"], "my-cool-pkg-1.0.0.tgz");
+    assert_eq!(result["entryCount"], 1);
+}

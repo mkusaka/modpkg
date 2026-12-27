@@ -24,6 +24,27 @@ fn bundle_names(pkg: &Value) -> HashSet<&str> {
 }
 
 pub(super) fn gather(root: &Path, pkg: &Value, result: &mut Vec<String>) -> io::Result<()> {
+    visit(root, pkg, |path, manifest, location| {
+        let paths = super::walk(path, manifest, None)?;
+        result.extend(paths.into_iter().map(|p| format!("{location}/{p}")));
+        Ok(())
+    })
+}
+
+/// libnpmpack checks for invalid bundles before running any pack hooks.
+/// The actual file walk still runs afterwards, against the updated manifest.
+pub fn check_bundle_overrides(root: &Path, pkg: &Value) -> io::Result<()> {
+    if pkg["overrides"].as_object().is_none_or(|o| o.is_empty()) {
+        return Ok(());
+    }
+    visit(root, pkg, |_, _, _| Ok(()))
+}
+
+fn visit(
+    root: &Path,
+    pkg: &Value,
+    mut on_bundle: impl FnMut(&Path, &Value, &str) -> io::Result<()>,
+) -> io::Result<()> {
     let requested = bundle_names(pkg);
     if requested.is_empty() {
         return Ok(());
@@ -70,18 +91,18 @@ pub(super) fn gather(root: &Path, pkg: &Value, result: &mut Vec<String>) -> io::
             if !path.starts_with(&root) || !target.location.starts_with("node_modules/") {
                 return Err(io::Error::other("Unsupported bundled dependency location"));
             }
-            let paths = super::walk(&path, &child.package, None)?;
-            result.extend(
-                paths
-                    .into_iter()
-                    .map(|p| format!("{}/{p}", target.location)),
-            );
+            on_bundle(&path, &child.package, &target.location)?;
             pending.push(real);
         }
     }
     if !offenders.is_empty() {
+        let (verb, subject) = if offenders.len() == 1 {
+            ("affects a bundled package", "this package")
+        } else {
+            ("affect bundled packages", "these packages")
+        };
         return Err(io::Error::other(format!(
-            "EBUNDLEOVERRIDE: overrides affect bundled packages ({})",
+            "EBUNDLEOVERRIDE: Cannot pack or publish: \"overrides\" {verb} ({}). Consumers do not apply your package's overrides, so the published bundle will produce invalid dependency edges. Remove {subject} from \"bundledDependencies\"/\"bundleDependencies\" or from \"overrides\" before publishing.",
             offenders.into_iter().collect::<Vec<_>>().join(", ")
         )));
     }
