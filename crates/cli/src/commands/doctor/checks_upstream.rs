@@ -38,11 +38,8 @@ impl Fixture {
         f
     }
     fn git(&self) -> PathBuf {
-        self.root.path().join(if cfg!(windows) {
-            "tools/git.exe"
-        } else {
-            "tools/git"
-        })
+        let executable = if cfg!(windows) { "git.exe" } else { "git" };
+        self.root.path().join("tools").join(executable)
     }
     fn bin(&self) -> PathBuf {
         self.root.path().join(if cfg!(windows) {

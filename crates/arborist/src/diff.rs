@@ -205,6 +205,30 @@ impl Arborist {
             if links != bins(&node.package) {
                 return None;
             }
+            #[cfg(windows)]
+            if !links.is_empty() {
+                // Require all three regular shim files with their original
+                // contents. Reinstall on a missing, changed or redirected bin.
+                if !dir.symlink_metadata().ok()?.is_dir() {
+                    return None;
+                }
+                for (_, relative) in &links {
+                    let source = path.join(relative);
+                    if !source.symlink_metadata().ok()?.is_file()
+                        || source.canonicalize().ok()? != source
+                    {
+                        return None;
+                    }
+                }
+                let owned = modpkg_bin_links::owned_local_paths(&path, &installed.package).ok()?;
+                let required =
+                    modpkg_bin_links::get_paths(&path, &installed.package, false, false).ok()?;
+                if owned != required {
+                    return None;
+                }
+                expected.extend(owned);
+                continue;
+            }
             for (name, source) in links {
                 let dest = dir.join(name);
                 let source = path.join(source);
@@ -241,7 +265,7 @@ fn valid_link(source: &Path, dest: &Path) -> bool {
         && dest.canonicalize().is_ok_and(|p| p == source)
 }
 
-// Until Windows shim content is compared, regenerate it through bin-links.
+// Windows checks its complete set of shims above.
 #[cfg(not(unix))]
 fn valid_link(_: &Path, _: &Path) -> bool {
     false

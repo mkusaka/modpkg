@@ -66,7 +66,7 @@ Registry exec under an explicit request checks the selected tag against
 the installed source. Before reusing an execution cache with lifecycle scripts disabled, mod
 compares each package to the integrity-verified archive and checks the
 installed layout under the execution lease. Changed files force a fresh
-install. Windows regenerates executable shims.
+install. Windows checks each executable shim against the bin-links templates.
 
 Known update difference: on an unnamed workspace root, npm 12.2.3 can
 rewrite unselected dependency ranges with `update --save -w a` or

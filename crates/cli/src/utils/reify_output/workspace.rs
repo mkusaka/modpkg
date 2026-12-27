@@ -4,9 +4,19 @@ use std::path::Path;
 
 pub fn workspace_script_warnings(tree: Option<&Tree>, root: &Path) -> Vec<String> {
     let Some(tree) = tree else { return Vec::new() };
-    tree.inventory.iter()
-        .filter(|(_,node)|node.target.is_none() && node.package.get("allowScripts").is_some() && tree.is_workspace(node))
-        .map(|(location,node)|format!("allowScripts in workspace {} ({}) is ignored. Move the field to the project root package.json.",node.package_name(),root.join(location).display()))
+    tree.inventory
+        .iter()
+        .filter(|(_, node)| {
+            node.target.is_none()
+                && node.package.get("allowScripts").is_some()
+                && tree.is_workspace(node)
+        })
+        .map(|(location, node)| {
+            let path = root.join(location.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let name = node.package_name();
+            let path = path.display();
+            format!("allowScripts in workspace {name} ({path}) is ignored. Move the field to the project root package.json.")
+        })
         .collect()
 }
 
