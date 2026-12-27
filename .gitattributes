@@ -1,0 +1,6 @@
+# Bash and npm executable entry points need Unix line endings on every runner.
+*.sh text eol=lf
+/npm/cli/bin/mod.cjs text eol=lf
+
+# These snapshots compare serialized manifest bytes, including the final newline.
+/crates/package-json/tests/fixtures/*.json text eol=lf

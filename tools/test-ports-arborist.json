@@ -3,6 +3,8 @@
   ["arborist", "test/calc-dep-flags.js", 269, "no reset", "tests/dep_flags.rs::no_reset"],
   ["arborist", "test/calc-dep-flags.js", 293, "set parents to not extraneous when visiting", "tests/dep_flags.rs::linked_descendant_keeps_physical_and_filesystem_parents"],
   ["arborist", "test/calc-dep-flags.js", 346, "multiple links to one target keep the most permissive flags", "tests/dep_flags.rs::multiple_links_to_one_workspace_only_unset_flags"],
+  ["arborist", "test/diff.js", 442, "a removed patch forces a CHANGE even when other metadata matches", "tests/incremental_payload.rs::removed_patch_requires_reextraction_when_registry_metadata_is_unchanged"],
+  ["arborist", "test/diff.js", 466, "check versions (even if all other metadata is missing)", "tests/incremental_payload.rs::version_change_without_integrity_or_resolved"],
   ["arborist", "test/shrinkwrap.js", 32, "shrinkwrap key order", "tests/shrinkwrap.rs::shrinkwrap_key_order"],
   ["arborist", "test/shrinkwrap.js", 81, "errors on a lockfileVersion newer than supported", "tests/shrinkwrap.rs::errors_on_a_lockfile_version_newer_than_supported"],
   ["arborist", "test/shrinkwrap.js", 588, "save meta lockfile into node_modules directory", "tests/shrinkwrap.rs::no_modules_created_for_empty_install"],
