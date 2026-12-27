@@ -3,16 +3,46 @@
 use crate::{display::Display, npm::Npm, update_notifier::Notification};
 use std::{
     io::{self, Write},
+    path::{Path, PathBuf},
     sync::mpsc::Receiver,
 };
 
-/// Only a displayable message and numeric status may cross this boundary.
-/// Do not serialize an underlying error object, private arguments or a stack.
+/// Only accept diagnostics intended for display. Never serialize a cause,
+/// registry payload, command arguments, environment or raw backtrace.
 #[derive(Debug)]
 pub struct CommandFailure {
     pub message: String,
     pub code: Option<i32>,
     pub errno: Option<i32>,
+    properties: Vec<(&'static str, String)>,
+    report: Option<Box<Report>>,
+    rejection: bool,
+}
+
+#[derive(Debug)]
+struct Report {
+    directory: PathBuf,
+    name: &'static str,
+    body: &'static str,
+}
+
+impl Report {
+    fn write(&self) -> io::Result<PathBuf> {
+        if !std::fs::symlink_metadata(&self.directory)?.is_dir() {
+            return Err(io::Error::other("invalid report directory"));
+        }
+        let mut file = tempfile::Builder::new()
+            .prefix("mod-")
+            .suffix(&format!("-{}", self.name))
+            .tempfile_in(&self.directory)?;
+        writeln!(
+            file,
+            "Log files:\n\n{}",
+            crate::error_message::terminal(self.body)
+        )?;
+        file.flush()?;
+        Ok(file.keep()?.1)
+    }
 }
 
 impl CommandFailure {
@@ -21,7 +51,58 @@ impl CommandFailure {
             message: message.into(),
             code: None,
             errno: None,
+            properties: Vec::new(),
+            report: None,
+            rejection: false,
         }
+    }
+
+    /// A host rejecting with a plain object supplies only its public fields.
+    pub fn rejection(code: &str, message: &str) -> Self {
+        fn quote(value: &str) -> String {
+            crate::error_message::terminal(value)
+                .replace('\\', "\\\\")
+                .replace('\'', "\\'")
+        }
+        let mut error = Self::new(format!(
+            "weird error {{ code: '{}', message: '{}' }}",
+            quote(code),
+            quote(message)
+        ));
+        error.rejection = true;
+        error
+    }
+
+    /// Stack metadata is limited to a single public label, never a trace.
+    pub fn property(mut self, key: &'static str, value: &str) -> Self {
+        if matches!(
+            key,
+            "code" | "syscall" | "file" | "path" | "dest" | "errno" | "type" | "stack" | "pkgid"
+        ) && value.len() <= 1024
+            && !value.contains(['?', '#', '='])
+            && !value.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            self.properties
+                .push((key, crate::error_message::terminal(value).into_owned()));
+        }
+        self
+    }
+
+    /// Opt in to a public report template in an existing trusted directory.
+    /// The host cannot accidentally pass runtime request data as the body.
+    pub fn report(mut self, directory: &Path, name: &'static str, body: &'static str) -> Self {
+        if let Some(stem) = name.strip_suffix(".txt")
+            && !stem.is_empty()
+            && stem.len() <= 80
+            && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            self.report = Some(Box::new(Report {
+                directory: directory.to_owned(),
+                name,
+                body,
+            }));
+        }
+        self
     }
 
     fn status(&self) -> i32 {
@@ -132,13 +213,40 @@ impl<O: Write, E: Write> SessionExit<O, E> {
         let code = if let Err(err) = result {
             if let Some(code) = err.code {
                 self.display.log("error", "code", &code.to_string())?;
-            } else if let Some(code) = super::error_code(&err.message) {
+            } else if !err.rejection
+                && !err.properties.iter().any(|(key, _)| *key == "code")
+                && let Some(code) = super::error_code(&err.message)
+            {
                 self.display.log("error", "code", code)?;
             }
             if let Some(errno) = err.errno {
                 self.display.log("error", "errno", &errno.to_string())?;
             }
+            for (key, value) in &err.properties {
+                let level = match *key {
+                    "type" | "stack" | "pkgid" => "verbose",
+                    _ => "error",
+                };
+                self.display.log(level, key, value)?;
+            }
             self.display.log("error", "", &err.message)?;
+            if let Some(report) = &err.report {
+                match report.write() {
+                    Ok(path) => self.display.log(
+                        "error",
+                        "",
+                        &format!("For a full report see:\n{}", path.display()),
+                    )?,
+                    Err(error) => self.display.log(
+                        "warn",
+                        "",
+                        &format!(
+                            "Could not write error message to {}: error {error}",
+                            report.name
+                        ),
+                    )?,
+                }
+            }
             err.status()
         } else {
             0

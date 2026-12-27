@@ -1,0 +1,23 @@
+[
+  ["cli","test/lib/commands/trust/list.js",7,"list with package name argument","tests/trust.rs::list_relationships"],
+  ["cli","test/lib/commands/trust/list.js",54,"list without package name (uses package.json)","tests/trust.rs::list_relationships"],
+  ["cli","test/lib/commands/trust/list.js",91,"list with no trust configurations","tests/trust.rs::list_relationships"],
+  ["cli","test/lib/commands/trust/list.js",115,"list without package name and no package.json","tests/trust.rs::missing_package_or_id"],
+  ["cli","test/lib/commands/trust/list.js",129,"list without package name and no name in package.json","tests/trust.rs::missing_package_or_id"],
+  ["cli","test/lib/commands/trust/list.js",147,"list with --json flag","tests/trust.rs::list_relationships"],
+  ["cli","test/lib/commands/trust/list.js",186,"list with scoped package","tests/trust.rs::list_relationships"],
+  ["cli","test/lib/commands/trust/list.js",224,"list with circleci trust type","tests/trust.rs::list_other_providers"],
+  ["cli","test/lib/commands/trust/list.js",262,"list with unknown trust type","tests/trust.rs::list_other_providers"],
+  ["cli","test/lib/commands/trust/revoke.js",7,"revoke with package name argument and id","tests/trust.rs::revoke_relationships"],
+  ["cli","test/lib/commands/trust/revoke.js",32,"revoke without package name (uses package.json)","tests/trust.rs::revoke_relationships"],
+  ["cli","test/lib/commands/trust/revoke.js",57,"revoke with dry-run flag","tests/trust.rs::revoke_relationships"],
+  ["cli","test/lib/commands/trust/revoke.js",77,"revoke without package name and no package.json","tests/trust.rs::missing_package_or_id"],
+  ["cli","test/lib/commands/trust/revoke.js",91,"revoke without package name and no name in package.json","tests/trust.rs::missing_package_or_id"],
+  ["cli","test/lib/commands/trust/revoke.js",109,"revoke without id flag","tests/trust.rs::missing_package_or_id"],
+  ["cli","test/lib/commands/trust/revoke.js",128,"revoke with scoped package","tests/trust.rs::revoke_relationships"],
+  ["cli","test/lib/commands/trust/revoke.js",179,"revoke with 404 response","tests/trust.rs::revoke_registry_errors"],
+  ["cli","test/lib/commands/trust/revoke.js",212,"revoke with 500 response","tests/trust.rs::revoke_registry_errors"],
+  ["cli","test/lib/commands/trust/revoke.js",245,"revoke with unscoped package name","tests/trust.rs::revoke_relationships"],
+  ["cli","test/lib/commands/trust/revoke.js",271,"revoke with very long id","tests/trust.rs::revoke_relationships"],
+  ["cli","test/lib/commands/trust/revoke.js",296,"revoke with UUID id format","tests/trust.rs::revoke_relationships"]
+]

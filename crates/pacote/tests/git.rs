@@ -996,3 +996,124 @@ mod custom_host {
         }
     }
 }
+
+// Native equivalent of npm/pacote test/git.js and test/fixtures/npm-mock.js.
+// Resolve only the two URLs we created, never a general manifest command.
+mod preparation_cycles {
+    use super::*;
+    use modpkg_npm_packlist::packlist_with_global;
+    use modpkg_pacote::git::preparation_context;
+    use serde_json::{Value, json};
+    use std::io;
+
+    fn pair(base: &Path) -> [String; 2] {
+        let repo = [base.join("cycle-a"), base.join("cycle-b")];
+        let urls = repo.each_ref().map(|dir| {
+            fs::create_dir(dir).unwrap();
+            local(dir)
+        });
+        for (i, dir) in repo.iter().enumerate() {
+            let name = if i == 0 { "cycle-a" } else { "cycle-b" };
+            let other = if i == 0 { "cycle-b" } else { "cycle-a" };
+            let mut package = json!({
+                "name":name,"version":"0.0.0","description":"just some random thing",
+                "dependencies":{(other):urls[1-i]},"scripts":{"prepare":"echo this is fine"}
+            });
+            commit(dir, &package.to_string());
+            package["version"] = "1.0.0".into();
+            commit(dir, &package.to_string());
+            git(dir, &["tag", "-a", "v1.0.0", "-m", "1.0.0"]);
+        }
+        urls
+    }
+
+    #[test]
+    fn create_cycle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let urls = pair(tmp.path());
+        for (i, url) in urls.iter().enumerate() {
+            let cfg = Config::default();
+            let pin = resolve(&cfg, &spec(url)).unwrap();
+            let tag = resolve(&cfg, &spec(&format!("{url}#v1.0.0"))).unwrap();
+            assert_eq!(pin, tag);
+            let other = if i == 0 { "cycle-b" } else { "cycle-a" };
+            let check = |_: &Path, pkg: &Value| {
+                assert_eq!(pkg["dependencies"][other], urls[1 - i]);
+                Ok(())
+            };
+            let mut fetch = GitFetcher::new(&cfg, &spec(url))
+                .unwrap()
+                .with_preparer(&check, &packlist_with_global);
+            assert_eq!(fetch.manifest().unwrap()["version"], "1.0.0");
+        }
+    }
+
+    fn extract(
+        cfg: &Config,
+        parent: &Path,
+        urls: &[String; 2],
+        index: usize,
+        dest: &Path,
+        depth: usize,
+    ) -> io::Result<Value> {
+        assert!(depth <= 2, "cycle continued past the repeated commit");
+        let run = |cwd: &Path, package: &Value| {
+            let ctx = preparation_context(cfg).unwrap();
+            assert_eq!(ctx.no_prepare.len(), depth + 1);
+            let mut args = ctx.install.npm_install_cmd;
+            args.extend(ctx.install.npm_cli_config);
+            let log = json!({"argv":args,"cwd":cwd,"noPrepare":ctx.no_prepare});
+            fs::write(cwd.join("log"), log.to_string())?;
+            let other = if index == 0 { "cycle-b" } else { "cycle-a" };
+            assert_eq!(package["dependencies"][other], urls[1 - index]);
+            let child = cwd.join(other);
+            fs::create_dir(&child)?;
+            extract(cfg, parent, urls, 1 - index, &child, depth + 1)?;
+            Ok(())
+        };
+        GitFetcher::new(cfg, &spec(&urls[index]))
+            .map_err(io::Error::other)?
+            .with_preparer_in(parent, &run, &packlist_with_global)
+            .extract(dest)
+            .map_err(io::Error::other)
+    }
+
+    fn read(dir: &Path, file: &str) -> Value {
+        serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn cyclic_git_preparation_stops_at_reentry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let urls = pair(tmp.path());
+        let parent = tmp.path().join("cache/tmp");
+        fs::create_dir_all(&parent).unwrap();
+        let cfg = Config::default();
+        for (index, name, other) in [(0, "cycle-a", "cycle-b"), (1, "cycle-b", "cycle-a")] {
+            let out = tempfile::tempdir().unwrap();
+            let root = out.path();
+            let result = extract(&cfg, &parent, &urls, index, root, 0).unwrap();
+            let log = read(root, "log");
+            assert_eq!(log["noPrepare"], json!([result["resolved"]]));
+            let argv = log["argv"].as_array().unwrap();
+            assert_eq!(argv[0], "install");
+            assert!(argv.iter().any(|arg| arg == "--global=false"));
+            let cwd = Path::new(log["cwd"].as_str().unwrap());
+            assert_eq!(cwd.parent(), Some(parent.as_path()));
+            let folder = cwd.file_name().unwrap().to_str().unwrap();
+            let suffix = folder.strip_prefix("git-clone").unwrap();
+            assert!((6..=8).contains(&suffix.len()));
+            assert!(suffix.bytes().all(|c| c.is_ascii_alphanumeric()));
+            let inner = root.join(other);
+            let child_log = read(&inner, "log");
+            let second = resolve(&cfg, &spec(&urls[1 - index])).unwrap();
+            assert_eq!(child_log["noPrepare"], json!([result["resolved"], second]));
+            let repeated = inner.join(name);
+            assert_eq!(read(&repeated, "package.json"), read(root, "package.json"));
+            assert!(!repeated.join("log").exists());
+            assert!(!repeated.join(other).join("package.json").exists());
+            assert!(preparation_context(&cfg).is_none());
+            assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+        }
+    }
+}

@@ -258,3 +258,153 @@ fn no_implicit_writes_or_secrets() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+// npm/cli test/lib/commands/trust/{list,revoke}.js. All registry traffic
+// stays on the test listener, and no user configuration is loaded.
+const PKG: &str = "@npmcli/test-package";
+const LIST: &str = "GET /npm/-/package/@npmcli%2ftest-package/trust";
+
+#[test]
+fn list_relationships() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let github = json!({
+        "id":"test-id-1","type":"github",
+        "claims":{"repository":"owner/repo","workflow_ref":{"file":"test.yml"}}
+    });
+    let gitlab = json!({
+        "id":"test-id-2","type":"gitlab",
+        "claims":{"project_id":"12345","ref_path":"refs/heads/main","pipeline_source":"push"}
+    });
+    let (out, _) = capture(root, &["trust", "list", PKG], LIST, json!([github, gitlab]));
+    let text = String::from_utf8(out.stdout).unwrap();
+    for field in ["id: test-id-1", "id: test-id-2", "type: github", "type: gitlab"] {
+        assert!(text.contains(field), "{text}");
+    }
+    fs::write(root.join("package.json"), json!({"name":PKG}).to_string()).unwrap();
+    let (out, _) = capture(root, &["trust", "list"], LIST, json!([github]));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("repository: owner/repo"));
+    let (out, _) = capture(root, &["trust", "list", PKG], LIST, json!([]));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("No trust configurations found for package ({PKG})")
+    );
+    let (out, _) = capture(
+        root,
+        &["trust", "list", PKG, "--json"],
+        LIST,
+        json!([github]),
+    );
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        body,
+        json!({"id":"test-id-1","type":"github","repository":"owner/repo","file":"test.yml"})
+    );
+    let (out, _) = capture(
+        root,
+        &["trust", "list", "@scope/package"],
+        "GET /npm/-/package/@scope%2fpackage/trust",
+        json!([github]),
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("file: test.yml"));
+}
+
+#[test]
+fn list_other_providers() {
+    let dir = tempfile::tempdir().unwrap();
+    for (response, expected) in [
+        (
+            json!({"id":"test-id-1","type":"circleci","claims":{
+                "oidc.circleci.com/org-id":ID,
+                "oidc.circleci.com/vcs-origin":"github.com/owner/repo",
+                "oidc.circleci.com/context-ids":[ID]
+            }}),
+            "vcsOrigin: github.com/owner/repo",
+        ),
+        (
+            json!({"id":"test-id-1","type":"unknown-type","claims":{"extra":"ignored"}}),
+            "type: unknown-type",
+        ),
+    ] {
+        let (out, _) = capture(dir.path(), &["trust", "list", PKG], LIST, json!([response]));
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains(expected) && text.contains("id: test-id-1"));
+        assert!(!text.contains("ignored"));
+    }
+}
+
+#[test]
+fn missing_package_or_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for manifest in [None, Some(r#"{"version":"1.0.0"}"#)] {
+        if let Some(value) = manifest {
+            fs::write(root.join("package.json"), value).unwrap();
+        }
+        for args in [&["trust", "list"][..], &["trust", "revoke", "--id", ID]] {
+            let out = command(root, args).output().unwrap();
+            assert!(!out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains(
+                "Package name must be specified either as an argument or in the package.json file"
+            ));
+        }
+    }
+    let out = command(root, &["trust", "revoke", PKG]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("ID of the trusted relationship to revoke must be specified with the --id option"));
+}
+
+#[test]
+fn revoke_relationships() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), json!({"name":PKG}).to_string()).unwrap();
+    let long = "a".repeat(100);
+    for (name, escaped, id) in [
+        (PKG, "@npmcli%2ftest-package", "test-id-1"),
+        ("", "@npmcli%2ftest-package", "test-id-2"),
+        ("@scope/package", "@scope%2fpackage", "test-id-scoped"),
+        ("test-package", "test-package", "test-id-unscoped"),
+        (PKG, "@npmcli%2ftest-package", long.as_str()),
+        (PKG, "@npmcli%2ftest-package", "550e8400-e29b-41d4-a716-446655440000"),
+    ] {
+        let mut args = vec!["trust", "revoke"];
+        if !name.is_empty() {
+            args.push(name);
+        }
+        args.extend(["--id", id]);
+        let route = format!("DELETE /npm/-/package/{escaped}/trust/{id}");
+        let (out, _) = capture(root, &args, &route, json!({}));
+        let package = if name.is_empty() { PKG } else { name };
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            format!("Revoked trusted configuration for package {package} with id {id}")
+        );
+    }
+    let out = command(root, &["trust", "revoke", PKG, "--id", ID, "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Attempting to revoke"));
+}
+
+#[test]
+fn revoke_registry_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    for status in ["404 Not Found", "500 Internal Server Error"] {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        let worker = registry::serve(server, vec![(status, json!({"error":"failed"}))]);
+        let out = command(dir.path(), &["trust", "revoke", PKG, "--id", ID])
+            .args(["--registry", &url])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(&status[..3]), "{out:?}");
+        assert_eq!(
+            worker.join().unwrap()[0].0,
+            format!("DELETE /-/package/@npmcli%2ftest-package/trust/{ID}")
+        );
+    }
+}

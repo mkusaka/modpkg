@@ -3,9 +3,10 @@
 use modpkg_cli::{
     entry::{CommandFailure, SessionExit},
     npm::Npm,
+    update_notifier::{Check, Notification},
 };
 use modpkg_config::ConfigLoader;
-use std::{collections::BTreeMap, io};
+use std::{collections::BTreeMap, io, path::Path};
 
 fn session(level: Option<&str>) -> Npm {
     let root = tempfile::tempdir().unwrap();
@@ -160,4 +161,151 @@ fn no_private_payload_in_prior_error() {
     let (_, err) = finish(None, Err(failure));
     assert!(err.contains("user:***@example.invalid/^G"));
     assert!(!err.contains("private"));
+}
+
+#[test]
+fn non_error_object() {
+    let error = CommandFailure::rejection("ESOMETHING", "foo bar");
+    let (status, log) = finish(Some(session(Some("notice"))), Err(error));
+    assert_eq!(status, 1);
+    assert_eq!(
+        log,
+        "mod error weird error { code: 'ESOMETHING', message: 'foo bar' }\n"
+    );
+}
+
+fn notification(root: &Path, level: &str) -> Notification {
+    let env = BTreeMap::from([
+        ("HOME".into(), root.join("home").display().to_string()),
+        ("PREFIX".into(), root.join("prefix").display().to_string()),
+    ]);
+    let options = BTreeMap::from([
+        ("cache".into(), root.join(".npm").display().to_string()),
+        ("loglevel".into(), level.to_owned()),
+    ]);
+    let config = modpkg_config::Config::load_from(root, &env, &options, None).unwrap();
+    let check = Check {
+        version: "124.0.0-beta.0",
+        node: "v24.24.0",
+        command: "help",
+        ci: false,
+        argv: &[],
+    };
+    let data = include_str!("fixtures/update-npm.json");
+    check
+        .check(&config, |_| Some(serde_json::from_str(data).unwrap()))
+        .unwrap()
+}
+
+#[test]
+fn interrupted_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let notice = notification(root.path(), "error");
+    let expected = notice.message().to_owned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(tx.send(Some(notice)).is_ok());
+    let mut err = Vec::new();
+    let mut exit = SessionExit::new(Some(session(Some("error"))), io::sink(), &mut err).unwrap();
+    exit.pending = Some(rx);
+    let status = exit
+        .execute("edit", |_, _, display| {
+            display.read(None, |display| {
+                display.log("error", "editor", "paused")?;
+                Err::<(), _>(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "ENOENT: editor could not start",
+                ))
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(status, 1);
+    let log = String::from_utf8(err).unwrap();
+    assert!(log.contains("mod error editor paused"));
+    assert!(log.contains(&expected));
+    assert!(log.contains("editor could not start"));
+    assert!(
+        root.path()
+            .join(".npm/_update-notifier-last-checked")
+            .exists()
+    );
+}
+
+fn report(directory: &Path) -> (i32, String) {
+    let error = CommandFailure::new("Error message").report(
+        directory,
+        "error-file.txt",
+        "# error file content\nhttps://user:private@example.invalid/",
+    );
+    finish(Some(session(Some("notice"))), Err(error))
+}
+
+#[test]
+fn report_file() {
+    let root = tempfile::tempdir().unwrap();
+    let logs = root.path().join("_logs");
+    std::fs::create_dir(&logs).unwrap();
+    let (status, log) = report(&logs);
+    assert_eq!(status, 1);
+    assert!(log.contains("Error message"));
+    assert!(log.contains("For a full report see:\n"));
+    let path = std::fs::read_dir(logs)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(path.to_string_lossy().ends_with("-error-file.txt"));
+    assert!(log.contains(&path.display().to_string()));
+    let body = std::fs::read_to_string(path).unwrap();
+    assert!(body.contains("Log files:"));
+    assert!(body.contains("# error file content"));
+    assert!(!body.contains("private"));
+}
+
+#[test]
+fn report_error() {
+    let root = tempfile::tempdir().unwrap();
+    let logs = root.path().join("LOGS_DIR");
+    std::fs::write(&logs, b"existing").unwrap();
+    let (status, log) = report(&logs);
+    assert_eq!(status, 1);
+    assert!(log.contains("mod warn Could not write error message to error-file.txt: error"));
+    assert!(!log.contains("private"));
+    assert_eq!(std::fs::read(&logs).unwrap(), b"existing");
+}
+
+#[test]
+fn error_properties() {
+    let keys = ["code", "syscall", "file", "path", "dest", "errno"];
+    let mut error = CommandFailure::new("Error with code type number");
+    for key in keys {
+        error = error.property(key, &format!("{key}-hey"));
+    }
+    let (status, log) = finish(Some(session(Some("notice"))), Err(error));
+    assert_eq!(status, 1);
+    for key in keys {
+        assert!(log.contains(&format!("mod error {key} {key}-hey")));
+    }
+}
+
+#[test]
+fn verbose_properties() {
+    let keys = ["type", "stack", "pkgid"];
+    let mut error = CommandFailure::new("Error with code type number")
+        .property("argv", "private")
+        .property("stack", "private\ntrace")
+        .property("pkgid", "https://host.invalid/?token=private");
+    for key in keys {
+        error = error.property(key, &format!("{key}-https://user:pass@registry.npmjs.org/"));
+    }
+    let (status, log) = finish(Some(session(Some("verbose"))), Err(error));
+    assert_eq!(status, 1);
+    for key in keys {
+        assert!(log.contains(&format!(
+            "mod verbose {key} {key}-https://user:***@registry.npmjs.org/"
+        )));
+    }
+    assert!(!log.contains("pass"));
+    assert!(!log.contains("private"));
 }

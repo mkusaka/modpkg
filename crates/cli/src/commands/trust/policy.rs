@@ -97,7 +97,9 @@ impl Flags {
             .ok_or_else(|| format!("EUSAGE: --{key} is required"))
     }
     pub fn revocation(&self) -> Result<&str, String> {
-        let id = self.require("id")?;
+        let id = self.require("id").map_err(|_| {
+            "ID of the trusted relationship to revoke must be specified with the --id option"
+        })?;
         if self.publish
             || self.staged
             || self.values.len() != 1

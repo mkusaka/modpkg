@@ -82,7 +82,7 @@ fn saved_optional_peer(locked: &Value, manifest: &Value) -> bool {
     Value::Object(meta) == manifest["peerDependenciesMeta"]
 }
 
-fn valid_part(part: &str) -> bool {
+pub(super) fn valid_part(part: &str) -> bool {
     !part.is_empty()
         && !part.starts_with('.')
         && !part.ends_with('.')
@@ -626,6 +626,13 @@ impl Arborist {
                 continue;
             }
             if !self.linked
+                && !self.install_links
+                && (meta["link"] == true || meta.get("resolved").is_none())
+                && super::archive_links::record(&lock.packages, location)
+            {
+                continue;
+            }
+            if !self.linked
                 && meta["link"] == true
                 && meta["resolved"].as_str().is_some_and(|target| {
                     ancestor_link(location, target)
@@ -797,6 +804,7 @@ impl Arborist {
                 && node.target.is_none()
                 && !tree.is_archive_member(node)
                 && node.package.get("resolved").is_none()
+                && !tree.archive_child(node)
             {
                 let names = tree.registry_package_names(node);
                 if names.len() != 1
@@ -1251,6 +1259,7 @@ impl Arborist {
             .filter(|(loc, node)| {
                 (loc.starts_with("node_modules/") || workspace::split(loc, &workspaces).is_some())
                     && node.target.is_none()
+                    && !tree.archive_child(node)
             })
             .collect();
         nodes.sort_by_key(|(loc, _)| loc.matches('/').count());
@@ -1471,6 +1480,16 @@ impl Arborist {
                     }
                     continue;
                 }
+                if tree
+                    .inventory
+                    .get(target)
+                    .is_some_and(|t| tree.archive_child(t))
+                {
+                    if !inert.contains(target) {
+                        tree.stage_archive_link(&stage.0, node)?;
+                    }
+                    continue;
+                }
                 if workspace::split(location, &workspaces).is_some_and(|(base, _)| base == target) {
                     // The parent link already owns the lifecycle queue.
                     super::local::link_directory(location, target, &stage.0, false)?;
@@ -1667,7 +1686,12 @@ impl Arborist {
         )?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
-                if ancestor_link(location, target) {
+                if ancestor_link(location, target)
+                    || tree
+                        .inventory
+                        .get(target)
+                        .is_some_and(|t| tree.archive_child(t))
+                {
                     continue;
                 }
                 let temp = stage.0.join(location);

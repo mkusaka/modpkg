@@ -455,6 +455,20 @@ impl Arborist {
                     continue;
                 }
                 if directory
+                    && !self.linked
+                    && !self.install_links
+                    && edge.to.is_none()
+                    && !self.directory_blocked(&edge, &tree.inventory.nodes[""])
+                {
+                    if let Some(unpack) = &mut extract {
+                        if tree.add_archive_link(&edge, unpack)? {
+                            requests = crate::place_dep::Requests::default();
+                            mutated = true;
+                            continue;
+                        }
+                    }
+                }
+                if directory
                     && extract.is_none()
                     && tree.pending_metadata_link(&edge).is_some()
                     && !self.directory_blocked(&edge, &tree.inventory.nodes[""])

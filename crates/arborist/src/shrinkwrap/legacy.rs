@@ -233,6 +233,27 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                         packages.insert(loc, json!({"resolved":candidate, "link":true}));
                         continue;
                     }
+                    // npm v1 recorded an archive's nested link as a
+                    // project-relative file: URL. Keep it as metadata only.
+                    if !parent.is_empty()
+                        && entry["requires"][name] == source
+                        && path.starts_with("node_modules/")
+                    {
+                        if let Some(leaf) = path.strip_prefix(&format!("{parent}/")) {
+                            let mut probe = Map::new();
+                            let mut owner = packages[&parent].clone();
+                            owner["dependencies"] = json!({(name):format!("file:{leaf}")});
+                            probe.insert(parent.clone(), owner);
+                            probe.insert(loc.clone(), json!({"resolved":path,"link":true}));
+                            probe.insert(path.into(), json!({"name":name}));
+                            if crate::arborist::archive_links::record(&probe, &loc) {
+                                packages[&parent]["requires"][name] = format!("file:{leaf}").into();
+                                packages.insert(loc, json!({"resolved":path,"link":true}));
+                                packages.insert(path.into(), json!({"name":name}));
+                                continue;
+                            }
+                        }
+                    }
                     let target = link_target(source)?;
                     if target.is_empty() && data["name"] != name.as_str() {
                         return Err(Error::new("EINVALIDLOCATION", source));

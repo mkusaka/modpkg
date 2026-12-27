@@ -101,12 +101,16 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
     Ok(format!("git+{remote}#{}", doc.sha))
 }
 
+mod preparation;
+pub use preparation::{PreparationContext, preparation_context};
+
 pub type Runner<'a> = dyn Fn(&Path, &Value) -> io::Result<()> + 'a;
 
 #[derive(Clone, Copy)]
 struct Preparation<'a> {
     run: Option<&'a Runner<'a>>,
     links: &'a [(&'a str, &'a str)],
+    parent: Option<&'a Path>,
     list: &'a super::dir::Packlist<'a>,
 }
 
@@ -123,6 +127,10 @@ fn fetch(
     packing: Packing<'_>,
 ) -> io::Result<(Vec<u8>, Value)> {
     let (repo, sha) = pinned(resolved)?;
+    let parent = match &packing {
+        Packing::Prepared(plan) => plan.parent,
+        _ => None,
+    };
     let (dir, data) = if let Packing::Prepared(plan) = &packing
         && !plan.links.is_empty()
     {
@@ -130,7 +138,8 @@ fn fetch(
             shallow: true,
             submodules: plan.links,
         };
-        let dir = modpkg_git::clone_local(&repo, Some(sha), &std::env::temp_dir(), &options)?;
+        let temp = std::env::temp_dir();
+        let dir = modpkg_git::clone_local(&repo, Some(sha), parent.unwrap_or(&temp), &options)?;
         // Only top-level gitlinks are supported. Remove repository internals
         // before any caller-supplied hook or packlist sees this checkout.
         fs::remove_dir_all(dir.path().join(".git"))?;
@@ -146,7 +155,13 @@ fn fetch(
         (dir, Vec::new())
     } else {
         let data = archive_tree(&repo, sha, c.offline(), subdir)?;
-        let dir = tempfile::tempdir()?;
+        let dir = if let Some(parent) = parent {
+            tempfile::Builder::new()
+                .prefix("git-clone")
+                .tempdir_in(parent)?
+        } else {
+            tempfile::tempdir()?
+        };
         // Keep both ignore files until npm-packlist has selected the files.
         super::visit_archive(&data[..], dir.path(), super::ArchiveMode::Checkout)?;
         (dir, data)
@@ -182,7 +197,7 @@ fn fetch(
                 "ENOTSUP: git source requires unsupported package preparation",
             ));
         };
-        run(dir.path(), &pkg)?;
+        preparation::run(resolved, || run(dir.path(), &pkg))?;
     }
     let bytes = match packing {
         Packing::Raw => {
@@ -428,11 +443,27 @@ impl<'a> GitFetcher<'a> {
     ) -> Self {
         self.preparation = Some(Preparation {
             run: Some(run),
+            parent: self.preparation.and_then(|plan| plan.parent),
             list,
             links: self.preparation.map(|plan| plan.links).unwrap_or_default(),
         });
         self.package = None;
         self
+    }
+
+    /// Run an approved preparer in a private checkout under an existing,
+    /// caller-owned workspace. Resolving and fetching still use the same pins.
+    pub fn with_preparer_in(
+        self,
+        parent: &'a Path,
+        run: &'a Runner<'a>,
+        list: &'a super::dir::Packlist<'a>,
+    ) -> Self {
+        let mut fetcher = self.with_preparer(run, list);
+        if let Some(plan) = &mut fetcher.preparation {
+            plan.parent = Some(parent);
+        }
+        fetcher
     }
 
     /// Allow specific top-level gitlinks from trusted file URLs. The root
@@ -453,6 +484,7 @@ impl<'a> GitFetcher<'a> {
         }
         self.preparation = Some(Preparation {
             run: self.preparation.and_then(|plan| plan.run),
+            parent: self.preparation.and_then(|plan| plan.parent),
             links,
             list,
         });

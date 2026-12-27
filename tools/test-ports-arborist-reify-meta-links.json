@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 577, "link meta deps, fresh install", "tests/reify_meta_links.rs::link_meta_deps_fresh_install"],
+  ["arborist", "test/arborist/reify.js", 582, "link meta deps, update", "tests/reify_meta_links.rs::link_meta_deps_update"]
+]

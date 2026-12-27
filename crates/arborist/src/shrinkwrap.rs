@@ -66,6 +66,7 @@ impl Shrinkwrap {
                 && meta["resolved"]
                     .as_str()
                     .is_some_and(|target| target.starts_with("node_modules/"))
+                && !crate::arborist::archive_links::record(&self.packages, location)
             {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
@@ -135,6 +136,8 @@ impl Shrinkwrap {
             }
             if (location.starts_with("node_modules/") || location.contains("/node_modules/"))
                 && meta["link"] != true
+                && !(meta.get("version").is_none()
+                    && crate::arborist::archive_links::record(&self.packages, location))
             {
                 let version = meta["version"].as_str().ok_or_else(|| invalid("version"))?;
                 if modpkg_node_semver::SemVer::parse_with(

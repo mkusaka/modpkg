@@ -288,18 +288,20 @@ impl Tree {
                 || edge.spec.starts_with("./")
                 || edge.spec.starts_with("../"))
         {
-            return source.is_top()
-                && crate::arborist::local::edge_directory(edge).is_some_and(|requested| {
-                    target.target.as_deref() == Some(&requested)
-                        || (edge.from.is_empty()
-                            && !edge.workspace()
-                            && target.target.is_none()
-                            && target.package["resolved"]
-                                .as_str()
-                                .and_then(|s| s.strip_prefix("file:"))
-                                == Some(requested.as_str()))
-                        || self.shadowed_local(&requested, Some(edge))
-                });
+            if !source.is_top() {
+                return self.archive_edge_valid(edge, target);
+            }
+            return crate::arborist::local::edge_directory(edge).is_some_and(|requested| {
+                target.target.as_deref() == Some(&requested)
+                    || (edge.from.is_empty()
+                        && !edge.workspace()
+                        && target.target.is_none()
+                        && target.package["resolved"]
+                            .as_str()
+                            .and_then(|s| s.strip_prefix("file:"))
+                            == Some(requested.as_str()))
+                    || self.shadowed_local(&requested, Some(edge))
+            });
         }
         if edge.kind == crate::EdgeType::Workspace {
             return target.target.as_deref() == edge.spec.strip_prefix("file:");

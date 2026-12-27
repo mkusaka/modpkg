@@ -6,9 +6,15 @@
   ["cli", "test/lib/cli/exit-handler.js", 233, "with error", "tests/session_exit.rs::prior_error"],
   ["cli", "test/lib/cli/exit-handler.js", 242, "with error without stack", "tests/session_exit.rs::message_without_stack"],
   ["cli", "test/lib/cli/exit-handler.js", 330, "output buffer without json", "tests/session_exit.rs::buffered_text"],
+  ["cli", "test/lib/cli/exit-handler.js", 349, "throw a non-error obj", "tests/session_exit.rs::non_error_object"],
+  ["cli", "test/lib/cli/exit-handler.js", 390, "update notification - resumes paused logging on an uncaught error", "tests/session_exit.rs::interrupted_prompt"],
   ["cli", "test/lib/cli/exit-handler.js", 520, "npm.config not ready", "tests/session_exit.rs::config_not_ready"],
+  ["cli", "test/lib/cli/exit-handler.js", 607, "files from error message", "tests/session_exit.rs::report_file"],
+  ["cli", "test/lib/cli/exit-handler.js", 625, "files from error message with error", "tests/session_exit.rs::report_error"],
   ["cli", "test/lib/cli/exit-handler.js", 717, "uses code from errno", "tests/session_exit.rs::errno_status"],
   ["cli", "test/lib/cli/exit-handler.js", 727, "uses code from number", "tests/session_exit.rs::numeric_status"],
+  ["cli", "test/lib/cli/exit-handler.js", 737, "uses all err special properties", "tests/session_exit.rs::error_properties"],
+  ["cli", "test/lib/cli/exit-handler.js", 753, "verbose logs replace info on err props", "tests/session_exit.rs::verbose_properties"],
   ["cli", "test/lib/cli/exit-handler.js", 783, "defaults to log error msg if stack is missing when no npm", "tests/session_exit.rs::prior_errno"],
   ["cli", "test/lib/cli/exit-handler.js", 794, "exits uncleanly when only emitting exit event", "tests/session_exit.rs::missing_status"]
 ]
