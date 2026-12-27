@@ -15,6 +15,7 @@ globset = "0.4"
 modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-npm-install-checks = {path="../npm-install-checks"}
 modpkg-bin-links = { path = "../bin-links" }
+modpkg-package-json = { path = "../package-json" }
 modpkg-run-script = { path = "../run-script" }
 modpkg-map-workspaces = { path = "../map-workspaces" }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }

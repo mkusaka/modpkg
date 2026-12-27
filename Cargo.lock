@@ -586,6 +586,7 @@ dependencies = [
  "modpkg-node-semver",
  "modpkg-npm-install-checks",
  "modpkg-npm-package-arg",
+ "modpkg-package-json",
  "modpkg-run-script",
  "modpkg-ssri",
  "serde_json",

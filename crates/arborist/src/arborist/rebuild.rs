@@ -21,6 +21,21 @@ fn io_error(e: io::Error) -> Error {
     Error::new("EIO", e.to_string())
 }
 
+// npm's package-json normalization expands directories.bin using files
+// from the package itself. Keep the remaining on-disk declarations intact.
+pub(super) fn expand_bin_directory(path: &Path, manifest: &mut Value) -> Result<(), Error> {
+    if manifest["bin"].is_null() && manifest["directories"]["bin"].is_string() {
+        let mut pkg = modpkg_package_json::PackageJson::create(path);
+        pkg.content = serde_json::json!({"directories":manifest["directories"]});
+        pkg.normalize()
+            .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+        if let Some(bin) = pkg.content.get_mut("bin") {
+            manifest["bin"] = bin.take();
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Task {
     pub location: String,
     pub path: PathBuf,
@@ -118,7 +133,10 @@ impl Tree {
                 ))
         });
         let mut reviewed = Vec::new();
-        for task in tasks {
+        for mut task in tasks {
+            if !options.no_bin_links {
+                expand_bin_directory(&task.path, &mut task.manifest)?;
+            }
             let mut run = false;
             if !options.ignore_scripts
                 && (["preinstall", "install", "postinstall"]

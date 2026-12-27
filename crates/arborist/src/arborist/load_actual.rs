@@ -31,7 +31,10 @@ fn load_fs_node(location: &str, dir: &Path) -> Result<Node, Error> {
             .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
     });
     match manifest.and_then(|pkg| Node::new(location, pkg)) {
-        Ok(node) => Ok(node),
+        Ok(mut node) => {
+            super::rebuild::expand_bin_directory(dir, &mut node.package)?;
+            Ok(node)
+        }
         Err(error) => {
             let mut node = Node::new(location, json!({}))?;
             node.errors.push(error);
