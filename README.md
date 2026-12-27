@@ -102,8 +102,7 @@ separate range normalization and inclusion checks.
 The differential test checks local help against the command list in the pinned npm release. It uses isolated projects and a loopback registry and
 compares package queries, installed payload files, lock mismatch rejection,
 offline replay, range and alias edits, audit repair and multi-workspace edits.
-It also checks the global install, update and removal cycle in a temporary prefix. The hidden lockfile is excluded from
-the payload comparison. The benchmark uses small generated packages, disables
+It also checks the global install, update and removal cycle in a temporary prefix. The payload comparison includes the hidden lockfile. The benchmark uses small generated packages, disables
 scripts and npm audit, removes installed modules before each sample and reports
 wall-clock times. Tool order rotates on every round. The default extraction
 limit is eight online and one offline. Use `--maxsockets=1` for the serial
@@ -128,6 +127,42 @@ byte for byte.
 ```sh
 node tools/interop.cjs target/debug/mod "$oracle"
 ```
+
+## Full installation comparison
+
+Use Linux, Python 3.12+, Node 24.24.0 and npm 12.2.3. Set `oracle` as above.
+Each entry in [projects.txt](tools/projects.txt) pins a repository and commit.
+The default selection is Axios, jQuery and npm CLI. The full set contains
+87 projects. The Rust workflow runs the default set on every push and the
+full set on manual dispatch.
+
+```sh
+python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2
+python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --production
+python3 tools/tree-parity.py target/debug/mod "$oracle" --all --jobs 2 --diffs target/tree-diffs
+python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
+```
+
+The harness verifies the source archive revision and makes two clean copies.
+It runs npm ci first, then mod ci using the warmed cache. Both disable scripts,
+audit and funding requests. Two pinned Actions repositories require
+`--allow-remote=all` for a Microsoft feed. Socket.IO requires
+`--allow-git=root` and online access for a pinned GitHub dependency.
+These exceptions apply to the named revisions only.
+
+The comparison includes every path under every node_modules directory, the
+root manifest and public lock. It checks entry type, Unix permissions, literal
+symlink targets and SHA-256 of regular files, including the raw hidden lock.
+No JSON reformatting or path filtering is applied inside node_modules.
+An empty project can legitimately have no node_modules directory. Ownership
+and timestamps are outside the comparison. Each JSON output line records the
+revision and either a failure or the entry count and hidden lock digest.
+Any install error or difference fails the run.
+
+The separate lifecycle comparison enables scripts only for a locally generated
+package and checks both allow and deny policies. It compares hook order,
+script output, bin links and installed files. See [upstream test ports](tools/test-ports.md)
+for how to review and validate translated assertions.
 
 ## Local distribution test
 

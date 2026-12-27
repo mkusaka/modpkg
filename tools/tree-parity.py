@@ -66,10 +66,23 @@ def compare(args, project):
         oracle.parent.mkdir()
         root.rename(oracle)
         flags = ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", args.cache]
+        # These two revisions each pin one integrity-checked Microsoft
+        # feed URL. npm 12 requires an explicit opt-in for remote tarballs.
+        if project in {
+            "actions/setup-node ebcb37d84df9ac7f6d8499870d7b519060d3c7f1",
+            "actions/setup-java b56ac6b525152af1c4d92b3c8b41a3d9746ef98c",
+        }:
+            flags.append("--allow-remote=all")
+        # Socket.IO pins a direct Git dependency. Both clients need
+        # network access because the npm tarball cache is insufficient.
+        native_flags = ["--offline"]
+        if project == "socketio/socket.io 14be6b2215da7c359cc3fd4cd7d5b8e0d1850f6f":
+            flags.append("--allow-git=root")
+            native_flags = []
         if args.production:
             flags.append("--omit=dev")
         for cwd, command in [(oracle, ["node", args.npm, *flags, "--prefer-offline"]),
-                             (native, [args.mod, *flags, "--offline"])]:
+                             (native, [args.mod, *flags, *native_flags])]:
             result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=360)
             if result.returncode:
                 msg = (result.stdout + result.stderr).decode(errors="replace")

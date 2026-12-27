@@ -130,7 +130,7 @@ def exercise(root, command, url):
         assert not (modules / "old").exists()
         assert all((root / name).read_text() == content for name, content in files.items())
         result.append({str(p.relative_to(modules)): p.read_bytes()
-                       for p in modules.rglob("*") if p.is_file() and p.name != ".package-lock.json"})
+                       for p in modules.rglob("*") if p.is_file()})
     manifest["dependencies"]["demo"] = "^2.0.0"
     (root / "package.json").write_text(json.dumps(manifest))
     run("ci", "--offline", ok=False)

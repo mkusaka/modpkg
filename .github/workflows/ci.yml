@@ -41,6 +41,11 @@ jobs:
           python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
           python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2
           python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --production
+      - name: Compare all pinned npm repositories
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        timeout-minutes: 60
+        run: |
+          python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --all --jobs 2
       - name: Compare frozen install plans on the npm CLI monorepo
         if: runner.os == 'Linux'
         run: |
