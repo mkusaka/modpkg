@@ -300,6 +300,45 @@ fn reference<'a>(name: &str, pkg: &'a Value) -> Option<&'a str> {
 }
 
 impl Tree {
+    // A link only forwards rules that can match a dependency in its target
+    // subtree. Include unresolved edges and follow links across cycles.
+    fn link_override_matches(
+        &self,
+        location: &str,
+        rules: &OverrideSet,
+        context: usize,
+        misses: &mut HashSet<String>,
+    ) -> bool {
+        let Some(first) = self.inventory.get(location) else {
+            return false;
+        };
+        let mut seen = HashSet::new();
+        let mut stack = vec![first];
+        while let Some(node) = stack.pop() {
+            let loc = node.location.as_str();
+            if misses.contains(loc) || !seen.insert(loc) {
+                continue;
+            }
+            if let Some(target) = &node.target {
+                stack.extend(self.inventory.get(target));
+                continue;
+            }
+            for edge in node.edges_out.values() {
+                let id = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
+                if rules.rule(id).name == edge.name {
+                    return true;
+                }
+                if let Some(to) = &edge.to {
+                    stack.extend(self.inventory.get(to));
+                }
+            }
+        }
+        // Only cache a completed negative search. A partially visited cycle
+        // can still lead to a matching edge elsewhere in the traversal.
+        misses.extend(seen.into_iter().map(str::to_owned));
+        false
+    }
+
     pub(crate) fn apply_overrides(&mut self) -> Result<(), Error> {
         let Some(root) = self.root() else {
             return Ok(());
@@ -317,6 +356,7 @@ impl Tree {
         let mut queue = VecDeque::from([(String::new(), OverrideSet::ROOT)]);
         let mut seen = HashSet::new();
         let mut assigned = IndexMap::new();
+        let mut misses = std::collections::HashMap::new();
         while let Some((location, context)) = queue.pop_front() {
             let context = if let Some(existing) = assigned.get(&location) {
                 // Keep the first consumer's context on incompatible shared
@@ -338,8 +378,12 @@ impl Tree {
                 rules: rules.clone(),
                 id: context,
             });
-            if let Some(target) = &source.target {
-                queue.push_back((target.clone(), context));
+            if let Some(target) = source.target.clone() {
+                let absent = misses.entry(context).or_default();
+                if self.link_override_matches(&target, &rules, context, absent) {
+                    queue.push_back((target, context));
+                }
+                continue;
             }
             let mut resolved = Vec::new();
             for edge in source.edges_out.values_mut() {

@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/link.js", 210, "recalculateOutEdgesOverrides forwards overrides to target", "src/link.rs::forwards_overrides_to_target"],
+  ["arborist", "test/link.js", 259, "recalculateOutEdgesOverrides does not forward when no rule matches a target dep — npm/cli#9357", "src/link.rs::unrelated_override_does_not_reach_link_target"],
+  ["arborist", "test/link.js", 304, "recalculateOutEdgesOverrides does not forward a version-qualified rule that does not apply", "src/link.rs::disjoint_override_does_not_reach_link_target"],
+  ["arborist", "test/link.js", 342, "link to root path gets root as target", "src/link.rs::link_to_root"]
+]

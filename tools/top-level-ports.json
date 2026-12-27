@@ -197,5 +197,13 @@
     "rust": [
       "src/spec_from_lock.rs::legacy_sources"
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/index.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/exports.rs::exports"
+    ]
   }
 ]

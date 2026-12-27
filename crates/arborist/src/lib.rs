@@ -8,6 +8,7 @@ pub mod edge;
 mod from_path;
 pub mod install_scripts;
 pub mod inventory;
+pub mod link;
 pub mod node;
 pub mod npm_extension;
 pub mod package_extensions;
@@ -22,6 +23,7 @@ pub mod spec_from_lock;
 pub use arborist::{Arborist, InstallStrategy, RebuildReport, ReifyOptions, Tree};
 pub use edge::{Edge, EdgeType};
 pub use inventory::Inventory;
+pub use link::Link;
 pub use node::Node;
 pub use shrinkwrap::Shrinkwrap;
 
