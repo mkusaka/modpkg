@@ -1,0 +1,4 @@
+[
+  ["pacote", "test/git.js", 480, "weird hosted that doesnt provide any fetch targets", "tests/git.rs::missing_fetch_targets"],
+  ["pacote", "test/git.js", 622, "add git sha to hosted git shorthand", "tests/git.rs::hosted_shorthand_pin"]
+]

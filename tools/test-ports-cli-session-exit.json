@@ -1,0 +1,14 @@
+[
+  ["cli", "test/lib/cli/exit-handler.js", 194, "loglevel silent", "tests/session_exit.rs::silent_unexpected"],
+  ["cli", "test/lib/cli/exit-handler.js", 204, "loglevel notice", "tests/session_exit.rs::notice_unexpected"],
+  ["cli", "test/lib/cli/exit-handler.js", 215, "no npm", "tests/session_exit.rs::unexpected_before_init"],
+  ["cli", "test/lib/cli/exit-handler.js", 225, "no npm", "tests/session_exit.rs::no_session"],
+  ["cli", "test/lib/cli/exit-handler.js", 233, "with error", "tests/session_exit.rs::prior_error"],
+  ["cli", "test/lib/cli/exit-handler.js", 242, "with error without stack", "tests/session_exit.rs::message_without_stack"],
+  ["cli", "test/lib/cli/exit-handler.js", 330, "output buffer without json", "tests/session_exit.rs::buffered_text"],
+  ["cli", "test/lib/cli/exit-handler.js", 520, "npm.config not ready", "tests/session_exit.rs::config_not_ready"],
+  ["cli", "test/lib/cli/exit-handler.js", 717, "uses code from errno", "tests/session_exit.rs::errno_status"],
+  ["cli", "test/lib/cli/exit-handler.js", 727, "uses code from number", "tests/session_exit.rs::numeric_status"],
+  ["cli", "test/lib/cli/exit-handler.js", 783, "defaults to log error msg if stack is missing when no npm", "tests/session_exit.rs::prior_errno"],
+  ["cli", "test/lib/cli/exit-handler.js", 794, "exits uncleanly when only emitting exit event", "tests/session_exit.rs::missing_status"]
+]

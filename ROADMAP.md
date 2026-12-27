@@ -25,12 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
-[Run 52157174518](https://github.com/mkusaka/modpkg/actions/runs/52157174518)
-checked commit 06f70fe across all 87 pinned projects. All 261 comparisons
+[Run 52159820716](https://github.com/mkusaka/modpkg/actions/runs/52159820716)
+checked commit ed9877b across all 87 pinned projects. All 261 comparisons
 matched, including 256 byte-identical hidden locks. The remaining five
 production installs had no module tree on either side. The separate
-[lifecycle run](https://github.com/mkusaka/modpkg/actions/runs/52157174501)
-passed both builds and test suites at the same commit.
+[lifecycle run](https://github.com/mkusaka/modpkg/actions/runs/52159820734)
+passed both builds and test suites at the same commit (128 checkout and 27 lowdb tests).
+The 87-project Linux run compared 1,279,575 entries for ci, 1,278,580 for
+install and 322,751 for ci --omit=dev. Every project and mode retained its
+complete tree digest and hidden-lock digest from run 52157174518.
 
 
 [Run 52100813246](https://github.com/mkusaka/modpkg/actions/runs/52100813246)
@@ -304,7 +307,7 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 4,392 of 4,730, leaving 338 unmapped.
+literal count is 4,406 of 4,730, leaving 324 unmapped.
 201 dynamic sites have 2,442 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 28 exercise direct assertions

@@ -874,3 +874,125 @@ mod local_packages {
         check_submodule(base, &url, &head);
     }
 }
+
+// npm/pacote test/git.js registers a provider only for these requests.
+// The mock resolves to a private file repository instead of adding git://
+// support to the transport policy.
+mod custom_host {
+    use super::*;
+    use modpkg_hosted_git_info::{Host, HostRegistry};
+
+    fn hosts() -> HostRegistry {
+        let mut registry = HostRegistry::default();
+        registry.add_host(Host {
+            provider: "localhost",
+            domain: "localhost",
+            protocols: &["git+https", "git+ssh"],
+            extract: |_| None,
+        });
+        registry
+    }
+
+    #[test]
+    fn missing_fetch_targets() {
+        let config = Config::default();
+        let registry = hosts();
+        let remote = "localhost:repo/x";
+        let pin = format!("{remote}#{}", "a".repeat(40));
+        let fetch = |raw: &str| GitFetcher::from_hosted(&config, &registry, raw, |_| None);
+        let error = fetch(remote)
+            .and_then(|mut f| f.resolve().map(str::to_owned))
+            .unwrap_err();
+        assert_eq!(error, format!("No git url for {remote}"));
+        let dir = tempfile::tempdir().unwrap();
+        let error = fetch(&pin)
+            .and_then(|mut f| f.extract(dir.path()))
+            .unwrap_err();
+        assert_eq!(error, format!("No git url for {remote}"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn hosted_shorthand_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = local(dir.path());
+        let head = commit(dir.path(), r#"{"name":"repo","version":"1.0.0"}"#);
+        let cfg = Config::default();
+        let registry = hosts();
+        let mut fetcher = GitFetcher::from_hosted(&cfg, &registry, "localhost:repo/x", |host| {
+            assert_eq!(host.provider, "localhost");
+            assert_eq!(host.user.as_deref(), Some("repo"));
+            assert_eq!(host.project, "x");
+            assert!(host.committish.is_none());
+            url.strip_prefix("git+").map(str::to_owned)
+        })
+        .unwrap();
+        assert!(fetcher.resolved_sha().is_none());
+        let resolved = fetcher.resolve().unwrap().to_owned();
+        assert_eq!(resolved, format!("{url}#{head}"));
+        assert!(matches_origin(&spec(&url), &resolved));
+        assert_eq!(fetcher.manifest().unwrap()["_resolved"], resolved);
+    }
+
+    #[test]
+    fn hosted_ancestor_matches_direct_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = local(dir.path());
+        let mut pins = Vec::new();
+        for n in 0..4 {
+            let manifest = serde_json::json!({"name":"repo","version":format!("1.0.{n}")});
+            pins.push(commit(dir.path(), &manifest.to_string()));
+        }
+        let cfg = Config::default();
+        let registry = hosts();
+        let selector = "localhost:repo/x#HEAD~3";
+        let mut hosted = GitFetcher::from_hosted(&cfg, &registry, selector, |host| {
+            assert_eq!(host.committish.as_deref(), Some("HEAD~3"));
+            url.strip_prefix("git+").map(str::to_owned)
+        })
+        .unwrap();
+        let mut direct = GitFetcher::new(&cfg, &spec(&format!("{url}#HEAD~3"))).unwrap();
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let result = hosted.extract(a.path()).unwrap();
+        assert_eq!(result["resolved"], format!("{url}#{}", pins[0]));
+        assert_ne!(result["resolved"], format!("{url}#{}", pins[3]));
+        assert_eq!(result, direct.extract(b.path()).unwrap());
+        assert_eq!(
+            fs::read(a.path().join("package.json")).unwrap(),
+            fs::read(b.path().join("package.json")).unwrap()
+        );
+    }
+
+    #[test]
+    fn provider_is_scoped_and_targets_keep_transport_checks() {
+        let cfg = Config::default();
+        let registry = hosts();
+        let empty = HostRegistry::default();
+        for (scope, input) in [
+            (&empty, "localhost:repo/x"),
+            (&registry, "localhost:user@repo/x"),
+            (&registry, "localhost:repo/../x"),
+            (&registry, "localhost:repo/%2Fx"),
+        ] {
+            assert!(
+                GitFetcher::from_hosted(&cfg, scope, input, |_| panic!("unexpected target"))
+                    .is_err()
+            );
+        }
+        for raw in [
+            "git://127.0.0.1/repo",
+            "https://user:secret@example.invalid/repo",
+            "https://example.invalid/repo#other",
+            "file://server/repo",
+        ] {
+            let result = GitFetcher::from_hosted(&cfg, &registry, "localhost:repo/x", |_| {
+                Some(raw.into())
+            });
+            let Err(error) = result else {
+                panic!("invalid transport accepted");
+            };
+            assert!(!error.contains("secret"));
+        }
+    }
+}

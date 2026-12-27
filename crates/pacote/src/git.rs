@@ -363,6 +363,55 @@ impl<'a> GitFetcher<'a> {
             mismatch: None,
         })
     }
+    /// Resolve a provider shorthand using an application-local host registry.
+    /// The caller supplies an authorized repository URL for those coordinates,
+    /// never a shell command. The selected transport remains the lock origin.
+    pub fn from_hosted(
+        config: &'a Config,
+        registry: &modpkg_hosted_git_info::HostRegistry,
+        shorthand: &str,
+        target: impl FnOnce(&modpkg_hosted_git_info::GitHost) -> Option<String>,
+    ) -> Result<Self, String> {
+        let invalid = || "EINVALIDGIT: invalid hosted shorthand".to_string();
+        let (base, fragment) = shorthand.split_once('#').unwrap_or((shorthand, ""));
+        let (provider, path) = base.split_once(':').ok_or_else(invalid)?;
+        if provider.is_empty()
+            || !provider
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || path.split('/').any(|part| {
+                matches!(part, "" | "." | "..")
+                    || !part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+            })
+            || fragment.contains(['#', '\\'])
+            || fragment.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+        let host = registry.from_url(shorthand).ok_or_else(invalid)?;
+        if host.auth.is_some()
+            || host.representation != "shortcut"
+            || host.render("shortcut", true, true) != base
+        {
+            return Err(invalid());
+        }
+        let raw = target(&host).ok_or_else(|| format!("No git url for {base}"))?;
+        let remote = validate_remote(&raw).map_err(|e| e.to_string())?;
+        let mut spec = format!("git+{remote}");
+        if !fragment.is_empty() {
+            spec.push('#');
+            spec.push_str(fragment);
+        }
+        let request =
+            modpkg_npm_package_arg::resolve(None, &spec, Path::new(".")).map_err(|_| invalid())?;
+        if origin(&request)? != remote.as_str() {
+            return Err("EINVALIDGIT: hosted target changed origin".into());
+        }
+        Self::new(config, &request)
+    }
+
     /// npm RFC 525. A caller's tarball integrity cannot identify a Git
     /// checkout. Never log the underlying URL or any user-supplied metadata.
     pub fn with_integrity(self, integrity: Option<&str>, log: impl FnOnce(&str, &str)) -> Self {

@@ -18,17 +18,7 @@ pub fn merge_error(
             output.extend(fields);
         }
     }
-    let code = code.or_else(|| {
-        summary
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .find(|word| {
-                word.starts_with('E')
-                    && word.len() > 1
-                    && word
-                        .bytes()
-                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == b'_')
-            })
-    });
+    let code = code.or_else(|| modpkg_cli::entry::error_code(summary));
     let mut error =
         json!({"summary":error_message::redact(summary),"detail":error_message::redact(detail)});
     if let Some(code) = code {
@@ -66,21 +56,13 @@ impl ExitHandler {
         result: Result<(), String>,
         stderr: &mut impl std::io::Write,
     ) -> i32 {
-        let pending = self.update_check.take();
-        let checking = pending.is_some();
-        modpkg_cli::entry::finish(result, pending, |result, notification| {
-            if let Some(notice) = notification {
-                if self.silent {
-                    let _ = notice.deliver(&mut std::io::sink());
-                } else {
-                    let _ = notice.deliver(stderr);
-                }
-            } else if checking {
-                // Only the notice available before the drain can consume the throttle.
-                let _ = stderr.flush();
-            }
-            self.finish_command(result)
-        })
+        let result = modpkg_cli::entry::finish_with_notice(
+            result,
+            self.update_check.take(),
+            self.silent,
+            stderr,
+        );
+        self.finish_command(result)
     }
     fn finish_command(&mut self, result: Result<(), String>) -> i32 {
         let error = result.err();
