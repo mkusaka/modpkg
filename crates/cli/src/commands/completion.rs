@@ -298,7 +298,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             }
             return Ok(());
         }
-        if matches!(cmd, Some("update" | "ls" | "fund"))
+        if matches!(cmd, Some("update" | "ls" | "fund" | "explain" | "rebuild"))
             && let Ok(tree) =
                 modpkg_arborist::Arborist::new(super::prefix::local_prefix()?).load_actual()
         {
@@ -309,27 +309,9 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                     .map(|(_, node)| node.name.clone()),
             );
         }
-        if matches!(cmd, Some("uninstall" | "edit")) {
+        if matches!(cmd, Some("uninstall" | "edit" | "explore")) {
             let modules = super::prefix::local_prefix()?.join("node_modules");
             candidates.extend(super::global::installed_names(&modules, false)?);
-        }
-        let fields: &[&str] = match cmd {
-            Some("explain") => &[
-                "dependencies",
-                "devDependencies",
-                "optionalDependencies",
-                "peerDependencies",
-            ],
-            _ => &[],
-        };
-        if !fields.is_empty()
-            && let Ok(pkg) = PackageJson::load(&super::prefix::local_prefix()?)
-        {
-            for key in fields {
-                if let Some(map) = pkg.content[*key].as_object() {
-                    candidates.extend(map.keys().cloned());
-                }
-            }
         }
         let subcommands: &[&str] = match cmd {
             Some("pkg") => &["get", "set", "delete", "fix"],

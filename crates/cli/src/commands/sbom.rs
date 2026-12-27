@@ -295,6 +295,15 @@ pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
         .into_iter()
         .filter_map(|(name, _)| name)
         .collect();
+    if frozen
+        && ["package-lock.json", "npm-shrinkwrap.json"]
+            .iter()
+            .all(|f| matches!(root.join(f).try_exists(), Ok(false)))
+    {
+        return Err(
+            "EUSAGE: A package-lock.json file is required in package-lock-only mode".into(),
+        );
+    }
     let arb = Arborist::new(root);
     let tree = if frozen {
         arb.load_virtual().map_err(|e| {

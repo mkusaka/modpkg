@@ -90,7 +90,7 @@ fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
     }
 }
 
-pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
+pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let args = &selection.args;
@@ -532,13 +532,18 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     let failed = problems.iter().any(|p| !p.starts_with("extraneous:"));
     if json {
         if failed {
-            items[0].output["error"] =
-                json!({"code":"ELSPROBLEMS","summary":problems.join("\n"),"detail":""});
+            items[0].output = crate::utils::exit_handler::merge_error(
+                [items[0].output.take()],
+                Some("ELSPROBLEMS"),
+                &problems.join("\n"),
+                "",
+            );
         }
         println!(
             "{}",
             serde_json::to_string_pretty(&items[0].output).map_err(|e| e.to_string())?
         );
+        *written = true;
     } else if parseable {
         for item in items.iter().filter(|i| i.include) {
             let Some(n) = item.node else {

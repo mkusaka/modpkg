@@ -1,0 +1,3 @@
+[
+  ["npm-registry-fetch", "test/cache.js", 27, "can cache GET requests", "tests/responses.rs::cache_public_get"]
+]

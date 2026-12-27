@@ -3,7 +3,11 @@ use crate::{Edge, Tree};
 use indexmap::IndexSet;
 
 impl Tree {
-    fn peer_closure<'a>(&'a self, location: &'a str, incoming: bool) -> IndexSet<&'a str> {
+    pub(crate) fn peer_closure<'a>(
+        &'a self,
+        location: &'a str,
+        incoming: bool,
+    ) -> IndexSet<&'a str> {
         let mut set = IndexSet::from([location]);
         let mut cursor = 0;
         while cursor < set.len() {

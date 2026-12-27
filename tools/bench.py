@@ -139,6 +139,8 @@ parser.add_argument("--extra-files", type=int, default=0, help="Additional files
 parser.add_argument("--file-bytes", type=int, default=4096, help="Bytes per additional file")
 parser.add_argument("--count", type=int, default=50)
 parser.add_argument("--unique", type=int, help="Number of distinct archives shared by aliases")
+parser.add_argument("--mixed-integrity", action="store_true",
+                    help="Give alternate aliases an extra SHA-256 digest for the same archive")
 parser.add_argument("--runs", type=int, default=5)
 parser.add_argument("--delay-every", type=int, default=1, help="Delay every Nth fixture, starting with zero")
 parser.add_argument("--baseline", type=Path, help="Include an earlier mod binary")
@@ -170,11 +172,14 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
                NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     manifest = {"name": "bench", "version": "1.0.0", "dependencies": deps}
     packages = {"": manifest}
-    for name in deps:
+    for index, name in enumerate(deps):
         path = "/" + targets[name] + ".tgz"
-        integrity = base64.b64encode(hashlib.sha512(payload[path]).digest()).decode()
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(payload[path]).digest()).decode()
+        if args.mixed_integrity and index // unique % 2:
+            weaker = base64.b64encode(hashlib.sha256(payload[path]).digest()).decode()
+            integrity = f"sha256-{weaker} {integrity}"
         packages["node_modules/" + name] = dict(version="1.0.0", resolved=registry + path,
-                                                integrity="sha512-" + integrity)
+                                                integrity=integrity)
         if targets[name] != name:
             packages["node_modules/" + name]["name"] = targets[name]
     binary = str(args.binary.resolve())
@@ -211,7 +216,8 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
         print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               extra_files=args.extra_files, file_bytes=args.file_bytes,
                               connections=connections, peak_pending=peaks, keep_alive=args.keep_alive,
-                              unique=unique, requests=requests, delay_every=args.delay_every,
+                              unique=unique, mixed_integrity=args.mixed_integrity,
+                              requests=requests, delay_every=args.delay_every,
                               resources=resources if args.resources else None,
                               median_ms=statistics.median(times), samples_ms=times)))
     server.shutdown()

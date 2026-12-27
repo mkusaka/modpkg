@@ -509,3 +509,43 @@ fn report_auth_for_scoped_registry_only() {
         )]
     );
 }
+
+// npm-registry-fetch/test/cache.js. The loopback server explicitly marks
+// its JSON as fresh. npm 12 revalidates when no freshness header is present.
+#[test]
+fn cache_public_get() {
+    use modpkg_npm_registry_fetch::metadata::{index_packument, packument};
+    use std::collections::BTreeMap;
+    let url = serve("/normal", |socket| {
+        let body = r#"{"obj":"value"}"#;
+        write!(socket,"HTTP/1.1 200 OK\r\nCache-Control: public, max-age=300\r\nVary: Accept-Encoding\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let config = |flag: Option<&str>| {
+        let mut opts = BTreeMap::from([
+            (
+                "cache".to_owned(),
+                tmp.path().join("cache").display().to_string(),
+            ),
+            ("fetch-retries".to_owned(), "0".to_owned()),
+            ("fetch-timeout".to_owned(), "2000".to_owned()),
+        ]);
+        if let Some(flag) = flag {
+            opts.insert(flag.to_owned(), "true".to_owned());
+        }
+        Config::load_from(tmp.path(), &BTreeMap::new(), &opts, None).unwrap()
+    };
+    let first = config(None);
+    assert_eq!(packument(&url, &first).unwrap(), json!({"obj":"value"}));
+    assert!(first.cache().is_dir());
+    assert_eq!(
+        packument(&url, &config(None)).unwrap(),
+        json!({"obj":"value"})
+    );
+    index_packument(&url, &first).unwrap();
+    assert_eq!(
+        packument(&url, &config(Some("offline"))).unwrap(),
+        json!({"obj":"value"})
+    );
+    assert!(packument(&url, &config(Some("prefer-online"))).is_err());
+}

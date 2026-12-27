@@ -1,0 +1,8 @@
+[
+  ["cli", "test/lib/utils/error-message.js", 94, "replace message/stack sensitive info", "tests/exit_handler.rs::sensitive_info"],
+  ["cli", "test/lib/utils/error-message.js", 122, "enoent without a file", "tests/exit_handler.rs::missing_file"],
+  ["cli", "test/lib/utils/error-message.js", 136, "enolock without a command", "tests/exit_handler.rs::missing_lock"],
+  ["cli", "test/lib/utils/error-message.js", 212, "merge conflict in package.json", "tests/exit_handler.rs::manifest_conflict"],
+  ["cli", "test/lib/utils/error-message.js", 225, "just regular bad json in package.json", "tests/exit_handler.rs::bad_json"],
+  ["cli", "test/lib/utils/error-message.js", 237, "json somewhere else", "tests/exit_handler.rs::bad_json"]
+]

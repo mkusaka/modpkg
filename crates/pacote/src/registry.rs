@@ -1,4 +1,5 @@
 //! Public registry metadata path from pacote/lib/registry.js.
+pub mod attestations;
 use globset::GlobBuilder;
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, resolve};
@@ -238,6 +239,8 @@ pub struct RegistryFetcher<'a> {
     options: Options,
     verification_keys: Option<&'a [Value]>,
     signature_failure: Option<SignatureFailure>,
+    attestation_policy: Option<attestations::Verification<'a>>,
+    attestation_failure: Option<attestations::Failure>,
     mismatch: Option<ManifestMismatch>,
     metadata: Option<Arc<Value>>,
     cache: Option<&'a PackumentCache<'a>>,
@@ -287,6 +290,8 @@ impl<'a> RegistryFetcher<'a> {
             options,
             verification_keys: None,
             signature_failure: None,
+            attestation_policy: None,
+            attestation_failure: None,
             mismatch: None,
             package: None,
         })
@@ -298,6 +303,22 @@ impl<'a> RegistryFetcher<'a> {
         self.signature_failure = None;
         self.verification_keys = Some(keys);
         self.with_full_metadata()
+    }
+    /// Enable attestation checks using the caller's trusted verifier and
+    /// registry key set. Every advertised bundle must pass before exposing
+    /// the manifest. A cached unverified manifest is always discarded.
+    pub fn with_attestation_verification(
+        mut self,
+        keys: &'a [Value],
+        provider: &'a dyn attestations::SigstoreVerifier,
+    ) -> Self {
+        self.package = None;
+        self.attestation_failure = None;
+        self.attestation_policy = Some(attestations::Verification { keys, provider });
+        self.with_full_metadata()
+    }
+    pub fn attestation_failure(&self) -> Option<&attestations::Failure> {
+        self.attestation_failure.as_ref()
     }
     pub fn manifest_mismatch(&self) -> Option<&ManifestMismatch> {
         self.mismatch.as_ref()
@@ -375,6 +396,7 @@ impl<'a> RegistryFetcher<'a> {
     fn select(&mut self, require_archive: bool) -> Result<Value, String> {
         self.packument()?;
         self.signature_failure = None;
+        self.attestation_failure = None;
         self.mismatch = None;
         let mut selected = select_manifest(
             self.metadata.as_ref().unwrap(),
@@ -423,8 +445,23 @@ impl<'a> RegistryFetcher<'a> {
             for key in ["_signatures", "_attestations", "_attestationBundles"] {
                 pkg.as_object_mut().unwrap().shift_remove(key);
             }
-            if pkg["dist"]["attestations"].is_object() {
-                pkg["_attestations"] = pkg["dist"]["attestations"].clone();
+            if !pkg["dist"]["attestations"].is_null() {
+                if let Some(policy) = &self.attestation_policy {
+                    match policy.bundles(self.config, &pkg, &self.spec) {
+                        Ok(bundles) => pkg["_attestationBundles"] = bundles,
+                        Err(failure) => {
+                            let reason = format!(
+                                "{}: registry attestation verification failed",
+                                failure.code
+                            );
+                            self.attestation_failure = Some(failure);
+                            return Err(reason);
+                        }
+                    }
+                }
+                if pkg["dist"]["attestations"].is_object() {
+                    pkg["_attestations"] = pkg["dist"]["attestations"].clone();
+                }
             }
             if pkg["dist"]["signatures"].is_array() {
                 pkg["_signatures"] = pkg["dist"]["signatures"].clone();

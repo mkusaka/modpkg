@@ -382,7 +382,7 @@ fn verified_download(
     if let Some(data) = cached()? {
         return Ok(data);
     }
-    let flight = super::inflight::Download::new(&cache, sri);
+    let flight = super::inflight::Download::new(&cache, &key);
     let _guard = flight.lock.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(data) = cached()? {
         return Ok(data);

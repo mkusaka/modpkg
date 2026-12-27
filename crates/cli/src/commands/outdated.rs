@@ -2,7 +2,8 @@
 use modpkg_arborist::{Arborist, EdgeType};
 use modpkg_npm_package_arg::resolve;
 use modpkg_npm_pick_manifest::pick_manifest;
-use modpkg_pacote::registry::{packument, pick_options};
+use modpkg_npm_registry_fetch::metadata::latest_packument;
+use modpkg_pacote::registry::pick_options;
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -272,7 +273,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             );
             let pack = docs
                 .entry(url.clone())
-                .or_insert_with(|| packument(&url, &cfg));
+                .or_insert_with(|| latest_packument(&url, &cfg));
             let pack = match pack {
                 Ok(p) => p,
                 Err(e) if e.starts_with("E403:") || e.starts_with("E404:") => continue,

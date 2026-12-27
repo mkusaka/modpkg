@@ -157,7 +157,9 @@ fn malformed_response_is_not_a_clean_report() {
     for response in ["not JSON", "[]", r#"{"example":[{}]}"#] {
         let out = registry(response, "low");
         assert!(!out.status.success());
-        assert!(out.stdout.is_empty());
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EAUDIT");
+        assert!(report.get("metadata").is_none());
         assert!(String::from_utf8_lossy(&out.stderr).contains("EAUDIT"));
     }
 }

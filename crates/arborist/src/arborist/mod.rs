@@ -58,6 +58,7 @@ pub struct Arborist {
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
+    prefer_dedupe: bool,
     pub path: PathBuf,
     pub(crate) allow_unused_patches: bool,
     pub(crate) removals: std::collections::HashSet<String>,
@@ -133,6 +134,11 @@ impl Arborist {
         options
     }
 
+    pub fn with_prefer_dedupe(mut self, enabled: bool) -> Self {
+        self.prefer_dedupe = enabled;
+        self
+    }
+
     pub fn with_install_strategy(mut self, strategy: InstallStrategy) -> Self {
         self.install_strategy = strategy;
         self
@@ -170,6 +176,7 @@ impl Arborist {
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
+            prefer_dedupe: false,
             allow_unused_patches: false,
             removals: Default::default(),
             frozen_locations: None,

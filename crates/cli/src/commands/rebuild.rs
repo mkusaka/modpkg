@@ -1,18 +1,84 @@
-//! Local rebuild command. Script decisions belong to Arborist.
+//! Local and global rebuild command. Script decisions belong to Arborist.
+use crate::utils::resolve_allow_scripts::{Mode, policy};
+use modpkg_config::{Config, Source};
 use modpkg_npm_package_arg::{Kind, npa};
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
+    let mut cli = BTreeMap::from([("global".into(), "true".to_string())]);
+    let mut iter = flags.iter();
+    while let Some(arg) = iter.next() {
+        let (key, value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let key = key
+            .strip_prefix("--")
+            .ok_or("EUSAGE: invalid global rebuild option")?;
+        let (key, value) = match key {
+            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "omit" | "include" => (
+                key,
+                value
+                    .or_else(|| iter.next().map(String::as_str))
+                    .filter(|v| !v.is_empty())
+                    .ok_or("EUSAGE: missing value")?,
+            ),
+            "no-bin-links" if value.is_none() => ("bin-links", "false"),
+            "offline"
+            | "ignore-scripts"
+            | "foreground-scripts"
+            | "strict-allow-scripts"
+            | "dangerously-allow-all-scripts"
+                if matches!(value, None | Some("true" | "false")) =>
+            {
+                (key, value.unwrap_or("true"))
+            }
+            _ => return Err("EUSAGE: unsupported global rebuild option".into()),
+        };
+        cli.insert(key.to_string(), value.to_owned());
+    }
+    // Load with global already set, so project-local settings cannot affect a global rebuild.
+    let cfg = Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    let prefix = Path::new(cfg.get("prefix").ok_or("Missing global prefix")?);
+    let root = if cfg!(windows) {
+        prefix.to_path_buf()
+    } else {
+        prefix.join("lib")
+    };
+    if !prefix.is_absolute()
+        || prefix.is_symlink()
+        || root.is_symlink()
+        || root.join("node_modules").is_symlink()
+        || cfg.interpolated("prefix")
+    {
+        return Err("EINVALIDLOCATION: expected a local global prefix".into());
+    }
+    Ok((cfg, root))
+}
 
 pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
+    let mut global = false;
     let mut flags = Vec::new();
     let mut specs = Vec::new();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        if matches!(arg.as_str(), "-g" | "--global" | "--location=global") {
+            global = true;
+            continue;
+        }
         if arg.starts_with('-') {
             flags.push(arg.clone());
             if matches!(
                 arg.as_str(),
-                "--node-gyp" | "--script-shell" | "--omit" | "--include"
+                "--node-gyp"
+                    | "--script-shell"
+                    | "--omit"
+                    | "--include"
+                    | "--prefix"
+                    | "--allow-scripts"
             ) {
                 flags.push(iter.next().ok_or("EUSAGE: missing option value")?.clone());
             }
@@ -26,35 +92,86 @@ pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
         }
         specs.push(spec);
     }
-    let cfg = super::ci::config(&flags)?;
+    let (cfg, root) = if global {
+        global_settings(&flags)?
+    } else {
+        (super::ci::config(&flags)?, cwd.clone())
+    };
+    let arb = if global {
+        let policy = policy(&cfg, &root, Mode::Global)?;
+        let explicit = cfg.source("dangerously-allow-all-scripts") == Some(Source::Cli)
+            && cfg.get("dangerously-allow-all-scripts") == Some("true");
+        let env = super::script_env::script_env(&cfg, &root, "rebuild");
+        modpkg_arborist::Arborist::new(&root)
+            .with_allow_all_scripts(explicit)
+            .with_script_policy(policy)
+            .with_script_options(
+                env,
+                cfg.get("script-shell").map(Into::into),
+                cfg.get("foreground-scripts") == Some("true"),
+            )
+    } else {
+        super::ci::script_arborist(&cfg, "rebuild")?
+    };
     let options = super::ci::options(&cfg, false);
-    let report = super::ci::script_arborist(&cfg, "rebuild")?
-        .rebuild_filtered(options, |node, bundled| {
-            specs.is_empty()
-                || !bundled
-                    && specs.iter().any(|spec| {
-                        if spec.kind == Kind::Directory {
-                            return spec
-                                .fetch_spec
-                                .as_deref()
-                                .is_some_and(|path| Path::new(path) == cwd.join(&node.location));
-                        }
-                        spec.name.as_deref() == Some(&node.name)
-                            && (matches!(spec.raw_spec.as_str(), "" | "*")
-                                || node.version.as_deref().is_some_and(|version| {
-                                    modpkg_node_semver::satisfies(version, &spec.raw_spec)
-                                }))
-                    })
-        })
-        .map_err(|e| e.to_string())?;
+    let selected = |node: &modpkg_arborist::Node, bundled: bool| {
+        specs.is_empty()
+            || !bundled
+                && specs.iter().any(|spec| {
+                    if spec.kind == Kind::Directory {
+                        return spec
+                            .fetch_spec
+                            .as_deref()
+                            .is_some_and(|path| Path::new(path) == root.join(&node.location));
+                    }
+                    spec.name.as_deref() == Some(&node.name)
+                        && (matches!(spec.raw_spec.as_str(), "" | "*")
+                            || node.version.as_deref().is_some_and(|version| {
+                                modpkg_node_semver::satisfies(version, &spec.raw_spec)
+                            }))
+                })
+    };
+    let report = if global {
+        arb.rebuild_global_filtered(options, selected)
+    } else {
+        arb.rebuild_filtered(options, selected)
+    }
+    .map_err(|e| e.to_string())?;
     if json {
         println!(
             "{}",
             serde_json::json!({"scripts":report.scripts_run,"linked":report.linked,"unreviewed":report.unreviewed})
         )
     } else {
-        for name in report.unreviewed {
-            eprintln!("mod warn unreviewed install script: {name}")
+        if !report.unreviewed.is_empty() {
+            let count = report.unreviewed.len();
+            let noun = if count == 1 { "package" } else { "packages" };
+            let advice = if global {
+                let names = report
+                    .unreviewed
+                    .iter()
+                    .filter_map(|loc| loc.rsplit("node_modules/").next())
+                    .filter(|name| {
+                        modpkg_validate_npm_package_name::validate(name).valid_for_new_packages
+                            && name
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"@/-_.".contains(&c))
+                    })
+                    .collect::<std::collections::BTreeSet<_>>();
+                if names.is_empty() {
+                    "Review global allow-scripts settings.".into()
+                } else {
+                    format!(
+                        "Run `mod config set allow-scripts={}` to allow their scripts.",
+                        names.into_iter().collect::<Vec<_>>().join(",")
+                    )
+                }
+            } else {
+                "Run `mod install-scripts ls` to review.".into()
+            };
+            eprintln!(
+                "mod warn rebuild {count} {noun} had install scripts blocked because they are not covered by allowScripts. {advice}"
+            );
         }
         println!("rebuilt dependencies successfully");
     }

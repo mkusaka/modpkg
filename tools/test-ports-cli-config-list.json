@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/commands/config.js", 72, "config list", "tests/config_list.rs::short"],
+  ["cli", "test/lib/commands/config.js", 145, "config list --long", "tests/config_list.rs::long"],
+  ["cli", "test/lib/commands/config.js", 174, "config list --json", "tests/config_list.rs::json"]
+]

@@ -2241,3 +2241,70 @@ fn platform_options_apply_to_install_and_ci_without_rewriting_the_lock() {
         assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
     }
 }
+
+// npm/cli Arborist dedupe-tests, with two cached candidates for the same
+// dependency. ci should respect the lock even if the preference changes.
+#[test]
+fn install_prefers_shared_version_only_when_requested() {
+    for (args, shared) in [
+        (vec!["--prefer-dedupe"], true),
+        (vec!["--no-prefer-dedupe"], false),
+        (
+            vec!["--prefer-dedupe=true", "--install-strategy=nested"],
+            false,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            json!({"name":"test-dedupe","version":"1.0.0","dependencies":{"a":"1.0.1","b":"1||2"}})
+                .to_string(),
+        )
+        .unwrap();
+        let a = cached_package(
+            root,
+            "a",
+            json!({"version":"1.0.1","dependencies":{"b":"1"}}),
+        );
+        seed_peer_packument(root, "a", &[a]);
+        let low = cached_package(root, "b", json!({"version":"1.0.0"}));
+        let high = cached_package(root, "b", json!({"version":"2.0.0"}));
+        seed_peer_packument(root, "b", &[low, high]);
+        let mut flags = vec![
+            "install",
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+        ];
+        flags.extend(args);
+        invoke(root, &flags);
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let installed = || {
+            assert_eq!(
+                read(root, "node_modules/b/package.json")["version"],
+                if shared { "1.0.0" } else { "2.0.0" }
+            );
+            assert_eq!(
+                root.join("node_modules/a/node_modules/b/package.json")
+                    .is_file(),
+                !shared
+            );
+        };
+        installed();
+        invoke(
+            root,
+            &[
+                "ci",
+                "--no-audit",
+                "--registry=https://registry.npmjs.org/",
+                if shared {
+                    "--no-prefer-dedupe"
+                } else {
+                    "--prefer-dedupe"
+                },
+            ],
+        );
+        installed();
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    }
+}

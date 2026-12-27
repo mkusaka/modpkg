@@ -22,8 +22,11 @@ pub(crate) struct Download {
 }
 
 impl Download {
-    pub fn new(cache: &Path, sri: &str) -> Self {
-        let key = (cache.to_owned(), sri.to_owned());
+    // Serialize by the first preferred content address. Extra weaker pins
+    // and SRI options do not change that address. Every waiter still checks
+    // its complete pin independently before consuming any bytes.
+    pub fn new(cache: &Path, integrity: &modpkg_ssri::Integrity) -> Self {
+        let key = (cache.to_owned(), integrity.preferred().to_string());
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
         let flight = active.entry(key.clone()).or_default();
         flight.users += 1;
@@ -92,13 +95,53 @@ mod tests {
     }
 
     #[test]
+    fn mixed_algorithms_share_only_the_strongest_address() {
+        use modpkg_ssri::{Integrity, from_data};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let weak = from_data(b"archive", "sha256").unwrap();
+        let strong = from_data(b"archive", "sha512").unwrap();
+        let other = from_data(b"other", "sha512").unwrap();
+        let slot = |s: &str| Download::new(root, &Integrity::parse(s).unwrap());
+        let first = slot(&strong.to_string());
+        for alias in [
+            format!("{weak} {strong}"),
+            format!("{strong}?metadata {weak}"),
+            format!("  {strong}   "),
+        ] {
+            assert!(Arc::ptr_eq(&first.lock, &slot(&alias).lock));
+        }
+        assert!(!Arc::ptr_eq(&first.lock, &slot(&weak.to_string()).lock));
+        assert!(!Arc::ptr_eq(
+            &first.lock,
+            &slot(&format!("{weak} {other}")).lock
+        ));
+        // A successful transfer under an alternate digest must not authorize
+        // a waiter pinned only to the first, unavailable digest.
+        let mixed = format!("{strong} {other}");
+        assert_eq!(
+            cached_tarball(&mixed, root, false, || Ok(b"other".to_vec())).unwrap(),
+            b"other"
+        );
+        assert!(cached_tarball(&strong.to_string(), root, true, || panic!()).is_err());
+        assert_eq!(
+            cached_tarball(&strong.to_string(), root, false, || Ok(b"archive".to_vec())).unwrap(),
+            b"archive"
+        );
+    }
+
+    #[test]
     fn concurrent_releases_remove_the_entry_even_with_a_retained_lock() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = (tmp.path().to_owned(), String::from("concurrent-release"));
-        let first = Download::new(&key.0, &key.1);
+        let sri = modpkg_ssri::from_data(b"concurrent-release", "sha512")
+            .unwrap()
+            .to_string();
+        let pin = modpkg_ssri::Integrity::parse(&sri).unwrap();
+        let key = (tmp.path().to_owned(), sri);
+        let first = Download::new(&key.0, &pin);
         // Simulate a handle whose field destructor has not run yet.
         let retained = Arc::clone(&first.lock);
-        let second = Download::new(&key.0, &key.1);
+        let second = Download::new(&key.0, &pin);
         assert!(Arc::ptr_eq(&retained, &second.lock));
         drop(first);
         assert!(ACTIVE.lock().unwrap().contains_key(&key));

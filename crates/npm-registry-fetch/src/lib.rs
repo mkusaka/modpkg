@@ -342,6 +342,7 @@ pub fn get_remote(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
 }
 fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool)> {
     get_buffered(raw, c, remote, None, &GetOptions::default())
+        .map(|(bytes, policy)| (bytes, policy.cacheable))
 }
 /// Attach a package identifier to structured registry errors.
 pub fn get_for_spec(raw: &str, c: &Config, spec: &str) -> io::Result<Vec<u8>> {
@@ -353,7 +354,7 @@ fn get_buffered(
     remote: bool,
     spec: Option<&str>,
     options: &GetOptions<'_>,
-) -> io::Result<(Vec<u8>, bool)> {
+) -> io::Result<(Vec<u8>, metadata::CachePolicy)> {
     request_with(raw, c, remote, spec, options, |body| {
         match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
             Ok(bytes) => Ok(Some(bytes)),
@@ -371,7 +372,7 @@ fn request_with<T>(
     spec: Option<&str>,
     options: &GetOptions<'_>,
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
-) -> io::Result<(T, bool)> {
+) -> io::Result<(T, metadata::CachePolicy)> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
@@ -474,8 +475,9 @@ fn request_with<T>(
                 && auth.is_none()
                 && response.status() == 200
                 && metadata::cacheable(response.headers());
+            let policy = metadata::CachePolicy::new(cacheable, response.headers());
             match consume(response.body_mut())? {
-                Some(bytes) => return Ok((bytes, cacheable)),
+                Some(bytes) => return Ok((bytes, policy)),
                 None if attempt < retries => break,
                 None => return Err(Error::other("failed to read registry response")),
             }
@@ -516,6 +518,7 @@ pub fn get_verified_archive(
             Err(e) => Err(e),
         }
     })
+    .map(|(bytes, policy)| (bytes, policy.cacheable))
 }
 
 #[cfg(test)]

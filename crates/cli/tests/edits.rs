@@ -551,7 +551,7 @@ fn promote_duplicates_and_preview() {
     let out = run(root, &["dedupe", "--json"], true);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
-        json!({"added":0,"changed":0,"removed":0})
+        json!({"add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":0,"remove":[],"removed":0})
     );
 }
 

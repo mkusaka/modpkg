@@ -101,3 +101,67 @@ fn missing_lock_preview_does_not_invent_a_lock() {
     assert!(!run(root, "find-dupes").status.success());
     assert_eq!(fs::read_to_string(path).unwrap(), "bad data");
 }
+
+#[test]
+fn preview_reports_paths_without_modifying_disk() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    for (loc, pkg) in [
+        (
+            "",
+            json!({"name":"project","dependencies":{"a":"1","x":"1"}}),
+        ),
+        (
+            "node_modules/a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"x":"1"}}),
+        ),
+        ("node_modules/x", json!({"name":"x","version":"1.0.0"})),
+        (
+            "node_modules/a/node_modules/x",
+            json!({"name":"x","version":"1.1.0"}),
+        ),
+    ] {
+        fs::create_dir_all(root.join(loc)).unwrap();
+        fs::write(root.join(loc).join("package.json"), pkg.to_string()).unwrap();
+    }
+    for flags in [
+        vec!["find-dupes"],
+        vec!["dedupe", "--dry-run"],
+        vec!["dedupe", "--dry-run", "--long"],
+    ] {
+        let invoke = |extra: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args(&flags)
+                .arg("--offline")
+                .args(extra)
+                .output()
+                .unwrap()
+        };
+        let out = invoke(&[]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout)
+                .starts_with("remove x 1.1.0\n\nremoved 1 package in "),
+            "{out:?}"
+        );
+        let out = invoke(&["--json"]);
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["remove"][0]["name"], "x");
+        assert_eq!(report["remove"][0]["version"], "1.1.0");
+        assert!(
+            Path::new(report["remove"][0]["path"].as_str().unwrap())
+                .ends_with("node_modules/a/node_modules/x")
+        );
+        assert_eq!(
+            report["remove"].as_array().unwrap().len(),
+            report["removed"].as_u64().unwrap() as usize
+        );
+        assert!(invoke(&["--silent"]).stdout.is_empty());
+        assert!(
+            root.join("node_modules/a/node_modules/x/package.json")
+                .is_file()
+        );
+        assert!(!root.join("package-lock.json").exists());
+    }
+}

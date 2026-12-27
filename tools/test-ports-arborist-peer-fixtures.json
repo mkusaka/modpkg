@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 173, "testing-peer-deps package", "tests/ideal_peer_fixtures.rs::direct_peers_and_ideal_reuse"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 194, "testing-peer-deps nested", "tests/ideal_peer_fixtures.rs::nested_peers_and_update"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 216, "a direct link dep has a dep with optional dependencies", "tests/ideal_peer_fixtures.rs::direct_link_retains_optional_descendants"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 689, "unresolvable peer deps", "tests/ideal_peer_fixtures.rs::unresolvable_peer_deps"],
+  ["arborist", "test/arborist/reify.js", 170, "testing-peer-deps package", "tests/ideal_peer_fixtures.rs::reify_direct_peers"],
+  ["arborist", "test/arborist/reify.js", 311, "testing-peer-deps nested", "tests/ideal_peer_fixtures.rs::reify_nested_peers"],
+  ["arborist", "test/arborist/reify.js", 321, "testing-peer-deps nested with update", "tests/ideal_peer_fixtures.rs::reify_nested_peers_update"]
+]

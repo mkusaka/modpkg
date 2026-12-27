@@ -1,0 +1,8 @@
+[
+  ["cli", "test/lib/commands/sbom.js", 253, "duplicate deps - spdx", "tests/sbom_command.rs::duplicates"],
+  ["cli", "test/lib/commands/sbom.js", 276, "duplicate deps - cyclonedx", "tests/sbom_command.rs::duplicates"],
+  ["cli", "test/lib/commands/sbom.js", 299, "missing format", "tests/sbom_command.rs::missing_options"],
+  ["cli", "test/lib/commands/sbom.js", 397, "extraneous dep", "tests/sbom_command.rs::extraneous"],
+  ["cli", "test/lib/commands/sbom.js", 456, "lock file only - missing lock file", "tests/sbom_command.rs::missing_options"],
+  ["cli", "test/lib/commands/sbom.js", 589, "should filter workspaces with multiple --workspace flags", "tests/sbom_command.rs::multiple_workspaces"]
+]

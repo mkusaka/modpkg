@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/cli/exit-handler.js", 252, "standard output using --json", "tests/exit_handler.rs::standard_error"],
+  ["cli", "test/lib/cli/exit-handler.js", 274, "merges output buffers errors with --json", "tests/exit_handler.rs::merged_buffers"]
+]

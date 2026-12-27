@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 306, "dedupe example - not deduped", "tests/ideal_prefer_dedupe.rs::prefer_newer_by_default"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 312, "dedupe example - deduped because preferDedupe=true", "tests/ideal_prefer_dedupe.rs::prefer_shared_version"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 318, "dedupe example - nested because legacyBundling=true", "tests/ideal_prefer_dedupe.rs::nested_keeps_both"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 327, "dedupe example - deduped", "tests/ideal_prefer_dedupe.rs::same_version_dedupes_by_default"]
+]

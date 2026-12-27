@@ -181,6 +181,46 @@ impl Tree {
             return false;
         }
         let entries = self.peer_entry_sets(location);
+        // A closed cycle owned solely by the updated request has no valid
+        // external entry once the root range changes. Its internal peer
+        // edges still point at each other, so ordinary pruning cannot
+        // dislodge the old group before placing the new direct dependency.
+        if entries
+            .iter()
+            .all(|(entry, _)| entry.from.is_empty() && entry.name == edge.name)
+        {
+            let group = self.peer_closure(location, false);
+            if group.len() < 2
+                || group.iter().any(|&loc| {
+                    let node = &self.inventory.nodes[loc];
+                    !loc.starts_with("node_modules/")
+                        || loc.contains("/node_modules/")
+                        || node.target.is_some()
+                        || node.package["inBundle"] == true
+                        || node.edges_out.values().any(|e| {
+                            !e.peer() || e.to.as_deref().is_none_or(|to| !group.contains(to))
+                        })
+                        || node.edges_in.iter().any(|(from, name)| {
+                            !(group.contains(from.as_str())
+                                || from.is_empty() && name == &edge.name)
+                        })
+                        || self.inventory.iter().any(|(other, dep)| {
+                            dep.target.as_deref() == Some(loc)
+                                || other
+                                    .strip_prefix(loc)
+                                    .is_some_and(|suffix| suffix.starts_with("/node_modules/"))
+                        })
+                })
+            {
+                return false;
+            }
+            let retired: Vec<_> = group.into_iter().map(str::to_owned).collect();
+            for loc in retired {
+                self.inventory.delete(&loc);
+            }
+            self.resolve_edges();
+            return true;
+        }
         let [(entry, group)] = entries.as_slice() else {
             return false;
         };
@@ -202,7 +242,9 @@ impl Tree {
                 || node.edges_in.iter().any(|(from, name)| {
                     !(group.contains(from.as_str())
                         || from == &entry.from && name == &entry.name
-                        || from.is_empty() && name == &edge.name)
+                        || from.is_empty()
+                            && (name == &edge.name
+                                || !self.edge_valid(&self.inventory.nodes[""].edges_out[name])))
                 })
                 || self.inventory.nodes[&entry.from]
                     .edges_out

@@ -304,12 +304,35 @@ impl Arborist {
         options: ReifyOptions,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
+        self.rebuild_at_prefix(options, false, selected)
+    }
+
+    /// A global installation has a node_modules directory but normally lacks
+    /// a root package.json. Errors in dependency manifests still propagate.
+    pub fn rebuild_global_filtered(
+        &self,
+        options: ReifyOptions,
+        selected: impl Fn(&crate::Node, bool) -> bool,
+    ) -> Result<RebuildReport, Error> {
+        self.rebuild_at_prefix(options, true, selected)
+    }
+
+    fn rebuild_at_prefix(
+        &self,
+        options: ReifyOptions,
+        global: bool,
+        selected: impl Fn(&crate::Node, bool) -> bool,
+    ) -> Result<RebuildReport, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let tree = self.load_actual()?;
         let project = tree
             .root()
             .ok_or_else(|| Error::new("ENOENT", "Missing root"))?;
-        if let Some(error) = project.errors.first() {
+        if let Some(error) = project
+            .errors
+            .iter()
+            .find(|e| !global || e.code != "ENOENT")
+        {
             return Err(error.clone());
         }
         let lock = Shrinkwrap::load(&root).ok();

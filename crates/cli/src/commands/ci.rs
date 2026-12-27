@@ -59,6 +59,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "force"
                     | "ignore-scripts"
                     | "offline"
+                    | "prefer-dedupe"
                     | "prefer-offline"
                     | "prefer-online"
                     | "production"

@@ -56,15 +56,29 @@ mod commands {
 }
 mod utils {
     pub mod cmd_list;
+    pub mod error_message;
+    pub mod exit_handler;
     pub mod queryable;
     pub mod reify_output;
     pub mod resolve_allow_scripts;
     pub mod validate_lockfile;
 }
 
-fn run() -> Result<(), String> {
+fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    utils::cmd_list::normalize(&mut args)?;
+    let normalized = utils::cmd_list::normalize(&mut args);
+    let options = match args.split_first() {
+        Some((cmd, tail)) if matches!(cmd.as_str(), "exec" | "x") => {
+            &tail[..utils::cmd_list::exec_options_end(tail)]
+        }
+        _ => args.as_slice(),
+    };
+    exit.options(options);
+    // Doctor chooses its own one-line failure guidance for silent checks.
+    if args.first().is_some_and(|command| command == "doctor") {
+        exit.silent = false;
+    }
+    normalized?;
     match args.as_slice() {
         [] => return commands::help::help(&[]),
         [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
@@ -220,7 +234,7 @@ fn run() -> Result<(), String> {
             commands::explain::explain(rest, json)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "ls" | "list" | "ll") => {
-            commands::ls::ls(rest, json, a == "ll")?
+            commands::ls::ls(rest, json, a == "ll", &mut exit.written)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "view" | "info" | "show" | "v") => {
             commands::view::view(rest, json)?
@@ -238,8 +252,9 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
-    if let Err(err) = run() {
-        eprintln!("mod error {err}");
+    let mut exit = utils::exit_handler::ExitHandler::default();
+    if let Err(err) = run(&mut exit) {
+        exit.report(&err);
         std::process::exit(1)
     }
 }

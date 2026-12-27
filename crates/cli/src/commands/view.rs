@@ -319,7 +319,7 @@ fn fetch_packument(cfg: &modpkg_config::Config, n: &PackageSpec) -> Result<Value
                     .as_deref()
                     .ok_or("invalid registry name")?,
             )?;
-            modpkg_pacote::registry::packument(url.as_str(), cfg)
+            modpkg_npm_registry_fetch::metadata::latest_packument(url.as_str(), cfg)
         }
         Fetcher::Remote(spec) => {
             modpkg_pacote::remote::RemoteFetcher::new(cfg, spec).packument(tag)

@@ -6,7 +6,7 @@ impl Tree {
     /// satisfied. Work deepest-first so a successful parent replacement can
     /// discard any remaining private dependency subtree.
     pub fn dedupe(&mut self) -> Result<usize, Error> {
-        self.replace_nested(false)
+        self.replace_nested(false, None)
     }
 
     /// Check whether this nested copy could be removed in favor of an
@@ -77,10 +77,17 @@ impl Tree {
     // A frozen lock may contain an obsolete nested copy shadowing an
     // already locked ancestor. Keep every valid placement during ci.
     pub(super) fn repair_shadowed_edges(&mut self) -> Result<(), Error> {
-        self.replace_nested(true).map(|_| ())
+        self.replace_nested(true, None).map(|_| ())
     }
 
-    fn replace_nested(&mut self, frozen: bool) -> Result<usize, Error> {
+    /// Limit update-time deduplication to locked peer providers whose
+    /// replacement was hoisted in this update. Do not restructure other
+    /// valid parts of the lockfile as a side effect of updating one package.
+    pub(super) fn dedupe_updated_peers(&mut self, prior: &Tree) -> Result<(), Error> {
+        self.replace_nested(false, Some(prior)).map(|_| ())
+    }
+
+    fn replace_nested(&mut self, frozen: bool, prior: Option<&Tree>) -> Result<usize, Error> {
         let initial = self.inventory.iter().len();
         let mut nested: Vec<_> = self
             .inventory
@@ -99,8 +106,25 @@ impl Tree {
             {
                 continue;
             }
-            if self.dedupe_replacement(node).is_none() {
+            let Some(replacement) = self.dedupe_replacement(node) else {
                 continue;
+            };
+            if let Some(prior) = prior {
+                let ancestor = &self.inventory.nodes[&replacement];
+                if prior.inventory.get(&loc).is_none()
+                    || prior
+                        .inventory
+                        .get(&replacement)
+                        .is_some_and(|old| old.version == ancestor.version)
+                    || node.version != ancestor.version
+                    || !crate::diff::same_source(&node.package, &ancestor.package)
+                    || !node
+                        .edges_in
+                        .iter()
+                        .all(|(from, name)| self.inventory.nodes[from].edges_out[name].peer())
+                {
+                    continue;
+                }
             }
             let prefix = format!("{loc}/node_modules/");
             if self.inventory.iter().any(|(_, n)| {
@@ -135,7 +159,7 @@ impl Tree {
                 self.apply_overrides()?;
             }
         }
-        if !frozen {
+        if !frozen && prior.is_none_or(|_| initial != self.inventory.iter().len()) {
             self.prune_extraneous();
         }
         Ok(initial - self.inventory.iter().len())

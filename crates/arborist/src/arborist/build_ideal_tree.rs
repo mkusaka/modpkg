@@ -188,6 +188,7 @@ impl Arborist {
         let mut failures = Vec::<(Edge, Error)>::new();
         let mut repaired = HashSet::new();
         let mut visited = HashSet::new();
+        let mut updated = Vec::new();
         while let Some((from, peer_only)) = peer_queue
             .pop_front()
             .map(|loc| (loc, true))
@@ -388,7 +389,7 @@ impl Arborist {
                     &dep,
                     crate::CanPlaceDep {
                         explicit_request: explicit,
-                        ..Default::default()
+                        prefer_dedupe: self.prefer_dedupe,
                     },
                     &mut requests,
                     &constraints,
@@ -399,6 +400,15 @@ impl Arborist {
                     && tree.hoist_competing_consumer(&mut placed, &mut peer_queue, &mut pending)
                 {
                     requests = crate::place_dep::Requests::default();
+                }
+                if explicit
+                    && from.is_empty()
+                    && self.install_strategy == crate::InstallStrategy::Hoisted
+                    && lock
+                        .and_then(|prior| prior.inventory.get(&placed))
+                        .is_some_and(|prev| prev.version != dep.version)
+                {
+                    updated.push(placed.clone());
                 }
                 if explicit && edge.kind == crate::EdgeType::PeerOptional {
                     tree.inventory.nodes[&placed].requested_optional_peer = true;
@@ -436,6 +446,12 @@ impl Arborist {
                 }
                 pending.push_back(placed);
             }
+            // Providers kept alive only by a removed request must not force
+            // the updated package's new peer group below the root.
+            if from.is_empty() && !updated.is_empty() {
+                tree.prune_updated_requests(&updated);
+                requests = crate::place_dep::Requests::default();
+            }
             if self.install_strategy == crate::InstallStrategy::Hoisted
                 && tree.split_sibling_peers(&from, first_peer, &mut peer_queue, &mut pending)
             {
@@ -446,6 +462,9 @@ impl Arborist {
         // nodes after mutating a tree loaded from disk. A fresh tree or an
         // unchanged lock may still contain a nested optional peer provider.
         tree.prune_for_install(tree.original.is_none() || !mutated);
+        if let Some(prior) = lock.filter(|_| !updated.is_empty()) {
+            tree.dedupe_updated_peers(prior)?;
+        }
         tree.mark_optional_failures(failures)?;
         for (loc, node) in tree.inventory.iter() {
             if node.inert() {
@@ -586,6 +605,28 @@ impl Tree {
                         })
                 })
             })
+    }
+
+    fn prune_updated_requests(&mut self, updated: &[String]) {
+        // An invalid old provider is not a dependency of the new version.
+        // Ignore just those edges during reachability analysis. Another
+        // consumer can still keep an incompatible peer group in place.
+        for loc in updated {
+            let Some(node) = self.inventory.get(loc) else {
+                continue;
+            };
+            let changed: Vec<_> = node
+                .edges_out
+                .values()
+                .filter(|edge| !edge.peer() && edge.to.is_some() && !self.edge_valid(edge))
+                .map(|edge| edge.name.clone())
+                .collect();
+            for name in changed {
+                self.inventory.nodes[loc].edges_out[&name].to = None;
+            }
+        }
+        self.prune_for_install(true);
+        self.resolve_edges();
     }
 
     pub(super) fn prune_extraneous(&mut self) {

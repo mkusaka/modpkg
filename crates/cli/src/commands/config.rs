@@ -209,19 +209,80 @@ fn publish_config() {
         eprintln!("mod warn {warning}");
     }
 }
+fn footer() {
+    let path = |value: Option<std::path::PathBuf>| {
+        value
+            .and_then(|p| p.into_os_string().into_string().ok())
+            .filter(|s| !is_private("", s))
+            .unwrap_or_else(|| "unknown".to_string())
+    };
+    let cwd = std::env::current_dir().ok();
+    let binary = if cfg!(windows) { "node.exe" } else { "node" };
+    let node = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(binary))
+            .find(|p| p.is_file())
+    });
+    let version = node
+        .as_ref()
+        .and_then(|_| super::run_script::engines::node_runtime())
+        .map(|v| format!("v{v}"))
+        .unwrap_or_else(|| "unknown".to_string());
+    println!("; node bin location = {}", path(node));
+    println!("; node version = {version}");
+    println!(
+        "; npm local prefix = {}",
+        path(super::prefix::local_prefix().ok())
+    );
+    println!("; npm version = {}", super::script_env::NPM_VERSION);
+    println!("; cwd = {}", path(cwd));
+    println!("; HOME = {}", path(std::env::home_dir()));
+    println!("; Run `mod config ls -l` to show all defaults.");
+}
+
+// Legacy npmrc entries may lack the trailing slash before the auth field.
+// Report a bare host only, never userinfo, paths, substitutions or values.
+fn legacy_auth(key: &str) -> bool {
+    key.strip_prefix("//")
+        .and_then(|v| v.strip_suffix(":_auth"))
+        .is_some_and(|host| {
+            !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        })
+}
+
 fn list(cfg: &Config, json: bool) -> Result<(), String> {
     let mut public = serde_json::Map::new();
     let mut groups = BTreeMap::new();
-    for (source, layer) in cfg.display_layers() {
+    for (source, mut layer) in cfg.display_layers() {
         if !json && source == Source::Default && cfg.get("long") != Some("true") {
             continue;
         }
+        if source == Source::Default {
+            layer.insert("npm-version".into(), super::script_env::NPM_VERSION.into());
+            for key in ["allow-scripts", "noproxy"] {
+                if layer.get(key).is_some_and(|v| v == "") {
+                    layer.insert(key.into(), serde_json::json!([""]));
+                }
+            }
+        }
         for (key, value) in layer {
-            if !valid_option(&key) || cfg.interpolated(&key) {
+            let version = source == Source::Default && key == "npm-version";
+            if !(valid_option(&key) || version || legacy_auth(&key)) || cfg.interpolated(&key) {
                 continue;
             }
-            let effective = cfg.source(&key).unwrap_or(Source::Default);
-            let private = private_value(&key, &value);
+            let effective = if version {
+                Source::Default
+            } else {
+                cfg.source(&key).unwrap_or(Source::Default)
+            };
+            let unset = source == Source::Default
+                && value.is_null()
+                && matches!(key.as_str(), "cert" | "key" | "otp" | "token-description");
+            let private = !unset && private_value(&key, &value);
             if json {
                 if effective == source && !private {
                     public.insert(key, value);
@@ -250,7 +311,8 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
             serde_json::to_string_pretty(&public).map_err(|e| e.to_string())?
         );
     } else {
-        for (source, lines) in groups {
+        for (source, mut lines) in groups {
+            lines.sort_by_key(|line| !line.starts_with('_'));
             println!(
                 "; \"{}\" config from {}\n\n{}\n",
                 source_name(source),
@@ -260,7 +322,7 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
         }
         if cfg.get("long") != Some("true") {
             environment();
-            println!("; Run `mod config ls -l` to show all defaults.");
+            footer();
         }
         if cfg.get("global") != Some("true") && cfg.get("location") != Some("global") {
             publish_config();

@@ -1,0 +1,20 @@
+[
+  ["cli", "test/lib/commands/explain.js", 5, "completion", "tests/installed_commands.rs::completion"],
+  ["cli", "test/lib/commands/explain.js", 39, "no args throws usage", "tests/installed_commands.rs::unmatched_specs"],
+  ["cli", "test/lib/commands/explain.js", 47, "no match throws not found", "tests/installed_commands.rs::unmatched_specs"],
+  ["cli", "test/lib/commands/explain.js", 55, "invalid package name throws not found", "tests/installed_commands.rs::unmatched_specs"],
+  ["cli", "test/lib/commands/explain.js", 170, "report if no nodes found", "tests/installed_commands.rs::unmatched_specs"],
+  ["cli", "test/lib/commands/explain.js", 255, "should explain workspaces deps", "tests/installed_commands.rs::workspaces"],
+  ["cli", "test/lib/commands/explain.js", 271, "should explain deps of workspaces only", "tests/installed_commands.rs::workspaces"],
+  ["cli", "test/lib/commands/explain.js", 279, "should throw usage if dep not found within filtered ws", "tests/installed_commands.rs::workspaces"],
+  ["cli", "test/lib/commands/explain.js", 286, "workspaces disabled", "tests/installed_commands.rs::workspaces"],
+  ["cli", "test/lib/commands/explore.js", 5, "completion", "tests/installed_commands.rs::completion"],
+  ["cli", "test/lib/commands/explore.js", 78, "basic interactive", "tests/installed_commands.rs::explore_interactive"],
+  ["cli", "test/lib/commands/explore.js", 91, "code", "tests/installed_commands.rs::explore_interactive"],
+  ["cli", "test/lib/commands/rebuild.js", 180, "global prefix", "tests/installed_commands.rs::isolated_global_prefix"],
+  ["cli", "test/lib/commands/rebuild.js", 209, "completion", "tests/installed_commands.rs::completion"],
+  ["cli", "test/lib/commands/rebuild.js", 225, "emits blocked warning for unreviewed install scripts", "tests/installed_commands.rs::extraneous_rebuild"],
+  ["cli", "test/lib/commands/rebuild.js", 274, "global advisory warning points at npm config set, not approve-scripts", "tests/installed_commands.rs::isolated_global_prefix"],
+  ["cli", "test/lib/commands/rebuild.js", 337, "rebuild <pkg> honors the gate for an unreviewed package", "tests/installed_commands.rs::blocked_and_allowed"],
+  ["cli", "test/lib/commands/rebuild.js", 385, "rebuild <name> never targets a bundled dependency", "tests/installed_commands.rs::bundled_dependency_never_targeted"]
+]

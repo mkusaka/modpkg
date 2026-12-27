@@ -86,7 +86,15 @@ impl PackageJson {
             io::ErrorKind::NotFound => format!("ENOENT: Could not read package.json: {e}"),
             _ => format!("Could not read package.json: {e}"),
         })?;
-        let content = parse(&data)?;
+        let content = parse(&data).map_err(|err| {
+            if filename.file_name().is_some_and(|name|name=="package.json") {
+                let mut lines=data.lines();
+                if lines.any(|s|s.starts_with("<<<<<<< ")) && lines.any(|s|s=="=======") && lines.any(|s|s.starts_with(">>>>>>> ")) {
+                    return "EJSONPARSE: Merge conflict detected in your package.json.\n\nPlease resolve the package.json conflict and retry.".to_owned();
+                }
+            }
+            err
+        })?;
         Ok(Self {
             filename,
             content,

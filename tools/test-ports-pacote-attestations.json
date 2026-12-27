@@ -1,0 +1,19 @@
+[
+  ["pacote", "test/registry.js", 474, "verifyAttestations alone enables the manifest identity check", "tests/attestations.rs::identity_before_fetch"],
+  ["pacote", "test/registry.js", 583, "verifyAttestations valid attestations", "tests/attestations.rs::mocked_valid"],
+  ["pacote", "test/registry.js", 644, "verifyAttestations with registry path does not duplicate path", "tests/attestations.rs::mocked_valid"],
+  ["pacote", "test/registry.js", 702, "verifyAttestations when registry returns no attestations", "tests/attestations.rs::missing_bundles"],
+  ["pacote", "test/registry.js", 743, "verifyAttestations when package has no attestations", "tests/attestations.rs::identity_before_fetch"],
+  ["pacote", "test/registry.js", 807, "verifyAttestations invalid signature", "tests/attestations.rs::mocked_provider_rejections"],
+  ["pacote", "test/registry.js", 863, "verifyAttestations publish attestation for unknown public key", "tests/attestations.rs::missing_or_rotated_keys"],
+  ["pacote", "test/registry.js", 920, "verifyAttestations no attestation with keyid", "tests/attestations.rs::mocked_keyless"],
+  ["pacote", "test/registry.js", 974, "verifyAttestations keyless without registry keys", "tests/attestations.rs::mocked_keyless"],
+  ["pacote", "test/registry.js", 1019, "verifyAttestations valid attestations", "tests/attestations.rs::missing_or_rotated_keys"],
+  ["pacote", "test/registry.js", 1076, "verifyAttestations no matching registry keys", "tests/attestations.rs::missing_or_rotated_keys"],
+  ["pacote", "test/registry.js", 1133, "verifyAttestations no valid key", "tests/attestations.rs::missing_or_rotated_keys"],
+  ["pacote", "test/registry.js", 1169, "verifyAttestations rotated key", "tests/attestations.rs::missing_or_rotated_keys"],
+  ["pacote", "test/registry.js", 1201, "verifyAttestations no registry keys at all", "tests/attestations.rs::missing_or_rotated_keys"],
+  ["pacote", "test/registry.js", 1305, "verifyAttestations mismatched subject name", "tests/attestations.rs::signed_subject_mismatch"],
+  ["pacote", "test/registry.js", 1362, "verifyAttestations mismatched subject sha512 digest", "tests/attestations.rs::signed_subject_mismatch"],
+  ["pacote", "test/registry.js", 1419, "verifyAttestations bundle payload that does not match the tlog entry", "tests/attestations.rs::mocked_provider_rejections"]
+]

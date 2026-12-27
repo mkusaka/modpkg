@@ -44,7 +44,7 @@ fn cached_tarball(
         Err(e) if !offline && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
         Err(e) => return Err(e),
     }
-    let download = inflight::Download::new(cache, sri);
+    let download = inflight::Download::new(cache, &key);
     let _guard = download.lock.lock().unwrap_or_else(|e| e.into_inner());
     // The owner may have completed between the initial miss and lookup.
     match modpkg_cacache::read(cache, &key) {

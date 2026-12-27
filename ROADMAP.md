@@ -115,6 +115,24 @@ verified. Use [bench.py](tools/bench.py) for the serial and parallel baseline.
 
 ### PERF-006 experiment
 
+Mixed integrity strings now share the same in-flight lock for their strongest
+digest. In three loopback trials using 12 requests, two distinct archives
+and an 80 ms delay, cold GET counts fell from four to two per run. npm made
+12 requests per cold run. All warm runs made zero requests and the trees
+matched. Run `tools/bench.py` with `--count 12 --unique 2 --mixed-integrity
+--delay-ms 80 --runs 3 --resources`. Timing comparisons on the shared
+development machine are inconclusive.
+
+Public registry metadata honors explicit freshness for up to a day, subtracting
+Age and bypassing fresh reads when requested. `tools/metadata-parity.py`
+compares seven install policies and view with npm 12.2.3. All 64 invocations
+matched on request counts. Conditional ETag requests remain open.
+
+Attestation verification tests use a caller-provided verifier as in the
+mocked upstream fixtures. Native Sigstore trust root management and a
+built-in verifier remain open.
+
+
 A Linux development build using Ohm and Node 24.24.0 installed 16 package
 names sharing two archives on a loopback registry with 25 ms response delay.
 The previous 870685c build fetched 8 to 11 archives per cold run. The
@@ -264,8 +282,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the linked folder, registry, search and reify output batches the reviewed
-literal count is 3,200 of 4,727, leaving 1,527 unmapped.
-30 dynamic sites have 932 reviewed cases tracked separately. The
+literal count is 3,265 of 4,727, leaving 1,462 unmapped.
+32 dynamic sites have 936 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
