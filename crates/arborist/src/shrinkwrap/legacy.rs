@@ -1,19 +1,29 @@
 //! v1 loadAll/fixDependencies and v2 buildLegacyLockfile from lib/shrinkwrap.js.
+use crate::arborist::local::{archive_request, is_tarball};
 use crate::{can_place_dep::child_location, Error, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
 use serde_json::{json, Map, Value};
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 // lib/version-from-tgz.js. Registry-style URLs identify the package
 // independently of the installation slot. Other URLs need a matching base.
-fn remote_version<'a>(slot: &str, source: &'a str) -> Option<(String, &'a str)> {
-    if source
-        .rsplit_once("/-/")
-        .is_some_and(|(_, file)| !file.contains('/'))
+fn archive_version<'a>(slot: &str, source: &'a str) -> Option<(String, &'a str)> {
+    if !source.starts_with("file:")
+        && source
+            .rsplit_once("/-/")
+            .is_some_and(|(_, file)| !file.contains('/'))
     {
         return crate::script_allowed::version_from_tgz(source);
     }
-    let base = source.rsplit('/').next()?.strip_suffix(".tgz")?;
+    let base = source
+        .strip_prefix("file:")
+        .unwrap_or(source)
+        .rsplit('/')
+        .next()?
+        .strip_suffix(".tgz")?;
     let name = slot.rsplit('/').next()?;
     let version = base.strip_prefix(name)?.strip_prefix('-')?;
     modpkg_node_semver::SemVer::parse(version).ok()?;
@@ -53,7 +63,7 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             {
                 meta.shift_remove("version");
                 meta.insert("resolved".into(), url.into());
-                if let Some((real, version)) = remote_version(name, url) {
+                if let Some((real, version)) = archive_version(name, url) {
                     meta.insert("version".into(), version.into());
                     if &real != name {
                         meta.insert("name".into(), real.into());
@@ -67,19 +77,39 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                 meta.insert("name".into(), real.into());
                 meta.insert("version".into(), version.into());
             }
-            if dep["version"]
-                .as_str()
-                .is_some_and(|v| v.starts_with("file:"))
-            {
-                return Err(Error::new(
-                    "ENOTSUP",
-                    "Legacy local package conversion is unsupported",
-                ));
+            if let Some(source) = dep["version"].as_str().filter(|v| v.starts_with("file:")) {
+                let path = &source["file:".len()..];
+                if !is_tarball(source) {
+                    return Err(Error::new(
+                        "ENOTSUP",
+                        "Legacy directory conversion is unsupported",
+                    ));
+                }
+                if path.starts_with('/')
+                    || path.contains(['\\', ':', '\0'])
+                    || path.split('/').any(|segment| segment == "~")
+                {
+                    return Err(Error::new("EINVALIDLOCATION", source));
+                }
+                let normalized = format!(
+                    "file:{}",
+                    path.split('/')
+                        .filter(|part| !matches!(*part, "" | "."))
+                        .collect::<Vec<_>>()
+                        .join("/")
+                );
+                meta.shift_remove("version");
+                meta.insert("resolved".into(), normalized.into());
+                if let Some((_, version)) = archive_version(name, source) {
+                    meta.insert("version".into(), version.into());
+                }
             }
             packages.insert(loc.clone(), Value::Object(meta));
             pending.push((loc, dep));
         }
     }
+    let mut archive_children: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut nested_archives = HashSet::new();
     let locations: Vec<_> = packages.keys().cloned().collect();
     for loc in locations {
         let Some(requires) = packages[&loc]
@@ -94,7 +124,22 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
         for (name, spec) in fields {
             let mut parent = loc.as_str();
             let dep = loop {
-                if let Some(found) = packages.get(&child_location(parent, name)) {
+                let child = child_location(parent, name);
+                if let Some(found) = packages.get(&child) {
+                    // A v1 file spec is relative to its declaring archive.
+                    // Record links before resolving them, since hoisted
+                    // entries may precede their parents in the table.
+                    if let Some(raw) = spec.as_str().filter(|s| is_tarball(s)) {
+                        if packages[&loc]["resolved"].as_str().is_some_and(is_tarball)
+                            && found["resolved"].as_str().is_some_and(is_tarball)
+                        {
+                            nested_archives.insert(child.clone());
+                            archive_children
+                                .entry(loc.clone())
+                                .or_default()
+                                .push((child, raw.to_owned()));
+                        }
+                    }
                     break Some(found);
                 }
                 if parent.is_empty() {
@@ -115,6 +160,42 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             };
             packages[&loc][field][name] = spec.clone();
         }
+    }
+    let mut pending: Vec<_> = archive_children
+        .keys()
+        .filter(|loc| !nested_archives.contains(*loc))
+        .cloned()
+        .collect();
+    while let Some(loc) = pending.pop() {
+        for (child, raw) in archive_children.remove(&loc).unwrap_or_default() {
+            let source = archive_request(&loc, &packages[&loc], &raw)
+                .ok_or_else(|| Error::new("EINVALIDLOCATION", &raw))?;
+            let current = packages[&child]["resolved"].as_str().unwrap_or_default();
+            if current != source
+                && (!nested_archives.contains(&child)
+                    || current
+                        != format!(
+                            "file:{}",
+                            raw.trim_start_matches("file:").trim_start_matches("./")
+                        ))
+            {
+                return Err(Error::new("EINVALIDLOCK", &child));
+            }
+            if nested_archives.remove(&child) {
+                packages[&child]["resolved"] = source.into();
+                pending.push(child);
+            }
+        }
+    }
+    // Only archive-relative requests can consume parent components. A
+    // standalone or disconnected legacy file must never leave the project.
+    if let Some(source) = packages
+        .values()
+        .filter_map(|p| p["resolved"].as_str())
+        .filter_map(|s| s.strip_prefix("file:"))
+        .find(|s| s.split('/').any(|segment| segment == ".."))
+    {
+        return Err(Error::new("EINVALIDLOCATION", source));
     }
     Ok(packages)
 }
@@ -206,12 +287,23 @@ impl Tree {
                     .iter()
                     .min_by_key(|(from, _)| (from.matches("node_modules/").count(), from))
                     .and_then(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
-                    .and_then(|edge| resolve(Some(&edge.name), &edge.spec, Path::new(".")).ok());
-                let remote = request
+                    .and_then(|edge| {
+                        resolve(
+                            Some(&edge.name),
+                            if is_tarball(&edge.raw_spec) {
+                                &edge.raw_spec
+                            } else {
+                                &edge.spec
+                            },
+                            Path::new("."),
+                        )
+                        .ok()
+                    });
+                let archive = request
                     .as_ref()
-                    .filter(|r| r.kind == Kind::Remote)
+                    .filter(|r| matches!(r.kind, Kind::File | Kind::Remote))
                     .and_then(|r| r.save_spec.as_deref());
-                if let Some(url) = remote {
+                if let Some(url) = archive {
                     legacy["version"] = url.into();
                 } else if node.name != node.package_name() {
                     let version = node
@@ -222,7 +314,7 @@ impl Tree {
                 } else if let Some(v) = meta.get("version") {
                     legacy["version"] = v.clone();
                 }
-                if remote.is_none() {
+                if archive.is_none() {
                     if let Some(resolved) = meta.get("resolved") {
                         legacy["resolved"] = resolved.clone();
                     }
@@ -253,7 +345,14 @@ impl Tree {
                     .edges_out
                     .iter()
                     .filter(|(_, e)| !e.peer())
-                    .map(|(name, e)| (name.clone(), e.spec.clone().into()))
+                    .map(|(name, e)| {
+                        let spec = if is_tarball(&e.raw_spec) {
+                            &e.raw_spec
+                        } else {
+                            &e.spec
+                        };
+                        (name.clone(), spec.clone().into())
+                    })
                     .collect();
                 requires.sort_keys();
                 legacy["requires"] = Value::Object(requires);

@@ -68,7 +68,8 @@ cargo test --workspace --locked --doc
   A successful local test suite does not certify npm compatibility.
 
 Local archive dependencies can refer to other in-project archives relative to
-the parent archive. Parent traversal and symlinked archives are rejected.
+the parent archive. Leading parent components can reach siblings inside the
+project. Escaping the project and symlinked archives are rejected.
 
 Known gaps include the linked install strategy,
 external symlink targets, binary patches, some workspace selections, and

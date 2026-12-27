@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 152, "tarball deps with transitive tarball deps", "tests/legacy_local.rs::transitive_tarball_reify"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 157, "tarball deps with transitive tarball deps", "tests/legacy_local.rs::transitive_tarball_ideal_tree"]
+]

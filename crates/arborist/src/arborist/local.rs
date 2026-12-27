@@ -297,10 +297,18 @@ pub(crate) fn archive_request(from: &str, package: &Value, raw: &str) -> Option<
     if relative.contains([':', '\\']) {
         return None;
     }
+    // Allow a leading ../ from a nested archive to a project sibling.
+    // Never collapse a user-specified directory followed by .., which may
+    // otherwise hide a symlink. validate_tarball checks both resolved files.
+    let mut ascending = true;
     for component in Path::new(relative).components() {
         match component {
             Component::CurDir => (),
-            Component::Normal(name) => path.push(name),
+            Component::ParentDir if ascending && path.pop() => (),
+            Component::Normal(name) => {
+                ascending = false;
+                path.push(name);
+            }
             _ => return None,
         }
     }
