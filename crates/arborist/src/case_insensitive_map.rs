@@ -19,7 +19,10 @@ thread_local! {
 }
 
 fn normalize(name: &str) -> Cow<'_, str> {
-    if name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+    if name
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+    {
         return Cow::Borrowed(name);
     }
     let text = DecomposingNormalizer::new_nfkd().normalize(name);
@@ -141,6 +144,8 @@ mod tests {
         };
         let ordered: Vec<_> = map.entries().cloned().collect();
         assert_eq!(ordered, entries[1..]);
+        assert!(map.has(Text("a")));
+        assert!(map.has(Text("A")));
         assert_eq!(map.get(Text("a")), Some(&"A"));
         assert!(map.delete(Text("a")));
         assert!(!map.has(Text("a")));

@@ -340,22 +340,7 @@ fn extract_with_cache(
         return modpkg_pacote::file::extract(&bytes, dest)
             .map_err(|e| Error::new("ETAR", e.to_string()));
     } else {
-        let target = node
-            .registry_names
-            .first()
-            .ok_or_else(|| Error::new("EALLOWREMOTE", "No trusted registry identity"))?;
-        let registry = cfg.registry_for(target);
-        let base = super::ping::endpoint(registry, "").map_err(|e| Error::new("EREGISTRY", e))?;
-        if !node
-            .registry_names
-            .iter()
-            .all(|name| super::ping::endpoint(cfg.registry_for(name), "").is_ok_and(|v| v == base))
-        {
-            return Err(Error::new(
-                "EALLOWREMOTE",
-                "Conflicting registry identities",
-            ));
-        }
+        let registry = shared_registry(cfg, &node.registry_names)?;
         modpkg_pacote::remote::verified_registry(cfg, registry, url, sri)
     }
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
@@ -853,6 +838,35 @@ pub fn options(
     }
 }
 
+// Both preflight and download must agree on a single registry base. Two
+// aliases can share an origin while selecting different registry paths.
+fn shared_registry<'a>(cfg: &'a modpkg_config::Config, names: &[String]) -> Result<&'a str, Error> {
+    let target = names
+        .first()
+        .ok_or_else(|| Error::new("EALLOWREMOTE", "No trusted registry identity"))?;
+    let registry = cfg.registry_for(target);
+    let base = super::ping::endpoint(registry, "").map_err(|e| Error::new("EREGISTRY", e))?;
+    if !names
+        .iter()
+        .all(|name| super::ping::endpoint(cfg.registry_for(name), "").is_ok_and(|v| v == base))
+    {
+        return Err(Error::new(
+            "EALLOWREMOTE",
+            "Conflicting registry identities",
+        ));
+    }
+    Ok(registry)
+}
+
+fn registry_tarball(cfg: &modpkg_config::Config, names: &[String], url: &str) -> bool {
+    let Ok(registry) = shared_registry(cfg, names) else {
+        return false;
+    };
+    let replace = cfg.get("replace-registry-host").unwrap_or("npmjs");
+    modpkg_arborist::registry_resolved::registry_resolved(url, registry, replace)
+        .is_some_and(|target| modpkg_npm_registry_fetch::in_registry(registry, &target))
+}
+
 fn remote_denied(cfg: &modpkg_config::Config, arb: &Arborist) -> bool {
     // A disallowed source takes precedence over a missing integrity in old locks.
     if cfg.get("allow-remote") == Some("none")
@@ -869,16 +883,7 @@ fn remote_denied(cfg: &modpkg_config::Config, arb: &Arborist) -> bool {
                 continue;
             }
             let names = tree.registry_package_names(node);
-            if names.is_empty()
-                || names.iter().any(|name| {
-                    let registry = cfg.registry_for(name);
-                    let replace = cfg.get("replace-registry-host").unwrap_or("npmjs");
-                    !modpkg_arborist::registry_resolved::registry_resolved(url, registry, replace)
-                        .is_some_and(|target| {
-                            modpkg_npm_registry_fetch::in_registry(registry, &target)
-                        })
-                })
-            {
+            if !registry_tarball(cfg, &names, url) {
                 return true;
             }
         }
@@ -906,3 +911,7 @@ pub(super) fn warn_peer_overrides(tree: &modpkg_arborist::Tree) {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "ci/registry_resolved.rs"]
+mod registry_tests;

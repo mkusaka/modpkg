@@ -9,6 +9,32 @@ impl Arborist {
         self.virtual_with_manifest(lock)
     }
 
+    /// Hydrate a caller-owned tree, preferring the supplied lock metadata.
+    /// An explicit root permits a missing lock. Strict installs still require
+    /// a valid lockfile and use load_virtual_for_install instead.
+    pub fn load_virtual_into<'a>(
+        &self,
+        root: &'a mut Tree,
+        metadata: Option<Shrinkwrap>,
+    ) -> Result<&'a mut Tree, Error> {
+        let package = root
+            .root()
+            .ok_or_else(|| Error::new("ENOENT", "Missing root"))?;
+        let lock = match metadata {
+            Some(lock) => lock,
+            None => match Shrinkwrap::load(&self.path) {
+                Ok(lock) => lock,
+                Err(error) if error.code == "ENOLOCK" => {
+                    Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{}}))?
+                }
+                Err(error) => return Err(error),
+            },
+        };
+        let hydrated = self.read_virtual(lock, Some(package.package.clone()))?;
+        *root = hydrated;
+        Ok(root)
+    }
+
     pub fn load_virtual_for_install(&self) -> Result<Tree, Error> {
         let lock = Shrinkwrap::load(&self.path)?;
         lock.validate_install_format()?;

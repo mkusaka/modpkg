@@ -75,3 +75,56 @@ fn virtual_without_root_manifest() {
     assert!(parent.edges_out["a-thing-which-is-not-here"].missing());
     assert!(!tmp.path().join("package.json").exists());
 }
+
+#[test]
+fn supplied_filesystem_root() {
+    let tmp = tempdir().unwrap();
+    let manifest = json!({
+        "name":"a","version":"1.2.3","dependencies":{
+            "abbrev":"^1.1.1","full-git-url":"git+https://github.com/isaacs/abbrev-js.git",
+            "ghshort":"github:isaacs/abbrev-js","old":"npm:abbrev@^1.0.3",
+            "pinned":"npm:abbrev@^1.1.1","reg":"npm:abbrev@^1.1.1",
+            "remote":"https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+            "symlink":"file:./abbrev-link-target","tarball":"file:abbrev-1.1.1.tgz",
+            "bundler":"1.2.3"
+        }
+    });
+    fs::write(tmp.path().join("package.json"), manifest.to_string()).unwrap();
+    let mut root = Arborist::new(tmp.path()).load_actual().unwrap();
+    let before = std::ptr::from_ref(&root);
+    let arb = Arborist::new(std::path::absolute("/").unwrap());
+    let after = arb.load_virtual_into(&mut root, None).unwrap();
+    assert!(std::ptr::eq(before, after));
+    assert_eq!(after.root().unwrap().package, manifest);
+}
+
+#[test]
+fn supplied_lock_metadata() {
+    let tmp = tempdir().unwrap();
+    let manifest = json!({
+        "name":"tap-and-flow","version":"1.0.0","dependencies":{
+            "flow-parser":"0.x","flow-remove-types":"^2.112.0","ink":"^2.6.0","tap":"14"
+        }
+    });
+    fs::write(tmp.path().join("package.json"), manifest.to_string()).unwrap();
+    let arb = Arborist::new(tmp.path());
+    let mut root = arb.load_actual().unwrap();
+    // Keep the four direct pins from the tap-and-flow fixture.
+    let data = json!({
+        "name":"tap-and-flow","version":"1.0.0","lockfileVersion":1,"requires":true,
+        "dependencies":{
+            "flow-parser":{"version":"0.114.0"},"flow-remove-types":{"version":"2.114.0"},
+            "ink":{"version":"2.6.0"},"tap":{"version":"14.10.5"}
+        }
+    });
+    let path = tmp.path().join("package-lock.json");
+    fs::write(&path, data.to_string()).unwrap();
+    let lock = Shrinkwrap::load(tmp.path()).unwrap();
+    fs::remove_file(path).unwrap();
+    let before = std::ptr::from_ref(&root);
+    let after = arb.load_virtual_into(&mut root, Some(lock)).unwrap();
+    assert!(std::ptr::eq(before, after));
+    assert_eq!(after.inventory.iter().len(), 5);
+    assert_eq!(after.root().unwrap().package, manifest);
+    assert!(arb.load_virtual_for_install().is_err());
+}

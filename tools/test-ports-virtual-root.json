@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/load-virtual.js", 37, "load from fixture using filesystem root path", "tests/virtual_inputs.rs::supplied_filesystem_root"],
+  ["arborist", "test/arborist/load-virtual.js", 46, "load from root with existing package-lock", "tests/virtual_inputs.rs::supplied_lock_metadata"]
+]

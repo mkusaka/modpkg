@@ -13,6 +13,7 @@ impl Tree {
             BTreeSet::new(),
             BTreeSet::new(),
         );
+        let bundled = self.is_archive_member(node);
         for (location, key) in &node.edges_in {
             let Some(source) = self.inventory.get(location) else {
                 return vec![];
@@ -23,7 +24,13 @@ impl Tree {
             if !self.edge_valid(edge) {
                 continue;
             }
-            let requested = if edge.override_key.is_some() && !node.dep_valid(&edge.spec) {
+            let fallback = || {
+                let accept = source.package["acceptDependencies"][key.as_str()].as_str();
+                !node
+                    .check_dependency(Some(&edge.spec), accept)
+                    .unwrap_or(false)
+            };
+            let requested = if bundled || (edge.override_key.is_some() && fallback()) {
                 &edge.raw_spec
             } else {
                 &edge.spec

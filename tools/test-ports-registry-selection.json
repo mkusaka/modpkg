@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/registry-resolved.js", 36, "rewrites a full replaceRegistryHost URL including its path", "cli:src/commands/ci/registry_resolved.rs::rewrite_path"],
+  ["arborist", "test/registry-resolved.js", 103, "does not exempt same-origin tarballs outside the registry path", "cli:src/commands/ci/registry_resolved.rs::outside_path"],
+  ["arborist", "test/registry-resolved.js", 157, "registry exemptions use the declared alias target", "cli:src/commands/ci/registry_resolved.rs::declared_alias"],
+  ["arborist", "test/registry-resolved.js", 285, "different alias targets can share the default registry", "cli:src/commands/ci/registry_resolved.rs::default_registry_aliases"],
+  ["arborist", "test/registry-resolved.js", 364, "conditional override fallback preserves the selected package identity", "cli:src/commands/ci/registry_resolved.rs::conditional_override_fallback"],
+  ["arborist", "test/registry-resolved.js", 374, "bundled dependencies retain their original identity instead of an override", "cli:src/commands/ci/registry_resolved.rs::bundled_dependency_retains_original_identity"]
+]
