@@ -7,3 +7,6 @@ pub mod display;
 pub mod error_message;
 #[path = "utils/timers.rs"]
 pub mod timers;
+
+#[path = "utils/update_notifier.rs"]
+pub mod update_notifier;

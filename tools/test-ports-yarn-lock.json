@@ -1,0 +1,19 @@
+[
+  ["arborist", "test/yarn-lock.js", 28, "invalid yarn lockfile data throws", "tests/yarn_lock.rs::invalid_data"],
+  ["arborist", "test/yarn-lock.js", 50, "omits empty dependency list on toString output", "tests/yarn_lock.rs::omit_empty_dependencies"],
+  ["arborist", "test/yarn-lock.js", 77, "exports YarnLockEntry class", "tests/yarn_lock.rs::exports_entry"],
+  ["arborist", "test/yarn-lock.js", 99, "yarn lock with dedupes yarn wouldnt do", "tests/yarn_lock.rs::deduped"],
+  ["arborist", "test/yarn-lock.js", 121, "deduped prior entries that do not match one another", "tests/yarn_lock.rs::mismatched"],
+  ["arborist", "test/yarn-lock.js", 159, "more nesting tree complications", "tests/yarn_lock.rs::nested"],
+  ["arborist", "test/shrinkwrap.js", 711, "load yarn.lock file if present", "tests/yarn_shrinkwrap.rs::load_yarn"],
+  ["arborist", "test/shrinkwrap.js", 717, "save yarn lock if loaded", "tests/yarn_shrinkwrap.rs::save_yarn"],
+  ["arborist", "test/shrinkwrap.js", 726, "ignore yarn lock file parse errors", "tests/yarn_shrinkwrap.rs::ignore_parse_errors"],
+  ["arborist", "test/shrinkwrap.js", 735, "load a resolution from yarn.lock if we do not have our own", "tests/yarn_shrinkwrap.rs::check_yarn_lock"],
+  ["arborist", "test/shrinkwrap.js", 1159, "a yarn.lock entry with version mismatch", "tests/yarn_shrinkwrap.rs::version_mismatch"],
+  ["arborist", "test/shrinkwrap.js", 1193, "a yarn.lock entry with integrity mismatch", "tests/yarn_shrinkwrap.rs::integrity_mismatch"],
+  ["arborist", "test/shrinkwrap.js", 1229, "a yarn.lock entry with no resolved", "tests/yarn_shrinkwrap.rs::no_resolved"],
+  ["arborist", "test/shrinkwrap.js", 1261, "a yarn.lock entry with file: resolved", "tests/yarn_shrinkwrap.rs::file_resolved"],
+  ["arborist", "test/shrinkwrap.js", 1294, "a yarn.lock entry with no integrity", "tests/yarn_shrinkwrap.rs::no_integrity"],
+  ["arborist", "test/shrinkwrap.js", 1326, "a yarn.lock with no entries", "tests/yarn_shrinkwrap.rs::no_entries"],
+  ["arborist", "test/shrinkwrap.js", 1463, "get meta from yarn.lock", "tests/yarn_shrinkwrap.rs::get_meta"]
+]

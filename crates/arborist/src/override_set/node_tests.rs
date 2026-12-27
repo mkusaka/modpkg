@@ -1,0 +1,226 @@
+//! Detached constructor and connected graph cases from Arborist test/node.js.
+use super::*;
+use crate::{Arborist, Shrinkwrap};
+use serde_json::json;
+
+fn graph(packages: Value) -> Result<Tree, Error> {
+    let data = json!({"lockfileVersion":3,"packages":packages});
+    Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data)?, None)
+}
+
+fn root(package: Value) -> Node {
+    let mut node = Node::new("", package).unwrap();
+    node.load_root_overrides().unwrap();
+    node
+}
+
+fn conflicting_package() -> Value {
+    json!({"name":"foo","dependencies":{"bar":"^1"},"overrides":{"bar":{".":"2.0.0"}}})
+}
+
+#[test]
+fn no_overrides() {
+    assert!(!root(json!({"name":"foo"})).has_overrides());
+}
+
+#[test]
+fn empty_overrides() {
+    let pkg = json!({"name":"foo","overrides":{}});
+    assert!(!root(pkg.clone()).has_overrides());
+    let tree = graph(json!({"":pkg})).unwrap();
+    assert!(!tree.root().unwrap().has_overrides());
+}
+
+#[test]
+fn load_before_validation() {
+    let node = root(conflicting_package());
+    assert!(node.has_overrides());
+    assert_eq!(node.edges_out["bar"].spec, "2.0.0");
+    assert_eq!(node.edges_out["bar"].raw_spec, "^1");
+}
+
+const BAR: &str = "node_modules/bar";
+const BAZ: &str = "node_modules/bar/node_modules/baz";
+const BUZZ: &str = "node_modules/bar/node_modules/baz/node_modules/buzz";
+
+fn transitive(version: &str, spec: &str) -> Tree {
+    graph(json!({
+        "":{"name":"foo","dependencies":{"bar":"^1"},"overrides":{"baz":spec}},
+        (BAR):{"version":"1.0.0","dependencies":{"baz":"2.0.0"}},
+        (BAZ):{"version":version,"dependencies":{"buzz":"1.0.0"}},
+        (BUZZ):{"version":"1.0.0"}
+    }))
+    .unwrap()
+}
+
+fn check_overridden(tree: &Tree, expected: bool) {
+    let at = |loc| tree.inventory.get(loc).unwrap();
+    assert!(!tree.overridden(at(BAR)));
+    assert_eq!(tree.overridden(at(BAZ)), expected);
+    assert!(!tree.overridden(at(BUZZ)));
+    let matches = tree.query_selector_all(":overridden", "").unwrap();
+    assert_eq!(matches.len(), if expected { 1 } else { 0 });
+    if expected {
+        assert_eq!(matches[0].node.location, BAZ);
+    }
+}
+
+#[test]
+fn specific_node_overridden() {
+    check_overridden(&transitive("1.0.0", "1.0.0"), true);
+}
+
+#[test]
+fn mismatched_version_is_not_overridden() {
+    check_overridden(&transitive("3.0.0", "1.0.0"), false);
+    // A matching range does not make the override value equal to the version.
+    check_overridden(&transitive("1.0.0", "^1.0.0"), false);
+}
+
+#[test]
+fn equal_source_rule_is_not_an_override() {
+    fn context() -> Context {
+        let mut rules = OverrideSet::new(&json!({"foo":"bar"})).unwrap();
+        let rule = &mut rules.rules[OverrideSet::ROOT];
+        rule.name = "test-package".into();
+        rule.value = "1.0.0".into();
+        Context {
+            rules: std::sync::Arc::new(rules),
+            id: OverrideSet::ROOT,
+        }
+    }
+    let pkg = json!({"name":"test-package","version":"1.0.0"});
+    let node = Node::new("test-package", pkg).unwrap();
+    let source = context();
+    let equal = context();
+    assert!(!std::sync::Arc::ptr_eq(&source.rules, &equal.rules));
+    assert_eq!(source, equal);
+    assert!(!equal.applies_to(&node, &source));
+}
+
+#[test]
+fn assert_only_direct_conflicts() {
+    let pkg = json!({"name":"foo","dependencies":{"bar":"1.x"},"overrides":{"bar":"2.x"}});
+    let conflict = root(pkg.clone());
+    let error = conflict.assert_root_overrides().unwrap_err();
+    assert_eq!(error.code, "EOVERRIDE");
+    let mut child = Node::new(BAR, json!({"version":"1.x"})).unwrap();
+    child.inherit_overrides(&conflict, &conflict).unwrap();
+    child.assert_root_overrides().unwrap();
+    let live = graph(json!({"":pkg,(BAR):{"version":"1.x"}}));
+    assert_eq!(live.unwrap_err(), error);
+    let pkg = json!({"name":"foo","dependencies":{"bar":"1.x"},"overrides":{"baz":"2.x"}});
+    let safe = root(pkg);
+    safe.assert_root_overrides().unwrap();
+}
+
+#[test]
+fn propagate_to_child_and_edge() {
+    let parent = root(conflicting_package());
+    let mut child = Node::new(BAR, json!({"version":"1.0.0"})).unwrap();
+    child.inherit_overrides(&parent, &parent).unwrap();
+    assert!(parent.has_overrides());
+    assert!(parent.edges_out["bar"].override_key.is_some());
+    assert!(child.has_overrides());
+    assert_eq!(child.override_context.unwrap().rule().value, "2.0.0");
+}
+
+#[test]
+fn attaching_a_provider_replaces_overrides() {
+    let mut tree = graph(json!({
+        "":{"name":"root","version":"1.0.0","dependencies":{"foo":"^1.0.0"},
+            "overrides":{"bar":"^2.0.0"}}
+    }))
+    .unwrap();
+    let pkg = json!({"name":"foo","version":"1.0.0","dependencies":{"bar":"^1.0.0"}});
+    let foo = Node::new("node_modules/foo", pkg).unwrap();
+    let bar = Node::new(BAR, json!({"version":"2.0.0"})).unwrap();
+    assert!(tree.root().unwrap().has_overrides());
+    assert!(!foo.has_overrides());
+    assert!(!bar.has_overrides());
+    assert!(!tree.edge_valid(&tree.root().unwrap().edges_out["foo"]));
+    assert!(!tree.edge_valid(&foo.edges_out["bar"]));
+    tree.inventory.add(bar);
+    tree.reload_edges().unwrap();
+    assert!(!tree.inventory.get(BAR).unwrap().has_overrides());
+    assert!(!tree.edge_valid(&foo.edges_out["bar"]));
+    tree.inventory.add(foo);
+    tree.reload_edges().unwrap();
+    let foo = tree.inventory.get("node_modules/foo").unwrap();
+    assert!(foo.has_overrides());
+    assert!(tree.edge_valid(&tree.root().unwrap().edges_out["foo"]));
+    assert!(tree.inventory.get(BAR).unwrap().has_overrides());
+    assert!(tree.edge_valid(&foo.edges_out["bar"]));
+    tree.inventory.delete("node_modules/foo");
+    tree.reload_edges().unwrap();
+    assert!(!tree.inventory.get(BAR).unwrap().has_overrides());
+}
+
+#[test]
+fn replacement_requires_equivalent_overrides() {
+    let mut tree = graph(json!({"":{},"node_modules/bar":{"version":"1.0.0"}})).unwrap();
+    let original = root(conflicting_package());
+    let equal = root(conflicting_package());
+    let mut detached = Node::new("", conflicting_package()).unwrap();
+    tree.inventory.add(original.clone());
+    assert!(tree.can_replace_with("", &equal, &[]));
+    assert!(!tree.can_replace_with("", &detached, &[]));
+    detached.override_context = original.override_context;
+    assert!(tree.can_replace_with("", &detached, &[]));
+}
+
+fn consumer(name: &str, overrides: Value) -> Node {
+    root(json!({"name":"root","dependencies":{(name):"*"},"overrides":overrides}))
+}
+
+#[test]
+fn recalculate_after_removal() {
+    let common = consumer("nodeA", json!({"foo":"1.0.0"}));
+    let specific = consumer("nodeA", json!({"foo":"1.0.0","bar":"2.0.0"}));
+    let mut node = Node::new("nodeA", json!({"name":"nodeA"})).unwrap();
+    let update = node.inherit_overrides(&common, &common).unwrap();
+    assert_eq!(update, OverrideUpdate::Changed);
+    assert_eq!(node.override_context, common.override_context);
+    let remaining = [&common, &specific];
+    let changed = node.remove_override_source(&common, &common, &remaining);
+    assert!(changed.unwrap());
+    // The two independently created arenas have no common ancestor.
+    // npm clears the old context rather than keeping its stale rules.
+    assert_ne!(node.override_context, common.override_context);
+    assert!(!node.has_overrides());
+}
+
+#[test]
+fn conflict_on_add() {
+    let first = consumer("conflict-node", json!({"bat":"1.2.0"}));
+    let second = consumer("conflict-node", json!({"bat@3.0.0":"1.2.0"}));
+    let mut node = Node::new("conflict-node", json!({})).unwrap();
+    let update = node.inherit_overrides(&first, &first).unwrap();
+    assert_eq!(update, OverrideUpdate::Changed);
+    let update = node.inherit_overrides(&first, &first).unwrap();
+    assert_eq!(update, OverrideUpdate::Unchanged);
+    let update = node.inherit_overrides(&first, &second).unwrap();
+    assert_eq!(update, OverrideUpdate::Conflict);
+    assert_eq!(node.override_context, first.override_context);
+}
+
+#[test]
+fn references_and_reload_preserve_direct_checks() {
+    let mut tree = graph(json!({
+        "":{"dependencies":{"foo":"^1.0.0"},"overrides":{"foo":"$foo"}},
+        "node_modules/foo":{"version":"1.0.0"}
+    }))
+    .unwrap();
+    assert!(tree.root().unwrap().has_overrides());
+    let mut pkg = tree.root().unwrap().package.clone();
+    pkg["overrides"] = json!({});
+    tree.inventory.add(Node::new("", pkg).unwrap());
+    tree.reload_edges().unwrap();
+    for (_, node) in tree.inventory.iter() {
+        assert!(!node.has_overrides());
+    }
+    let missing = graph(json!({
+        "":{"dependencies":{"foo":"^1.0.0"},"overrides":{"foo":"$missing"}}
+    }));
+    assert_eq!(missing.unwrap_err().code, "EOVERRIDE");
+}

@@ -1,0 +1,39 @@
+{
+  "lockfileVersion": 3,
+  "packages": {
+    "": {
+      "dependencies": {
+        "x": "1.x",
+        "y": "1.x",
+        "z": "1.x"
+      }
+    },
+    "node_modules/x": {
+      "name": "x",
+      "version": "1.2.0"
+    },
+    "node_modules/y": {
+      "name": "y",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1.1",
+        "z": "2.x"
+      }
+    },
+    "node_modules/y/node_modules/x": {
+      "name": "x",
+      "version": "1.1.0"
+    },
+    "node_modules/y/node_modules/z": {
+      "name": "z",
+      "version": "2.0.0",
+      "dependencies": {
+        "x": "1.x"
+      }
+    },
+    "node_modules/z": {
+      "name": "z",
+      "version": "1.0.0"
+    }
+  }
+}

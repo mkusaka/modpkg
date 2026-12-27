@@ -4853,5 +4853,79 @@
         "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/yarn-lock.js",
+    "line": 13,
+    "expression": "basename(f)",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "tap-with-yarn-lock",
+        "rust": "tests/yarn_lock.rs::tap_with_yarn_lock"
+      },
+      {
+        "name": "yarn-stuff",
+        "rust": "tests/yarn_lock.rs::yarn_stuff"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/cli/update-notifier.js",
+    "line": 266,
+    "expression": "`${version} - color=${color}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "124.0.0-beta.0 - color=false",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "124.0.0-beta.0 - color=always",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.421.69 - color=false",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.421.69 - color=always",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.420.70 - color=false",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.420.70 - color=always",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.420.68 - color=false",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.420.68 - color=always",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.419.69 - color=false",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "123.419.69 - color=always",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "122.420.69 - color=false",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      },
+      {
+        "name": "122.420.69 - color=always",
+        "rust": "tests/update_notifier.rs::notification_snapshots"
+      }
+    ]
   }
 ]

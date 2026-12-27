@@ -1,0 +1,74 @@
+[
+  [
+    "122.420.69",
+    true,
+    1,
+    "\nNew \u001b[31mmajor\u001b[39m version of npm available! \u001b[31m122.420.69\u001b[39m -> \u001b[34m123.420.69\u001b[39m\nChangelog: \u001b[34mhttps://github.com/npm/cli/releases/tag/v123.420.69\u001b[39m\nTo update run: \u001b[4mnpm install -g npm@123.420.69\u001b[24m\n"
+  ],
+  [
+    "122.420.69",
+    false,
+    1,
+    "\nNew major version of npm available! 122.420.69 -> 123.420.69\nChangelog: https://github.com/npm/cli/releases/tag/v123.420.69\nTo update run: npm install -g npm@123.420.69\n"
+  ],
+  [
+    "123.419.69",
+    true,
+    1,
+    "\nNew \u001b[33mminor\u001b[39m version of npm available! \u001b[33m123.419.69\u001b[39m -> \u001b[34m123.420.69\u001b[39m\nChangelog: \u001b[34mhttps://github.com/npm/cli/releases/tag/v123.420.69\u001b[39m\nTo update run: \u001b[4mnpm install -g npm@123.420.69\u001b[24m\n"
+  ],
+  [
+    "123.419.69",
+    false,
+    1,
+    "\nNew minor version of npm available! 123.419.69 -> 123.420.69\nChangelog: https://github.com/npm/cli/releases/tag/v123.420.69\nTo update run: npm install -g npm@123.420.69\n"
+  ],
+  [
+    "123.420.68",
+    true,
+    1,
+    "\nNew \u001b[36mpatch\u001b[39m version of npm available! \u001b[36m123.420.68\u001b[39m -> \u001b[34m123.420.69\u001b[39m\nChangelog: \u001b[34mhttps://github.com/npm/cli/releases/tag/v123.420.69\u001b[39m\nTo update run: \u001b[4mnpm install -g npm@123.420.69\u001b[24m\n"
+  ],
+  [
+    "123.420.68",
+    false,
+    1,
+    "\nNew patch version of npm available! 123.420.68 -> 123.420.69\nChangelog: https://github.com/npm/cli/releases/tag/v123.420.69\nTo update run: npm install -g npm@123.420.69\n"
+  ],
+  [
+    "123.420.70",
+    true,
+    2,
+    "\nNew \u001b[33mminor\u001b[39m version of npm available! \u001b[33m123.420.70\u001b[39m -> \u001b[34m123.421.70\u001b[39m\nChangelog: \u001b[34mhttps://github.com/npm/cli/releases/tag/v123.421.70\u001b[39m\nTo update run: \u001b[4mnpm install -g npm@123.421.70\u001b[24m\n"
+  ],
+  [
+    "123.420.70",
+    false,
+    2,
+    "\nNew minor version of npm available! 123.420.70 -> 123.421.70\nChangelog: https://github.com/npm/cli/releases/tag/v123.421.70\nTo update run: npm install -g npm@123.421.70\n"
+  ],
+  [
+    "123.421.69",
+    true,
+    2,
+    "\nNew \u001b[36mpatch\u001b[39m version of npm available! \u001b[36m123.421.69\u001b[39m -> \u001b[34m123.421.70\u001b[39m\nChangelog: \u001b[34mhttps://github.com/npm/cli/releases/tag/v123.421.70\u001b[39m\nTo update run: \u001b[4mnpm install -g npm@123.421.70\u001b[24m\n"
+  ],
+  [
+    "123.421.69",
+    false,
+    2,
+    "\nNew patch version of npm available! 123.421.69 -> 123.421.70\nChangelog: https://github.com/npm/cli/releases/tag/v123.421.70\nTo update run: npm install -g npm@123.421.70\n"
+  ],
+  [
+    "124.0.0-beta.0",
+    true,
+    1,
+    "\nNew \u001b[36mprerelease\u001b[39m version of npm available! \u001b[36m124.0.0-beta.0\u001b[39m -> \u001b[34m124.0.0-beta.99999\u001b[39m\nChangelog: \u001b[34mhttps://github.com/npm/cli/releases/tag/v124.0.0-beta.99999\u001b[39m\nTo update run: \u001b[4mnpm install -g npm@124.0.0-beta.99999\u001b[24m\n"
+  ],
+  [
+    "124.0.0-beta.0",
+    false,
+    1,
+    "\nNew prerelease version of npm available! 124.0.0-beta.0 -> 124.0.0-beta.99999\nChangelog: https://github.com/npm/cli/releases/tag/v124.0.0-beta.99999\nTo update run: npm install -g npm@124.0.0-beta.99999\n"
+  ]
+]

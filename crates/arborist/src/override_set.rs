@@ -1,5 +1,5 @@
 //! Port of lib/override-set.js. Rule IDs are indexes in a per-project arena.
-use crate::{Error, Tree};
+use crate::{Edge, Error, Node, Tree};
 use indexmap::IndexMap;
 use modpkg_node_semver::{satisfies, Range};
 use modpkg_npm_package_arg::{npa, resolve, Kind};
@@ -306,6 +306,230 @@ fn reference<'a>(name: &str, pkg: &'a Value) -> Option<&'a str> {
     .find_map(|field| pkg[*field][name].as_str().filter(|v| !v.is_empty()))
 }
 
+impl Context {
+    fn root(package: &Value) -> Result<Option<Self>, Error> {
+        let Some(raw) = package.get("overrides") else {
+            return Ok(None);
+        };
+        if raw.as_object().is_some_and(|map| map.is_empty()) {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            rules: std::sync::Arc::new(OverrideSet::new(raw)?),
+            id: OverrideSet::ROOT,
+        }))
+    }
+
+    fn rule(&self) -> &Rule {
+        self.rules.rule(self.id)
+    }
+
+    fn specific(&self, other: &Self) -> Option<Self> {
+        let rules = &self.rules;
+        if std::sync::Arc::ptr_eq(rules, &other.rules) {
+            let id = rules.find_specific_override_set(self.id, other.id)?;
+            return Some(Self {
+                rules: rules.clone(),
+                id,
+            });
+        }
+        // Detached nodes may have been loaded from independent arenas.
+        // Only semantic matches can relate the IDs in different arenas.
+        let above = |id| rules.is_equal(self.id, Some((&other.rules, id)));
+        if other.rules.ancestry(other.id).any(above) {
+            return Some(other.clone());
+        }
+        let below = |id| rules.is_equal(id, Some((&other.rules, other.id)));
+        if rules.ancestry(self.id).any(below) {
+            return Some(self.clone());
+        }
+        if self.conflicts_with(other) {
+            return None;
+        }
+        let id = rules.find_common_ancestor(self.id, &other.rules, other.id)?;
+        Some(Self {
+            rules: rules.clone(),
+            id,
+        })
+    }
+
+    fn applies_to(&self, target: &Node, source: &Self) -> bool {
+        let rule = self.rule();
+        rule.name == target.name && rule.value == target.version() && self != source
+    }
+}
+
+impl Rule {
+    fn apply(&self, edge: &mut Edge, root: &Value, package: &Value) -> Result<(), Error> {
+        edge.reset_override(package);
+        if self.name != edge.name || self.value == "*" {
+            return Ok(());
+        }
+        let value = if let Some(name) = self.value.strip_prefix('$') {
+            reference(name, root)
+                .or_else(|| reference(name, package))
+                .ok_or_else(|| {
+                    Error::new(
+                        "EOVERRIDE",
+                        format!("Unable to resolve reference {}", self.value),
+                    )
+                })?
+        } else {
+            &self.value
+        };
+        edge.spec = value.to_owned();
+        edge.override_key = Some(self.key_spec.clone());
+        Ok(())
+    }
+}
+
+fn assert_direct(edge: &Edge) -> Result<(), Error> {
+    if edge.override_key.is_some() && edge.spec != edge.raw_spec {
+        return Err(Error::new(
+            "EOVERRIDE",
+            format!(
+                "Override for {}@{} conflicts with direct dependency",
+                edge.name, edge.raw_spec
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum OverrideUpdate {
+    Changed,
+    Unchanged,
+    Conflict,
+}
+
+impl Node {
+    /// Initialize a detached root before attaching children. As in Arborist's
+    /// constructor, this step is separate from assertRootOverrides. Loading
+    /// an actual or ideal tree always enforces the direct dependency check.
+    pub fn load_root_overrides(&mut self) -> Result<(), Error> {
+        if !self.location.is_empty() {
+            return Err(Error::new("EOVERRIDE", "Expected a project root"));
+        }
+        let context = Context::root(&self.package)?;
+        self.install_context(context, None)
+    }
+
+    fn incoming_context(&self, parent: &Node) -> Option<Context> {
+        let context = parent.override_context.as_ref()?;
+        Some(context.child(parent.edges_out.get(&self.name)?))
+    }
+
+    /// Update a detached node when it gains an incoming edge. An unrelated
+    /// override arena must never overwrite the context already in use.
+    pub fn inherit_overrides(
+        &mut self,
+        root: &Node,
+        parent: &Node,
+    ) -> Result<OverrideUpdate, Error> {
+        let Some(mut next) = self.incoming_context(parent) else {
+            return Ok(OverrideUpdate::Unchanged);
+        };
+        if let Some(old) = &self.override_context {
+            let Some(merged) = old.specific(&next) else {
+                return Ok(OverrideUpdate::Conflict);
+            };
+            if old == &merged {
+                return Ok(OverrideUpdate::Unchanged);
+            }
+            next = merged;
+        }
+        self.install_context(Some(next), Some(&root.package))?;
+        Ok(OverrideUpdate::Changed)
+    }
+
+    /// Recalculate a detached node's rules using the surviving consumers.
+    pub fn remove_override_source(
+        &mut self,
+        root: &Node,
+        removed: &Node,
+        remaining: &[&Node],
+    ) -> Result<bool, Error> {
+        let Some(current) = &self.override_context else {
+            return Ok(false);
+        };
+        if self.incoming_context(removed).as_ref() != Some(current) {
+            return Ok(false);
+        }
+        let mut next: Option<Context> = None;
+        for parent in remaining {
+            let incoming = self.incoming_context(parent);
+            next = match (incoming, next) {
+                (Some(context), Some(old)) => context.specific(&old),
+                (context, _) => context,
+            };
+        }
+        if next.as_ref() == Some(current) {
+            return Ok(false);
+        }
+        self.install_context(next, Some(&root.package))?;
+        Ok(true)
+    }
+
+    fn install_context(
+        &mut self,
+        context: Option<Context>,
+        root: Option<&Value>,
+    ) -> Result<(), Error> {
+        let root = root.unwrap_or(&self.package);
+        let mut edges = self.edges_out.clone();
+        for edge in edges.values_mut() {
+            if let Some(rules) = &context {
+                rules.child(edge).rule().apply(edge, root, &self.package)?;
+            } else if edge.override_key.is_some() {
+                edge.reset_override(&self.package);
+            }
+        }
+        self.edges_out = edges;
+        self.override_context = context;
+        Ok(())
+    }
+
+    pub fn assert_root_overrides(&self) -> Result<(), Error> {
+        if self.location.is_empty() && self.override_context.is_some() {
+            for edge in self.edges_out.values() {
+                assert_direct(edge)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn has_overrides(&self) -> bool {
+        self.override_context.is_some()
+    }
+}
+
+impl Tree {
+    /// An inherited ruleset alone does not mean this package was overridden.
+    /// npm requires a version match on an incoming edge and a change of
+    /// context at that exact edge, not merely a rewritten dependency spec.
+    pub fn overridden(&self, node: &Node) -> bool {
+        let Some(context) = &node.override_context else {
+            return false;
+        };
+        if context.rule().name != node.name || context.rule().value.is_empty() {
+            return false;
+        }
+        node.edges_in.iter().any(|(from, name)| {
+            let Some(source) = self.inventory.get(from) else {
+                return false;
+            };
+            let Some(parent) = &source.override_context else {
+                return false;
+            };
+            let Some(edge) = source.edges_out.get(name) else {
+                return false;
+            };
+            parent.child(edge).applies_to(node, parent)
+        })
+    }
+}
+
 impl Tree {
     // A link only forwards rules that can match a dependency in its target
     // subtree. Include unresolved edges and follow links across cycles.
@@ -350,10 +574,10 @@ impl Tree {
         let Some(root) = self.root() else {
             return Ok(());
         };
-        let Some(overrides) = root.package.get("overrides") else {
+        let Some(context) = Context::root(&root.package)? else {
             return Ok(());
         };
-        let rules = std::sync::Arc::new(OverrideSet::new(overrides)?);
+        let rules = context.rules;
         let pkg = root.package.clone();
         // Rebuild context assignments from the live graph. Old contexts
         // must not influence propagation after an incoming edge disappears.
@@ -395,32 +619,9 @@ impl Tree {
             let mut resolved = Vec::new();
             for edge in source.edges_out.values_mut() {
                 let child = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
-                let rule = rules.rule(child);
-                edge.reset_override(&source.package);
-                if rule.name == edge.name && rule.value != "*" {
-                    let value = if let Some(name) = rule.value.strip_prefix('$') {
-                        reference(name, &pkg)
-                            .or_else(|| reference(name, &source.package))
-                            .ok_or_else(|| {
-                                Error::new(
-                                    "EOVERRIDE",
-                                    format!("Unable to resolve reference {}", rule.value),
-                                )
-                            })?
-                    } else {
-                        &rule.value
-                    };
-                    if location.is_empty() && value != edge.raw_spec {
-                        return Err(Error::new(
-                            "EOVERRIDE",
-                            format!(
-                                "Override for {}@{} conflicts with direct dependency",
-                                edge.name, edge.raw_spec
-                            ),
-                        ));
-                    }
-                    edge.spec = value.to_owned();
-                    edge.override_key = Some(rule.key_spec.clone());
+                rules.rule(child).apply(edge, &pkg, &source.package)?;
+                if location.is_empty() {
+                    assert_direct(edge)?;
                 }
                 if let Some(to) = &edge.to {
                     resolved.push((edge.name.clone(), to.clone(), child));
@@ -438,3 +639,6 @@ impl Tree {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod node_tests;

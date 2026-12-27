@@ -1,0 +1,14 @@
+[
+  ["arborist", "test/node.js", 2804, "skips loading when no overrides are provided", "src/override_set/node_tests.rs::no_overrides"],
+  ["arborist", "test/node.js", 2816, "skips loading when overrides are empty", "src/override_set/node_tests.rs::empty_overrides"],
+  ["arborist", "test/node.js", 2829, "loads overrides", "src/override_set/node_tests.rs::load_before_validation"],
+  ["arborist", "test/node.js", 2847, "node.overridden is true when an override applies to a specific node", "src/override_set/node_tests.rs::specific_node_overridden"],
+  ["arborist", "test/node.js", 2894, "node.overridden is false when an override does not match the node version", "src/override_set/node_tests.rs::mismatched_version_is_not_overridden"],
+  ["arborist", "test/node.js", 2943, "node.overridden returns false when an incoming edge override equals its source override", "src/override_set/node_tests.rs::equal_source_rule_is_not_an_override"],
+  ["arborist", "test/node.js", 2978, "assertRootOverrides throws when a dependency and override conflict", "src/override_set/node_tests.rs::assert_only_direct_conflicts"],
+  ["arborist", "test/node.js", 3021, "overrides propagate to children and edges", "src/override_set/node_tests.rs::propagate_to_child_and_edge"],
+  ["arborist", "test/node.js", 3045, "setting root replaces overrides", "src/override_set/node_tests.rs::attaching_a_provider_replaces_overrides"],
+  ["arborist", "test/node.js", 3100, "canReplaceWith requires the same overrides", "src/override_set/node_tests.rs::replacement_requires_equivalent_overrides"],
+  ["arborist", "test/node.js", 3212, "updateOverridesEdgeInRemoved uses findSpecificOverrideSet for multiple edgesIn", "src/override_set/node_tests.rs::recalculate_after_removal"],
+  ["arborist", "test/node.js", 3245, "updateOverridesEdgeInAdded conflicts on conflicting override set", "src/override_set/node_tests.rs::conflict_on_add"]
+]

@@ -53,7 +53,7 @@ impl Tree {
                 missing: false,
                 bundled: bundled.contains(node.target.as_deref().unwrap_or(loc)),
                 logical_bundle: bundled.contains(loc),
-                overridden: false,
+                overridden: self.overridden(node),
             });
         }
         let mut children = vec![Set::new(); items.len()];
@@ -86,7 +86,6 @@ impl Tree {
                 if edge.kind == EdgeType::Workspace {
                     workspace.insert(to);
                 }
-                items[to].overridden |= edge.override_key.is_some();
                 children[from].insert(to);
                 parents[to].insert(from);
             }

@@ -1,0 +1,100 @@
+[
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    118,
+    "duration has elapsed, no updates",
+    "tests/update_notifier.rs::elapsed_without_update"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    125,
+    "nothing to do if notifier disabled",
+    "tests/update_notifier.rs::disabled"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    134,
+    "do not suggest update if already updating",
+    "tests/update_notifier.rs::installing_npm"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    146,
+    "do not suggest update if already updating with spec",
+    "tests/update_notifier.rs::installing_spec"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    158,
+    "do not update if same as latest",
+    "tests/update_notifier.rs::same_as_latest"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    163,
+    "check if stat errors (here for coverage)",
+    "tests/update_notifier.rs::stat_error"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    169,
+    "ignore pacote failures (here for coverage)",
+    "tests/update_notifier.rs::ignore_packument_error"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    177,
+    "do not update if newer than latest, but same as next",
+    "tests/update_notifier.rs::already_on_next"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    185,
+    "do not update if on the latest beta",
+    "tests/update_notifier.rs::latest_beta"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    194,
+    "do not update in CI",
+    "tests/update_notifier.rs::continuous_integration"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    203,
+    "only check daily for GA releases",
+    "tests/update_notifier.rs::daily_stable"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    214,
+    "check GA releases after one day",
+    "tests/update_notifier.rs::after_one_day"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    225,
+    "only check daily for prereleases",
+    "tests/update_notifier.rs::daily_prerelease"
+  ],
+  [
+    "cli",
+    "test/lib/cli/update-notifier.js",
+    239,
+    "notification situation with engine compatibility",
+    "tests/update_notifier.rs::engine_compatibility"
+  ]
+]

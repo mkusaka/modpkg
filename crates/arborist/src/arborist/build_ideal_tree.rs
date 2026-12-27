@@ -61,7 +61,23 @@ impl Arborist {
             .and_then(|entry| entry["packageExtensionsHash"].as_str());
         let changed = previous != rules.hash.as_deref();
         // Apply repairs once, including manifests fetched while resolving peer sets.
-        let mut fetch = |edge: &Edge| rules.candidate(fetch(edge)?);
+        let yarn = if lock.is_none()
+            && update_names.is_empty()
+            && !self.named_update
+            && !self.path.join("package-lock.json").exists()
+            && !self.path.join("npm-shrinkwrap.json").exists()
+        {
+            crate::Shrinkwrap::load_yarn(&self.path)
+        } else {
+            None
+        };
+        let mut fetch = |edge: &Edge| {
+            let value = match &yarn {
+                Some(yarn) => yarn.fetch(edge, &mut fetch)?,
+                None => fetch(edge)?,
+            };
+            rules.candidate(value)
+        };
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
         // npm uses the project folder name only in the outer lock header.

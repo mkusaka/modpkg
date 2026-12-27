@@ -1,0 +1,201 @@
+{
+  "lockfileVersion": 3,
+  "packages": {
+    "": {
+      "dependencies": {
+        "a": "",
+        "b": "",
+        "c": "",
+        "c2": "",
+        "d3": ""
+      }
+    },
+    "node_modules/a": {
+      "name": "a",
+      "dependencies": {
+        "x": "",
+        "g": "",
+        "h": "",
+        "i": "",
+        "j": "",
+        "k": ""
+      }
+    },
+    "node_modules/a/node_modules/x": {
+      "name": "x",
+      "version": "1.0.0",
+      "resolved": "https://x100.xyz"
+    },
+    "node_modules/a/node_modules/g": {
+      "name": "g",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "^1.0.0"
+      }
+    },
+    "node_modules/a/node_modules/h": {
+      "name": "h",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1.0.0"
+      }
+    },
+    "node_modules/a/node_modules/i": {
+      "name": "i",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1.0"
+      }
+    },
+    "node_modules/a/node_modules/j": {
+      "name": "j",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1"
+      }
+    },
+    "node_modules/a/node_modules/k": {
+      "name": "k",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": ""
+      }
+    },
+    "node_modules/b": {
+      "name": "b",
+      "dependencies": {
+        "x": "",
+        "l": "",
+        "m": "",
+        "n": "",
+        "n2": "",
+        "o": "",
+        "p": ""
+      }
+    },
+    "node_modules/b/node_modules/x": {
+      "name": "x",
+      "version": "1.0.1"
+    },
+    "node_modules/b/node_modules/l": {
+      "name": "l",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "^1.0.1"
+      }
+    },
+    "node_modules/b/node_modules/m": {
+      "name": "m",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1.0.1"
+      }
+    },
+    "node_modules/b/node_modules/n": {
+      "name": "n",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1.0"
+      }
+    },
+    "node_modules/b/node_modules/n2": {
+      "name": "n2",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": ">=1.0"
+      }
+    },
+    "node_modules/b/node_modules/o": {
+      "name": "o",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1"
+      }
+    },
+    "node_modules/b/node_modules/p": {
+      "name": "p",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": ""
+      }
+    },
+    "node_modules/c": {
+      "name": "c",
+      "dependencies": {
+        "d": "",
+        "e": "",
+        "f": ""
+      }
+    },
+    "node_modules/c/node_modules/x": {
+      "name": "x",
+      "version": "1.0.1",
+      "resolved": "https://x101.xyz",
+      "integrity": "x101"
+    },
+    "node_modules/c/node_modules/d": {
+      "name": "d",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "^1.0.1"
+      }
+    },
+    "node_modules/c/node_modules/e": {
+      "name": "e",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": ">=1.0.1 <2"
+      }
+    },
+    "node_modules/c/node_modules/f": {
+      "name": "f",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": ">=1.0"
+      }
+    },
+    "node_modules/c2": {
+      "name": "c2",
+      "dependencies": {
+        "d2": "",
+        "e2": "",
+        "f2": ""
+      }
+    },
+    "node_modules/c2/node_modules/x": {
+      "name": "x",
+      "version": "1.0.1",
+      "resolved": "https://x101.xyz"
+    },
+    "node_modules/c2/node_modules/d2": {
+      "name": "d2",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "^1.0.0-x"
+      }
+    },
+    "node_modules/c2/node_modules/e2": {
+      "name": "e2",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": ">=1.0.0"
+      }
+    },
+    "node_modules/c2/node_modules/f2": {
+      "name": "f2",
+      "version": "1.0.0",
+      "dependencies": {
+        "x": "1.0.1"
+      }
+    },
+    "node_modules/d3": {
+      "name": "d3",
+      "dependencies": {
+        "x": ""
+      }
+    },
+    "node_modules/d3/node_modules/x": {
+      "name": "x"
+    }
+  }
+}

@@ -256,6 +256,11 @@ impl Arborist {
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
             decorate_actual(&root, &mut tree, force_actual, reference);
+            if !force_actual {
+                if let Some(yarn) = crate::Shrinkwrap::load_yarn(&root) {
+                    yarn.decorate(&root, &mut tree);
+                }
+            }
         }
         Ok(tree)
     }
