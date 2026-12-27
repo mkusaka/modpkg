@@ -670,6 +670,7 @@ name = "modpkg-config"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "modpkg-map-workspaces",
  "modpkg-node-semver",
  "serde_json",

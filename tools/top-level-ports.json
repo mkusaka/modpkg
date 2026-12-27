@@ -181,5 +181,21 @@
       "tests/dir.rs::tar_create_options",
       "tests/dir.rs::make_bins_executable"
     ]
+  },
+  {
+    "crate": "config",
+    "file": "test/parse-field.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/parse_field.rs::typed_fields"
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/spec-from-lock.js",
+    "kind": "assertions",
+    "rust": [
+      "src/spec_from_lock.rs::legacy_sources"
+    ]
   }
 ]

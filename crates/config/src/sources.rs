@@ -116,7 +116,7 @@ impl Config {
 
 // @npmcli/config/lib/umask.js treats strings beginning with 0 or 0o as
 // octal. Other digit-only strings are decimal, including the literal "777".
-fn parse_umask(raw: &str) -> Option<u64> {
+pub(crate) fn parse_umask(raw: &str) -> Option<u64> {
     if let Some(octal) = raw.strip_prefix("0o").or_else(|| raw.strip_prefix('0')) {
         if raw == "0" {
             return Some(0);

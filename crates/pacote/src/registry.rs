@@ -3,7 +3,7 @@ pub mod attestations;
 mod release_age_exclude;
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, resolve};
-use modpkg_npm_pick_manifest::{Options, pick_manifest_with_key, timestamp};
+use modpkg_npm_pick_manifest::{Options, pick_manifest_with_key};
 use modpkg_ssri::{Hash, Integrity};
 use serde_json::Value;
 use std::{
@@ -19,7 +19,7 @@ fn cutoff(c: &Config, name: &str, now: i64) -> Result<Option<i64>, String> {
     }
     if c.source("before") >= c.source("min-release-age") {
         return match c.get("before") {
-            Some(v) if v != "null" => timestamp(v)
+            Some(v) if v != "null" => modpkg_config::typed_field::timestamp(v)
                 .map(Some)
                 .ok_or_else(|| "invalid before timestamp".into()),
             _ => Ok(None),
@@ -527,8 +527,14 @@ mod tests {
         };
         assert_eq!(
             cutoff(&load(&env), "foo", 123).unwrap(),
-            timestamp("2000-01-01")
+            modpkg_npm_pick_manifest::timestamp("2000-01-01")
         );
+        for (raw, iso) in [("2020", "2020-01-01"), ("2020-06", "2020-06-01")] {
+            env.insert("npm_config_before".into(), raw.into());
+            let actual = cutoff(&load(&env), "foo", 123).unwrap();
+            assert_eq!(actual, modpkg_npm_pick_manifest::timestamp(iso));
+        }
+        env.remove("npm_config_before");
         env.insert("npm_config_min_release_age".into(), "2".into());
         let c = load(&env);
         assert_eq!(cutoff(&c, "foo", 172_800_001).unwrap(), Some(1));

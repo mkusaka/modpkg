@@ -13,6 +13,7 @@ mod save;
 mod set_envs;
 mod sources;
 pub mod type_defs;
+pub mod typed_field;
 mod user_agent;
 mod workspace;
 pub use save::valid_option;

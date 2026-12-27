@@ -187,7 +187,7 @@ impl Config {
                                 | "expect-result-count"
                         ) =>
                     {
-                        v.parse::<i64>().map_or_else(|_| json!(v), |n| json!(n))
+                        crate::typed_field::number(v).map_or_else(|| json!(v), Value::Number)
                     }
                     [v] => json!(v),
                     _ => json!(items),

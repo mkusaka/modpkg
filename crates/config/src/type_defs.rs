@@ -23,9 +23,13 @@ pub fn validate_path(field: &mut Value, home: &Path, cwd: &Path) -> bool {
 }
 
 pub(crate) fn resolve_path(value: &str, home: &Path, cwd: &Path) -> PathBuf {
+    platform_path(value, home, cwd, cfg!(windows))
+}
+
+pub(crate) fn platform_path(value: &str, home: &Path, cwd: &Path, windows: bool) -> PathBuf {
     if let Some(v) = value
         .strip_prefix("~/")
-        .or_else(|| value.strip_prefix("~\\").filter(|_| cfg!(windows)))
+        .or_else(|| value.strip_prefix("~\\").filter(|_| windows))
     {
         home.join(v)
     } else {

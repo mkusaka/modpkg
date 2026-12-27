@@ -1,0 +1,304 @@
+//! Coerce npmrc fields before layer validation, as in config/lib/parse-field.js.
+use crate::{env_replace, sources::parse_umask, type_defs::platform_path};
+use chrono::{DateTime, NaiveDate};
+use serde_json::{Number, Value};
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Field {
+    Undefined,
+    /// UTC milliseconds since the Unix epoch, or an invalid date.
+    Date(Option<i64>),
+    Value(Value),
+}
+
+pub struct Parser<'a> {
+    pub env: &'a BTreeMap<String, String>,
+    pub home: &'a Path,
+    pub cwd: &'a Path,
+    pub windows: bool,
+}
+
+pub fn timestamp(s: &str) -> Option<i64> {
+    if let Ok(d) = DateTime::parse_from_rfc3339(s).or_else(|_| DateTime::parse_from_rfc2822(s)) {
+        return Some(d.timestamp_millis());
+    }
+    let date = match s.len() {
+        4 => format!("{s}-01-01"),
+        7 => format!("{s}-01"),
+        _ => s.to_owned(),
+    };
+    NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+        .ok()?
+        .and_hms_opt(0, 0, 0)
+        .map(|d| d.and_utc().timestamp_millis())
+}
+
+pub(crate) fn number(raw: &str) -> Option<Number> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(0.into());
+    }
+    if raw.starts_with('0') {
+        let radix = match raw.as_bytes().get(1) {
+            Some(b'x' | b'X') => Some(16),
+            Some(b'b' | b'B') => Some(2),
+            Some(b'o' | b'O') => Some(8),
+            _ => None,
+        };
+        if let Some(radix) = radix {
+            return u64::from_str_radix(&raw[2..], radix).ok().map(Number::from);
+        }
+    }
+    if let Ok(n) = raw.parse::<i64>() {
+        return Some(n.into());
+    }
+    raw.parse::<f64>().ok().and_then(Number::from_f64)
+}
+
+impl Parser<'_> {
+    pub fn parse(&self, key: &str, value: Value) -> Field {
+        if !LISTS.contains(&key) {
+            return self.scalar(key, value);
+        }
+        let items = match value {
+            Value::Array(items) => items,
+            Value::String(s) => s.trim().split("\n\n").map(Value::from).collect(),
+            other => return Field::Value(other),
+        };
+        let items = items
+            .into_iter()
+            .map(|item| match self.scalar(key, item) {
+                Field::Value(v) => v,
+                Field::Undefined => Value::Null,
+                Field::Date(_) => unreachable!("no list-valued dates"),
+            })
+            .collect();
+        Field::Value(Value::Array(items))
+    }
+
+    fn scalar(&self, key: &str, item: Value) -> Field {
+        let Value::String(text) = item else {
+            return Field::Value(item);
+        };
+        let text = text.trim();
+        if !STRINGS.contains(&key) && !PATHS.contains(&key) && !NUMBERS.contains(&key) {
+            match text {
+                "true" => return Field::Value(Value::Bool(true)),
+                "false" => return Field::Value(Value::Bool(false)),
+                "null" => return Field::Value(Value::Null),
+                "undefined" => return Field::Undefined,
+                "" if BOOLEANS.contains(&key) => return Field::Value(Value::Bool(true)),
+                _ => {}
+            }
+        }
+        let raw = env_replace(text, self.env);
+        if key == "before" {
+            return Field::Date(timestamp(&raw));
+        }
+        if PATHS.contains(&key) {
+            let path = platform_path(&raw, self.home, self.cwd, self.windows);
+            return Field::Value(Value::String(path.to_string_lossy().into_owned()));
+        }
+        if key == "umask"
+            && raw != "0"
+            && let Some(mask) = parse_umask(&raw)
+        {
+            return Field::Value(mask.into());
+        }
+        if NUMBERS.contains(&key)
+            && let Some(n) = number(&raw)
+        {
+            return Field::Value(Value::Number(n));
+        }
+        Field::Value(Value::String(raw))
+    }
+}
+
+// Type memberships in the pinned workspaces/config/lib/definitions/definitions.js.
+const LISTS: &[&str] = &[
+    "allow-scripts",
+    "ca",
+    "cidr",
+    "diff",
+    "include",
+    "min-release-age-exclude",
+    "noproxy",
+    "omit",
+    "orgs",
+    "package",
+    "packages",
+    "scopes",
+    "workspace",
+];
+const NUMBERS: &[&str] = &[
+    "cache-max",
+    "cache-min",
+    "depth",
+    "diff-unified",
+    "expect-result-count",
+    "expires",
+    "fetch-retries",
+    "fetch-retry-factor",
+    "fetch-retry-maxtimeout",
+    "fetch-retry-mintimeout",
+    "fetch-timeout",
+    "logs-max",
+    "maxsockets",
+    "min-release-age",
+    "searchlimit",
+    "searchstaleness",
+    "which",
+];
+const PATHS: &[&str] = &[
+    "cache",
+    "cafile",
+    "edit-dir",
+    "extension-file",
+    "global-ignore-file",
+    "globalconfig",
+    "init-module",
+    "init.module",
+    "logs-dir",
+    "node-gyp",
+    "prefix",
+    "provenance-file",
+    "userconfig",
+];
+const STRINGS: &[&str] = &[
+    "_auth",
+    "allow-scripts",
+    "browser",
+    "ca",
+    "call",
+    "cert",
+    "cidr",
+    "cpu",
+    "diff",
+    "diff-dst-prefix",
+    "diff-src-prefix",
+    "editor",
+    "git",
+    "heading",
+    "init-author-email",
+    "init-author-name",
+    "init-license",
+    "init-type",
+    "init.author.email",
+    "init.author.name",
+    "init.license",
+    "key",
+    "libc",
+    "message",
+    "min-release-age-exclude",
+    "name",
+    "node-options",
+    "noproxy",
+    "orgs",
+    "os",
+    "otp",
+    "pack-destination",
+    "package",
+    "packages",
+    "password",
+    "patches-dir",
+    "preid",
+    "replace-registry-host",
+    "save-prefix",
+    "scope",
+    "scopes",
+    "script-shell",
+    "searchexclude",
+    "searchopts",
+    "shell",
+    "tag",
+    "tag-version-prefix",
+    "to",
+    "token-description",
+    "user-agent",
+    "viewer",
+    "workspace",
+];
+const BOOLEANS: &[&str] = &[
+    "all",
+    "allow-same-version",
+    "allow-scripts-pending",
+    "allow-scripts-pin",
+    "allow-unused-patches",
+    "audit",
+    "bin-links",
+    "browser",
+    "bypass-2fa",
+    "color",
+    "commit-hooks",
+    "dangerously-allow-all-scripts",
+    "description",
+    "dev",
+    "diff-ignore-all-space",
+    "diff-name-only",
+    "diff-no-prefix",
+    "diff-text",
+    "dry-run",
+    "engine-strict",
+    "expect-results",
+    "force",
+    "foreground-scripts",
+    "format-package-lock",
+    "fund",
+    "git-tag-version",
+    "global",
+    "global-style",
+    "if-present",
+    "ignore-existing",
+    "ignore-extension",
+    "ignore-patch-failures",
+    "ignore-scripts",
+    "include-attestations",
+    "include-staged",
+    "include-workspace-root",
+    "init-private",
+    "install-links",
+    "json",
+    "keep-edit-dir",
+    "legacy-bundling",
+    "legacy-peer-deps",
+    "link",
+    "long",
+    "offline",
+    "omit-lockfile-registry-resolved",
+    "optional",
+    "package-lock",
+    "package-lock-only",
+    "packages-all",
+    "parseable",
+    "prefer-dedupe",
+    "prefer-offline",
+    "prefer-online",
+    "production",
+    "progress",
+    "provenance",
+    "read-only",
+    "rebuild-bundle",
+    "save",
+    "save-bundle",
+    "save-dev",
+    "save-exact",
+    "save-optional",
+    "save-peer",
+    "save-prod",
+    "sign-git-commit",
+    "sign-git-tag",
+    "strict-allow-scripts",
+    "strict-npmrc",
+    "strict-peer-deps",
+    "strict-ssl",
+    "timing",
+    "unicode",
+    "update-notifier",
+    "usage",
+    "version",
+    "versions",
+    "workspaces",
+    "workspaces-update",
+    "yes",
+];

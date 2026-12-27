@@ -156,6 +156,16 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                 .ok_or_else(|| Error::new("EINVALIDLOCK", name))?
                 .clone();
             meta.shift_remove("dependencies");
+            // Legacy entries can carry an exact pin solely in "from".
+            // A parsed URL or path never grants permission to fetch a source.
+            if !meta.contains_key("version") && !meta.contains_key("resolved") {
+                let version = crate::spec_from_lock::spec_from_lock(name, dep, Path::new("."))
+                    .filter(|s| s.kind == Kind::Version)
+                    .and_then(|s| s.fetch_spec);
+                if let Some(version) = version {
+                    meta.insert("version".into(), version.into());
+                }
+            }
             if let Some(bundled) = meta.shift_remove("bundled") {
                 meta.insert("inBundle".into(), bundled);
             }

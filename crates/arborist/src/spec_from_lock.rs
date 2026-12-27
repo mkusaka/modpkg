@@ -1,0 +1,81 @@
+//! Request selection from npm/cli workspaces/arborist/lib/spec-from-lock.js.
+use modpkg_npm_package_arg::{resolve, Kind, PackageSpec};
+use serde_json::Value;
+use std::path::Path;
+
+pub fn spec_from_lock(name: &str, lock: &Value, base: &Path) -> Option<PackageSpec> {
+    let field = |key: &str| lock[key].as_str().filter(|s| !s.is_empty());
+    let parse = |raw: &str| resolve(Some(name), raw, base).ok();
+    let version = match field("version") {
+        Some(raw) => {
+            let spec = parse(raw)?;
+            if field("integrity").is_some() || spec.kind == Kind::Git {
+                return Some(spec);
+            }
+            Some(spec)
+        }
+        None => None,
+    };
+    let resolved = field("resolved");
+    if let Some(raw) = field("from") {
+        let Some(from) = parse(raw) else {
+            return version;
+        };
+        if from.registry == Some(true) && version.is_some() {
+            return version;
+        }
+        if resolved.is_none() {
+            return Some(from);
+        }
+    }
+    resolved.and_then(parse).or(version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn legacy_sources() {
+        let cwd = std::env::current_dir().unwrap();
+        let git = concat!(
+            "git+ssh://git@github.com/isaacs/abbrev-js#",
+            "a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb"
+        );
+        let file = "file:x-1.2.3.tgz";
+        let path = "/path/to/x-1.2.3.tgz";
+        let directory = "file:../some/path";
+        let check = |name: &str, lock: Value, expected: &str, kind: Kind| {
+            let actual = spec_from_lock(name, &lock, &cwd).unwrap();
+            assert_eq!(actual.kind, kind);
+            assert_eq!(actual.raw_spec, expected);
+            assert_eq!(actual, resolve(Some(name), expected, &cwd).unwrap());
+        };
+        let pin = json!({"version":"1.2.3","integrity":"integral"});
+        check("x", pin, "1.2.3", Kind::Version);
+        let repo = json!({"version":git,"from":"github:isaacs/abbrev-js#some-ref"});
+        check("gitthing", repo, git, Kind::Git);
+        check("legacy", json!({"from":"1.2.3"}), "1.2.3", Kind::Version);
+        let local = json!({"version":"foo.tgz","integrity":"integral"});
+        check("x", local, "foo.tgz", Kind::File);
+        let registry = json!({
+            "version":"1.2.3","from":"^1.2.0","shasum":"deadbeef0cafebad",
+            "resolved":"https://registry.npmjs.org/x/-/x-1.2.3.tgz"
+        });
+        check("x", registry, "1.2.3", Kind::Version);
+        let from = json!({"version":file,"from":"x-1.2.3.tgz"});
+        check("x", from, "x-1.2.3.tgz", Kind::File);
+        let resolved = json!({"version":file,"resolved":path});
+        check("x", resolved, path, Kind::File);
+        let both = json!({"version":file,"from":file,"resolved":path});
+        check("x", both, path, Kind::File);
+        let dir = json!({"version":directory});
+        check("x", dir, directory, Kind::Directory);
+        let bad = json!({
+            "version":"url:// not even close to a ! valid @ npm @ specifier",
+            "resolved":"this: is: also: not: valid!"
+        });
+        assert!(spec_from_lock("really bad and invalid", &bad, &cwd).is_none());
+    }
+}

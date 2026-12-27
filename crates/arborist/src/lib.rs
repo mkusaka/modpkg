@@ -17,6 +17,7 @@ pub mod relpath;
 pub mod retire_path;
 pub mod script_allowed;
 pub mod shrinkwrap;
+pub mod spec_from_lock;
 
 pub use arborist::{Arborist, InstallStrategy, RebuildReport, ReifyOptions, Tree};
 pub use edge::{Edge, EdgeType};
