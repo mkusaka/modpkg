@@ -2,6 +2,7 @@
 //! An installed manual tree takes precedence over the embedded usage text.
 mod manual;
 mod search;
+mod usage;
 pub(super) use manual::completion;
 pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
@@ -319,14 +320,20 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
 ];
 
 pub fn help(args: &[String]) -> Result<(), String> {
-    let mut viewer = std::env::var("npm_config_viewer").unwrap_or_else(|_| "man".to_owned());
+    let mut viewer = std::env::var("npm_config_viewer").ok();
+    let mut long = std::env::var("npm_config_long").is_ok_and(|s| s == "true");
     let mut terms = vec![];
     let mut iter = args.iter();
     let mut section = None;
     while let Some(term) = iter.next() {
         match term.as_str() {
-            "--viewer" => viewer = iter.next().ok_or("EUSAGE: missing viewer")?.clone(),
-            s if s.starts_with("--viewer=") => viewer = s["--viewer=".len()..].to_owned(),
+            "--viewer" => {
+                let value = iter.next().ok_or("EUSAGE: missing viewer")?;
+                viewer = Some(value.clone());
+            }
+            s if s.starts_with("--viewer=") => {
+                viewer = Some(s["--viewer=".len()..].to_owned());
+            }
             s if terms.is_empty()
                 && section.is_none()
                 && !s.is_empty()
@@ -337,38 +344,30 @@ pub fn help(args: &[String]) -> Result<(), String> {
             _ => terms.push(term.clone()),
         }
     }
-    match terms.as_slice() {
-        [] => {
-            use std::fmt::Write;
-
-            // Render into a single buffer instead of allocating a string per
-            // command and locking stdout once for each row.
-            let mut text = String::with_capacity(COMMANDS.len() * 18 + 384);
-            writeln!(
-                text,
-                "mod {} — experimental npm-compatible package manager",
-                env!("CARGO_PKG_VERSION")
-            )
-            .unwrap();
-            text.push_str(
-                "\nUsage:\n  mod <command> [options]\n  mod help <command>\n  mod --version\n",
-            );
-            text.push_str("\nCommon commands\n  mod install [package...]\n  mod ci [--offline]\n  mod run <script> [-- args...]\n  mod pkg get [field...] [--json]\n");
-            text.push_str("\nCommands\n");
-            for row in COMMANDS.chunks(5) {
-                text.push_str("  ");
-                for (name, _, _) in &row[..row.len() - 1] {
-                    write!(text, "{name:<17}").unwrap();
-                }
-                text.push_str(row[row.len() - 1].0);
-                text.push('\n');
-            }
-            println!("{text}\nCompatibility is partial. Check command help for supported options.");
+    let viewer = usage::viewer(viewer.as_deref(), cfg!(windows));
+    if let [option] = terms.as_slice() {
+        match option.as_str() {
+            "-l" | "--long" | "--long=true" => long = true,
+            "--no-long" | "--long=false" => long = false,
+            _ => return topic(&terms, section, viewer),
         }
+    } else if !terms.is_empty() {
+        return topic(&terms, section, viewer);
+    }
+    let columns = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    println!("{}", usage::render(viewer, long, columns));
+    Ok(())
+}
+
+fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), String> {
+    match terms {
         [name] => {
             let key = crate::utils::cmd_list::deref(name).unwrap_or(name);
             let key = if key == "homepage" { "docs" } else { key };
-            if manual::show(key, section, &viewer)? {
+            if manual::show(key, section, viewer)? {
                 return Ok(());
             }
             let matcher = manual::matcher(key);
@@ -380,7 +379,7 @@ pub fn help(args: &[String]) -> Result<(), String> {
                 })
                 .min_by_key(|row| row.0)
             else {
-                return help_search(&terms);
+                return help_search(terms);
             };
             let key = *cmd;
             println!(
@@ -406,7 +405,7 @@ pub fn help(args: &[String]) -> Result<(), String> {
                 );
             }
         }
-        _ => return help_search(&terms),
+        _ => return help_search(terms),
     }
     Ok(())
 }

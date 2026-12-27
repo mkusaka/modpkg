@@ -219,6 +219,10 @@ pub fn exec_options_end(args: &[String]) -> usize {
 }
 
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
+    if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-l" | "--long")) {
+        args.insert(0, "help".into());
+        return Ok(());
+    }
     if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-v" | "--version" | "-h" | "--help"))
     {
         return Ok(());

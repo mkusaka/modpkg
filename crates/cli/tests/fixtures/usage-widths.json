@@ -1,0 +1,32 @@
+[
+  [
+    [
+      0,
+      76,
+      90,
+      100
+    ],
+    "    access, approve-scripts, audit, bugs, cache, ci,\n    completion, config, dedupe, deny-scripts, deprecate, diff,\n    dist-tag, docs, doctor, edit, exec, explain, explore,\n    find-dupes, fund, get, help, help-search, init, install,\n    install-ci-test, install-scripts, install-test, link, ll,\n    login, logout, ls, org, outdated, owner, pack, patch, ping,\n    pkg, prefix, profile, prune, publish, query, rebuild, repo,\n    restart, root, run, sbom, search, set, stage, start, stop,\n    team, test, token, trust, undeprecate, uninstall, unpublish,\n    update, version, view, whoami"
+  ],
+  [
+    [
+      1,
+      10,
+      24,
+      40
+    ],
+    "    access,\n    approve-scripts, audit,\n    bugs, cache, ci,\n    completion, config,\n    dedupe, deny-scripts,\n    deprecate, diff,\n    dist-tag, docs, doctor,\n    edit, exec, explain,\n    explore, find-dupes,\n    fund, get, help,\n    help-search, init,\n    install,\n    install-ci-test,\n    install-scripts,\n    install-test, link, ll,\n    login, logout, ls, org,\n    outdated, owner, pack,\n    patch, ping, pkg,\n    prefix, profile, prune,\n    publish, query, rebuild,\n    repo, restart, root,\n    run, sbom, search, set,\n    stage, start, stop,\n    team, test, token,\n    trust, undeprecate,\n    uninstall, unpublish,\n    update, version, view,\n    whoami"
+  ],
+  [
+    [
+      41
+    ],
+    "    access,\n    approve-scripts, audit,\n    bugs, cache, ci,\n    completion, config,\n    dedupe, deny-scripts,\n    deprecate, diff,\n    dist-tag, docs, doctor,\n    edit, exec, explain,\n    explore, find-dupes,\n    fund, get, help,\n    help-search, init,\n    install, install-ci-test,\n    install-scripts,\n    install-test, link, ll,\n    login, logout, ls, org,\n    outdated, owner, pack,\n    patch, ping, pkg, prefix,\n    profile, prune, publish,\n    query, rebuild, repo,\n    restart, root, run, sbom,\n    search, set, stage,\n    start, stop, team, test,\n    token, trust,\n    undeprecate, uninstall,\n    unpublish, update,\n    version, view, whoami"
+  ],
+  [
+    [
+      75
+    ],
+    "    access, approve-scripts, audit, bugs, cache, ci,\n    completion, config, dedupe, deny-scripts, deprecate, diff,\n    dist-tag, docs, doctor, edit, exec, explain, explore,\n    find-dupes, fund, get, help, help-search, init, install,\n    install-ci-test, install-scripts, install-test, link, ll,\n    login, logout, ls, org, outdated, owner, pack, patch, ping,\n    pkg, prefix, profile, prune, publish, query, rebuild, repo,\n    restart, root, run, sbom, search, set, stage, start, stop,\n    team, test, token, trust, undeprecate, uninstall,\n    unpublish, update, version, view, whoami"
+  ]
+]

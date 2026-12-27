@@ -1,0 +1,14 @@
+[
+  ["cli", "test/lib/commands/explore.js", 105, "spawn fail", "src/commands/explore.rs::spawn_failure"],
+  ["cli", "test/lib/commands/explore.js", 116, "spawn fail, 0 exit code", "src/commands/explore.rs::spawn_failure_zero"],
+  ["cli", "test/lib/commands/explore.js", 127, "spawn fail, no exit code", "src/commands/explore.rs::spawn_failure_named_code"],
+  ["cli", "test/lib/commands/explore.js", 152, "signal fails non-interactive", "src/commands/explore.rs::non_interactive_signal"],
+  ["cli", "test/lib/commands/explore.js", 182, "pkg not installed", "src/commands/explore.rs::package_lookup_failure_preserves_message"],
+  ["cli", "test/lib/utils/installed-deep.js", 145, "get list of package names", "src/commands/completion/installed.rs::deep_combined"],
+  ["cli", "test/lib/utils/installed-deep.js", 162, "get list of package names as global", "src/commands/completion/installed.rs::deep_global"],
+  ["cli", "test/lib/utils/installed-deep.js", 175, "limit depth", "src/commands/completion/installed.rs::deep_limit"],
+  ["cli", "test/lib/utils/installed-deep.js", 193, "limit depth as global", "src/commands/completion/installed.rs::deep_global_limit"],
+  ["cli", "test/lib/utils/installed-shallow.js", 28, "global not set, include globals with -g", "src/commands/completion/installed.rs::shallow_combined"],
+  ["cli", "test/lib/utils/installed-shallow.js", 40, "global set, include globals and not locals", "src/commands/completion/installed.rs::shallow_global"],
+  ["cli", "test/lib/utils/installed-shallow.js", 50, "more than 3 items in argv, skip it", "src/commands/completion/installed.rs::shallow_skips_extra_words"]
+]

@@ -53,7 +53,11 @@ fn workspace_nodes_and_deps() {
     packages["node_modules/abbrev"] = json!({"link":true,"resolved":"pkgs/a/node_modules/abbrev"});
     check(
         graph(packages.clone()).workspace_dependency_set(&["b"], false, |_, _| {}),
-        &["pkgs/b", "node_modules/abbrev", "pkgs/a/node_modules/abbrev"],
+        &[
+            "pkgs/b",
+            "node_modules/abbrev",
+            "pkgs/a/node_modules/abbrev",
+        ],
     );
     packages["pkgs/b/node_modules/extra"] = json!({"version":"1.2.3"});
     packages["pkgs/b"]["dependencies"]["foobarbaz"] = json!("1.2.3");
@@ -85,6 +89,10 @@ fn exclude_set_keeps_shared_metadeps() {
     }));
     check(
         tree.exclude_workspaces_dependency_set(),
-        &["node_modules/foo", "node_modules/bar", "node_modules/fritzy"],
+        &[
+            "node_modules/foo",
+            "node_modules/bar",
+            "node_modules/fritzy",
+        ],
     );
 }

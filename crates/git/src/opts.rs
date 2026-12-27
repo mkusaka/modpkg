@@ -65,7 +65,11 @@ mod tests {
     use super::*;
     use std::io::ErrorKind;
 
-    fn env(config: &GitConfig, inherited: Environment, explicit: Option<Environment>) -> Environment {
+    fn env(
+        config: &GitConfig,
+        inherited: Environment,
+        explicit: Option<Environment>,
+    ) -> Environment {
         let cmd = config.command(Path::new("git"), inherited, explicit);
         assert_eq!(cmd.get_program(), "git");
         assert_eq!(cmd.get_args().count(), 0);

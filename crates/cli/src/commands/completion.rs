@@ -1,4 +1,5 @@
 //! Shell protocol and local candidates from npm/cli lib/commands/completion.js.
+mod installed;
 use modpkg_package_json::PackageJson;
 use std::{collections::BTreeSet, env};
 
@@ -233,6 +234,8 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                 previous[2].escape_default()
             ));
         }
+    } else if index >= 2 && installed::complete(previous, prefix)? {
+        return Ok(());
     } else if index == 2 {
         let cmd = previous
             .get(1)
@@ -317,21 +320,6 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                 }
             }
             return Ok(());
-        }
-        if matches!(cmd, Some("update" | "ls" | "fund" | "explain" | "rebuild"))
-            && let Ok(tree) =
-                modpkg_arborist::Arborist::new(super::prefix::local_prefix()?).load_actual()
-        {
-            candidates.extend(
-                tree.inventory
-                    .iter()
-                    .filter(|(path, _)| !path.is_empty())
-                    .map(|(_, node)| node.name.clone()),
-            );
-        }
-        if matches!(cmd, Some("uninstall" | "edit" | "explore")) {
-            let modules = super::prefix::local_prefix()?.join("node_modules");
-            candidates.extend(super::global::installed_names(&modules, false)?);
         }
         let subcommands: &[&str] = match cmd {
             Some("pkg") => &["get", "set", "delete", "fix"],

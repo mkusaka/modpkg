@@ -247,6 +247,56 @@ impl PackageExtensions {
         Ok(pkg)
     }
 
+    /// Installed manifests may already contain the repair recorded in the
+    /// hidden lock. Reconstruct the original input only for identical edges,
+    /// then require the current root policy to reproduce the same provenance.
+    pub(crate) fn installed(
+        &self,
+        mut pkg: Value,
+        recorded: impl FnOnce() -> Option<Value>,
+    ) -> Result<Value, Error> {
+        let name = pkg["name"].as_str().unwrap_or_default();
+        let version = pkg["version"].as_str().unwrap_or_default();
+        let Some(rule) = self.selector(name, version)? else {
+            return self.candidate(pkg);
+        };
+        let duplicates = FIELDS[..2].iter().any(|&field| {
+            rule.extension[field]
+                .as_object()
+                .is_some_and(|deps| deps.keys().any(|key| pkg[field].get(key).is_some()))
+        });
+        if !duplicates {
+            return self.candidate(pkg);
+        }
+        let Some(meta) = recorded() else {
+            return self.candidate(pkg);
+        };
+        let applied = &meta["packageExtensionsApplied"];
+        if meta["version"] != version
+            || meta.get("name").is_some_and(|n| n != name)
+            || applied["selector"] != rule.key
+        {
+            return self.candidate(pkg);
+        }
+        let original = pkg.clone();
+        for field in &FIELDS[..2] {
+            if let Some(deps) = rule.extension[*field].as_object() {
+                for (dep, spec) in deps {
+                    if pkg[*field].get(dep) == Some(spec) && meta[*field].get(dep) == Some(spec) {
+                        if let Some(map) = pkg[*field].as_object_mut() {
+                            map.shift_remove(dep);
+                        }
+                    }
+                }
+            }
+        }
+        let repaired = self.candidate(pkg)?;
+        if repaired["packageExtensionsApplied"] != *applied {
+            return self.candidate(original);
+        }
+        Ok(repaired)
+    }
+
     pub(crate) fn validate_frozen(&self, lock: &crate::Shrinkwrap) -> Result<(), Error> {
         let recorded = lock
             .packages
@@ -367,5 +417,44 @@ impl crate::Tree {
             }
         }
         warnings
+    }
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+
+    #[test]
+    fn replay_requires_matching_root_and_lock() {
+        let rules = json!({"foo@1":{"dependencies":{"bar":"^1.0.0"}}});
+        let extensions = PackageExtensions::new(Some(&rules)).unwrap();
+        let pkg = json!({"name":"foo","version":"1.0.0","dependencies":{"bar":"^1.0.0"}});
+        let meta = json!({
+            "version":"1.0.0","dependencies":{"bar":"^1.0.0"},
+            "packageExtensionsApplied":{"selector":"foo@1","dependencies":["bar"]}
+        });
+        let result = extensions
+            .installed(pkg.clone(), || Some(meta.clone()))
+            .unwrap();
+        assert_eq!(result["dependencies"], pkg["dependencies"]);
+        assert_eq!(
+            result["packageExtensionsApplied"],
+            meta["packageExtensionsApplied"]
+        );
+        for pointer in [
+            "/version",
+            "/dependencies/bar",
+            "/packageExtensionsApplied/selector",
+            "/packageExtensionsApplied/dependencies/0",
+        ] {
+            let mut stale = meta.clone();
+            *stale.pointer_mut(pointer).unwrap() = json!("2.0.0");
+            let error = extensions.installed(pkg.clone(), || Some(stale)).unwrap_err();
+            assert_eq!(error.code, "EEXTENSIONDUPDEP");
+        }
+        let mut forged = pkg;
+        forged["packageExtensionsApplied"] = meta["packageExtensionsApplied"].clone();
+        let error = extensions.installed(forged, || None).unwrap_err();
+        assert_eq!(error.code, "EEXTENSIONDUPDEP");
     }
 }

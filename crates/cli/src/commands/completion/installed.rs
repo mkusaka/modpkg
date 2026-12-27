@@ -1,0 +1,225 @@
+//! npm/cli lib/utils/installed-{deep,shallow}.js.
+use modpkg_arborist::Arborist;
+use std::{
+    collections::HashSet,
+    env,
+    path::{Path, PathBuf},
+};
+
+fn deep(root: &Path, global: bool, depth: usize) -> Vec<String> {
+    let Ok(tree) = Arborist::new(root).load_actual() else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for (location, node) in tree.inventory.iter() {
+        if location.is_empty() || !super::safe_candidate(&node.name) {
+            continue;
+        }
+        let level = location.matches("node_modules/").count();
+        // Global top-level packages are project roots in npm's global
+        // inventory, so depth zero also includes their direct children.
+        if level.saturating_sub(1 + usize::from(global)) <= depth {
+            rows.push((level, node.name.as_str()));
+        }
+    }
+    rows.sort_by_cached_key(|(level, name)| (*level, name.to_ascii_lowercase()));
+    let mut seen = HashSet::new();
+    rows.into_iter()
+        .filter(|(_, name)| seen.insert(*name))
+        .map(|(_, name)| name.to_owned())
+        .collect()
+}
+
+fn names(
+    local: &Path,
+    global: Option<&Path>,
+    global_only: bool,
+    depth: Option<usize>,
+    remain: usize,
+) -> Result<Option<Vec<String>>, String> {
+    if depth.is_none() && remain > 3 {
+        return Ok(None);
+    }
+    let read = |root: &Path, global| match depth {
+        Some(limit) => Ok(deep(root, global, limit)),
+        None => super::super::global::installed_names(&root.join("node_modules"), false),
+    };
+    let mut output = Vec::new();
+    if let Some(root) = global {
+        for mut name in read(root, true)? {
+            if !super::safe_candidate(&name) {
+                continue;
+            }
+            if !global_only {
+                name.push_str(" -g");
+            }
+            output.push(name);
+        }
+    }
+    if !global_only {
+        let locals = read(local, false)?;
+        output.extend(locals.into_iter().filter(|s| super::safe_candidate(s)));
+    }
+    Ok(Some(output))
+}
+
+pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String> {
+    let deep = match crate::utils::cmd_list::deref(&previous[1]) {
+        Some("update" | "ls" | "fund" | "explain" | "rebuild") => true,
+        Some("uninstall" | "edit" | "explore") => false,
+        _ => return Ok(false),
+    };
+    let local = super::super::prefix::local_prefix()?;
+    let mut global = false;
+    let mut depth = usize::MAX;
+    // Do not scan an arbitrary global prefix selected by a project's .npmrc.
+    let mut base = env::var_os("npm_config_prefix")
+        .or_else(|| env::var_os("NPM_CONFIG_PREFIX"))
+        .or_else(|| env::var_os("PREFIX"))
+        .map(PathBuf::from);
+    let mut args = previous[2..].iter();
+    let mut remain = 2;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--global" | "--global=true" | "-g" => global = true,
+            "--no-global" | "--global=false" => global = false,
+            "--prefix" => base = args.next().map(PathBuf::from),
+            "--depth" => {
+                let value = args.next().and_then(|s| s.parse().ok());
+                depth = value.unwrap_or(usize::MAX);
+            }
+            s if s.starts_with("--prefix=") => base = Some(s[9..].into()),
+            s if s.starts_with("--depth=") => depth = s[8..].parse().unwrap_or(usize::MAX),
+            _ => remain += 1,
+        }
+    }
+    if global && base.is_none() {
+        let cfg = modpkg_config::Config::load(&local).map_err(|e| e.to_string())?;
+        if cfg.source("prefix") != Some(modpkg_config::Source::Project) {
+            base = cfg.get("prefix").map(PathBuf::from);
+        }
+    }
+    let mut base = base.filter(|p| p.is_absolute());
+    if let Some(path) = base.as_mut().filter(|_| !cfg!(windows)) {
+        path.push("lib");
+    }
+    let root = base.as_deref().filter(|p| global || *p != local);
+    if let Some(mut list) = names(&local, root, global, deep.then_some(depth), remain)? {
+        // The shell sorts completion words. Keep the inventory ordering
+        // intact in the helper for callers that use the list directly.
+        list.sort();
+        for name in list {
+            if name.starts_with(prefix) {
+                println!("{name}");
+            }
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::fs;
+
+    fn write(dir: &Path, name: &str, version: &str, dependencies: Value) {
+        fs::create_dir_all(dir).unwrap();
+        let pkg = json!({"name":name,"version":version,"dependencies":dependencies});
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+
+    fn inventory(global_only: bool, depth: usize) -> Vec<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        let global = tmp.path().join("global");
+        let modules = local.join("node_modules");
+        fs::create_dir_all(&modules).unwrap();
+        let root = json!({
+            "name":"test-installed-deep","version":"1.0.0",
+            "dependencies":{"a":"^1.0.0","b":"^1.0.0","c":"^1.0.0"},
+            "devDependencies":{"d":"^1.0.0"},"peerDependencies":{"e":"^1.0.0"}
+        });
+        fs::write(local.join("package.json"), root.to_string()).unwrap();
+        for (name, deps) in [
+            ("a", json!({"f":"^1.0.0"})),
+            ("b", json!({})),
+            ("c", json!({"ch":"1.0.0"})),
+            ("ch", json!({})),
+            ("d", json!({})),
+            ("e", json!({})),
+            ("f", json!({"g":"^1.0.0","e":"^2.0.0"})),
+            ("g", json!({})),
+        ] {
+            write(&modules.join(name), name, "1.0.0", deps);
+        }
+        let e = modules.join("f/node_modules/e");
+        write(&e, "e", "2.0.0", json!({"bb":"^1.0.0"}));
+        write(&e.join("node_modules/bb"), "bb", "1.0.0", json!({}));
+        let modules = global.join("node_modules");
+        write(&modules.join("foo"), "foo", "1.0.0", json!({}));
+        let bar = modules.join("bar");
+        write(&bar, "bar", "1.0.0", json!({"a-bar":"^1.0.0"}));
+        let nested = bar.join("node_modules/a-bar");
+        write(&nested, "a-bar", "1.0.0", json!({}));
+        names(&local, Some(&global), global_only, Some(depth), 2)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn deep_combined() {
+        let expected = [
+            "bar -g", "foo -g", "a-bar -g", "a", "b", "c", "ch", "d", "e", "f", "g", "bb",
+        ];
+        assert_eq!(inventory(false, usize::MAX), expected);
+    }
+
+    #[test]
+    fn deep_global() {
+        assert_eq!(inventory(true, usize::MAX), ["bar", "foo", "a-bar"]);
+    }
+
+    #[test]
+    fn deep_limit() {
+        let expected = [
+            "bar -g", "foo -g", "a-bar -g", "a", "b", "c", "ch", "d", "e", "f", "g",
+        ];
+        assert_eq!(inventory(false, 0), expected);
+    }
+
+    #[test]
+    fn deep_global_limit() {
+        assert_eq!(inventory(true, 0), ["bar", "foo", "a-bar"]);
+    }
+
+    fn shallow(global_only: bool, remain: usize) -> Option<Vec<String>> {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        let global = tmp.path().join("global");
+        for (base, a, b) in [(&local, "a", "@scope/b"), (&global, "x", "@scope/y")] {
+            let modules = base.join("node_modules");
+            fs::create_dir_all(modules.join(a)).unwrap();
+            fs::create_dir_all(modules.join(b)).unwrap();
+        }
+        let mut result = names(&local, Some(&global), global_only, None, remain).unwrap()?;
+        result.sort();
+        Some(result)
+    }
+
+    #[test]
+    fn shallow_combined() {
+        let expected = ["@scope/b", "@scope/y -g", "a", "x -g"];
+        assert_eq!(shallow(false, 0).unwrap(), expected);
+    }
+
+    #[test]
+    fn shallow_global() {
+        assert_eq!(shallow(true, 0).unwrap(), ["@scope/y", "x"]);
+    }
+
+    #[test]
+    fn shallow_skips_extra_words() {
+        assert_eq!(shallow(false, 6), None);
+    }
+}

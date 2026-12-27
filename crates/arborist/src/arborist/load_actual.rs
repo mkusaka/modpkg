@@ -291,6 +291,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         let mut extensions = PackageExtensions::default();
+        let hidden = std::cell::OnceCell::<Option<Value>>::new();
         let mut applied = HashMap::new();
         let mut seen = HashSet::new();
         let mut queue = vec![root.to_owned()];
@@ -339,7 +340,13 @@ impl Arborist {
             {
                 // Only the project can supply provenance. Recreate the edges
                 // before visiting sibling links in the physical store.
-                node.package = extensions.candidate(node.package)?;
+                node.package = extensions.installed(node.package, || {
+                    let lock = hidden.get_or_init(|| {
+                        let path = root.join("node_modules/.package-lock.json");
+                        serde_json::from_slice(&fs::read(path).ok()?).ok()
+                    });
+                    lock.as_ref()?["packages"].get(&target).cloned()
+                })?;
                 if let Some(meta) = node.package.get("packageExtensionsApplied") {
                     applied.insert(target.clone(), meta.clone());
                     node = Node::new(&target, node.package)?;

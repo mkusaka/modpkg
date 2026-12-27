@@ -121,3 +121,16 @@ fn help_completion_takes_one_topic() {
         }
     }
 }
+
+#[test]
+fn usage_modes() {
+    let short = invoke(&["help", "--viewer=man", "--no-long"], true);
+    assert!(short.contains("access,") && short.contains("approve-scripts,"));
+    assert!(!short.contains("(in a browser)"));
+    let browser = invoke(&["help", "--viewer", "browser"], true);
+    assert!(browser.contains("mod help <command> (in a browser)"));
+    let long = invoke(&["-l"], true);
+    assert!(long.contains("Install project dependencies or add packages."));
+    assert_eq!(long, invoke(&["--long"], true));
+    assert_eq!(long, invoke(&["help", "--long"], true));
+}

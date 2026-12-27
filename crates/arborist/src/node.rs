@@ -1,6 +1,7 @@
 //! Package nodes and dependency loading, corresponding to lib/node.js.
 mod graph;
 mod replace;
+pub mod tree_check;
 use crate::{Edge, EdgeType, Error};
 use indexmap::IndexMap;
 use serde_json::Value;

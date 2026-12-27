@@ -1,0 +1,13 @@
+[
+  ["arborist", "test/tree-check.js", 14, "basic tree that is a-ok", "src/node/tree_check/tests.rs::basic_tree"],
+  ["arborist", "test/tree-check.js", 42, "break some stuff", "src/node/tree_check/tests.rs::inconsistent_inventory"],
+  ["arborist", "test/tree-check.js", 125, "just return the tree if not in debug mode", "src/node/tree_check/tests.rs::skip_outside_debug"],
+  ["arborist", "test/tree-check.js", 145, "tree with dev edges on a nested dep node", "src/node/tree_check/tests.rs::nested_dev_edges"],
+  ["arborist", "test/tree-check.js", 173, "node with same path as root", "src/node/tree_check/tests.rs::mismatched_paths"],
+  ["arborist", "test/node.js", 363, "adding two children that both have links into them", "src/node/tree_check/tests.rs::two_links_share_filesystem_parent"],
+  ["arborist", "test/node.js", 2296, "isProjectRoot shows if the node is the root link target", "src/node/tree_check/tests.rs::project_root_link_and_target"],
+  ["arborist", "test/node.js", 2324, "globalTop set for children of global link root target", "src/node/tree_check/tests.rs::global_top_through_root_link"],
+  ["arborist", "test/node.js", 2651, "node at / should not have fsParent", "src/node/tree_check/tests.rs::system_root_has_no_filesystem_parent"],
+  ["arborist", "test/node.js", 2756, "children are unicode-normalizing and case-insensitive", "src/node/tree_check/tests.rs::normalized_children"],
+  ["arborist", "test/node.js", 2784, "children of the global root are considered tops", "src/node/tree_check/tests.rs::global_children_are_tops"]
+]

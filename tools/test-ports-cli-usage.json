@@ -1,0 +1,23 @@
+[
+  [
+    "cli",
+    "test/lib/npm.js",
+    681,
+    "with browser",
+    "src/commands/help/usage.rs::with_browser"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    690,
+    "windows always uses browser",
+    "src/commands/help/usage.rs::windows_uses_browser"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    699,
+    "includes commands",
+    "src/commands/help/usage.rs::includes_commands"
+  ]
+]

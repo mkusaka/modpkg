@@ -1,6 +1,73 @@
 //! npm/cli lib/commands/explore.js for local installed packages.
 use modpkg_package_json::PackageJson;
-use modpkg_run_script::{RunOptions, run_script_pkg};
+use modpkg_run_script::{RunOptions, ScriptResult, run_script_pkg};
+use serde_json::Value;
+use std::path::Path;
+
+#[derive(Debug)]
+struct Failure {
+    message: String,
+    code: Value,
+    signal: Option<String>,
+}
+
+impl Failure {
+    fn status(&self) -> i32 {
+        self.code
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|n| *n != 0)
+            .unwrap_or(1)
+    }
+
+    fn process_exit(&self) -> bool {
+        let signal = self.signal.as_deref().is_some_and(|s| s.starts_with("SIG"));
+        self.message == "command failed" && (self.code.is_number() || signal)
+    }
+}
+
+fn finish(interactive: bool, outcome: Result<(), Failure>) -> Result<i32, Failure> {
+    match outcome {
+        Ok(()) => Ok(0),
+        Err(error) if interactive && error.process_exit() => Ok(error.status()),
+        Err(error) => Err(error),
+    }
+}
+
+fn outcome(result: std::io::Result<ScriptResult>) -> Result<(), Failure> {
+    match result {
+        Ok(out) if out.code == 0 && out.signal.is_none() => Ok(()),
+        Ok(out) => Err(Failure {
+            message: "command failed".into(),
+            code: if out.signal.is_some() {
+                Value::Null
+            } else {
+                out.code.into()
+            },
+            signal: out.signal.map(|n| format!("SIG{n}")),
+        }),
+        Err(error) => Err(Failure {
+            message: error.to_string(),
+            code: format!("{:?}", error.kind()).into(),
+            signal: None,
+        }),
+    }
+}
+
+fn manifest(
+    name: &str,
+    dir: &Path,
+    load: impl FnOnce(&Path) -> Result<PackageJson, String>,
+) -> Result<PackageJson, String> {
+    let normalized = load(dir).and_then(|mut pkg| {
+        pkg.normalize()?;
+        Ok(pkg)
+    });
+    if normalized.is_err() {
+        eprintln!("It doesn't look like {name} is installed.");
+    }
+    normalized
+}
 
 pub fn explore(args: &[String]) -> Result<i32, String> {
     const USAGE: &str = "EUSAGE: mod explore <package> [-- <command>]";
@@ -40,8 +107,7 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
     {
         return Err("EINVALIDLOCATION: expected a package inside this project".into());
     }
-    let mut pkg = PackageJson::load(&actual).map_err(|_| missing())?;
-    pkg.normalize()?;
+    let pkg = manifest(name, &actual, PackageJson::load)?;
     let mut opts = RunOptions::new(&dir, "_explore");
     opts.inherit = true;
     let script = command.join(" ");
@@ -64,13 +130,67 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
     } else {
         script.trim().into()
     });
-    run_script_pkg(&opts, &pkg.content)
-        .map(|out| {
-            if out.signal.is_some() && command.is_empty() {
-                1
-            } else {
-                out.code
-            }
-        })
-        .map_err(|e| e.to_string())
+    let result = run_script_pkg(&opts, &pkg.content);
+    let status = result.as_ref().map_or(1, |out| out.code);
+    match finish(command.is_empty(), outcome(result)) {
+        Ok(code) => Ok(code),
+        Err(error) if error.process_exit() => Ok(status),
+        Err(error) if error.status() == 1 => Err(error.message),
+        Err(error) => {
+            eprintln!("{}", error.message);
+            Ok(error.status())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rejected(code: Value, message: &str, expected: i32) {
+        let failure = Failure {
+            message: message.into(),
+            code: code.clone(),
+            signal: None,
+        };
+        let err = finish(true, Err(failure)).unwrap_err();
+        assert_eq!(err.message, message);
+        assert_eq!(err.code, code);
+        assert_eq!(err.status(), expected);
+    }
+
+    #[test]
+    fn spawn_failure() {
+        rejected(33.into(), "glorb", 33);
+    }
+
+    #[test]
+    fn spawn_failure_zero() {
+        rejected(0.into(), "glorb", 1);
+    }
+
+    #[test]
+    fn spawn_failure_named_code() {
+        rejected("EPROBLEM".into(), "command failed", 1);
+    }
+
+    #[test]
+    fn non_interactive_signal() {
+        let failure = Failure {
+            message: "command failed".into(),
+            code: 0.into(),
+            signal: Some("SIGPROBLEM".into()),
+        };
+        let err = finish(false, Err(failure)).unwrap_err();
+        assert_eq!(err.message, "command failed");
+        assert_eq!(err.signal.as_deref(), Some("SIGPROBLEM"));
+        assert_eq!(finish(true, Err(err)).unwrap(), 1);
+    }
+
+    #[test]
+    fn package_lookup_failure_preserves_message() {
+        let dir = Path::new("node_modules/pkg");
+        let error = manifest("pkg", dir, |_| Err("plurple".into()));
+        assert_eq!(error.err().as_deref(), Some("plurple"));
+    }
 }

@@ -1,0 +1,258 @@
+//! npm/cli workspaces/arborist/test/tree-check.js and related Node cases.
+//! Unit tests need private access to recreate deliberately broken indexes.
+use super::*;
+use crate::{case_insensitive_map::Key, Arborist, Shrinkwrap};
+
+fn graph(packages: Value) -> Tree {
+    let data = json!({"lockfileVersion":3,"packages":packages});
+    let lock = Shrinkwrap::from_json(data).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+fn basic() -> Tree {
+    graph(json!({
+        "":{},
+        "node_modules/foo":{"version":"1.2.3"},
+        "node_modules/glorb":{"link":true,"resolved":"glorb"},
+        "glorb":{"name":"glorb","version":"1.2.3"}
+    }))
+}
+
+#[test]
+fn basic_tree() {
+    let tree = basic();
+    let path = Path::new("/some/path");
+    for loc in ["", "node_modules/glorb", "glorb"] {
+        let checked = tree.check_tree(path, loc, true, true).unwrap().unwrap();
+        assert!(ptr::eq(checked, tree.inventory.get(loc).unwrap()));
+    }
+    let absent = tree.check_tree(path, "absent", true, true).unwrap();
+    assert!(absent.is_none());
+}
+
+fn failure(check: &TreeCheck<'_>, start: &str, message: &str) -> Value {
+    let error = check.check(start, true).unwrap_err();
+    assert_eq!(error.to_string(), message);
+    assert_eq!(error.metadata["name"], "Error");
+    assert!(error.metadata["log"].is_array());
+    error.metadata
+}
+
+#[test]
+fn inconsistent_inventory() {
+    let mut tree = basic();
+    let base = Path::new("/some/path");
+    let location = "node_modules/disowned";
+    let path = base.join(location);
+    let disowned = Node::new(location, json!({"version":"1.2.3"})).unwrap();
+    let other = graph(json!({
+        "":{"name":"disowned","version":"1.2.3"},
+        "node_modules/other":{"name":"other"}
+    }));
+    let detached = other.root().unwrap();
+    tree.inventory.nodes.insert("xyz".into(), detached.clone());
+    let mut check = TreeCheck::new(&tree, base);
+    let stale = check.observation_mut("xyz").unwrap();
+    stale.path.clone_from(&path);
+    stale.realpath.clone_from(&path);
+    assert!(check.check("", false).unwrap().is_some());
+    let error = failure(&check, "", "unreachable in inventory");
+    assert_eq!(error["node"], json!(path));
+    assert_eq!(error["location"], "");
+
+    tree.inventory.nodes.shift_remove("xyz");
+    tree.inventory.add(disowned.clone());
+    let mut check = TreeCheck::new(&tree, base);
+    // A different object with an identical key is not the graph's child.
+    check.observation_mut(location).unwrap().node = &disowned;
+    let error = failure(&check, "", "not in inventory");
+    assert_eq!(error["node"], json!(path));
+
+    check.observation_mut(location).unwrap().node = detached;
+    let error = failure(&check, "", "double root");
+    assert_eq!(error["realpath"], json!(path));
+
+    let record = check.observation_mut(location).unwrap();
+    record.owner = &other;
+    record.node = other.inventory.get("node_modules/other").unwrap();
+    record.path = path.join("node_modules/other");
+    record.realpath.clone_from(&record.path);
+    let error = failure(&check, "", "node from other root in tree");
+    assert_eq!(error["node"], json!(path.join("node_modules/other")));
+    assert_eq!(error["tree"], json!(base));
+
+    let nested = graph(json!({"":{"name":"disowned"}}));
+    let mut check = TreeCheck::new(&tree, base);
+    check.observation_mut(location).unwrap().inventory = Some(&nested.inventory);
+    let error = failure(&check, "", "non-root has non-zero inventory");
+    assert_eq!(error["node"], json!(path));
+    assert_eq!(error["inventory"], json!([[path, ""]]));
+}
+
+#[test]
+fn skip_outside_debug() {
+    let mut tree = basic();
+    let base = Path::new("/some/path");
+    let detached = Node::new("", json!({"name":"disowned"})).unwrap();
+    tree.inventory.nodes.insert("xyz".into(), detached);
+    assert!(tree.check_tree(base, "", true, true).is_err());
+    let root = tree.check_tree(base, "", false, true).unwrap().unwrap();
+    assert!(ptr::eq(root, tree.root().unwrap()));
+}
+
+#[test]
+fn nested_dev_edges() {
+    let mut tree = graph(json!({
+        "":{},
+        "node_modules/foo":{"version":"1.2.3","devDependencies":{"x":""}}
+    }));
+    let base = Path::new("/some/path");
+    let loc = "node_modules/foo";
+    let foo = tree.inventory.nodes.get_mut(loc).unwrap();
+    assert!(foo.edges_out.is_empty());
+    let mut temp = Node::new("", json!({"devDependencies":{"x":""}})).unwrap();
+    let mut edge = temp.edges_out.shift_remove("x").unwrap();
+    edge.from = loc.into();
+    foo.edges_out.insert("x".into(), edge);
+    let check = TreeCheck::new(&tree, base);
+    let error = failure(&check, "", "dev edges on non-top node");
+    assert_eq!(error["node"], json!(base.join(loc)));
+    assert_eq!(error["root"], json!(base));
+    assert_eq!(error["via"], json!(base));
+    assert_eq!(error["viaType"], "children");
+    assert_eq!(error["devEdges"], json!([["dev", "x", "", "MISSING"]]));
+}
+
+#[test]
+fn mismatched_paths() {
+    let tree = graph(json!({
+        "":{"dependencies":{"foo":"1"}},
+        "node_modules/foo":{"version":"1.2.3"},
+        "node_modules/foo/node_modules/not-root":{"version":"1.2.3"}
+    }));
+    let base = Path::new("/path/to/root");
+    let start = "node_modules/foo";
+    let child = "node_modules/foo/node_modules/not-root";
+    let mut check = TreeCheck::new(&tree, base);
+    check.observation_mut(child).unwrap().path = base.to_owned();
+    let error = failure(&check, start, "node with same path as root");
+    assert_eq!(error["node"], json!(base));
+    assert_eq!(error["tree"], json!(base.join(start)));
+    assert_eq!(error["viaType"], "children");
+    let moved = base.join("some/where/else");
+    let observed = check.observation_mut(child).unwrap();
+    observed.path.clone_from(&moved);
+    let error = failure(&check, start, "non-link with mismatched path/realpath");
+    assert_eq!(error["node"], json!(moved));
+    assert_eq!(error["realpath"], json!(base.join(child)));
+    assert_eq!(error["via"], json!(base.join(start)));
+}
+
+#[test]
+fn two_links_share_filesystem_parent() {
+    let tree = graph(json!({
+        "":{},
+        "node_modules/o1":{"link":true,"resolved":"m/node_modules/n/o1"},
+        "node_modules/o2":{"link":true,"resolved":"m/node_modules/n/o2"},
+        "m/node_modules/n/o1":{"name":"o1"},
+        "m/node_modules/n/o2":{"name":"o2"},
+        "m":{}
+    }));
+    let parent = tree.inventory.get("m").unwrap();
+    for name in ["o1", "o2"] {
+        let link = tree.link(&format!("node_modules/{name}")).unwrap();
+        let dest = format!("m/node_modules/n/{name}");
+        assert!(ptr::eq(link.target(), tree.inventory.get(&dest).unwrap()));
+        assert!(ptr::eq(tree.links_in(&dest)[0].node(), link.node()));
+        assert!(ptr::eq(tree.fs_parent_of(&dest).unwrap(), parent));
+    }
+}
+
+fn linked_root() -> Tree {
+    let mut tree = graph(json!({
+        "":{"name":"lib"},
+        "data/lib":{"name":"lib"},
+        "data/lib/node_modules/foo":{"version":"1.2.3"},
+        "node_modules/alias":{"link":true,"resolved":"data/lib"}
+    }));
+    let mut root = tree.root().unwrap().clone();
+    root.target = Some("data/lib".into());
+    tree.inventory.add(root);
+    tree
+}
+
+#[test]
+fn project_root_link_and_target() {
+    let tree = linked_root();
+    let root = tree.root().unwrap();
+    let target = tree.link("").unwrap().target();
+    assert!(tree.is_project_root(root));
+    assert!(tree.is_project_root(target));
+    assert!(!ptr::eq(root, target));
+    let alias = tree.inventory.get("node_modules/alias").unwrap();
+    assert!(!tree.is_project_root(alias));
+    let copy = (*target).clone();
+    assert!(!tree.is_project_root(&copy));
+}
+
+#[test]
+fn global_top_through_root_link() {
+    let tree = linked_root();
+    let foo = "data/lib/node_modules/foo";
+    assert!(tree.global_top(foo, true));
+    assert!(!tree.global_top(foo, false));
+    assert_eq!(tree.top_node(foo, true).unwrap().location, foo);
+    assert_eq!(tree.top_node(foo, false).unwrap().location, "data/lib");
+}
+
+#[test]
+fn system_root_has_no_filesystem_parent() {
+    let tree = graph(json!({
+        "":{"name":"root"},
+        "node_modules/link":{"link":true,"resolved":""}
+    }));
+    let root = tree.link("node_modules/link").unwrap().target();
+    assert!(tree.fs_parent_of(&root.location).is_none());
+    let checked = tree.check_tree(Path::new("/"), "", true, true).unwrap();
+    assert!(ptr::eq(checked.unwrap(), root));
+}
+
+#[test]
+fn normalized_children() {
+    let mut tree = graph(json!({"":{}}));
+    let decomposed = "cafe\u{301}";
+    let composed = "caf\u{e9}";
+    for (first, second) in [("A", "a"), (decomposed, composed)] {
+        for (name, version) in [(first, "1.0.0"), (second, "2.0.0")] {
+            let loc = format!("node_modules/{name}");
+            let pkg = json!({"name":name,"version":version});
+            tree.inventory.add(Node::new(&loc, pkg).unwrap());
+        }
+    }
+    let index = tree.child_index("");
+    assert_eq!(index.entries().len(), 2);
+    for (first, second) in [("A", "a"), (decomposed, composed)] {
+        let winner = *index.get(Key::Text(second)).unwrap();
+        assert!(ptr::eq(winner, *index.get(Key::Text(first)).unwrap()));
+        assert_eq!(winner.version(), "2.0.0");
+        assert_eq!(winner.name, second);
+        assert_eq!(winner.package_name(), second);
+    }
+}
+
+#[test]
+fn global_children_are_tops() {
+    let tree = graph(json!({
+        "":{"name":"lib"},
+        "node_modules/foo":{"version":"1.2.3"},
+        "node_modules/foo/node_modules/bar":{"version":"1.2.3"}
+    }));
+    let foo = "node_modules/foo";
+    let bar = "node_modules/foo/node_modules/bar";
+    let package = tree.inventory.get(foo).unwrap();
+    assert!(tree.global_top(foo, true));
+    assert!(!tree.global_top(bar, true));
+    assert!(ptr::eq(tree.top_node(foo, true).unwrap(), package));
+    assert!(ptr::eq(tree.top_node(bar, true).unwrap(), package));
+    assert_eq!(tree.top_node(bar, false).unwrap().location, "");
+}
