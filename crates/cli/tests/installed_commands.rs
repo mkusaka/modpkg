@@ -286,7 +286,11 @@ fn isolated_global_prefix() {
         String::from_utf8_lossy(&out.stdout).trim(),
         "rebuilt dependencies successfully"
     );
-    assert!(root.join("node_modules/.bin/a").is_file());
+    // npm/cli workspaces/arborist/test/arborist/rebuild.js:439 checks
+    // the global top path. The local .bin directory is for nested packages.
+    let executable = prefix.join(if cfg!(windows) { "a.cmd" } else { "bin/a" });
+    assert!(executable.is_file());
+    assert!(!root.join("node_modules/.bin/a").exists());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         err.contains("install scripts blocked because they are not covered by allowScripts")

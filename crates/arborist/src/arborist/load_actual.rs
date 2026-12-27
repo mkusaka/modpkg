@@ -23,7 +23,7 @@ fn io_error(err: io::Error) -> Error {
     Error::new(code, err.to_string())
 }
 
-fn load_fs_node(location: &str, dir: &Path) -> Result<Node, Error> {
+fn load_fs_node(location: &str, dir: &Path, link: bool) -> Result<Node, Error> {
     let path = dir.join("package.json");
     if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
         return Err(Error::new("EINVALIDLOCATION", path.display().to_string()));
@@ -32,7 +32,12 @@ fn load_fs_node(location: &str, dir: &Path) -> Result<Node, Error> {
         serde_json::from_slice::<Value>(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
             .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
     });
-    match manifest.and_then(|pkg| Node::new(location, pkg)) {
+    match manifest.and_then(|pkg| {
+        let unnamed = link && pkg["name"].as_str().is_none_or(str::is_empty);
+        let mut node = Node::new(location, pkg)?;
+        node.unnamed_local = unnamed;
+        Ok(node)
+    }) {
         Ok(mut node) => {
             super::rebuild::expand_bin_directory(dir, &mut node.package)?;
             Ok(node)
@@ -319,7 +324,7 @@ impl Arborist {
                 && actual.parent() == root.parent()
                 && path.is_symlink()
             {
-                let node = load_fs_node(&location, &actual)?;
+                let node = load_fs_node(&location, &actual, false)?;
                 if !node.errors.is_empty() || node.package["name"] != node.name {
                     return Err(Error::new("EINVALIDLOCATION", location));
                 }
@@ -328,7 +333,7 @@ impl Arborist {
             }
             let target = relative(root, &actual)?;
             if location != target {
-                let mut link = load_fs_node(&location, &actual)?;
+                let mut link = load_fs_node(&location, &actual, true)?;
                 if let Some(pkg) = link.package.as_object_mut() {
                     pkg.shift_remove("packageExtensionsApplied");
                 }
@@ -339,7 +344,7 @@ impl Arborist {
             if !seen.insert(target.clone()) {
                 continue;
             }
-            let mut node = load_fs_node(&target, &actual)?;
+            let mut node = load_fs_node(&target, &actual, false)?;
             if target.is_empty() {
                 extensions = PackageExtensions::new(node.package.get("packageExtensions"))?;
             } else if extensions.hash.is_some()

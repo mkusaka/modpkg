@@ -127,6 +127,13 @@ impl ConfigLoader {
         Ok(())
     }
 
+    /// Access the validated configuration after normal loading. An inspection
+    /// may have skipped unreadable files and cannot be used for commands.
+    pub fn config(&self) -> io::Result<&Config> {
+        self.writable("using the configuration")?;
+        Ok(&self.config)
+    }
+
     pub fn set(&mut self, key: &str, value: &str) -> io::Result<()> {
         self.writable("setting values")?;
         let mut cli = self.config.layers[&Source::Cli].clone();

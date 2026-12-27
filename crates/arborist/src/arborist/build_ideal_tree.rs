@@ -1,6 +1,7 @@
 //! Queue of pending dependency requests from lib/arborist/build-ideal-tree.js.
 //! The caller supplies registry manifests. Ordinary dependency and simple peer placement
 //! is supported; reject unimplemented policies before returning a tree.
+mod preview;
 use crate::{Arborist, Edge, Error, Flags, Inventory, Node, Tree};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
@@ -80,7 +81,7 @@ impl Arborist {
     ) -> Result<IdealPreview, Error> {
         type Extract = fn(&Node, &std::path::Path) -> Result<(), Error>;
         self.plan_ideal_tree(root, lock, update_names, fetch, None::<Extract>)
-            .map(IdealPreview)
+            .and_then(IdealPreview::with_metadata_links)
     }
 
     fn plan_ideal_tree(
@@ -385,6 +386,13 @@ impl Arborist {
                     failures.push((edge, self.directory_error()));
                     continue;
                 }
+                if directory
+                    && extract.is_none()
+                    && tree.pending_metadata_link(&edge).is_some()
+                    && !self.directory_blocked(&edge, &tree.inventory.nodes[""])
+                {
+                    continue;
+                }
                 if edge.kind == crate::EdgeType::Workspace || directory {
                     return Err(Error::new(
                         "ERESOLVE",
@@ -601,7 +609,9 @@ impl Arborist {
             }
             if let Some(edge) = node.edges_out.values().find(|edge| {
                 !(tree.edge_installable(edge)
-                    || extract.is_none() && tree.pending_archive_member(edge)
+                    || extract.is_none()
+                        && (tree.pending_archive_member(edge)
+                            || tree.pending_metadata_link(edge).is_some())
                     || tree.workspace_peer_won(edge)
                     || self.force_peer_deps && tree.project_peer_override(edge)
                     || !self.strict_peer_deps && tree.overridden_peer(edge)

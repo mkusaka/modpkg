@@ -264,3 +264,86 @@ fn workspace_native_build_in_strict_mode() {
     assert_eq!(report.script_results.len(), 1);
     assert_eq!(report.script_results[0]["pkg"]["name"], "workspace");
 }
+
+#[test]
+fn unnamed_local_uses_source_location() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(
+        root,
+        &json!({"name":"project","dependencies":{"dep":"file:./local"}}),
+    );
+    let target = root.join("local");
+    manifest(
+        &target,
+        &json!({"version":"1.0.0","scripts":{"install":"run"}}),
+    );
+    link(root, "dep", &target);
+    let err = Arborist::new(root)
+        .rebuild(strict(), &["dep".into()])
+        .unwrap_err();
+    assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
+    assert!(err.message.contains("local@1.0.0 (install: run)"));
+    assert!(err.message.contains("local: file:./local"), "{err}");
+}
+
+const SOURCE: &str =
+    "git+ssh://git@github.com/foo/native.git#deadbeefcafebabe1234567890abcdef12345678";
+
+fn git_project(declaration: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(
+        root,
+        &json!({"name":"project","dependencies":{"native":declaration}}),
+    );
+    let dir = root.join("node_modules/native");
+    manifest(&dir, &json!({"name":"native","version":"1.0.0"}));
+    native_stub(&dir);
+    let lock = json!({"name":"project","lockfileVersion":3,"packages":{
+        "node_modules/native":{"version":"1.0.0","resolved":SOURCE}
+    }});
+    fs::write(
+        root.join("node_modules/.package-lock.json"),
+        lock.to_string(),
+    )
+    .unwrap();
+    tmp
+}
+
+#[test]
+fn git_native_reports_matching_source_key() {
+    let tmp = git_project(SOURCE);
+    let root = tmp.path();
+    let arb = Arborist::new(root);
+    let err = arb.rebuild(strict(), &[]).unwrap_err();
+    assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
+    let hint = "Matching source policy keys:\n  native: git+ssh://github.com/foo/native.git#";
+    assert!(err.message.contains(hint), "{err}");
+    assert!(!err.message.contains("git@github.com"));
+    let dir = root.join("node_modules/native");
+    assert!(!dir.join("probe.json").exists());
+    let report = arb
+        .with_script_policy(json!({(SOURCE):true}))
+        .rebuild(strict(), &[])
+        .unwrap();
+    assert_eq!(
+        report.scripts_run,
+        [("node_modules/native".to_owned(), "install".to_owned())]
+    );
+    assert_native(&dir);
+}
+
+#[test]
+fn hidden_git_source_requires_a_matching_root_pin() {
+    let mismatch = SOURCE.replace("deadbeef", "deadcafe");
+    for spec in ["1", "github:foo/native", mismatch.as_str()] {
+        let tmp = git_project(spec);
+        let err = Arborist::new(tmp.path())
+            .with_script_policy(json!({(SOURCE):true}))
+            .rebuild(strict(), &[])
+            .unwrap_err();
+        assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
+        assert!(!tmp.path().join("node_modules/native/probe.json").exists());
+    }
+}

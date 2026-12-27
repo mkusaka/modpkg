@@ -6,7 +6,22 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Warnings {
     destination: Option<u64>,
-    warn: fn(&str, &str, Option<&str>),
+    sink: Sink,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Sink {
+    Basic(fn(&str, &str, Option<&str>)),
+    Detailed(fn(&str, &str, Option<&str>, Option<&str>)),
+}
+
+impl Warnings {
+    fn report(&self, heading: &str, message: &str, code: Option<&str>, method: Option<&str>) {
+        match self.sink {
+            Sink::Basic(warn) => warn(heading, message, code),
+            Sink::Detailed(warn) => warn(heading, message, code, method),
+        }
+    }
 }
 
 impl crate::Arborist {
@@ -17,7 +32,24 @@ impl crate::Arborist {
         destination: Option<u64>,
         warn: fn(&str, &str, Option<&str>),
     ) -> Self {
-        self.legacy_warnings = Some(Warnings { destination, warn });
+        self.legacy_warnings = Some(Warnings {
+            destination,
+            sink: Sink::Basic(warn),
+        });
+        self
+    }
+
+    /// Include the HTTP method for recognized registry metadata failures.
+    /// No URL, response body or transport error text is forwarded.
+    pub fn with_legacy_diagnostics(
+        mut self,
+        destination: Option<u64>,
+        warn: fn(&str, &str, Option<&str>, Option<&str>),
+    ) -> Self {
+        self.legacy_warnings = Some(Warnings {
+            destination,
+            sink: Sink::Detailed(warn),
+        });
         self
     }
 }
@@ -79,7 +111,7 @@ impl Tree {
                 "so supplemental metadata must be fetched from the registry.\n\n",
                 "This is a one-time fix-up, please be patient...\n",
             );
-            (report.warn)(heading, message, None);
+            report.report(heading, message, None, None);
         }
         let mut supplemental = Vec::new();
         for (loc, node) in self.inventory.iter() {
@@ -104,7 +136,18 @@ impl Tree {
                             continue;
                         }
                         let detail = format!("Could not fetch metadata for {name}@{version}");
-                        (report.warn)(heading, &detail, Some(err.code));
+                        // Registry manifests use GET. The CLI wraps the
+                        // transport's sanitized status in EFETCH. Never infer
+                        // a method from a tarball or arbitrary error text.
+                        let missing = matches!(report.sink, Sink::Detailed(_))
+                            && err.code == "EFETCH"
+                            && err.message == "E404: registry request failed"
+                            && !super::local::is_tarball(&request.spec);
+                        if missing {
+                            report.report(heading, &detail, Some("E404"), Some("GET"));
+                        } else {
+                            report.report(heading, &detail, Some(err.code), None);
+                        }
                     }
                     continue;
                 }

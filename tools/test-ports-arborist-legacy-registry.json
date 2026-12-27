@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1454, "inflate an ancient lockfile with a dep gone missing", "cli:tests/ancient_registry.rs::missing_ancient_registry_package"]
+]

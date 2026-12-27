@@ -199,3 +199,67 @@ fn blocked_transitive_optional_directory_is_inert() {
         .keys()
         .all(|path| !path.ends_with("opt-child")));
 }
+
+// npm/cli link-meta-deps-empty and registry-mocks/content/isaacs/*.min.json.
+#[test]
+fn preview_link_meta_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(dir.path());
+    let parent = "@isaacs/testing-link-dep";
+    let dev = "@isaacs/testing-link-dev-dep";
+    let root = json!({"dependencies":{(parent):"^1.0.0",(dev):"^1.0.1"}});
+    let fetch = |edge: &modpkg_arborist::Edge| {
+        let mut pkg = if edge.name == parent {
+            json!({"name":parent,"version":"1.0.0","dependencies":{"linked-dep":"file:target"}})
+        } else {
+            assert_eq!(edge.name, dev);
+            json!({"name":dev,"version":"1.0.1","devDependencies":{"linked-dev-dep":"file:target"}})
+        };
+        let name = &edge.name;
+        let base = name.rsplit('/').next().unwrap();
+        let version = pkg["version"].as_str().unwrap();
+        let url = format!("https://registry.npmjs.org/{name}/-/{base}-{version}.tgz");
+        pkg["resolved"] = url.into();
+        Ok(pkg)
+    };
+    let tree = arb
+        .preview_ideal_tree(root.clone(), None, &[], fetch)
+        .unwrap();
+    assert_eq!(tree.inventory.iter().len(), 5);
+    let owner = tree.inventory.get(&format!("node_modules/{parent}")).unwrap();
+    let edge = &owner.edges_out["linked-dep"];
+    assert!(tree.edge_valid(edge));
+    assert_eq!(edge.spec, "file:target");
+    assert_eq!(edge.to.as_deref(), Some("node_modules/linked-dep"));
+    let target = format!("node_modules/{parent}/target");
+    link(&tree, "linked-dep", &target);
+    let child = tree.inventory.get(&target).unwrap();
+    assert_eq!(child.name, "linked-dep");
+    assert!(child.version.is_none());
+    let node = tree.inventory.get("node_modules/linked-dep").unwrap();
+    assert_eq!(node.package["resolved"], format!("file:{parent}/target"));
+    assert!(tree.inventory.get("node_modules/linked-dev-dep").is_none());
+    assert!(!dir.path().join("node_modules").exists());
+
+    // Neither a preview nor a registry manifest authorizes local installation.
+    let err = arb.build_ideal_tree_at(root, None, &[], fetch).unwrap_err();
+    assert_eq!(err.code, "ERESOLVE");
+}
+
+#[test]
+fn preview_rejects_external_registry_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(dir.path());
+    let root = json!({"dependencies":{"parent":"*"}});
+    for spec in ["file:../sibling", "file:/absolute", "file:node_modules/dep"] {
+        let result = arb.preview_ideal_tree(root.clone(), None, &[], |_| {
+            Ok(json!({
+                "name":"parent",
+                "version":"1.0.0",
+                "resolved":"https://example.test/parent.tgz",
+                "dependencies":{"x":spec}
+            }))
+        });
+        assert_eq!(result.unwrap_err().code, "ERESOLVE", "{spec}");
+    }
+}

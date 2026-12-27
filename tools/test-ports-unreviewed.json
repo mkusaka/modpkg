@@ -1,0 +1,16 @@
+[
+  ["arborist", "test/unreviewed-scripts.js", 51, "returns [] when ignoreScripts is set", "tests/unreviewed_scripts.rs::ignored"],
+  ["arborist", "test/unreviewed-scripts.js", 60, "returns [] when dangerouslyAllowAllScripts is set", "tests/unreviewed_scripts.rs::allow_all"],
+  ["arborist", "test/unreviewed-scripts.js", 69, "returns [] when tree has no inventory", "tests/unreviewed_scripts.rs::missing_inventory"],
+  ["arborist", "test/unreviewed-scripts.js", 76, "skips project root, workspace, linked, and bundled nodes", "tests/unreviewed_scripts.rs::excluded_nodes"],
+  ["arborist", "test/unreviewed-scripts.js", 89, "skips inert (platform/engine-incompatible) optional nodes", "tests/unreviewed_scripts.rs::inert"],
+  ["arborist", "test/unreviewed-scripts.js", 97, "only skips disconnected extraneous nodes when requested", "tests/unreviewed_scripts.rs::disconnected"],
+  ["arborist", "test/unreviewed-scripts.js", 135, "skips nodes with no install-relevant scripts", "tests/unreviewed_scripts.rs::irrelevant"],
+  ["arborist", "test/unreviewed-scripts.js", 143, "collects unreviewed install scripts", "tests/unreviewed_scripts.rs::ordered_events"],
+  ["arborist", "test/unreviewed-scripts.js", 158, "skips nodes the policy allows or denies", "tests/unreviewed_scripts.rs::reviewed"],
+  ["arborist", "test/unreviewed-scripts.js", 171, "skips reviewed local directory link targets", "tests/unreviewed_scripts.rs::reviewed_links"],
+  ["arborist", "test/unreviewed-scripts.js", 190, "detects synthetic node-gyp via binding.gyp runtime check", "tests/unreviewed_scripts.rs::synthetic_node_gyp"],
+  ["arborist", "test/unreviewed-scripts.js", 210, "strictAllowScriptsError", "tests/unreviewed_scripts.rs::strict_failure"],
+  ["arborist", "test/unreviewed-scripts.js", 224, "strictAllowScriptsError falls back to node.name when no package", "tests/unreviewed_scripts.rs::fallback_name"],
+  ["arborist", "test/unreviewed-scripts.js", 232, "strictAllowScriptsError defaults options when called without them", "tests/unreviewed_scripts.rs::default_options"]
+]

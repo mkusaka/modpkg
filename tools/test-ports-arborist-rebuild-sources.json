@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 728, "strict rebuild identifies unnamed local packages by location", "tests/rebuild_policy_ports.rs::unnamed_local_uses_source_location"],
+  ["arborist", "test/arborist/rebuild.js", 745, "strict native git dependency reports a matching policy key", "tests/rebuild_policy_ports.rs::git_native_reports_matching_source_key"]
+]

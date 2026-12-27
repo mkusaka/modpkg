@@ -349,6 +349,42 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
                            check=True, timeout=30, stdout=subprocess.PIPE)
             assert path.read_text() == json.dumps(lock)
             assert json.loads((project / "node_modules/multi/package.json").read_text())["version"] == "1.0.0"
+    # An explicit global prefix owns top-level bins. Exercise both
+    # implementations independently without writing into the user's prefix.
+    global_bins = {}
+    for label, command in [("npm", oracle), ("mod", [binary])]:
+        home = Path(d) / (label + "-global-rebuild")
+        project = home / "project"
+        project.mkdir(parents=True)
+        (project / "package.json").write_text('{"name":"host","version":"1.0.0"}')
+        (project / ".npmrc").write_text("dangerously-allow-all-scripts=true\n")
+        isolated = project / "isolated"
+        modules = (isolated if os.name == "nt" else isolated / "lib") / "node_modules"
+        for name, extra in [("a", {"bin": "index.js"}),
+                            ("canvas", {"scripts": {"install": "echo install > ran"}})]:
+            pkg = modules / name
+            pkg.mkdir(parents=True)
+            (pkg / "package.json").write_text(json.dumps({"name": name, "version": "1.0.0", **extra}))
+        entry = modules / "a/index.js"
+        entry.write_text("#!/usr/bin/env node\n")
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_offline="true", npm_config_audit="false",
+                   npm_config_update_notifier="false")
+        output = subprocess.run(command + ["rebuild", "--global", "--prefix", str(isolated)],
+                                cwd=project, env=env, check=True, timeout=30,
+                                capture_output=True, text=True)
+        assert output.stdout.strip() == "rebuilt dependencies successfully", output
+        assert not (modules / "canvas/ran").exists(), label
+        assert not (project / "node_modules").exists(), label
+        candidates = ["a", "a.cmd", "a.ps1"] if os.name == "nt" else ["bin/a"]
+        global_bins[label] = [name for name in candidates if (isolated / name).is_file()]
+        assert not (modules / ".bin/a").exists(), label
+        if os.name != "nt":
+            assert (isolated / "bin/a").is_symlink()
+            assert (isolated / "bin/a").resolve() == entry.resolve(), label
+    assert global_bins["npm"] == global_bins["mod"] == candidates, global_bins
+    print("isolated --global --prefix rebuild matched npm", global_bins["npm"])
+
     prefix = Path(d) / "global"
     def global_run(*args):
         subprocess.run([binary, *args, "-g", "--prefix", str(prefix), "--registry", registry,

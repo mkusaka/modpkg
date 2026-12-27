@@ -1281,7 +1281,20 @@ impl Arborist {
                             .expect("one result per job")?;
                         skipped_patches.push((location.to_owned(), error));
                     }
-                    let pkg = read_manifest(&dest)?;
+                    // A failed optional store package must leave the plan
+                    // before native-build detection or any second read. Do
+                    // not downgrade integrity, identity or policy failures.
+                    let pkg = match read_manifest(&dest) {
+                        Err(e)
+                            if self.linked
+                                && flags[location].optional
+                                && e.code == "EJSONPARSE" =>
+                        {
+                            inert.extend(tree.optional_set(location, &inert).unwrap());
+                            continue;
+                        }
+                        result => result?,
+                    };
                     check_supported(&pkg)?;
                     // Validate the effective declarations against the lock,
                     // while preserving the original on-disk package.json.

@@ -15,6 +15,8 @@ pub mod error_message;
 pub mod error_report;
 #[path = "utils/exit_handler/log_file.rs"]
 pub mod log_file;
+#[path = "cli/npm.rs"]
+pub mod npm;
 #[path = "cli/npx.rs"]
 pub mod npx;
 #[path = "utils/timers.rs"]

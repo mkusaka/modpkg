@@ -23,6 +23,7 @@ pub mod shrinkwrap;
 pub mod signal_handling;
 pub mod spec_from_lock;
 pub mod tracker;
+pub mod unreviewed_scripts;
 pub mod yarn_lock;
 
 pub use arborist::{Arborist, InstallStrategy, RebuildReport, ReifyOptions, Tree};

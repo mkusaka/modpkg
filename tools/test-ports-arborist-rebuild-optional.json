@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 1002, "strict linked reify skips a failed optional package before reading its manifest again", "tests/rebuild_optional_reify.rs::linked_failed_optional_is_not_reinspected"],
+  ["arborist", "test/arborist/rebuild.js", 1085, "late strict rollback does not remove the same directory concurrently", "tests/rebuild_optional_reify.rs::late_strict_upgrade_preserves_the_old_directory"]
+]

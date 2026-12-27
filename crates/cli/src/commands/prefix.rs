@@ -44,28 +44,13 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     if global && cfg.get("workspaces") == Some("true") {
         return Err("Workspaces not supported for global packages".into());
     }
-    // npm path.resolve is lexical and works for prefixes that do not exist.
-    let mut path = PathBuf::new();
     let prefix = if global {
         global_prefix.as_path()
     } else {
         cfg.prefix().ok_or("Missing prefix")?
     };
-    for component in cwd.join(prefix).components() {
-        match component {
-            std::path::Component::ParentDir => {
-                path.pop();
-            }
-            std::path::Component::CurDir => {}
-            part => path.push(part),
-        }
-    }
-    if modules {
-        if global && !cfg!(windows) {
-            path.push("lib");
-        }
-        path.push("node_modules");
-    }
+    let paths = modpkg_cli::npm::Paths::new(&cwd, prefix, global, cfg!(windows));
+    let path = if modules { paths.dir } else { paths.prefix };
     println!("{}", path.display());
     Ok(())
 }

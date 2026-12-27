@@ -221,7 +221,10 @@ fn recorded_payload() {
 fn payload_ancestry_uses_components() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    manifest(root, json!({"name":"project","dependencies":{"carrier":"1"}}));
+    manifest(
+        root,
+        json!({"name":"project","dependencies":{"carrier":"1"}}),
+    );
     let carrier = root.join("node_modules/carrier");
     manifest(
         &carrier,

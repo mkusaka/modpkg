@@ -278,6 +278,33 @@ fn add_suggestion(names: &mut Vec<String>, source: &crate::script_allowed::Polic
 }
 
 impl Tree {
+    // Never infer a Git source from the installed package's manifest. A
+    // validated hidden snapshot and the active direct declaration must
+    // agree on the complete commit, install name, and version.
+    fn pinned_git_source(&self, node: &crate::Node) -> Option<Value> {
+        if node.in_node_modules() != Some("") || node.name != node.package_name() {
+            return None;
+        }
+        let locked = self.original.as_ref()?.packages.get(&node.location)?;
+        let url = locked["resolved"].as_str()?;
+        let (repo, pin) = url.split_once('#')?;
+        let edge = self.root()?.edges_out.get(&node.name)?;
+        if modpkg_hosted_git_info::github_lock_remote(repo).is_none()
+            || pin.len() != 40
+            || !pin.bytes().all(|c| c.is_ascii_hexdigit())
+            || edge.raw_spec != url
+            || edge.spec != url
+            || edge.to.as_deref() != Some(node.location.as_str())
+            || locked["inBundle"] == true
+            || locked["link"] == true
+            || locked["version"].as_str()? != node.version.as_deref()?
+            || node.package["resolved"] != url
+        {
+            return None;
+        }
+        Some(serde_json::json!({"resolved":url}))
+    }
+
     fn script_decision(&self, task: &Task, policy: &Value, global: bool) -> Option<bool> {
         if task.metadata["inBundle"] == true || task.flags.extraneous {
             return None;
@@ -447,9 +474,23 @@ impl Tree {
                 }
                 let source = crate::script_allowed::PolicySource::from_node(&task.metadata);
                 let display = source.trusted_display(&task.manifest);
-                let name = display["name"].as_str().unwrap_or(&task.location);
+                let unnamed = self
+                    .inventory
+                    .get(&task.location)
+                    .filter(|node| node.unnamed_local)
+                    .and_then(|node| node.target.as_deref());
+                let name = unnamed
+                    .or_else(|| display["name"].as_str())
+                    .unwrap_or(&task.location);
                 let version = display["version"].as_str().unwrap_or("");
-                if let Some(key) = source.source_key() {
+                if let Some(mut key) = source.source_key() {
+                    if let Some(target) = unnamed {
+                        let relative = format!("file:./{target}");
+                        let policy = serde_json::json!({(relative.clone()):true});
+                        if source.decision(&policy) == Some(true) {
+                            key = relative;
+                        }
+                    }
                     let entry = format!("  {name}: {key}");
                     if !keys.contains(&entry) {
                         keys.push(entry)
@@ -735,6 +776,13 @@ impl Arborist {
             return Err(error.clone());
         }
         let lock = Shrinkwrap::load(&root).ok();
+        let use_hidden_git = global.is_none()
+            && lock.is_none()
+            && tree.original.is_some()
+            && root
+                .join("package-lock.json")
+                .symlink_metadata()
+                .is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
         let flags = tree.calc_dep_flags(Flags::default());
         let mut tasks = Vec::new();
         let bundled = tree.bundled_locations();
@@ -847,9 +895,14 @@ impl Arborist {
                     metadata = meta.clone();
                 }
             }
+            if use_hidden_git && node.target.is_none() && !in_bundle {
+                metadata = tree.pinned_git_source(node).unwrap_or(Value::Null);
+            }
             if in_bundle
                 || !payloads.is_empty()
-                    && tree.ancestry(owner).any(|n| payloads.contains(n.location.as_str()))
+                    && tree
+                        .ancestry(owner)
+                        .any(|n| payloads.contains(n.location.as_str()))
             {
                 metadata["inBundle"] = true.into();
             }

@@ -1,0 +1,30 @@
+[
+  [
+    "cli",
+    "test/lib/npm.js",
+    9,
+    "not yet loaded",
+    "tests/npm_session.rs::not_yet_loaded"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    27,
+    "load error",
+    "src/cli/npm.rs::load_error"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    58,
+    "basic loading",
+    "tests/npm_session.rs::basic_loading"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    495,
+    "exec without args parameter - covers default args branch",
+    "tests/npm_session.rs::default_arguments"
+  ]
+]

@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 741, "link meta deps", "tests/ideal_links.rs::preview_link_meta_dependencies"]
+]

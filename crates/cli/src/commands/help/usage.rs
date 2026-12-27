@@ -14,7 +14,7 @@ pub(super) fn render(viewer: &str, long: bool, columns: usize) -> String {
         env!("CARGO_PKG_VERSION")
     )
     .unwrap();
-    text.push_str("\nUsage:\n  mod <command> [options]\n  mod help <command>");
+    text.push_str(modpkg_cli::npm::USAGE);
     if viewer == "browser" {
         text.push_str(" (in a browser)");
     }
