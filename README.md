@@ -3,6 +3,8 @@
 A work-in-progress Rust port of the npm CLI. The executable is `mod`. The npm
 distribution is named `@modpkg/cli`. There is no runtime fallback to npm.
 
+See the [roadmap and completion criteria](ROADMAP.md).
+
 **Experimental.** Use disposable checkouts. Installing packages can replace
 `node_modules`, change manifests and lockfiles, and run project scripts.
 Compatibility with npm is incomplete. In particular, do not depend on policy

@@ -1,0 +1,107 @@
+# npm compatibility roadmap
+
+The release scope covers phases 0 through 6, including every CLI, performance
+and compatibility priority below. Phase 7 (extensions, agent features and
+additional developer tools) is deferred. A passing subset, a command name in
+help or a completed worker does not close a phase.
+
+Keep the pinned npm package boundaries and algorithms, including Arborist.
+Translate upstream tests alongside each change, with attributable assertions
+and fixtures. Never delegate package management to npm at runtime. npm is a
+test oracle. User-authored scripts may invoke tools of their choice.
+
+## Phase gates
+
+| Phase | State | Required evidence |
+| --- | --- | --- |
+| 0 Foundation | Established | Workspace, pinned references, Ohm local check/build, stable Cargo CI, Clippy, Nextest, doctests, case inventory and reproducible differential runs |
+| 1 Core libraries | Partial | Port and validate node-semver, npm-package-arg, npm-pick-manifest, ssri, package-json, map-workspaces and supporting packages |
+| 2 Registry, cache and fetch | Partial | config, cacache, npm-registry-fetch, git and pacote parity including offline, auth, errors, integrity and source selection |
+| 3 Installation utilities | Partial | run-script, bin-links, cmd-shim and filesystem behavior, permissions, signal forwarding and platform-specific tests |
+| 4 Arborist | Partial | All graph, resolver, hoist, flag, lock, reify, prune and dedupe cases ported and passing, including workspaces and conflicting peers |
+| 5 npm CLI | Partial | All CLI groups below, no fallback, matching process results and real project builds and tests |
+| 6 Performance | Partial | Complete all 21 investigations below, publish reproducible baseline and outcome, keep compatibility gates green |
+| 7 Extensions | Deferred | Outside the current scope |
+
+## CLI backlog
+
+Verify each command against the pinned npm CLI with success and failure
+fixtures. Compare exit status, stdout, stderr, JSON, side effects, aliases,
+options and workspace behavior. Use isolated registries for writes.
+
+- [ ] CLI-P0 — ci, install, uninstall, update, run, start, test, exec, init
+- [ ] CLI-P1 — ls, explain, query, outdated, dedupe, prune, rebuild, view, pkg, config, cache, audit, link, pack
+- [ ] CLI-P2 — publish, unpublish, login, logout, whoami, token, access, owner, team, org, profile, dist-tag, deprecate, version, search, ping
+- [ ] CLI-P3 — remaining commands, aliases, abbreviations, options, diagnostics and output formats across the CLI
+
+## Compatibility backlog
+
+Checked items have a repeatable test for the stated scope. They do not certify
+all npm inputs. At [870685c](https://github.com/mkusaka/modpkg/actions/runs/52094545431)
+all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden
+locks and five production installations created no module tree on either side.
+
+- [ ] COMPAT-P0 — finish tarball extraction parity, including platform-specific and malformed archives
+- [x] COMPAT-P0 — compare complete module trees in CI, including types, bytes, modes and literal link targets
+- [x] COMPAT-P0 — compare public and hidden lock bytes in the pinned corpus without normalization
+- [ ] COMPAT-P1 — verify Arborist dependency flags across all graph, link, peer and omission cases
+- [x] COMPAT-P1 — track individual static upstream cases with paths, revisions, lines and Rust targets
+- [x] COMPAT-P1 — compare script-enabled generated projects, including allow, deny, workspace and repeated installs
+- [x] COMPAT-P2 — run 87 [pinned projects](tools/projects.txt) across ci, install and ci --omit=dev in four CI shards
+
+External corpus installs use --ignore-scripts. The separate script fixtures and
+real project checks cover different risks. See [the comparison procedure](README.md#full-installation-comparison).
+
+## Performance backlog
+
+The numbering below separates parallel fetch from parallel extraction. For
+each item record the workload, hardware, toolchain, cache state, repeated
+timings, peak memory and correctness checks. Record measured reasons for
+rejecting an optimization. Existing partial implementations stay open until
+verified. Use [bench.py](tools/bench.py) for the serial and parallel baseline.
+
+| ID | Priority | Task | Evidence still needed |
+| --- | --- | --- | --- |
+| PERF-001 | PERF-P0 | Extracted package cache | Integrity, invalidation and warm install timings |
+| PERF-002 | PERF-P0 | Copy-on-write materialization | Mutation isolation, filesystem support and copy fallback |
+| PERF-003 | PERF-P0 | Parallel fetch | Throughput and request limits under delay |
+| PERF-004 | PERF-P0 | Parallel extraction | Sibling concurrency, collisions and CPU scaling |
+| PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation |
+| PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors |
+| PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation |
+| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes |
+| PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts |
+| PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load |
+| PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees |
+| PERF-012 | PERF-P1 | String interning | Allocation counts and memory savings |
+| PERF-013 | PERF-P1 | JSON parsing | Parse cost, ordering and round trips |
+| PERF-014 | PERF-P1 | Streaming integrity verification | Large archives, truncation and corruption |
+| PERF-015 | PERF-P1 | Lockfile cache | Invalidation, stale inputs and warm startup |
+| PERF-016 | PERF-P1 | Startup latency | Repeated no-op and command startup |
+| PERF-017 | PERF-P2 | Allocator comparison | Throughput and peak RSS |
+| PERF-018 | PERF-P2 | PGO | Independent training and evaluation sets |
+| PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size |
+| PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency |
+| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles |
+
+## Upstream inventory
+
+At 870685c, 1,329 of 4,727 literal leaf declarations were mapped. Another
+310 dynamic sites, 420 suites and 35 files without recognized registrations
+require separate accounting. A mapping is a reviewed correspondence, not a
+count of passing tests. Validate all Rust targets on the OS matrix. Keep
+unmapped and generated cases visible until their assertions have been audited.
+
+Run these commands from the repository root for the current inventory.
+The JSON report includes individual cases and the Rust tests that cover them.
+
+```sh
+python3 tools/porting.py --fetch --upstream ../upstream
+python3 tools/test-ports.py --upstream ../upstream
+python3 tools/test-ports.py --upstream ../upstream --json > test-inventory.json
+```
+
+See [test port review](tools/test-ports.md) and the
+[live inventory workflow](https://github.com/mkusaka/modpkg/actions/workflows/ports.yml).
+Update this roadmap with evidence when closing a gate. Record the tested
+revision and any exclusions when reporting a result.

@@ -1,0 +1,59 @@
+name: Real project builds and tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/projects.yml'
+      - 'tools/projects.txt'
+      - 'crates/cli/src/commands/run_script*'
+      - 'crates/cli/src/commands/run_script/**'
+      - 'crates/run-script/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: projects-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  project:
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [actions/checkout, typicode/lowdb]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+      - run: cargo build --locked --bin mod
+      - name: Build and test the pinned project in a disposable checkout
+        env:
+          PROJECT: ${{ matrix.project }}
+          HUSKY: '0'
+        run: |
+          set -euo pipefail
+          revision=$(awk -v project="$PROJECT" '$1 == project { print $2 }' tools/projects.txt)
+          [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          mod="$PWD/target/debug/mod"
+          cd "$RUNNER_TEMP"
+          git init -q app
+          cd app
+          git fetch --depth=1 "https://github.com/$PROJECT.git" "$revision"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$revision"
+          "$mod" ci --ignore-scripts --no-fund --no-audit
+          git diff --exit-code -- package.json package-lock.json
+          case "$PROJECT" in
+            actions/checkout)
+              "$mod" run build
+              test -s dist/index.js
+              "$mod" test -- --runInBand
+              ;;
+            typicode/lowdb)
+              "$mod" test
+              ;;
+          esac
