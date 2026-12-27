@@ -172,6 +172,17 @@ impl Arborist {
     /// Rebuild selected installed dependencies. Only lockfile metadata can
     /// authorize registry scripts. Installed manifests are never policy input.
     pub fn rebuild(&self, options: ReifyOptions, names: &[String]) -> Result<RebuildReport, Error> {
+        self.rebuild_filtered(options, |node, bundled| {
+            names.is_empty()
+                || !bundled && names.iter().any(|n| n == &node.name || n == &node.location)
+        })
+    }
+
+    pub fn rebuild_filtered(
+        &self,
+        options: ReifyOptions,
+        selected: impl Fn(&crate::Node, bool) -> bool,
+    ) -> Result<RebuildReport, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let tree = self.load_actual()?;
         let project = tree
@@ -183,9 +194,10 @@ impl Arborist {
         let lock = Shrinkwrap::load(&root).ok();
         let flags = tree.calc_dep_flags(Flags::default());
         let mut tasks = Vec::new();
+        let bundled = tree.bundled_locations();
         for (location, node) in tree.inventory.iter() {
             if !location.starts_with("node_modules/")
-                || !names.is_empty() && !names.iter().any(|n| n == &node.name || n == location)
+                || !selected(node, bundled.contains(location))
                 || flags[location].should_omit(options.omit)
             {
                 continue;

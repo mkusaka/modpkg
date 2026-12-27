@@ -132,3 +132,66 @@ fn aliases_and_node_gyp_config() {
         "custom.js 12.2.3 test"
     );
 }
+
+#[test]
+fn isolated_env_hooks_respect_ignore_scripts_and_silent() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = json!({"name":"x","version":"1.2.3","scripts":{"preenv":"echo before the env","postenv":"echo after the env"}});
+    fs::write(dir.path().join("package.json"), pkg.to_string()).unwrap();
+    for args in [
+        vec!["run", "env"],
+        vec!["run", "env", "--silent"],
+        vec!["run", "env", "--ignore-scripts"],
+    ] {
+        // The built-in env script prints its environment. Supply only the
+        // platform variables needed to launch the shell.
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(dir.path()).args(&args).env_clear();
+        for key in ["PATH", "SystemRoot", "COMSPEC", "PATHEXT", "TMP", "TEMP"] {
+            if let Some(val) = std::env::var_os(key) {
+                cmd.env(key, val);
+            }
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let lines = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        let event = lines.find("npm_lifecycle_event=env").unwrap();
+        assert!(lines.contains("npm_package_version=1.2.3"));
+        assert!(lines.contains("npm_package_name=x"));
+        let before = lines.find("before the env");
+        let after = lines.rfind("after the env");
+        if args.contains(&"--ignore-scripts") {
+            assert!(before.is_none() && after.is_none());
+        } else {
+            assert!(before.unwrap() < event && event < after.unwrap());
+        }
+        assert_eq!(lines.contains("> x@1.2.3 env"), !args.contains(&"--silent"));
+    }
+}
+
+#[test]
+fn list_empty_lifecycle_or_custom_only() {
+    assert_eq!(invoke(Value::Null, &["run"]), "");
+    assert_eq!(
+        invoke(
+            json!({"preversion":"echo doing the version dance"}),
+            &["run"]
+        ),
+        "Lifecycle scripts included in foo@1.0.0:\n  preversion\n    echo doing the version dance\n"
+    );
+    assert_eq!(
+        invoke(json!({"glorp":"echo doing the glerp glop"}), &["run"]),
+        "Scripts available in foo@1.0.0 via `mod run`:\n  glorp\n    echo doing the glerp glop\n"
+    );
+}
+
+#[test]
+fn if_present_does_not_execute_missing_scripts() {
+    assert_eq!(
+        invoke(
+            json!({"hello":"world"}),
+            &["run", "goodbye", "--if-present"]
+        ),
+        ""
+    );
+}

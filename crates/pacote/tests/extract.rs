@@ -243,3 +243,23 @@ fn missing_bin_is_not_an_extraction_error() {
     modpkg_pacote::file::extract(&data, d.path()).unwrap();
     assert!(!d.path().join("script.js").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn file_bins_cannot_chmod_files_outside_the_archive() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = tempfile::tempdir().unwrap();
+    let dest = d.path().join("dest");
+    fs::create_dir(&dest).unwrap();
+    let external = d.path().join("external");
+    fs::write(&external, b"keep").unwrap();
+    fs::set_permissions(&external, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&external, dest.join("script.js")).unwrap();
+    let bytes = archive(&[("package/package.json", EntryType::Regular, 0o644,
+        br#"{"name":"fixture","version":"1.0.0","bin":{"link":"script.js","parent":"../external"}}"#)]);
+    modpkg_pacote::file::extract(&bytes, &dest).unwrap();
+    assert_eq!(
+        external.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

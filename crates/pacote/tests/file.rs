@@ -75,3 +75,28 @@ fn malformed_and_external_tarballs() {
         assert!(manifest(&root, "bad.tgz").is_err());
     }
 }
+
+// npm/pacote test/fetcher.js "tarball data", using the local generated archive.
+#[test]
+fn tarball_bytes_and_calculated_integrity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bytes = archive(json!({"name":"abbrev","version":"1.1.1"}));
+    fs::write(tmp.path().join("abbrev-1.1.1.tgz"), &bytes).unwrap();
+    let raw = "file:abbrev-1.1.1.tgz";
+    let metadata = manifest(tmp.path(), raw).unwrap();
+    let expected = modpkg_ssri::from_data(&bytes, "sha512")
+        .unwrap()
+        .to_string();
+    assert_eq!(metadata["integrity"], expected);
+    assert_eq!(tarball(tmp.path(), raw, &expected).unwrap(), bytes);
+}
+
+#[test]
+fn missing_tarball() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sri = modpkg_ssri::from_data(b"abc", "sha512")
+        .unwrap()
+        .to_string();
+    let err = tarball(tmp.path(), "file:abbrev-1.1.1-not-found.tgz", &sri).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
