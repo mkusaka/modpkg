@@ -737,11 +737,14 @@ fn identity_is_required_without_signature_verification() {
     let f = fixture("victim", "1.0.0", ABBREV, false, &[], |pack| {
         pack["versions"]["1.0.0"] = signed_manifest();
     });
-    let mut source = RegistryFetcher::new(&f.config, "victim", "1.0.0", None).unwrap();
-    assert_eq!(source.manifest().unwrap_err(), "EMANIFESTMISMATCH: victim");
-    let mismatch = source.manifest_mismatch().unwrap();
-    assert_eq!(mismatch.expected, "victim");
-    assert_eq!(mismatch.found, "@isaacs/namespace-test@1.0.0");
+    let cache = modpkg_pacote::registry::PackumentCache::new(&f.config);
+    for pin in [None, Some(f.sri.as_str())] {
+        let mut source = cache.fetcher("victim", "1.0.0", pin).unwrap();
+        assert_eq!(source.manifest().unwrap_err(), "EMANIFESTMISMATCH: victim");
+        let mismatch = source.manifest_mismatch().unwrap();
+        assert_eq!(mismatch.expected, "victim");
+        assert_eq!(mismatch.found, "@isaacs/namespace-test@1.0.0");
+    }
     f.server.join().unwrap();
 }
 
@@ -766,4 +769,78 @@ fn missing_digest_is_rejected_before_unpacking_cached_metadata() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(second.extract(dir.path()).unwrap_err(), expected);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+// Unlike pacote/test/registry.js:1525, extraction requires an independent
+// SHA-512 lock pin when a registry has neither integrity nor shasum.
+#[test]
+fn missing_registry_digest_uses_an_independent_lock_pin() {
+    let name = "no-integrity";
+    let data = archive(name, "1.2.3");
+    for valid in [true, false] {
+        let f = fixture(name, "1.2.3", &data, true, &[], |pack| {
+            let dist = &mut pack["versions"]["1.2.3"]["dist"];
+            dist.as_object_mut().unwrap().shift_remove("integrity");
+            dist.as_object_mut().unwrap().shift_remove("signatures");
+        });
+        let cache = modpkg_pacote::registry::PackumentCache::new(&f.config);
+        let pin = if valid { f.sri.as_str() } else { ZERO };
+        let mut pinned = cache.fetcher(name, "*", Some(pin)).unwrap();
+        let mut unpinned = cache.fetcher(name, "*", None).unwrap();
+        let manifest = pinned.manifest().unwrap();
+        assert_eq!(manifest["_integrity"], pin);
+        assert!(manifest["dist"].get("integrity").is_none());
+        assert!(std::ptr::eq(
+            pinned.packument().unwrap(),
+            unpinned.packument().unwrap()
+        ));
+        assert_eq!(
+            unpinned.manifest().unwrap_err(),
+            "EINTEGRITY: missing package digest"
+        );
+        let dest = tempfile::tempdir().unwrap();
+        let result = pinned.extract(dest.path());
+        if valid {
+            assert_eq!(
+                result.unwrap(),
+                json!({"resolved":f.resolved,"integrity":f.sri,"from":"no-integrity@*"})
+            );
+            let file = std::fs::read(dest.path().join("package.json")).unwrap();
+            let pkg: Value = serde_json::from_slice(&file).unwrap();
+            assert_eq!(pkg, json!({"name":name,"version":"1.2.3"}));
+        } else {
+            let err = result.unwrap_err();
+            assert!(err.contains("EINTEGRITY"), "{err}");
+            assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
+        }
+        f.server.join().unwrap();
+    }
+}
+
+#[test]
+fn lock_pin_cannot_replace_invalid_or_signed_registry_metadata() {
+    for mode in ["null", "invalid", "bad-shasum", "verify", "weak"] {
+        let f = fixture("abbrev", "1.1.1", ABBREV, false, &[], |pack| {
+            let dist = &mut pack["versions"]["1.1.1"]["dist"];
+            dist.as_object_mut().unwrap().shift_remove("integrity");
+            match mode {
+                "null" => dist["integrity"] = Value::Null,
+                "invalid" => dist["integrity"] = "sha512-invalid".into(),
+                "bad-shasum" => dist["shasum"] = "invalid".into(),
+                _ => {}
+            }
+        });
+        let pin = if mode == "weak" {
+            from_data(ABBREV, "sha1").unwrap().to_string()
+        } else {
+            f.sri.clone()
+        };
+        let mut source = RegistryFetcher::new(&f.config, "abbrev", "*", Some(&pin)).unwrap();
+        if mode == "verify" {
+            source = source.with_verification(&[]);
+        }
+        assert!(source.manifest().is_err(), "{mode}");
+        assert!(source.signature_failure().is_none());
+        f.server.join().unwrap();
+    }
 }

@@ -10,7 +10,12 @@ pub(super) fn previous(
 ) -> Result<Option<NamedTempFile>, String> {
     match read {
         Ok(bytes) if registered => {
-            super::super::install::stage(path, &String::from_utf8(bytes).map_err(msg)?).map(Some)
+            // This is an opaque backup, not a patch to parse. Preserve
+            // even invalid UTF-8 and the original permissions on rollback.
+            use std::io::Write;
+            let mut backup = super::super::install::stage(path, "")?;
+            backup.write_all(&bytes).map_err(msg)?;
+            Ok(Some(backup))
         }
         Ok(_) => Err(format!("EEXIST: refusing to overwrite {path}")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),

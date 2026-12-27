@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 4611, "external file dependencies respect installLinks setting", "tests/ideal_directory_arguments.rs::external_directory_follows_install_links"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4652, "mixed internal and external file dependencies", "tests/ideal_directory_arguments.rs::mixed_internal_and_external_directories"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4714, "code coverage for project-internal file dependency edge cases", "tests/ideal_directory_arguments.rs::current_directory_and_parent_sibling_are_links"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4812, "installLinks=true with transitive external file dependencies", "tests/ideal_directory_arguments.rs::transitive_external_copies_resolve_from_the_source"]
+]

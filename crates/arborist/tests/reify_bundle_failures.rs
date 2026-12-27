@@ -50,7 +50,9 @@ fn unpack(lock: &Value, node: &Node, dest: &Path) {
     for (key, meta) in entries {
         let dir = if key == &node.location {
             dest.to_owned()
-        } else if let Some(child) = key.strip_prefix(&prefix).filter(|_| meta["inBundle"] == true)
+        } else if let Some(child) = key
+            .strip_prefix(&prefix)
+            .filter(|_| meta["inBundle"] == true)
         {
             dest.join(child)
         } else {

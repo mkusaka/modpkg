@@ -336,6 +336,13 @@ impl Tree {
                 || edge.spec.starts_with("./")
                 || edge.spec.starts_with("../"))
         {
+            if self
+                .root()
+                .and_then(|root| root.directories.as_ref())
+                .is_some_and(|dirs| dirs.matches(edge, source, target))
+            {
+                return true;
+            }
             if !source.is_top() {
                 return self.archive_edge_valid(edge, target);
             }

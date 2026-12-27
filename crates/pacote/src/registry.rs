@@ -61,6 +61,18 @@ fn integrity(dist: &Value) -> Result<String, String> {
     .to_string())
 }
 
+// A lock may supply a SHA-512 pin for older registry documents with no
+// digest fields. Never substitute it for a present but invalid field.
+fn archive_integrity(dist: &Value, expected: Option<&Integrity>) -> Result<String, String> {
+    if dist.get("integrity").is_none()
+        && dist.get("shasum").is_none()
+        && let Some(pin) = expected.filter(|pin| pin.preferred().algorithm == "sha512")
+    {
+        return Ok(pin.to_string());
+    }
+    integrity(dist)
+}
+
 pub use modpkg_npm_registry_fetch::metadata::{index_packument, packument};
 pub fn pick_options(config: &Config, name: &str) -> Result<Options, String> {
     let now = SystemTime::now()
@@ -91,7 +103,7 @@ pub fn from_packument(
     spec: &str,
     opts: &Options,
 ) -> Result<Value, String> {
-    select_manifest(pack, name, spec, opts, &mut None, true)
+    select_manifest(pack, name, spec, opts, &mut None, true, None)
 }
 
 /// Error context for callers inspecting a rejected package. These fields
@@ -109,6 +121,7 @@ fn select_manifest(
     opts: &Options,
     mismatch: &mut Option<ManifestMismatch>,
     require_archive: bool,
+    archive_pin: Option<&Integrity>,
 ) -> Result<Value, String> {
     let (key, mut selected) = pick_manifest_with_key(pack, spec, opts)
         .map_err(|e| format!("{}: {}", e.code, e.message))?;
@@ -170,7 +183,7 @@ fn select_manifest(
         .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
         .ok_or_else(|| format!("Invalid package manifest: no `dist.tarball` field ({name})"))?
         .to_string();
-    selected["integrity"] = integrity(dist)?.into();
+    selected["integrity"] = archive_integrity(dist, archive_pin)?.into();
     selected["resolved"] = resolved.into();
     Ok(selected)
 }
@@ -398,6 +411,12 @@ impl<'a> RegistryFetcher<'a> {
             &self.options,
             &mut self.mismatch,
             require_archive || self.expected.is_some(),
+            // Verification requires the publisher's own signed metadata.
+            if self.verification_keys.is_none() && self.attestation_policy.is_none() {
+                self.expected.as_ref()
+            } else {
+                None
+            },
         )?;
         if let Some(keys) = self.verification_keys {
             let published = self.metadata.as_ref().unwrap()["time"]
@@ -471,7 +490,8 @@ impl<'a> RegistryFetcher<'a> {
     }
     pub fn tarball(&mut self) -> Result<Vec<u8>, String> {
         let original = self.resolve()?.to_owned();
-        let sri = integrity(&self.package.as_ref().unwrap()["dist"])?;
+        let dist = &self.package.as_ref().unwrap()["dist"];
+        let sri = archive_integrity(dist, self.expected.as_ref())?;
         let registry = self.config.registry_for(&self.name);
         let data = super::remote::registry_archive(self.config, registry, &original, &sri)
             .map_err(|e| e.to_string())?;

@@ -115,7 +115,11 @@ fn run_continues_after_failure_and_rejects_bad_selectors() {
     assert_eq!(String::from_utf8(out.stderr).unwrap(), "\n");
     let visible = run(root, &["run", "fail", "--workspaces", "--if-present"]);
     assert_eq!(visible.status.code(), Some(13));
-    assert!(String::from_utf8(visible.stderr).unwrap().contains("@test/a"));
+    assert!(
+        String::from_utf8(visible.stderr)
+            .unwrap()
+            .contains("@test/a")
+    );
     for args in [
         vec!["test", "-w", "missing"],
         vec!["test", "-w"],

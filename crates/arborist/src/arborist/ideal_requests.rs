@@ -58,10 +58,23 @@ impl Arborist {
         let mut updates = Vec::new();
         for raw in add {
             let spec = npa(raw, &self.path).map_err(|e| Error::new(e.code, e.message))?;
-            let name = spec
-                .name
-                .filter(|_| spec.registry == Some(true))
-                .ok_or_else(|| Error::new("ENOTSUP", "Expected a named registry request"))?;
+            let (name, request) = if spec.kind == modpkg_npm_package_arg::Kind::Directory {
+                if self.locked_directories.is_some() && !self.allow_root_directories {
+                    return Err(self.directory_error());
+                }
+                let relative = self.directory_argument(&spec.raw_spec)?;
+                let (target, pkg) = self.local_package(&relative)?;
+                let name = pkg["name"]
+                    .as_str()
+                    .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", raw))?;
+                (name.to_owned(), format!("file:{target}"))
+            } else {
+                let name = spec
+                    .name
+                    .filter(|_| spec.registry == Some(true))
+                    .ok_or_else(|| Error::new("ENOTSUP", "Expected a named registry request"))?;
+                (name, spec.raw_spec)
+            };
             let section = sections
                 .into_iter()
                 .find(|s| manifest[*s].get(&name).is_some())
@@ -73,7 +86,7 @@ impl Arborist {
                 .as_object_mut()
                 .ok_or_else(|| Error::new("EINVALIDPACKAGETYPE", section))?;
             if raw != &name || !deps.contains_key(&name) {
-                deps.insert(name.clone(), Value::String(spec.raw_spec));
+                deps.insert(name.clone(), Value::String(request));
             }
             requests.insert(name.clone());
             updates.push(name);

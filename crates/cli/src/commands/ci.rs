@@ -1,6 +1,4 @@
 //! Initial frozen install path for npm/cli lib/commands/ci.js.
-#[cfg(unix)]
-mod interrupt;
 use modpkg_arborist::{Arborist, Error};
 use std::{collections::BTreeMap, path::Path};
 pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
@@ -225,7 +223,7 @@ pub(super) fn extract_node(
     node: &modpkg_arborist::Node,
     dest: &Path,
 ) -> Result<(), Error> {
-    extract_with_cache(cfg, root, node, dest, None)
+    extract_with_cache(cfg, root, node, dest, None, &Arborist::new("."))
 }
 
 // Git tracks files that npm excludes. Apply the same native packlist and
@@ -249,6 +247,7 @@ fn extract_with_cache(
     node: &modpkg_arborist::Node,
     dest: &Path,
     cache: Option<&modpkg_pacote::extracted::ExtractionCache>,
+    directories: &Arborist,
 ) -> Result<(), Error> {
     let unpack = |content, pin: &str| {
         modpkg_pacote::extracted::extract_verified(content, pin, dest, cache)
@@ -311,7 +310,7 @@ fn extract_with_cache(
                 return unpack(content, sri);
             }
         }
-        return extract_with_cache(cfg, root, &hydrated, dest, cache);
+        return extract_with_cache(cfg, root, &hydrated, dest, cache, directories);
     }
     let url = node.package["resolved"]
         .as_str()
@@ -328,7 +327,7 @@ fn extract_with_cache(
             .filter_map(|key| root[*key][&node.name].as_str())
             .find(|spec| spec.starts_with("file:") || spec.starts_with("./"))
             .ok_or_else(|| Error::new("EINVALIDLOCATION", &node.name))?;
-        let (source, _) = Arborist::new(".").local_package(declared)?;
+        let (source, _) = directories.local_package(declared)?;
         if url.strip_prefix("file:") != Some(source.as_str())
             || node.location != format!("node_modules/{}", node.name)
         {
@@ -466,14 +465,23 @@ pub(super) fn reify_selected(
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();
     let warn_deprecated = !quiet && !matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    let directories = Arborist::new(".").with_ideal_directories(ideal.as_ref());
     let extract = |node: &modpkg_arborist::Node, dest: &Path, reuse: bool| {
-        extract_with_cache(cfg, &root, node, dest, reuse.then_some(&cache))?;
+        extract_with_cache(
+            cfg,
+            &root,
+            node,
+            dest,
+            reuse.then_some(&cache),
+            &directories,
+        )?;
         if warn_deprecated {
             warn_if_deprecated(node);
         }
         Ok(())
     };
     let mut arb = script_arborist(cfg, command)?
+        .with_ideal_directories(ideal.as_ref())
         .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(strategy(cfg)?)
         .with_strict_peer_deps(strict_peers(cfg))
@@ -579,12 +587,6 @@ pub(super) fn reify_selected(
                         cpus.saturating_mul(2).clamp(8, 16)
                     }
                 });
-            #[cfg(unix)]
-            let _signals = interrupt::Guard::install().map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            {
-                arb = arb.with_reify_checkpoint(|_| interrupt::pending());
-            }
             arb.reify_parallel_with_reuse(tree, options, limit, extract, |edge| {
                 // Arborist only requests verified v1 registry identities and
                 // direct file declarations, never a URL taken from the lock.

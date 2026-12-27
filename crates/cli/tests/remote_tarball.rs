@@ -7,6 +7,7 @@ use std::{
     net::TcpListener,
     path::Path,
     process::Command,
+    time::{Duration, Instant},
 };
 
 fn run(d: &Path, args: &[&str], ok: bool) -> String {
@@ -54,7 +55,23 @@ fn named_archive(d: &Path, name: &str) -> Vec<u8> {
 fn serve(server: TcpListener, path: &str, data: Vec<u8>) -> std::thread::JoinHandle<()> {
     let path = path.to_owned();
     std::thread::spawn(move || {
-        let (stream, _) = server.accept().unwrap();
+        // A skipped second request must fail the fixture, not strand join().
+        let limit = Duration::from_secs(10);
+        let started = Instant::now();
+        server.set_nonblocking(true).unwrap();
+        let stream = loop {
+            match server.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(started.elapsed() < limit, "no request for {path}");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("accepting {path}: {e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(limit)).unwrap();
+        stream.set_write_timeout(Some(limit)).unwrap();
         let mut socket = BufReader::new(stream);
         let mut headers = String::new();
         while !headers.ends_with("\r\n\r\n") {

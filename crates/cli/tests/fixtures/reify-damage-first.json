@@ -1,0 +1,12 @@
+{
+  "name": "tap-testdir-reify-warn-and-correct-if-damaged-data-in-lockfile",
+  "lockfileVersion": 2,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "abbrev": ""
+      }
+    }
+  }
+}

@@ -49,7 +49,10 @@ fn move_virtual_parent() {
         assert_eq!(packages, "link-target/packages");
         let loc = "link-target/packages/link3";
         assert_eq!(tree.fs_parent_of(loc).unwrap().location, packages);
-        assert_eq!(tree.link("node_modules/link3").unwrap().target().location, loc);
+        assert_eq!(
+            tree.link("node_modules/link3").unwrap().target().location,
+            loc
+        );
         assert_eq!(tree.links_in(loc).len(), 1);
         assert!(tree.inventory.get("packages/link3").is_none());
     }
@@ -60,7 +63,10 @@ fn move_virtual_parent() {
     assert!(tree.fs_parent_of(&target).is_none());
     assert_eq!(tree.parent_of(&target).unwrap().location, second);
     assert_eq!(target, format!("{second}/node_modules/link-target"));
-    assert_eq!(tree.link("node_modules/link").unwrap().target().location, target);
+    assert_eq!(
+        tree.link("node_modules/link").unwrap().target().location,
+        target
+    );
     check_edges(&tree, &target);
 }
 
@@ -70,7 +76,33 @@ fn invalid_moves_leave_inventory_and_edges_intact() {
     for parent in ["packages", "node_modules/link3", "packages/link3"] {
         assert!(tree.move_node("packages", parent, false).is_err());
     }
-    assert!(tree.move_node("link-target", "node_modules/link", true).is_err());
-    assert_eq!(tree.fs_parent_of("packages/link3").unwrap().location, "packages");
+    assert!(tree
+        .move_node("link-target", "node_modules/link", true)
+        .is_err());
+    assert_eq!(
+        tree.fs_parent_of("packages/link3").unwrap().location,
+        "packages"
+    );
     check_edges(&tree, "link-target");
+}
+
+#[test]
+fn moving_across_a_nested_provider_rebinds_both_sides() {
+    let mut tree = fixture();
+    let local = "link-target/node_modules/link2";
+    tree.inventory.add(
+        modpkg_arborist::Node::new(local, json!({"name":"link2","version":"2.0.0"})).unwrap(),
+    );
+    tree.reload_edges().unwrap();
+    let get = |tree: &Tree, path: &str| {
+        tree.inventory.get(path).unwrap().edges_out["link2"].to.clone()
+    };
+    assert_eq!(get(&tree, "packages/link3").as_deref(), Some("node_modules/link2"));
+    tree.move_node("packages", "link-target", false).unwrap();
+    let path = "link-target/packages/link3";
+    assert_eq!(get(&tree, path).as_deref(), Some(local));
+    assert!(tree.inventory.get(local).unwrap().edges_in.contains(&(path.into(), "link2".into())));
+    tree.move_node("link-target/packages", "", false).unwrap();
+    assert!(tree.inventory.get(local).unwrap().edges_in.is_empty());
+    assert_eq!(get(&tree, "packages/link3").as_deref(), Some("node_modules/link2"));
 }

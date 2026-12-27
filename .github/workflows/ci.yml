@@ -15,6 +15,11 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --all --check
   test:
+    # The matrix links hundreds of test executables. Keep debug assertions
+    # and overflow checks enabled without emitting full debug symbols.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     # A queued macOS runner must not block Linux checks on later commits.
     concurrency:
       group: rust-${{ github.workflow }}-${{ github.ref }}-${{ matrix.os }}

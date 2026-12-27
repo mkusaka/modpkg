@@ -28,6 +28,15 @@ pub struct InstallReference<'a> {
 
 impl Shrinkwrap {
     pub(crate) fn validate_install_format(&self) -> Result<(), Error> {
+        self.validate_install_locations(|_| false)
+    }
+
+    // Only an explicit directory argument for this install may name a
+    // sibling. General lock loading and frozen CI keep the default policy.
+    pub(crate) fn validate_install_locations(
+        &self,
+        authorized: impl Fn(&str) -> bool,
+    ) -> Result<(), Error> {
         let extension_hash = self
             .packages
             .get("")
@@ -70,7 +79,10 @@ impl Shrinkwrap {
             {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
+            let sibling =
+                location.starts_with("../") && meta["link"] != true && authorized(location);
             if !location.is_empty()
+                && !sibling
                 && location.split('/').any(|part| {
                     matches!(part, "" | "." | "..")
                         || part.contains(['\\', ':', '\0'])

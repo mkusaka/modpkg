@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::fs;
 
 mod conflict;
+mod damaged;
 
 impl Arborist {
     pub fn load_virtual(&self) -> Result<Tree, Error> {
@@ -68,7 +69,11 @@ impl Arborist {
             }
             result => result?,
         };
-        lock.validate_install_format()?;
+        lock.validate_install_locations(|location| {
+            self.directories
+                .as_ref()
+                .is_some_and(|dirs| dirs.allows_location(&self.path, location))
+        })?;
         let tree = self.virtual_with_manifest(lock)?;
         let original = tree
             .original
@@ -103,8 +108,10 @@ impl Arborist {
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
         let original = Some(std::sync::Arc::new(lock.clone()));
+        // Removing the root with swap_remove would move the last package
+        // ahead of all its siblings and reorder incoming explanation edges.
         let root = manifest
-            .or_else(|| lock.packages.remove(""))
+            .or_else(|| lock.packages.shift_remove(""))
             .unwrap_or_else(|| json!({}));
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
@@ -281,9 +288,17 @@ impl Tree {
             if parent.is_empty() {
                 return None;
             }
-            parent = parent
-                .rsplit_once("/node_modules/")
-                .map_or("", |(path, _)| path);
+            // Node.resolveParent walks physical ancestors for link targets
+            // outside node_modules. Keep the logical parent for ordinary
+            // children, including speculative placements not yet indexed.
+            parent = match self.inventory.get(parent) {
+                Some(node) if node.in_node_modules().is_none() => {
+                    self.fs_parent_of(parent).map_or("", |n| n.location.as_str())
+                }
+                _ => parent
+                    .rsplit_once("/node_modules/")
+                    .map_or("", |(path, _)| path),
+            };
         }
     }
 }

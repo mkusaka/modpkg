@@ -313,15 +313,19 @@ remain open.
 
 ## Upstream inventory
 
-After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 4,507 of 4,730, leaving 223 unmapped.
-278 dynamic sites have 2,966 reviewed cases tracked separately. The
+The reviewed
+literal count is 4,513 of 4,730, leaving 217 unmapped.
+280 dynamic sites have 2,971 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
 The overlapping peer matrix currently covers 25 of 25 inputs. The selector matrix has
 158 local and 16 outdated inputs. Seven advisory inputs need a separate
-provider and remain pending. Of the 32 files, 28 exercise direct assertions
+provider and remain pending. The new-patch rollback is covered. Replacing
+an existing unregistered patch still fails with EEXIST before reification.
+Registered patches are tested for byte-exact rollback, including non-UTF-8 data.
+Direct TAP skip and todo sites are also reported separately without subtracting
+them from either denominator. Of the 32 files, 28 exercise direct assertions
 and 4 are helpers in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.

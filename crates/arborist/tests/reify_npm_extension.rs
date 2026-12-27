@@ -301,12 +301,20 @@ fn check_strategy_edges(transform: bool) {
         let bar = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
         assert_eq!(bar.version.as_deref(), Some("1.2.3"), "{strategy}");
         let local = root.join("node_modules/foo/node_modules/bar/package.json");
-        let target = if local.is_file() {
+        let target = if strategy == "linked" {
+            // Node resolves from foo's real path. Its dependencies are
+            // siblings in this store slot, not hoisted to the project.
+            let real_parent = root.join("node_modules/foo").canonicalize().unwrap();
+            let sibling = real_parent.parent().unwrap().join("bar");
+            assert!(sibling.is_symlink(), "{}", sibling.display());
+            sibling.join("package.json")
+        } else if local.is_file() {
             local
         } else {
             root.join("node_modules/bar/package.json")
         };
         let manifest: Value = serde_json::from_slice(&fs::read(target).unwrap()).unwrap();
+        assert_eq!(manifest["name"], "bar", "{strategy}");
         assert_eq!(manifest["version"], "1.2.3", "{strategy}");
     }
 }

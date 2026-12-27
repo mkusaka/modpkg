@@ -124,7 +124,11 @@ fn init_infers_metadata_without_copying_readme_or_disk_format_into_preview() {
     fs::create_dir(&root).unwrap();
     let file = root.join("package.json");
     fs::write(&file, "{\r\n\t\"name\": \"demo\"\r\n}\r\n").unwrap();
-    fs::write(root.join("README.md"), "# Demo\n\nFirst\nparagraph.\n\nMore.").unwrap();
+    fs::write(
+        root.join("README.md"),
+        "# Demo\n\nFirst\nparagraph.\n\nMore.",
+    )
+    .unwrap();
     fs::write(root.join("index.d.ts"), "export {}").unwrap();
     let output = init(&root, &["-y", "--offline"], true);
     let data = read(&root);

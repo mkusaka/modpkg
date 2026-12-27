@@ -1,4 +1,6 @@
 //! Strict late manifest failures in npm/cli test/arborist/rebuild.js.
+#[path = "support/native_stub.rs"]
+mod native;
 use modpkg_arborist::{Arborist, InstallStrategy, ReifyOptions, Shrinkwrap};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
@@ -195,4 +197,106 @@ fn strict_upgrade_restores_link() {
 #[test]
 fn strict_upgrade_restores_dangling_link() {
     linked_upgrade(true);
+}
+
+#[test]
+fn linked_missing_store_manifest_skips_only_optional_packages() {
+    for optional in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let data = lock("1.0.0", optional);
+        write_project(root, &data);
+        let result = Arborist::new(root)
+            .with_install_strategy(InstallStrategy::Linked)
+            .reify_with_options(strict(), |_, dest| {
+                fs::write(dest.join("binding.gyp"), "{}").unwrap();
+                Ok(())
+            });
+        if optional {
+            let tree = result.unwrap();
+            assert!(tree.inventory.get(DEP).is_none());
+            assert!(tree.unreviewed_scripts.is_empty());
+        } else {
+            assert_eq!(result.unwrap_err().code, "EIO");
+        }
+        assert!(root.join(DEP).symlink_metadata().is_err());
+        let public = fs::read_to_string(root.join("package-lock.json")).unwrap();
+        assert_eq!(public, data.to_string());
+    }
+}
+
+#[test]
+fn linked_optional_dangling_manifest_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_project(root, &lock("1.0.0", true));
+    let err = Arborist::new(root)
+        .with_install_strategy(InstallStrategy::Linked)
+        .reify_with_options(strict(), |_, dest| {
+            let path = dest.join("package.json");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("missing", path).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file("missing", path).unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(err.code, "EIO");
+    assert!(root.join(DEP).symlink_metadata().is_err());
+}
+
+// npm/cli rebuild.js:886 and :917 retain a previously loaded actual tree.
+// A fresh rebuild in mod verifies the installed manifest again. Even an
+// approved registry name cannot authorize a build using stale metadata.
+#[test]
+fn native_approval_does_not_survive_a_lost_identity() {
+    for missing in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join(DEP);
+        fs::create_dir_all(&dir).unwrap();
+        let project = json!({"name":"project","dependencies":{"dep":"1"}});
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        let manifest = dir.join("package.json");
+        let pkg = json!({"name":"dep","version":"1.0.0"});
+        fs::write(&manifest, pkg.to_string()).unwrap();
+        native::native_stub(&dir);
+        if missing {
+            let hidden = json!({
+                "name":"project","lockfileVersion":3,"packages":{(DEP):{
+                    "version":"1.0.0","resolved":"https://registry.npmjs.org/dep/-/dep-1.0.0.tgz"
+                }}
+            });
+            let cache = root.join("node_modules/.package-lock.json");
+            fs::write(cache, hidden.to_string()).unwrap();
+        }
+        let arb = Arborist::new(root).with_script_policy(json!({"dep":true}));
+        let loaded = arb.load_actual().unwrap();
+        assert_eq!(loaded.inventory.get(DEP).unwrap().version(), "1.0.0");
+        if missing {
+            fs::remove_file(&manifest).unwrap();
+        } else {
+            fs::write(&manifest, "{").unwrap();
+        }
+        let err = arb.rebuild(strict(), &[]).unwrap_err();
+        let expected = if missing { "ENOENT" } else { "EJSONPARSE" };
+        assert_eq!(err.code, expected);
+        assert!(!dir.join("probe.json").exists());
+    }
+}
+
+#[test]
+fn approved_locked_native_dependency_runs_with_current_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_project(root, &lock("1.0.0", false));
+    let dir = root.join(DEP);
+    fs::create_dir_all(&dir).unwrap();
+    let pkg = json!({"name":"dep","version":"1.0.0"});
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    native::native_stub(&dir);
+    let arb = Arborist::new(root).with_script_policy(json!({"dep":true}));
+    let report = arb.rebuild(strict(), &[]).unwrap();
+    assert_eq!(report.scripts_run.len(), 1);
+    native::assert_native(&dir);
 }

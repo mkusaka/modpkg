@@ -307,7 +307,9 @@ fn missing_in_all_or_some_workspaces() {
                 "{errors}"
             );
             assert!(
-                errors.contains(&format!("/packages/{name}\nmod error Missing script: \"{event}\"")),
+                errors.contains(&format!(
+                    "/packages/{name}\nmod error Missing script: \"{event}\""
+                )),
                 "{errors}"
             );
             assert!(
@@ -411,7 +413,14 @@ fn missing_workspace_does_not_consume_forwarded_flags_or_stop_later_members() {
             cmd.arg("--if-present");
         }
         let out = cmd
-            .args(["--", "--if-present", "--workspace=elsewhere", "a b", "", "--"])
+            .args([
+                "--",
+                "--if-present",
+                "--workspace=elsewhere",
+                "a b",
+                "",
+                "--",
+            ])
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(if optional { 0 } else { 1 }));

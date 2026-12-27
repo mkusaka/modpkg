@@ -226,8 +226,8 @@ fn fail_retiring_shallow_nodes() {
             calls: 0,
             warnings: Vec::new(),
         };
-        let err = super::publish_with(root, &stage, &members, || panic!("build"), &mut ops)
-            .unwrap_err();
+        let err =
+            super::publish_with(root, &stage, &members, || panic!("build"), &mut ops).unwrap_err();
         assert_eq!(err.message, "rename fail");
         assert!(ops.warnings.is_empty());
         for name in ["", "a"] {

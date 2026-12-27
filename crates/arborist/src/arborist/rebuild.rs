@@ -489,6 +489,21 @@ impl Tree {
         });
         let mut reviewed = Vec::new();
         for mut task in tasks {
+            // npm's build queue checks node.target.package.gypfile. During
+            // registry installs that is the ideal metadata, even when the
+            // extracted manifest disagrees. Review and run the same command.
+            if !dispatch.direct
+                && !options.ignore_scripts
+                && !task.link
+                && task.metadata["inBundle"] != true
+                && (task.manifest["gypfile"] == false || task.metadata["gypfile"] == false)
+                && self
+                    .inventory
+                    .get(&task.location)
+                    .is_some_and(|node| !node.registry_names.is_empty())
+            {
+                task.manifest["gypfile"] = task.metadata["gypfile"].clone();
+            }
             let top = global.and_then(|bins| bins.top(self, &task));
             if !(options.no_bin_links
                 || task.location.is_empty()

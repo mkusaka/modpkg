@@ -21,6 +21,19 @@ pub(super) fn read_manifest(dir: &Path) -> Result<Value, Error> {
         .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
 }
 
+// npm normalizes each linked store manifest as part of extraction. A
+// missing file is an optional extraction failure. Do not suppress other
+// I/O errors, a dangling symlink, or a missing extraction directory.
+fn store_manifest_failure(error: &Error, dir: &Path) -> bool {
+    error.code == "EJSONPARSE"
+        || error.code == "EIO"
+            && dir.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            && dir
+                .join("package.json")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
 // The lock does not carry overrides. Use the live rules even when
 // validating the old dependency set before accepting registry edits.
 fn restore_overrides(root: &mut Value, manifest: &Value) {
@@ -537,7 +550,7 @@ impl Arborist {
         if let Some(pkg) = frozen_manifest {
             restore_overrides(&mut root.package, pkg);
         }
-        let locals = self.load_local_nodes(&mut root, overlays)?;
+        let locals = self.load_locked_local_nodes(&mut root, overlays, frozen.then_some(lock))?;
         let workspaces = workspace::workspace_paths(&root);
         let module_paths = workspace::active_paths(
             &root,
@@ -756,8 +769,14 @@ impl Arborist {
                 for edge in parent.edges_out.values() {
                     if edge.workspace()
                         || edge.spec != edge.raw_spec
-                        || super::local::edge_directory(edge).is_none()
                         || !tree.edge_valid(edge)
+                        || (super::local::edge_directory(edge).is_none()
+                            && !self.directories.as_ref().is_some_and(|dirs| {
+                                edge.to
+                                    .as_deref()
+                                    .and_then(|to| tree.inventory.get(to))
+                                    .is_some_and(|target| dirs.matches(edge, parent, target))
+                            }))
                     {
                         continue;
                     }
@@ -1098,8 +1117,6 @@ impl Arborist {
         limit: usize,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
-        use crate::signal_handling::ReifyStep;
-        self.interrupted(ReifyStep::Prepare)?;
         let incremental = mode == InstallMode::Incremental;
         if mode != InstallMode::Frozen {
             // npm/arborist#252. Only create a missing project on a real
@@ -1231,9 +1248,7 @@ impl Arborist {
                 };
                 Tree::write_hidden(&tree.hidden_lockfile()?, &modules, &reference)?;
             }
-            self.interrupted(ReifyStep::Build)?;
             self.finish_install(&tree, options)?;
-            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, true));
         }
         let mut staged = Vec::new();
@@ -1245,7 +1260,6 @@ impl Arborist {
             .join(format!(".modpkg-stage-{}", std::process::id()));
         fs::create_dir(&path).map_err(io_error)?;
         let stage = Stage(path);
-        self.interrupted(ReifyStep::Stage)?;
         let modules = stage.0.join("node_modules");
         fs::create_dir(&modules).map_err(io_error)?;
         let current = self.path.join("node_modules");
@@ -1268,7 +1282,6 @@ impl Arborist {
             })
             .collect();
         nodes.sort_by_key(|(loc, _)| loc.matches('/').count());
-        self.interrupted(ReifyStep::Plan)?;
         for level in nodes.chunk_by(|a, b| a.0.matches('/').count() == b.0.matches('/').count()) {
             for batch in level.chunks(limit) {
                 let mut jobs = Vec::new();
@@ -1366,7 +1379,7 @@ impl Arborist {
                         Err(e)
                             if self.linked
                                 && flags[location].optional
-                                && e.code == "EJSONPARSE" =>
+                                && store_manifest_failure(&e, &dest) =>
                         {
                             inert.extend(tree.optional_set(location, &inert).unwrap());
                             continue;
@@ -1470,7 +1483,6 @@ impl Arborist {
                 }
             }
         }
-        self.interrupted(ReifyStep::Extract)?;
         staged.retain(|task| {
             !inert.contains(&task.location)
                 && (self.rebuild_bundle
@@ -1592,7 +1604,6 @@ impl Arborist {
         if !inert.is_empty() {
             tree.resolve_edges();
         }
-        self.interrupted(ReifyStep::Link)?;
         let creating_manifest = creating_manifest();
         let project = if creating_manifest {
             serde_json::json!({})
@@ -1608,7 +1619,6 @@ impl Arborist {
                 .any(|event| project["scripts"][event].is_string())
             && self.dependencies_changed(&tree, incremental)?;
         let finish = || {
-            self.interrupted(ReifyStep::Build)?;
             if changed {
                 for event in events {
                     if project["scripts"][event].is_string() {
@@ -1616,8 +1626,7 @@ impl Arborist {
                     }
                 }
             }
-            self.finish_install(&tree, options)?;
-            self.interrupted(ReifyStep::Build)
+            self.finish_install(&tree, options)
         };
         if self.linked {
             let base = self.path.canonicalize().map_err(io_error)?;
@@ -1632,7 +1641,6 @@ impl Arborist {
             };
             let unreviewed = layout.publish(&stage.0, staged, hidden, incremental, finish)?;
             tree.unreviewed_scripts = unreviewed;
-            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));
         }
         let mut active = workspaces.clone();
@@ -1686,7 +1694,6 @@ impl Arborist {
             })?;
             tree.drop_failed_scripts(failed_scripts);
             tree.unreviewed_scripts = unreviewed;
-            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));
         }
         let report = tree.build_install_queues(
@@ -1729,7 +1736,6 @@ impl Arborist {
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
             finish()?;
-            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));
         }
         {
@@ -1743,7 +1749,6 @@ impl Arborist {
         workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
         tree.drop_failed_scripts(failed_scripts);
         tree.unreviewed_scripts = report.unreviewed_scripts;
-        self.interrupted(ReifyStep::Committed)?;
         Ok((tree, false))
     }
 

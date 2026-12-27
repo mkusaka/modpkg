@@ -8491,5 +8491,44 @@
         "rust": "tests/reify_interrupt.rs::upgrade_install"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/patch.js",
+    "line": 142,
+    "expression": "existingPatch ? 'overwritten patch' : 'new patch'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "new patch",
+        "rust": "tests/patch_commands.rs::late_strict_new_patch_without_installed_tree"
+      }
+    ],
+    "expectedCases": 2
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/install.js",
+    "line": 717,
+    "expression": "`${strategy}, ${approved ? 'approved' : 'unreviewed'}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "hoisted, unreviewed",
+        "rust": "tests/ci.rs::strict_native_hoisted_unreviewed"
+      },
+      {
+        "name": "hoisted, approved",
+        "rust": "tests/ci.rs::strict_native_hoisted_approved"
+      },
+      {
+        "name": "linked, unreviewed",
+        "rust": "tests/ci.rs::strict_native_linked_unreviewed"
+      },
+      {
+        "name": "linked, approved",
+        "rust": "tests/ci.rs::strict_native_linked_approved"
+      }
+    ]
   }
 ]

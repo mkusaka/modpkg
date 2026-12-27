@@ -2586,3 +2586,119 @@ fn partial_bundle_requires_a_pin() {
     direct_partial_bundle("file:local-bundle.tgz", false);
     direct_partial_bundle("git+https://git.example.com/local-bundle.git#main", false);
 }
+
+// npm/cli test/lib/commands/install.js:717. The registry may omit a
+// gypfile opt-out present in the archive. Record only the synthetic build.
+fn native_approval(strategy: &str, approved: bool, registry_opt_out: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut project = json!({"name":"project","version":"1.0.0"});
+    if approved {
+        project["allowScripts"] = json!({"native-addon":true});
+    }
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let package = root.join("tarballs/native-addon-1.0.0");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("binding.gyp"), "{}").unwrap();
+    let mut meta = cached_package(
+        root,
+        "native-addon",
+        json!({"version":"1.0.0","gypfile":false}),
+    );
+    if !registry_opt_out {
+        meta.as_object_mut().unwrap().shift_remove("gypfile");
+    }
+    seed_peer_packument(root, "native-addon", &[meta]);
+
+    let bin = root.join("stub");
+    fs::create_dir(&bin).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = bin.join("node-gyp");
+        fs::write(
+            &shim,
+            "#!/bin/sh\nprintf '%s %s %s\\n' \"$npm_lifecycle_event\" \"$npm_lifecycle_script\" \"$*\" >> \"$MOD_GYP_LOG\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(shim, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(windows)]
+    fs::write(
+        bin.join("node-gyp.cmd"),
+        "@>>\"%MOD_GYP_LOG%\" echo %npm_lifecycle_event% %npm_lifecycle_script% %*\r\n",
+    )
+    .unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::iter::once(bin).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(paths).unwrap();
+    let events = root.join("events");
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "install",
+            "--offline",
+            "--strict-allow-scripts",
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+        ])
+        .arg(format!("--install-strategy={strategy}"))
+        .arg("native-addon")
+        .env("npm_config_cache", root.join("cache"))
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PATH", path)
+        .env("MOD_GYP_LOG", &events)
+        .output()
+        .unwrap();
+    if !approved {
+        assert!(!out.status.success(), "{out:?}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            error.contains("ESTRICTALLOWSCRIPTS")
+                && error.contains("native-addon@1.0.0 (install: node-gyp rebuild)"),
+            "{error}"
+        );
+        assert!(!events.exists());
+        assert_eq!(read(root, "package.json"), project);
+        assert!(!root.join("package-lock.json").exists());
+        let installed = root.join("node_modules/native-addon");
+        assert!(installed.symlink_metadata().is_err());
+        return;
+    }
+    assert!(out.status.success(), "{out:?}");
+    let pkg = read(root, "node_modules/native-addon/package.json");
+    assert_eq!(pkg["gypfile"], false);
+    if registry_opt_out {
+        assert!(!events.exists());
+    } else {
+        let log = fs::read_to_string(events).unwrap();
+        let runs = log.lines().collect::<Vec<_>>();
+        assert_eq!(runs, ["install node-gyp rebuild rebuild"]);
+    }
+}
+
+#[test]
+fn strict_native_hoisted_unreviewed() {
+    native_approval("hoisted", false, false);
+}
+
+#[test]
+fn strict_native_hoisted_approved() {
+    native_approval("hoisted", true, false);
+}
+
+#[test]
+fn strict_native_linked_unreviewed() {
+    native_approval("linked", false, false);
+}
+
+#[test]
+fn strict_native_linked_approved() {
+    native_approval("linked", true, false);
+}
+
+#[test]
+fn explicit_registry_native_opt_out() {
+    native_approval("hoisted", true, true);
+}

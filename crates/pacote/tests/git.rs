@@ -1148,8 +1148,24 @@ mod local_packages {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let base = base.to_owned();
         let worker = std::thread::spawn(move || {
-            for stream in listener.incoming().take(count) {
-                let mut stream = stream.unwrap();
+            use std::time::{Duration, Instant};
+            listener.set_nonblocking(true).unwrap();
+            for index in 0..count {
+                let deadline = Instant::now() + Duration::from_secs(8);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < deadline, "missing archive request {index}");
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(err) => panic!("accept archive request: {err}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                let timeout = Some(Duration::from_secs(4));
+                stream.set_read_timeout(timeout).unwrap();
+                stream.set_write_timeout(timeout).unwrap();
                 let mut buf = [0; 4096];
                 let mut used = 0;
                 while !buf[..used].ends_with(b"\r\n\r\n") {

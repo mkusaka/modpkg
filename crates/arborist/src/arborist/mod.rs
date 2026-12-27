@@ -70,6 +70,7 @@ pub struct Arborist {
     script_policy: Option<serde_json::Value>,
     strict_review_policy: Option<serde_json::Value>,
     install_links: bool,
+    directories: Option<std::sync::Arc<local::Directories>>,
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
@@ -206,8 +207,9 @@ impl Arborist {
         self
     }
 
-    /// Pack direct local directories instead of linking them. Workspaces
-    /// always remain links, independent of the requested install strategy.
+    /// Copy local directories instead of linking them. With explicit
+    /// directory authorization, npm keeps project-internal dependencies
+    /// linked. Workspaces are always links.
     pub fn with_install_links(mut self, enabled: bool) -> Self {
         self.install_links = enabled;
         self
@@ -266,6 +268,7 @@ impl Arborist {
             script_policy: None,
             strict_review_policy: None,
             install_links: false,
+            directories: None,
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),

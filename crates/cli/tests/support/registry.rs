@@ -7,27 +7,36 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Missing requests and incomplete HTTP messages must fail locally even
+/// when the client exits early. macOS can inherit the nonblocking mode.
+pub fn accept(listener: &TcpListener) -> std::net::TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "missing loopback request");
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(err) => panic!("accept loopback request: {err}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    let timeout = Some(Duration::from_secs(4));
+    stream.set_read_timeout(timeout).unwrap();
+    stream.set_write_timeout(timeout).unwrap();
+    stream
+}
+
 pub fn serve(
     listener: TcpListener,
     replies: Vec<(&'static str, Value)>,
 ) -> thread::JoinHandle<Vec<(String, Value)>> {
-    listener.set_nonblocking(true).unwrap();
     thread::spawn(move || {
         let mut requests = vec![];
         for (status, reply) in replies {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            let stream = loop {
-                if let Ok((stream, _)) = listener.accept() {
-                    break stream;
-                }
-                assert!(Instant::now() < deadline, "missing loopback request");
-                thread::sleep(Duration::from_millis(5));
-            };
-            stream.set_nonblocking(false).unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(4)))
-                .unwrap();
-            let mut reader = BufReader::new(stream);
+            let mut reader = BufReader::new(accept(&listener));
             let mut head = String::new();
             reader.read_line(&mut head).unwrap();
             let mut length = 0usize;

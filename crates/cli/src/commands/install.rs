@@ -460,11 +460,42 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     };
+    // Only an explicit root request can authorize a sibling named by a
+    // prior lock. Never derive this permission from the snapshot itself.
+    if previous.is_some()
+        && cmd == "install"
+        && cfg.get("allow-directory") != Some("none")
+        && selection.targets.iter().any(|(member, _)| member.is_none())
+    {
+        for raw in specs.iter().filter(|s| s.starts_with("file:../")) {
+            let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
+            if arg.kind == Kind::Directory {
+                arb.authorize_directory(&arg.raw_spec)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    let mut deferred = Vec::new();
     let (lock, reference) = match previous.as_deref() {
         Some(bytes) => {
-            let (tree, source) = arb
-                .load_install_snapshot(bytes)
-                .map_err(|e| e.to_string())?;
+            let (tree, source) = match arb.load_install_snapshot(bytes) {
+                Ok(snapshot) => snapshot,
+                Err(err)
+                    if err.code == "EINVALIDLOCK"
+                        && run_root
+                        && persist
+                        && !lock_only
+                        && lock_version.is_none_or(|v| v == 2)
+                        && cfg.get("dry-run") != Some("true") =>
+                {
+                    let (tree, source, names) = arb
+                        .recover_install_snapshot(bytes, &project_manifest)
+                        .ok_or_else(|| err.to_string())?;
+                    deferred = names;
+                    (tree, source)
+                }
+                Err(err) => return Err(err.to_string()),
+            };
             (Some(tree), Some(source))
         }
         // Omitted workspace dev dependencies still participate in resolution.
@@ -614,9 +645,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 if cfg.get("allow-directory") == Some("none") {
                     return Err(r#"EALLOWDIRECTORY: Fetching packages of type "directory" have been disabled"#.into());
                 }
-                let (target, manifest) = arb
-                    .local_package(&arg.raw_spec)
-                    .map_err(|e| e.to_string())?;
+                let spec = if location.is_empty() && arg.raw_spec.starts_with("file:") {
+                    arb.authorize_directory(&arg.raw_spec)
+                        .map_err(|e| e.to_string())?
+                } else {
+                    arg.raw_spec.clone()
+                };
+                let (target, manifest) = arb.local_package(&spec).map_err(|e| e.to_string())?;
                 let name = manifest["name"]
                     .as_str()
                     .ok_or("Missing name in local package")?;
@@ -808,6 +843,17 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     arb = arb.with_named_update(registry_update && !specs.is_empty());
     let old_patches = project_manifest.get("patchedDependencies").cloned();
     let bundle_root = project_manifest.clone();
+    for name in &deferred {
+        // Preserve the declaration in both project files. The first install
+        // cannot extract this package, so only defer it in the working graph.
+        project_manifest["dependencies"]
+            .as_object_mut()
+            .and_then(|deps| deps.shift_remove(name))
+            .ok_or("EINVALIDLOCK: project dependencies changed during repair")?;
+        if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+            eprintln!("mod warn reify {}", Arborist::DAMAGED_LOCK_WARNING);
+        }
+    }
     let mut ideal = arb
         .build_ideal_tree_with_bundles(
             project_manifest,
@@ -934,7 +980,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     {
         let mut pkg = modpkg_package_json::PackageJson::load(&project)?;
         // Only copy the selector change back, preserving an unnamed manifest.
-        let mut edited = bundle_root;
+        let mut edited = bundle_root.clone();
         if let Some(meta) = pkg.content.get("peerDependenciesMeta") {
             edited["peerDependenciesMeta"] = meta.clone();
         }
@@ -951,7 +997,11 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         edits.retain(|(file, _)| file != &path);
         edits.push((path, pkg.render()?));
     }
-    let stage_lock = |resolved: Value| {
+    let stage_lock = |mut resolved: Value| {
+        for name in &deferred {
+            resolved["packages"][""]["dependencies"][name] =
+                bundle_root["dependencies"][name].clone();
+        }
         let serialized = if let Some(source) = &reference {
             source
                 .render_if_changed(resolved)

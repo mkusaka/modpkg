@@ -26,6 +26,8 @@ pub struct Node {
     pub(crate) requested_optional_peer: bool,
     pub(crate) failed_optional: bool,
     workspace_map_set: bool,
+    /// Ephemeral root authority. Never deserialized from package or lock data.
+    pub(crate) directories: Option<std::sync::Arc<crate::arborist::local::Directories>>,
     pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
@@ -62,6 +64,7 @@ impl Node {
             requested_optional_peer: false,
             failed_optional: false,
             workspace_map_set: false,
+            directories: None,
             override_context: None,
             unnamed_local: false,
             edges_in: Vec::new(),

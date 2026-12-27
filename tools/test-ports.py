@@ -224,6 +224,7 @@ top_level = top_level_mappings()
 ports = mappings()
 dynamic = dynamic_mappings(rows)
 reviewed_groups = reviewed_cases = 0
+upstream_inactive = {kind: dict(sites=0, reviewed=0) for kind in ('skip', 'todo')}
 summary = {}
 for file in files:
     crate = file["crate"]
@@ -251,6 +252,13 @@ for file in files:
             status = "mapped"
         else:
             status = "unmapped"
+        # Preserve the denominator and pending output. A direct t.skip or
+        # t.todo registration is not evidence of an executed upstream test.
+        if not record["suite"] and record["kind"] in upstream_inactive:
+            inactive = upstream_inactive[record["kind"]]
+            inactive["sites"] += 1
+            if "rust" in record or "cases" in record:
+                inactive["reviewed"] += 1
         record["status"] = status
         counts[status] += 1
 if top_level:
@@ -273,10 +281,14 @@ if args.pending:
                               record.get("name"), record["status"]]))
 elif args.json:
     print(json.dumps(dict(total=total, summary=summary, files=files,
+                          upstream_inactive=upstream_inactive,
                           dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases)), indent=2))
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
+    for kind, info in upstream_inactive.items():
+        print(f"Upstream explicit {kind}: {info['sites']} leaf sites, "
+              f"{info['reviewed']} with mappings (included in totals)")
     for kind in ("assertions", "helper"):
         count = sum(f.get("top_level", {}).get("kind") == kind for f in files)
         print(f"Reviewed top-level {kind} files: {count}")

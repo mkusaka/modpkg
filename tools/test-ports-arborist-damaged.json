@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 1922, "first pass logs", "cli:tests/reify_damaged.rs::first_pass_logs"],
+  ["arborist", "test/arborist/reify.js", 1939, "second pass just does the right thing", "cli:tests/reify_damaged.rs::second_pass_just_does_the_right_thing"]
+]

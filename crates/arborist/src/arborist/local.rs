@@ -1,4 +1,6 @@
 //! Local link targets for a single project. Never extract archives through a link.
+mod directories;
+pub(crate) use directories::Directories;
 use crate::{Arborist, EdgeType, Error, Inventory, Node, Tree};
 use serde_json::Value;
 use std::{
@@ -269,7 +271,14 @@ impl Arborist {
 
     /// Return a canonical project-relative target plus the manifest on disk.
     pub fn local_package(&self, spec: &str) -> Result<(String, Value), Error> {
-        let (relative, path) = self.local_path(spec)?;
+        let (relative, path) = match self
+            .directories
+            .as_ref()
+            .and_then(|d| d.source(&self.path, spec))
+        {
+            Some(source) => source?,
+            None => self.local_path(spec)?,
+        };
         let invalid = || Error::new("EINVALIDLOCATION", spec);
         let manifest = path.join("package.json");
         if !manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -365,6 +374,16 @@ impl Arborist {
         root: &mut Node,
         overlays: &super::Overlays,
     ) -> Result<Inventory, Error> {
+        self.load_locked_local_nodes(root, overlays, None)
+    }
+
+    pub(super) fn load_locked_local_nodes(
+        &self,
+        root: &mut Node,
+        overlays: &super::Overlays,
+        frozen: Option<&crate::Shrinkwrap>,
+    ) -> Result<Inventory, Error> {
+        root.directories.clone_from(&self.directories);
         let mut locals = Inventory::default();
         if self.legacy_peer_deps {
             root.ignore_peers();
@@ -416,29 +435,17 @@ impl Arborist {
                 pkg = edited.clone();
             }
             let location = format!("node_modules/{}", edge.name);
-            if self.install_links && !edge.workspace() {
-                super::reify::validate_parents(&location, |key| key == location)?;
-                if !super::bundles::names(&pkg)?.is_empty() {
-                    return Err(Error::new("ENOTSUP", "Bundled local directory copy"));
-                }
-                // A directory manifest is not itself a trusted lock entry.
-                let fields = pkg.as_object_mut().expect("local_package checks objects");
-                for key in [
-                    "integrity",
-                    "inBundle",
-                    "patched",
-                    "link",
-                    "devDependencies",
-                    "packageExtensionsApplied",
-                ] {
-                    fields.remove(key);
-                }
-                pkg["resolved"] = format!("file:{target}").into();
-                let mut copy = Node::new(&location, pkg)?;
-                if self.legacy_peer_deps {
-                    copy.ignore_peers();
-                }
-                locals.add(copy);
+            // A frozen install may replay the link chosen by an explicit
+            // file: argument. Its source has already passed local_package
+            // validation against the project declaration above.
+            let linked = frozen
+                .and_then(|lock| lock.packages.get(&location))
+                .is_some_and(|record| record["link"] == true && record["resolved"] == target);
+            if self.install_links
+                && !edge.workspace()
+                && (target.starts_with("../") || self.directories.is_none() && !linked)
+            {
+                locals.add(self.directory_copy(&location, &target, pkg)?);
                 continue;
             }
             let mut link = Node::new(&location, pkg.clone())?;
@@ -492,8 +499,75 @@ impl Arborist {
                 "Edited package is not a declared workspace",
             ));
         }
+        if self.install_links && self.directories.is_some() {
+            self.load_copy_dependencies(&mut locals, root)?;
+        }
         self.load_link_dependencies(&mut locals, root)?;
         Ok(locals)
+    }
+
+    fn directory_copy(
+        &self,
+        location: &str,
+        target: &str,
+        mut pkg: Value,
+    ) -> Result<Node, Error> {
+        super::reify::validate_parents(location, |key| key == location)?;
+        if !super::bundles::names(&pkg)?.is_empty() {
+            return Err(Error::new("ENOTSUP", "Bundled local directory copy"));
+        }
+        // A directory manifest is not itself a trusted lock entry.
+        let fields = pkg.as_object_mut().expect("local_package checks objects");
+        for key in [
+            "integrity",
+            "inBundle",
+            "patched",
+            "link",
+            "devDependencies",
+            "packageExtensionsApplied",
+        ] {
+            fields.remove(key);
+        }
+        pkg["resolved"] = format!("file:{target}").into();
+        let mut copy = Node::new(location, pkg)?;
+        if self.legacy_peer_deps {
+            copy.ignore_peers();
+        }
+        Ok(copy)
+    }
+
+    // Follow only sibling requests from explicitly authorized copies.
+    // Never read arbitrary directories named by their manifests.
+    fn load_copy_dependencies(&self, locals: &mut Inventory, root: &Node) -> Result<(), Error> {
+        let mut pending: Vec<_> = locals
+            .iter()
+            .filter(|(_, node)| !node.is_top() && node.target.is_none())
+            .map(|(loc, _)| loc.to_owned())
+            .collect();
+        while let Some(from) = pending.pop() {
+            let edges: Vec<_> = locals.nodes[&from]
+                .edges_out
+                .values()
+                .filter(|edge| edge.spec.starts_with("file:../") && !is_tarball(&edge.spec))
+                .cloned()
+                .collect();
+            for edge in edges {
+                let location = format!("node_modules/{}", edge.name);
+                if locals.get(&location).is_some() {
+                    continue;
+                }
+                if self.directory_blocked(&edge, root) {
+                    return Err(self.directory_error());
+                }
+                if root.edges_out.contains_key(&edge.name) {
+                    return Err(Error::new("ERESOLVE", &edge.name));
+                }
+                let (target, pkg) = self.local_package(&edge.spec)?;
+                locals.add(self.directory_copy(&location, &target, pkg)?);
+                pending.push(location);
+            }
+        }
+        Ok(())
     }
 
     // Follow local directory requests only from manifests already validated

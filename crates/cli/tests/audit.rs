@@ -85,14 +85,14 @@ fn audit_output(response: &str, level: &str, json: bool) -> Output {
     fs::write(
         d.join(".npmrc"),
         format!(
-            "registry=http://{}/mirror/\nfetch-timeout=2000",
+            "registry=http://{}/mirror/\nfetch-timeout=2000\nfetch-retries=0",
             listener.local_addr().unwrap()
         ),
     )
     .unwrap();
     let response = response.to_owned();
     let worker = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
+        let stream = loopback::accept(&listener);
         use std::io::{BufRead, BufReader};
         let mut input = BufReader::new(stream);
         let mut header = String::new();
@@ -207,7 +207,7 @@ fn audit_fix_dry_run_plans_only_verified_compatible_versions() {
                 (None, pack),
                 (Some("1.0.2"), checked),
             ] {
-                let (stream, _) = listener.accept().unwrap();
+                let stream = loopback::accept(&listener);
                 let mut input = BufReader::new(stream);
                 let mut line = String::new();
                 input.read_line(&mut line).unwrap();
@@ -332,7 +332,7 @@ fn release_age_blocks_repair_once() {
             "time":{"0.5.1":"2015-05-14T02:27:01.553Z","0.5.5":"2020-04-03T17:12:26.436Z"}
         });
         for response in [json!({"mkdirp":[advisory]}), pack] {
-            let (stream, _) = listener.accept().unwrap();
+            let stream = loopback::accept(&listener);
             let mut input = BufReader::new(stream);
             let mut size = 0;
             loop {

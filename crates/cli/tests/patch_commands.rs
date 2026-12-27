@@ -505,12 +505,73 @@ fn previous_patch_bytes() {
     // With the exact selector registered, the patch is replaced before
     // strict review. A late failure must restore even non-diff bytes.
     register(root, json!({"foo@1.0.0":PATCH}));
-    let before = files();
-    let out = run(root, &args, false);
+    for previous in [
+        b"previous patch bytes\n".as_slice(),
+        b"\xffprevious\0patch\r\n".as_slice(),
+    ] {
+        fs::write(root.join(PATCH), previous).unwrap();
+        let before = files();
+        let out = run(root, &args, false);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("ESTRICTALLOWSCRIPTS"),
+            "{out:?}"
+        );
+        assert_eq!(files(), before);
+        assert!(root.join("edit").is_dir());
+    }
+}
+
+// npm/cli test/lib/commands/patch.js:142. This fixture starts from a lock
+// without a previous installation. The archive alone reveals the gyp hook.
+#[test]
+fn late_strict_new_patch_without_installed_tree() {
+    let d = registry_fixture(true);
+    let root = d.path();
+    let manifest = root.join("package.json");
+    let lock = root.join("package-lock.json");
+    let mut pkg = read(root, "package.json");
+    pkg["dependencies"]["foo"] = "^1.0.0".into();
+    let original = serde_json::to_string_pretty(&pkg)
+        .unwrap()
+        .replace('\n', "\r\n")
+        + "\r\n";
+    let archive = fs::read(root.join("foo-1.0.0.tgz")).unwrap();
+    let pin = modpkg_ssri::from_data(&archive, "sha512")
+        .unwrap()
+        .to_string();
+    let locked = json!({
+        "name":"host","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{
+            "":pkg,
+            "node_modules/foo":{
+                "version":"1.0.0",
+                "resolved":"https://registry.invalid/foo/-/foo-1.0.0.tgz",
+                "integrity":pin
+            }
+        }
+    })
+    .to_string();
+    fs::write(&manifest, &original).unwrap();
+    fs::write(&lock, &locked).unwrap();
+    fs::write(root.join(".npmrc"), "script-shell=./missing-shell\n").unwrap();
+    add(root, "foo@1.0.0", "edit", "1.0.0");
+    let edit = root.join("edit/index.js");
+    let contents = b"module.exports = \"patched\"\n";
+    fs::write(&edit, contents).unwrap();
+    assert!(root.join("edit/binding.gyp").is_file());
+    assert!(!root.join("node_modules/foo").exists());
+    let out = run(
+        root,
+        &["patch", "commit", "edit", "--strict-allow-scripts"],
+        false,
+    );
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("ESTRICTALLOWSCRIPTS"),
         "{out:?}"
     );
-    assert_eq!(files(), before);
-    assert!(root.join("edit").is_dir());
+    assert_eq!(fs::read(&manifest).unwrap(), original.as_bytes());
+    assert_eq!(fs::read(&lock).unwrap(), locked.as_bytes());
+    assert_eq!(fs::read(&edit).unwrap(), contents.as_slice());
+    assert!(!root.join(PATCH).exists());
+    assert!(!root.join("node_modules/foo").exists());
 }
