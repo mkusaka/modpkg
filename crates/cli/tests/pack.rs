@@ -1,6 +1,12 @@
-//! Local package scenarios from npm/cli test/lib/commands/pack.js.
+//! Local and registry scenarios from npm/cli test/lib/commands/pack.js.
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    thread,
+    time::{Duration, Instant},
+};
 
 fn run(cwd: &Path, args: &[&str], success: bool) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
@@ -82,7 +88,18 @@ fn invalid_manifests_and_failing_scripts() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path();
     fs::write(cwd.join("package.json"), "{}").unwrap();
-    run(cwd, &[], false);
+    let invalid = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .arg("pack")
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr)
+            .contains("Invalid package, must have name and version"),
+        "{invalid:?}"
+    );
     fs::write(
         cwd.join("package.json"),
         r#"{"name":"a","version":"1.0.0","scripts":{"prepack":"exit 9"}}"#,
@@ -149,12 +166,6 @@ fn local_tarball_reuses_original_bytes_without_executing_scripts() {
 
 #[test]
 fn registry_package_must_match_both_integrity_and_manifest() {
-    use std::{
-        io::{BufRead, BufReader, Write},
-        net::TcpListener,
-        thread,
-        time::{Duration, Instant},
-    };
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::write(
@@ -175,38 +186,14 @@ fn registry_package_must_match_both_integrity_and_manifest() {
             .to_string();
         let meta = json!({"name":name,"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"name":name,"version":"1.0.0","dist":{"tarball":format!("{base}/pkg.tgz"),"integrity":hash}}}});
         let bytes = data.clone();
-        let worker = thread::spawn(move || {
-            for (path, body) in [
+        let worker = serve(
+            server,
+            vec![
                 (format!("/{name}"), meta.to_string().into_bytes()),
-                ("/pkg.tgz".into(), bytes),
-            ] {
-                let deadline = Instant::now() + Duration::from_secs(5);
-                let stream = loop {
-                    if let Ok((s, _)) = server.accept() {
-                        break s;
-                    }
-                    assert!(Instant::now() < deadline, "missing GET {path}");
-                    thread::sleep(Duration::from_millis(5))
-                };
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(4)))
-                    .unwrap();
-                let mut reader = BufReader::new(stream);
-                let mut head = String::new();
-                while !head.ends_with("\r\n\r\n") {
-                    assert!(reader.read_line(&mut head).unwrap() > 0)
-                }
-                assert!(head.starts_with(&format!("GET {path} ")));
-                write!(
-                    reader.get_mut(),
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                )
-                .unwrap();
-                reader.get_mut().write_all(&body).unwrap();
-            }
-        });
+                ("/pkg.tgz".to_owned(), bytes),
+            ],
+        );
+
         let ok = name == "demo" && !bad_digest;
         let cache = format!("cache-{name}-{bad_digest}");
         run(
@@ -276,4 +263,119 @@ fn pack_respects_file_policy_for_local_archives() {
         .trim(),
         "leaf-1.0.0.tgz"
     );
+}
+
+fn serve(server: TcpListener, requests: Vec<(String, Vec<u8>)>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        for (path, body) in requests {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let stream = loop {
+                if let Ok((s, _)) = server.accept() {
+                    break s;
+                }
+                assert!(Instant::now() < deadline, "missing GET {path}");
+                thread::sleep(Duration::from_millis(5))
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut head).unwrap() > 0)
+            }
+            assert!(
+                head.to_ascii_lowercase()
+                    .starts_with(&format!("get {path} ").to_ascii_lowercase()),
+                "{head}"
+            );
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            reader.get_mut().write_all(&body).unwrap();
+        }
+    })
+}
+
+// npm/cli test/lib/commands/pack.js:185,217
+#[test]
+fn pack_release_age_uses_target_scope() {
+    for (name, spec, allowed) in [
+        ("@myscope/some-package", "@myscope/some-package@1.2.3", true),
+        (
+            "other-package",
+            "@myscope/alias@npm:other-package@1.2.3",
+            false,
+        ),
+        (
+            "@myscope/some-package",
+            "alias@npm:@myscope/some-package@1.2.3",
+            true,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            json!({"name":name,"version":"1.2.3"}).to_string(),
+        )
+        .unwrap();
+        let filename = run(root, &[], true).trim().to_owned();
+        let path = root.join(&filename);
+        let data = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let hash = modpkg_ssri::from_data(&data, "sha512").unwrap().to_string();
+        let meta = json!({"name":name,"dist-tags":{"latest":"1.2.3"},"time":{"1.2.3":"2099-01-01T00:00:00Z"},"versions":{"1.2.3":{"name":name,"version":"1.2.3","dist":{"tarball":format!("{base}/pkg.tgz"),"integrity":hash}}}});
+        let mut replies = vec![(
+            format!("/{}", name.replace('/', "%2f")),
+            meta.to_string().into_bytes(),
+        )];
+        if allowed {
+            replies.push(("/pkg.tgz".into(), data.clone()));
+        }
+        let worker = serve(server, replies);
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([
+                "pack",
+                spec,
+                "--registry",
+                &base,
+                "--cache",
+                "cache",
+                "--min-release-age",
+                "7",
+                "--min-release-age-exclude",
+                if spec.starts_with("alias@") {
+                    "first, @myscope/*"
+                } else {
+                    "@myscope/*"
+                },
+                "--fetch-retries=0",
+            ])
+            .output()
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(out.status.success(), allowed, "{out:?}");
+        if allowed {
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap().trim(),
+                "myscope-some-package-1.2.3.tgz"
+            );
+            assert_eq!(fs::read(path).unwrap(), data);
+        } else {
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("ETARGET"),
+                "{out:?}"
+            );
+            assert!(!path.exists());
+        }
+    }
 }

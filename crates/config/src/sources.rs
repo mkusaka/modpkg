@@ -27,11 +27,19 @@ impl Config {
             }
             if loaded == path {
                 let name = |s: Source| format!("{s:?}").to_ascii_lowercase();
+                let display = if ["prefix", "userconfig", "globalconfig"]
+                    .iter()
+                    .any(|key| self.interpolated(key))
+                {
+                    "(protected)".to_owned()
+                } else {
+                    path.display().to_string()
+                };
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(
                         "double-loading config \"{}\" as \"{}\", previously loaded as \"{}\"",
-                        path.display(),
+                        display,
                         name(source),
                         name(previous)
                     ),

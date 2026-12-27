@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/commands/pack.js", 185, "min-release-age-exclude applies to registry packages", "tests/pack.rs::pack_release_age_uses_target_scope"],
+  ["cli", "test/lib/commands/pack.js", 217, "excluded alias name does not bypass min-release-age for its target", "tests/pack.rs::pack_release_age_uses_target_scope"],
+  ["cli", "test/lib/commands/pack.js", 240, "invalid packument", "tests/pack.rs::invalid_manifests_and_failing_scripts"]
+]

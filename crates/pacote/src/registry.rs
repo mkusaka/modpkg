@@ -11,7 +11,7 @@ use std::{
 };
 
 fn cutoff(c: &Config, name: &str, now: i64) -> Result<Option<i64>, String> {
-    for pattern in c.get_all("min-release-age-exclude") {
+    for pattern in c.min_release_age_exclude() {
         let matcher = GlobBuilder::new(pattern)
             .literal_separator(true)
             .build()

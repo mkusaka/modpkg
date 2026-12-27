@@ -253,3 +253,16 @@ fn global_ignore() {
     );
     assert_eq!(config.source("global-ignore-file"), Some(Source::Cli));
 }
+
+#[test]
+fn double_load_redacts_expanded_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut env = env(root);
+    let builtin = root.join("private-fixture");
+    env.insert("SECRET_PATH".into(), builtin.display().to_string());
+    let input = options(&[("userconfig", "${SECRET_PATH}")]);
+    let error = Config::load_from(root, &env, &input, Some(&builtin)).unwrap_err();
+    assert!(!error.to_string().contains("private-fixture"));
+    assert!(error.to_string().contains("(protected)"));
+}

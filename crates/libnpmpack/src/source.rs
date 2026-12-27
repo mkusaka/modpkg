@@ -81,13 +81,19 @@ impl Source {
                 }
                 tarball(std::fs::read(path).map_err(|e| e.to_string())?, None)?
             }
-            Kind::Range | Kind::Version | Kind::Tag => {
-                let name = spec.name.ok_or("EUSAGE: expected registry package name")?;
-                let manifest = modpkg_pacote::registry::manifest(config, &name, &spec.raw_spec)?;
+            Kind::Range | Kind::Version | Kind::Tag | Kind::Alias => {
+                // Both release policy and credentials follow the registry
+                // target, even when the alias uses an exempt scope.
+                let spec = spec.sub_spec.as_deref().unwrap_or(&spec);
+                let name = spec
+                    .name
+                    .as_deref()
+                    .ok_or("EUSAGE: expected registry package name")?;
+                let manifest = modpkg_pacote::registry::manifest(config, name, &spec.raw_spec)?;
                 let url = manifest["resolved"].as_str().ok_or("Missing tarball URL")?;
                 let sri = manifest["integrity"].as_str().ok_or("Missing integrity")?;
                 let (_, bytes) =
-                    registry_download(config, &name, url, sri).map_err(|e| e.to_string())?;
+                    registry_download(config, name, url, sri).map_err(|e| e.to_string())?;
                 tarball(bytes, Some(&manifest))?
             }
             Kind::Git => {
