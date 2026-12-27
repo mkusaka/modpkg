@@ -135,6 +135,11 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     } else {
         modpkg_package_json::PackageJson::load(&project)?.content
     };
+    super::run_script::check_dev_engines(
+        &project_manifest,
+        cfg.get("force") == Some("true"),
+        cfg.get("loglevel") == Some("silent"),
+    )?;
     let members = if project_manifest.get("workspaces").is_some() {
         modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
             .map_err(|e| e.to_string())?

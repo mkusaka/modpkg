@@ -1,5 +1,6 @@
 //! npm/cli lib/commands/run.js for single packages and workspaces.
 mod dev_engines;
+pub(super) use dev_engines::check as check_dev_engines;
 mod did_you_mean;
 use modpkg_run_script::{RunOptions, run_script_pkg, script_command};
 use serde_json::Value;

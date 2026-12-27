@@ -11,6 +11,10 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
         if matches!(arg.as_str(), "--no-audit" | "--no-update-notifier") {
             continue;
         }
+        if arg == "-f" {
+            cli.insert("force".into(), "true".into());
+            continue;
+        }
         if arg == "--no-fund" {
             cli.insert("fund".into(), "false".into());
             continue;
@@ -38,6 +42,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
                     | "foreground-scripts"
+                    | "force"
                     | "ignore-scripts"
                     | "offline"
                     | "prefer-offline"
@@ -315,6 +320,11 @@ pub fn reify_quiet(
         modpkg_package_json::PackageJson::load(Path::new("."))?.content
     };
     if command == "ci" {
+        super::run_script::check_dev_engines(
+            &root,
+            cfg.get("force") == Some("true"),
+            cfg.get("loglevel") == Some("silent"),
+        )?;
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
     let extract = |node: &modpkg_arborist::Node, dest: &Path| extract_node(cfg, &root, node, dest);

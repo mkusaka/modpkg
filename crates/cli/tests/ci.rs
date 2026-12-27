@@ -107,3 +107,222 @@ fn checks_extensions_without_execution() {
     failure(root, &[], "keep only one");
     assert!(!root.join("ran").exists());
 }
+
+fn invoke(root: &Path, args: &[&str]) -> serde_json::Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .args(["--ignore-scripts", "--json"])
+        .env("npm_config_cache", root.join("cache"))
+        .env("npm_config_offline", "true")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?} {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn read(root: &Path, path: &str) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+}
+
+// Reduced from webpack/webpack-cli. Verified against npm 12.2.3.
+#[test]
+fn frozen_workspace_reports_lock_version_and_install_refreshes_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"root","workspaces":["packages/*"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+    let members = [
+        ("webpack-cli", "7.3.4", "8.0.0"),
+        ("create-webpack-app", "2.2.3", "3.0.0"),
+    ];
+    for (name, locked, actual) in members {
+        let dir = format!("packages/{name}");
+        fs::create_dir_all(root.join(&dir)).unwrap();
+        fs::write(
+            root.join(&dir).join("package.json"),
+            json!({"name":name,"version":actual}).to_string(),
+        )
+        .unwrap();
+        lock["packages"][&dir] = json!({"version":locked});
+        lock["packages"][format!("node_modules/{name}")] = json!({"resolved":dir,"link":true});
+    }
+    let bytes = lock.to_string();
+    fs::write(root.join("package-lock.json"), &bytes).unwrap();
+    for args in [vec!["ci", "--dry-run"], vec!["ci"]] {
+        let report = invoke(root, &args);
+        assert_eq!(report["added"], 2);
+        for (name, locked, actual) in members {
+            assert!(
+                report["add"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["name"] == name && entry["version"] == locked),
+                "{report}"
+            );
+            if args.len() == 1 {
+                let hidden = read(root, "node_modules/.package-lock.json");
+                assert_eq!(
+                    hidden["packages"][format!("packages/{name}")]["version"],
+                    actual
+                );
+                assert_eq!(
+                    hidden["packages"][format!("node_modules/{name}")]["link"],
+                    true
+                );
+                assert_eq!(
+                    read(root, &format!("node_modules/{name}/package.json"))["version"],
+                    actual
+                );
+            }
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("package-lock.json")).unwrap(),
+            bytes
+        );
+    }
+    invoke(root, &["install", "--package-lock-only"]);
+    let updated = read(root, "package-lock.json");
+    for (name, _, actual) in members {
+        assert_eq!(
+            updated["packages"][format!("packages/{name}")]["version"],
+            actual
+        );
+    }
+}
+
+// Replace registry mocks with the same synthetic tarballs in the isolated
+// content cache, so the test exercises real extraction without network I/O.
+fn cached_package(root: &Path, name: &str, mut meta: serde_json::Value) -> serde_json::Value {
+    let version = meta["version"].as_str().unwrap().to_owned();
+    let dir = root.join("tarballs").join(format!("{name}-{version}"));
+    fs::create_dir_all(&dir).unwrap();
+    let mut pkg = meta.clone();
+    pkg["name"] = json!(name);
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(dir.join("test"), "test file").unwrap();
+    invoke(root, &["pack", &format!("./tarballs/{name}-{version}")]);
+    let file = format!("{name}-{version}.tgz");
+    let bytes = fs::read(root.join(&file)).unwrap();
+    let digest = modpkg_ssri::from_data(&bytes, "sha512")
+        .unwrap()
+        .to_string();
+    let sri = modpkg_ssri::Integrity::parse(&digest).unwrap();
+    modpkg_cacache::write(&root.join("cache/_cacache"), &sri, &bytes).unwrap();
+    meta["integrity"] = json!(digest);
+    meta["resolved"] = json!(format!("https://registry.npmjs.org/{name}/-/{file}"));
+    meta
+}
+
+#[test]
+fn issue_8726_optional_peer_respects_locked_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"test-package","version":"1.0.0","devDependencies":{"linter":"1.0.0","hint":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"name":"test-package","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":pkg}});
+    for (name, meta) in [
+        (
+            "linter",
+            json!({"version":"1.0.0","dependencies":{"scanner":"1.0.0"}}),
+        ),
+        (
+            "scanner",
+            json!({"version":"1.0.0","peerDependencies":{"fetcher":"1.0.0"},"peerDependenciesMeta":{"fetcher":{"optional":true}}}),
+        ),
+        (
+            "hint",
+            json!({"version":"1.0.0","dependencies":{"fetcher":"^1.0.0"}}),
+        ),
+        ("fetcher", json!({"version":"1.1.0"})),
+    ] {
+        let mut entry = cached_package(root, name, meta);
+        entry["dev"] = json!(true);
+        lock["packages"][format!("node_modules/{name}")] = entry;
+    }
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    invoke(root, &["ci", "--no-audit"]);
+    assert_eq!(
+        read(root, "node_modules/fetcher/package.json")["version"],
+        "1.1.0"
+    );
+    assert_eq!(read(root, "package-lock.json"), lock);
+}
+
+fn dirty_workspaces(nested: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"project","workspaces":["workspace-a","workspace-b"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+    let second = if nested { "abbrev" } else { "lodash" };
+    let mut paths = vec![];
+    for (member, name, version) in [
+        ("workspace-a", "abbrev", "1.1.0"),
+        ("workspace-b", second, "1.1.1"),
+    ] {
+        let entry = json!({"name":member,"version":"1.0.0","dependencies":{(name):version}});
+        fs::create_dir(root.join(member)).unwrap();
+        fs::write(root.join(member).join("package.json"), entry.to_string()).unwrap();
+        lock["packages"][member] = entry;
+        lock["packages"][format!("node_modules/{member}")] = json!({"resolved":member,"link":true});
+        let location = if nested && member == "workspace-b" {
+            format!("{member}/node_modules/{name}")
+        } else {
+            format!("node_modules/{name}")
+        };
+        lock["packages"][&location] = cached_package(root, name, json!({"version":version}));
+        let path = root.join(&location);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            json!({"name":name,"version":version}).to_string(),
+        )
+        .unwrap();
+        fs::write(path.join("dirty"), "stale").unwrap();
+        paths.push((location, version));
+    }
+    let bytes = lock.to_string();
+    fs::write(root.join("package-lock.json"), &bytes).unwrap();
+    for args in [
+        vec!["ci", "--no-audit"],
+        vec!["ci", "--no-audit"],
+        vec!["install", "--no-audit"],
+    ] {
+        if args[0] == "install" {
+            fs::remove_dir_all(root.join("node_modules")).unwrap();
+            if nested {
+                fs::remove_dir_all(root.join("workspace-b/node_modules")).unwrap();
+            }
+            for (location, _) in &paths {
+                assert!(!root.join(location).exists());
+            }
+        }
+        invoke(root, &args);
+        for (location, version) in &paths {
+            let path = root.join(location);
+            assert!(!path.join("dirty").exists());
+            assert_eq!(read(&path, "package.json")["version"], *version);
+            assert_eq!(fs::read_to_string(path.join("test")).unwrap(), "test file");
+            fs::write(path.join("dirty"), "stale").unwrap();
+        }
+        if args[0] == "ci" {
+            assert_eq!(
+                fs::read_to_string(root.join("package-lock.json")).unwrap(),
+                bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn ci_removes_dirty_unhoisted_workspace_modules() {
+    dirty_workspaces(true);
+}
+
+#[test]
+fn ci_removes_dirty_hoisted_workspace_modules() {
+    dirty_workspaces(false);
+}

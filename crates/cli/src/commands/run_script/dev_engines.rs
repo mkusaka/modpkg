@@ -12,7 +12,7 @@ fn version(tool: &str, arg: &str) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 
-pub(super) fn check(pkg: &Value, force: bool, silent: bool) -> Result<(), String> {
+pub(crate) fn check(pkg: &Value, force: bool, silent: bool) -> Result<(), String> {
     let Some(wanted) = pkg.get("devEngines") else {
         return Ok(());
     };
