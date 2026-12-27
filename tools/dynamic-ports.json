@@ -754,5 +754,1271 @@
         "rust": "tests/consistent_resolve.rs::file_and_directory_paths"
       }
     ]
+  },
+  {
+    "crate": "npm-package-arg",
+    "file": "test/basic.js",
+    "line": 656,
+    "expression": "arg",
+    "revision": "e63b9418223a4aa7e5716e993369f2c15db74fee",
+    "cases": [
+      {
+        "name": "foo@1.2",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@~1.2",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "@foo/bar",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "@foo/bar@",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "@foo/bar@baz",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "@f fo o al/ a d s ;f",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@=v1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@npm:bar",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com/user/foo#0d7bd85a85fa2571fa532d2fc842ed099b236ad2",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com/user/foo#8e3a9b3579ab330238c06b761e7f1b5dc5b4ac6e5a96da4dd2fb3b7411009df8",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com/user/foo#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com/user/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com:user/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://mydomain.com:foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com:user/foo#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://mydomain.com:foo#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://mydomain.com:foo/bar#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://mydomain.com:1234#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://mydomain.com:1234/hey#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://mydomain.com:1234/hey",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://username:password@mydomain.com:1234/hey#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@github.com/user/foo#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com/user/foo#semver:^1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@notgithub.com:user/foo#semver:^1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@github.com/user/foo#semver:^1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+ssh://git@github.com:user/foo#semver:^1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "user/foo#semver:^1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "user/foo#path:dist",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "user/foo#1234::path:dist",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "user/foo#notimplemented:value",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git+file://path/to/repo#1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git://notgithub.com/user/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "@foo/bar@git+ssh://notgithub.com/user/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "git@npm:not-git",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "not-git@hostname.com:some/repo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "/path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "/path/to/foo.tar",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "/path/to/foo.tgz",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:path/to/foo.tar.gz",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:~/path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:/~/path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:/~path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:/.path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:./path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:/./path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file://./path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:../path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:/../path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file://../path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:///path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:/path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file://path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file:////path/to/foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "file://.",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "http://insecure.com/foo.tgz",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "https://server.com/foo.tgz",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@latest",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@ 1.2 ",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@ 1.2.3 ",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@1.2.3 ",
+        "rust": "tests/upstream.rs::basic"
+      },
+      {
+        "name": "foo@ 1.2.3",
+        "rust": "tests/upstream.rs::basic"
+      }
+    ]
+  },
+  {
+    "crate": "npm-package-arg",
+    "file": "test/windows.js",
+    "line": 102,
+    "expression": "c",
+    "revision": "e63b9418223a4aa7e5716e993369f2c15db74fee",
+    "cases": [
+      {
+        "name": "C:\\x\\y\\z",
+        "rust": "tests/upstream.rs::windows"
+      },
+      {
+        "name": "foo@C:\\x\\y\\z",
+        "rust": "tests/upstream.rs::windows"
+      },
+      {
+        "name": "foo@file:///C:\\x\\y\\z",
+        "rust": "tests/upstream.rs::windows"
+      },
+      {
+        "name": "foo@file://C:\\x\\y\\z",
+        "rust": "tests/upstream.rs::windows"
+      },
+      {
+        "name": "file:///C:\\x\\y\\z",
+        "rust": "tests/upstream.rs::windows"
+      },
+      {
+        "name": "file://C:\\x\\y\\z",
+        "rust": "tests/upstream.rs::windows"
+      },
+      {
+        "name": "foo@/foo/bar/baz",
+        "rust": "tests/upstream.rs::windows"
+      },
+      {
+        "name": "foo@git+file://C:\\x\\y\\z",
+        "rust": "tests/upstream.rs::windows"
+      }
+    ]
+  },
+  {
+    "crate": "npm-packlist",
+    "file": "test/package-json-directory-glob.js",
+    "line": 38,
+    "expression": "files",
+    "revision": "d1eed617b1ff1eedf5909efec7867aee385d0350",
+    "cases": [
+      {
+        "name": "folder",
+        "rust": "tests/upstream.rs::package_files"
+      },
+      {
+        "name": "folder/",
+        "rust": "tests/upstream.rs::package_files"
+      },
+      {
+        "name": "./folder/",
+        "rust": "tests/upstream.rs::package_files"
+      },
+      {
+        "name": "folder/**",
+        "rust": "tests/upstream.rs::package_files"
+      },
+      {
+        "name": "folder/**/*",
+        "rust": "tests/upstream.rs::package_files"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 169,
+    "expression": "non-semver version is the same",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "non-semver version is the same",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is the same",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is the same",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is the same",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is the same",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 174,
+    "expression": "semver version is not in range",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "semver version is not in range",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is not in range",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is not in range",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is not in range",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is not in range",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 191,
+    "expression": "semver version is in range",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "semver version is in range",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is in range",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is in range",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is in range",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "semver version is in range",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 196,
+    "expression": "returns the last failure",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "returns the last failure",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "returns the last failure",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "returns the last failure",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "returns the last failure",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "returns the last failure",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 229,
+    "expression": "missing name",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "missing name",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing name",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing name",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing name",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing name",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 237,
+    "expression": "invalid name",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "invalid name",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "invalid name",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "invalid name",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "invalid name",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "invalid name",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 33,
+    "expression": "change name if bundleDependencies is not present",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "change name if bundleDependencies is not present",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "change name if bundleDependencies is not present",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 40,
+    "expression": "dont array-ify if its an array already",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "dont array-ify if its an array already",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "dont array-ify if its an array already",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 47,
+    "expression": "handle bundledDependencies: true",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "handle bundledDependencies: true",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "handle bundledDependencies: true",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 57,
+    "expression": "handle bundleDependencies: true",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "handle bundleDependencies: true",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "handle bundleDependencies: true",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 67,
+    "expression": "handle bundleDependencies: true with no deps",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "handle bundleDependencies: true with no deps",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "handle bundleDependencies: true with no deps",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 76,
+    "expression": "handle bundleDependencies: false",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "handle bundleDependencies: false",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "handle bundleDependencies: false",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 86,
+    "expression": "handle bundleDependencies object",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "handle bundleDependencies object",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "handle bundleDependencies object",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 98,
+    "expression": "preserve a non-empty overrides object as-is",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "preserve a non-empty overrides object as-is",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "preserve a non-empty overrides object as-is",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 107,
+    "expression": "remove empty overrides object",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "remove empty overrides object",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "remove empty overrides object",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 116,
+    "expression": "remove overrides when set to null",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "remove overrides when set to null",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "remove overrides when set to null",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 125,
+    "expression": "remove overrides when set to a string",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "remove overrides when set to a string",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "remove overrides when set to a string",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 134,
+    "expression": "remove overrides when set to an array",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "remove overrides when set to an array",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "remove overrides when set to an array",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 143,
+    "expression": "remove overrides when set to false",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "remove overrides when set to false",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "remove overrides when set to false",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 152,
+    "expression": "no-op when overrides is absent",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "no-op when overrides is absent",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "no-op when overrides is absent",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 163,
+    "expression": "delete non-object scripts",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "delete non-object scripts",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "delete non-object scripts",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 172,
+    "expression": "delete non-string script targets",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "delete non-string script targets",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "delete non-string script targets",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 186,
+    "expression": "convert funding string to object",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "convert funding string to object",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "convert funding string to object",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 194,
+    "expression": "handle string when a name is set",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "handle string when a name is set",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "handle string when a name is set",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 201,
+    "expression": "delete string bin when no name",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "delete string bin when no name",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "delete string bin when no name",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 208,
+    "expression": "remove non-object bin",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "remove non-object bin",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "remove non-object bin",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 215,
+    "expression": "remove non-string bin values",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "remove non-string bin values",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "remove non-string bin values",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 227,
+    "expression": "directories.bin",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.bin",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "directories.bin",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 255,
+    "expression": "choose optional deps in conflict, removing empty dependencies",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "choose optional deps in conflict, removing empty dependencies",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "choose optional deps in conflict, removing empty dependencies",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 270,
+    "expression": "choose optional deps in conflict, leaving populated dependencies",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "choose optional deps in conflict, leaving populated dependencies",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "choose optional deps in conflict, leaving populated dependencies",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 286,
+    "expression": "do not create regular deps if only optional specified",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "do not create regular deps if only optional specified",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "do not create regular deps if only optional specified",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 299,
+    "expression": "set _id if name and version set",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "set _id if name and version set",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "set _id if name and version set",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 403,
+    "expression": "strip _fields",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "strip _fields",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "strip _fields",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 416,
+    "expression": "normalize bin",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "normalize bin",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "normalize bin",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 425,
+    "expression": "skipping steps",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "skipping steps",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      },
+      {
+        "name": "skipping steps",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/changes.rs::normalization_changes"
+      }
+    ]
   }
 ]

@@ -56,6 +56,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
                     | "long"
                     | "strict-allow-scripts"
                     | "package-lock"
+                    | "save"
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
                     | "dangerously-allow-all-scripts"

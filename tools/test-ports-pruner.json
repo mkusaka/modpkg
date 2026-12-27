@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/pruner.js", 25, "prune with actual tree", "tests/pruner.rs::prune_actual"],
+  ["arborist", "test/arborist/pruner.js", 33, "prune with lockfile", "tests/pruner.rs::prune_lockfile"],
+  ["arborist", "test/arborist/pruner.js", 41, "prune with lockfile with implicit optional peer dependencies", "tests/pruner.rs::prune_optional_peer"],
+  ["arborist", "test/arborist/pruner.js", 78, "prune with lockfile omit dev", "tests/pruner.rs::prune_lockfile"]
+]

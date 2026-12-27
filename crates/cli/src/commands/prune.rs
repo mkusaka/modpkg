@@ -3,9 +3,8 @@ use modpkg_arborist::Arborist;
 use modpkg_package_json::PackageJson;
 use std::path::Path;
 pub fn prune(args: &[String], json: bool) -> Result<(), String> {
-    let dry_run = args.iter().any(|arg| arg == "--dry-run");
-    let flags: Vec<_> = args.iter().filter(|s| *s != "--dry-run").cloned().collect();
-    let cfg = super::ci::config(&flags)?;
+    let cfg = super::ci::config(args)?;
+    let dry_run = cfg.get("dry-run") == Some("true");
     let pkg = PackageJson::load(Path::new("."))?;
     for field in [
         "dependencies",
@@ -21,6 +20,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     }
     let removed = Arborist::new(".")
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"))
+        .with_save(cfg.get("save") != Some("false") && cfg.get("package-lock") != Some("false"))
         .prune(super::ci::options(&cfg, false), dry_run)
         .map_err(|e| e.to_string())?;
     if json {

@@ -1,5 +1,5 @@
 //! Prune the actual tree using the same reachability and omission flags as reify.
-use crate::{Arborist, Error, Flags, ReifyOptions};
+use crate::{shrinkwrap::LockfileEditor, Arborist, Error, Flags, ReifyOptions, Tree};
 use std::{
     collections::HashSet,
     fs, io,
@@ -11,6 +11,50 @@ fn io_error(e: io::Error) -> Error {
 }
 
 impl Arborist {
+    /// Omission applies to disk only. Recompute reachability from the public
+    /// lock so an omitted dev tree survives even when it was never installed.
+    fn prune_lock(&self, root: &Path, actual: &Tree) -> Result<Option<LockfileEditor>, Error> {
+        let shrinkwrap = root.join("npm-shrinkwrap.json");
+        if !self.save || self.linked || shrinkwrap.try_exists().map_err(io_error)? {
+            return Ok(None);
+        }
+        // Link targets and stores need the full reifier's placement decisions.
+        let linked = |tree: &Tree| {
+            tree.inventory.iter().any(|(loc, node)| {
+                node.target.is_some()
+                    || node.is_in_store()
+                    || (!loc.is_empty() && !loc.starts_with("node_modules/"))
+                    || (loc.is_empty() && !node.package["workspaces"].is_null())
+            })
+        };
+        if linked(actual) {
+            return Ok(None);
+        }
+        let mut editor = LockfileEditor::load(root)?;
+        if !editor.loaded_from_disk || !matches!(editor.original_version, Some(2 | 3)) {
+            return Ok(None);
+        }
+        let lock = crate::Shrinkwrap::from_json(editor.data().clone())?;
+        let manifest = actual.root().map(|node| node.package.clone());
+        let tree = self.read_virtual(lock, manifest)?;
+        if linked(&tree) {
+            return Ok(None);
+        }
+        let mut changed = false;
+        for (loc, flags) in tree.calc_dep_flags(Flags::default()) {
+            if flags.extraneous && loc.starts_with("node_modules/") {
+                let detached = loc
+                    .match_indices("/node_modules/")
+                    .any(|(i, _)| tree.inventory.get(&loc[..i]).is_none());
+                if !detached {
+                    editor.delete(loc);
+                    changed = true;
+                }
+            }
+        }
+        Ok(changed.then_some(editor))
+    }
+
     /// Only operate on actual entries under the root node_modules. Linked source
     /// trees can be inspected, but are never themselves removal targets.
     pub fn prune(&self, options: ReifyOptions, dry_run: bool) -> Result<Vec<String>, Error> {
@@ -38,7 +82,14 @@ impl Arborist {
             removals.push(loc.to_owned());
         }
         removals.sort();
-        if dry_run || removals.is_empty() {
+        if dry_run {
+            return Ok(removals);
+        }
+        let lock = self.prune_lock(&root, &tree)?;
+        if removals.is_empty() {
+            if let Some(editor) = lock {
+                editor.save(None, None)?;
+            }
             return Ok(removals);
         }
         let mut targets = HashSet::new();
@@ -81,27 +132,36 @@ impl Arborist {
             paths.push(hidden);
         }
         paths.extend(targets);
-        retire(&root, &paths)?;
+        retire(&root, &paths, lock.as_ref())?;
         Ok(removals)
     }
 }
 
-fn retire(root: &Path, paths: &[PathBuf]) -> Result<(), Error> {
+fn retire(root: &Path, paths: &[PathBuf], lock: Option<&LockfileEditor>) -> Result<(), Error> {
     let trash = root.join(format!(".modpkg-prune-{}", std::process::id()));
     fs::create_dir(&trash).map_err(io_error)?;
-    for (i, path) in paths.iter().enumerate() {
-        if let Err(error) = fs::rename(path, trash.join(i.to_string())) {
-            for (j, previous) in paths[..i].iter().enumerate().rev() {
-                fs::rename(trash.join(j.to_string()), previous).map_err(|e| {
-                    Error::new(
-                        "EIO",
-                        format!("Rollback failed: {e}. Retired files at {}", trash.display()),
-                    )
-                })?;
-            }
-            fs::remove_dir(&trash).map_err(io_error)?;
-            return Err(io_error(error));
+    let mut moved = 0;
+    let result: Result<(), Error> = (|| {
+        for path in paths {
+            fs::rename(path, trash.join(moved.to_string())).map_err(io_error)?;
+            moved += 1;
         }
+        if let Some(editor) = lock {
+            editor.save(None, None)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        for (j, previous) in paths[..moved].iter().enumerate().rev() {
+            fs::rename(trash.join(j.to_string()), previous).map_err(|e| {
+                Error::new(
+                    "EIO",
+                    format!("Rollback failed: {e}. Retired files at {}", trash.display()),
+                )
+            })?;
+        }
+        fs::remove_dir(&trash).map_err(io_error)?;
+        return Err(error);
     }
     fs::remove_dir_all(&trash).map_err(io_error)
 }
