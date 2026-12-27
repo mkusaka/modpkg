@@ -1,7 +1,11 @@
 //! Ports of workspaces/config/lib/definitions/{index,definitions}.js.
 //! These are typed options for consumers, never a printable config listing.
 use serde_json::{Map, Value, json};
-use std::{io::IsTerminal, path::Path};
+use std::{
+    io::IsTerminal,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 type Options = Map<String, Value>;
 
 fn camel(key: &str) -> String {
@@ -26,7 +30,10 @@ fn list(raw: &Value) -> Vec<&str> {
         .collect()
 }
 fn comma_list(raw: &Value) -> Vec<&str> {
-    list(raw)
+    split_entries(list(raw))
+}
+fn split_entries<'a>(entries: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    entries
         .into_iter()
         .flat_map(|s| s.split(','))
         .map(str::trim)
@@ -114,15 +121,57 @@ fn search(flat: &mut Options, key: &str, value: &Value) {
 /// highest precedence. The caller controls which layers and secrets to pass.
 /// This function does not load files or change the process environment.
 pub fn flatten(obj: &mut Options, flat: &mut Options) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    flatten_at(obj, flat, now);
+}
+fn flatten_at(obj: &mut Options, flat: &mut Options, now: i64) {
     flatten_with(
         obj,
         flat,
         std::io::stdout().is_terminal(),
         std::io::stderr().is_terminal(),
         std::env::var("TERM").as_deref() != Ok("dumb"),
+        now,
     );
 }
-fn flatten_with(obj: &mut Options, flat: &mut Options, stdout: bool, stderr: bool, terminal: bool) {
+
+impl crate::Config {
+    /// Compile the highest priority repeated flag or npmrc list into unique
+    /// patterns. Preserve first appearance, including scoped names and globs.
+    pub fn min_release_age_exclude(&self) -> Vec<&str> {
+        let mut patterns = split_entries(
+            self.get_all("min-release-age-exclude")
+                .iter()
+                .map(String::as_str),
+        );
+        unique(&mut patterns);
+        patterns
+    }
+
+    /// Flatten a snapshot from defaults through CLI options. Relative release
+    /// ages become Unix timestamps in milliseconds. Explicit dates remain
+    /// strings. The result can include registry credentials and is not for display.
+    pub fn flat_at(&self, now_millis: i64) -> Options {
+        let mut flat = Options::new();
+        for layer in self.display_layers().into_values() {
+            let mut obj = layer.into_iter().collect();
+            flatten_at(&mut obj, &mut flat, now_millis);
+        }
+        flat
+    }
+}
+
+fn flatten_with(
+    obj: &mut Options,
+    flat: &mut Options,
+    stdout: bool,
+    stderr: bool,
+    terminal: bool,
+    now: i64,
+) {
     let mut omit = false;
     for key in obj.keys().cloned().collect::<Vec<_>>() {
         let key = key.as_str();
@@ -135,6 +184,24 @@ fn flatten_with(obj: &mut Options, flat: &mut Options, stdout: bool, stderr: boo
             }
             "access" if val == "private" => ("access", json!("restricted")),
             "allow-scripts" => ("allowScripts", json!(comma_list(val))),
+            "min-release-age" => {
+                if obj.contains_key("before") || val.is_null() {
+                    continue;
+                }
+                let Some(days) = val
+                    .as_f64()
+                    .or_else(|| val.as_str()?.parse().ok())
+                    .filter(|d| d.is_finite() && *d >= 0.0)
+                else {
+                    continue;
+                };
+                let cutoff = if days == 0.0 {
+                    Value::Null
+                } else {
+                    json!(now.saturating_sub((86_400_000.0 * days) as i64))
+                };
+                ("before", cutoff)
+            }
             "min-release-age-exclude" => {
                 let mut entries = comma_list(val);
                 unique(&mut entries);
@@ -311,6 +378,7 @@ mod tests {
                 out,
                 err,
                 true,
+                0,
             );
             assert_eq!(
                 Value::Object(flat),
@@ -346,6 +414,7 @@ mod tests {
                 tty,
                 tty,
                 terminal,
+                0,
             );
             assert_eq!(flat["progress"], expected);
         }

@@ -4,6 +4,7 @@ mod flatten;
 pub use flatten::flatten;
 mod env_replace;
 mod save;
+mod sources;
 pub use save::valid_option;
 mod nerf_dart;
 mod parse_field;
@@ -37,6 +38,7 @@ pub struct Config {
     display_env: Env,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
+    project_skip: Option<&'static str>,
     interpolated: BTreeSet<String>,
 }
 impl std::fmt::Debug for Config {
@@ -88,17 +90,18 @@ fn global_prefix(env: &Env) -> PathBuf {
             p.join(if cfg!(windows) { "node.exe" } else { "node" })
                 .is_file()
         });
+    prefix_from_node(node, env, cfg!(windows))
+}
+fn prefix_from_node(node: Option<PathBuf>, env: &Env, windows: bool) -> PathBuf {
     let prefix = node
         .map(|mut p| {
-            if !cfg!(windows) {
+            if !windows {
                 p.pop();
             }
             p
         })
         .unwrap_or_else(|| PathBuf::from("/usr/local"));
-    if !cfg!(windows)
-        && let Some(dest) = env.get("DESTDIR")
-    {
+    if !windows && let Some(dest) = env.get("DESTDIR") {
         return Path::new(dest).join(prefix.strip_prefix("/").unwrap_or(&prefix));
     }
     prefix
@@ -158,19 +161,19 @@ impl Config {
                     .filter(|(_, v)| v.contains("${"))
                     .map(|(key, _)| key.clone()),
             );
-            let mut layer = values
+            let layer = values
                 .iter()
                 .map(|(k, v)| (k.clone(), v.split("\n\n").map(|f| parse(k, f)).collect()))
                 .collect();
-            definitions::validate_policies(&mut layer, source)?;
-            config.layers.insert(source, layer);
+            config.insert_layer(source, layer)?;
         }
         let project = cwd.join(".npmrc");
         config.paths.insert(Source::Project, project.clone());
-        if config.get("global") != Some("true")
-            && config.get("location") != Some("global")
-            && config.get("userconfig").map(Path::new) != Some(&project)
-        {
+        if config.get("global") == Some("true") || config.get("location") == Some("global") {
+            config.project_skip = Some("(global mode enabled, ignored)");
+        } else if config.get("userconfig").map(Path::new) == Some(&project) {
+            config.project_skip = Some("(same as \"user\" config, ignored)");
+        } else {
             config.load_file(Source::Project, &project, env, parse)?;
         }
         let user = PathBuf::from(config.get("userconfig").unwrap());
@@ -188,6 +191,11 @@ impl Config {
             .unwrap()
             .insert("globalconfig".into(), vec![global.display().to_string()]);
         config.load_file(Source::Global, &global, env, parse)?;
+        let ignore_file = Path::new(config.get("prefix").unwrap()).join("etc/npmignore");
+        config.layers.get_mut(&Source::Default).unwrap().insert(
+            "global-ignore-file".into(),
+            vec![ignore_file.display().to_string()],
+        );
         if config.interpolated.contains("prefix") {
             config
                 .interpolated
@@ -202,6 +210,7 @@ impl Config {
         env: &Env,
         parse: impl Fn(&str, &str) -> String,
     ) -> Result<(), Error> {
+        self.check_file_source(source, path)?;
         let raw = match fs::read_to_string(path) {
             Ok(s) => s,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -246,9 +255,7 @@ impl Config {
                 layer.insert(key, vec![value]);
             }
         }
-        definitions::validate_policies(&mut layer, source)?;
-        self.layers.insert(source, layer);
-        Ok(())
+        self.insert_layer(source, layer)
     }
     pub fn source(&self, key: &str) -> Option<Source> {
         self.layers
@@ -310,5 +317,25 @@ impl Config {
     }
     pub fn offline(&self) -> bool {
         self.get("offline") == Some("true")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn node_prefix() {
+        let env = Env::new();
+        let prefix = Path::new("/path/to/nodejs");
+        assert_eq!(prefix_from_node(Some(prefix.into()), &env, true), prefix);
+        assert_eq!(
+            prefix_from_node(Some(prefix.join("bin")), &env, false),
+            prefix
+        );
+        let env = Env::from([("DESTDIR".into(), "/some/dest/dir".into())]);
+        assert_eq!(
+            prefix_from_node(Some(prefix.join("bin")), &env, false),
+            Path::new("/some/dest/dir/path/to/nodejs")
+        );
     }
 }

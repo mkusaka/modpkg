@@ -153,12 +153,6 @@ impl Config {
             std::io::stdout().is_terminal(),
             std::io::stderr().is_terminal(),
         ));
-        if let Some(prefix) = self.get("prefix") {
-            defaults.insert(
-                "global-ignore-file".into(),
-                json!(Path::new(prefix).join("etc/npmignore")),
-            );
-        }
         if let Some(home) = self
             .layers
             .get(&Source::Default)
