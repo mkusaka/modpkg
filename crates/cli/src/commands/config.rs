@@ -72,12 +72,99 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
     parse(args, true)
 }
 
+// Once a read-only action is known, apply npm's shorthands and nopt
+// boolean lookahead. Do not reinterpret operands of set, delete or edit.
+fn read_flag(
+    arg: &str,
+    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+    cli: &mut BTreeMap<String, String>,
+) -> Result<bool, String> {
+    let Some(flag) = arg.strip_prefix('-') else {
+        return Ok(false);
+    };
+    let flag = flag.strip_prefix('-').unwrap_or(flag);
+    let (name, inline) = flag
+        .split_once('=')
+        .map_or((flag, None), |(k, v)| (k, Some(v)));
+    let flag = match modpkg_cli::npx::npm_shorthand(name) {
+        [only] => only.trim_start_matches('-'),
+        ["--loglevel", level] if inline.is_none() => {
+            cli.insert("loglevel".into(), (*level).into());
+            return Ok(true);
+        }
+        [] if arg.starts_with("--") => name,
+        _ => return Ok(false),
+    };
+    let key = flag.strip_prefix("no-").unwrap_or(flag);
+    if matches!(flag, "location" | "prefix" | "registry" | "before") {
+        let value = inline
+            .or_else(|| iter.next().map(String::as_str))
+            .filter(|s| !s.is_empty() && !s.starts_with('-'))
+            .ok_or("EUSAGE: missing option value")?;
+        cli.insert(flag.into(), value.into());
+        return Ok(true);
+    }
+    if !matches!(
+        key,
+        "all"
+            | "audit"
+            | "bin-links"
+            | "description"
+            | "dry-run"
+            | "force"
+            | "fund"
+            | "global"
+            | "ignore-scripts"
+            | "json"
+            | "long"
+            | "offline"
+            | "package-lock"
+            | "package-lock-only"
+            | "parseable"
+            | "prefer-offline"
+            | "prefer-online"
+            | "read-only"
+            | "save"
+            | "save-bundle"
+            | "save-dev"
+            | "save-exact"
+            | "save-optional"
+            | "save-prod"
+            | "strict-npmrc"
+            | "unicode"
+            | "yes"
+    ) {
+        return Ok(false);
+    }
+    let value = inline.or_else(|| {
+        iter.next_if(|s| matches!(s.as_str(), "true" | "false"))
+            .map(String::as_str)
+    });
+    let enabled = match value {
+        Some("false") => false,
+        Some("true") | None => true,
+        _ => return Err("EUSAGE: expected a boolean config value".into()),
+    };
+    cli.insert(key.into(), (enabled == (flag == key)).to_string());
+    Ok(true)
+}
+
 fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), String> {
     let mut unknown = vec![];
     let mut cli = BTreeMap::new();
     let mut fields = Vec::new();
-    let mut iter = args.iter();
+    let mut iter = args.iter().peekable();
     while let Some(a) = iter.next() {
+        let action = fields.first().map(String::as_str);
+        if !validate && matches!(action, Some("get" | "list" | "ls")) {
+            if a == "--" {
+                fields.extend(iter.cloned());
+                break;
+            }
+            if read_flag(a, &mut iter, &mut cli)? {
+                continue;
+            }
+        }
         let Some(flag) = a.strip_prefix("--") else {
             fields.push(a.clone());
             continue;
@@ -462,7 +549,9 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
     match command.as_str() {
         "edit" if keys.is_empty() => return editor::edit(&cfg, location(&cfg)?),
         "fix" if keys.is_empty() => return fix::repair(&cfg),
-        "get" | "list" | "ls" if keys.is_empty() => return list(&cfg, json),
+        "get" | "list" | "ls" if keys.is_empty() => {
+            return list(&cfg, cfg.get("json") == Some("true"));
+        }
         "set" if !keys.is_empty() => return update(&cfg, keys, false),
         "delete" | "del" | "rm" if !keys.is_empty() => return update(&cfg, keys, true),
         "get" => {}

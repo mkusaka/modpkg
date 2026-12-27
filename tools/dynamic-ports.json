@@ -8870,5 +8870,286 @@
         "rust": "tests/reify_dry_run.rs::testing_bundledeps_empty"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/load-all-commands.js",
+    "line": 22,
+    "expression": "cmd",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "access",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "approve-scripts",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "audit",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "bugs",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "cache",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "ci",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "completion",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "config",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "dedupe",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "deny-scripts",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "deprecate",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "diff",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "dist-tag",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "docs",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "doctor",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "edit",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "exec",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "explain",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "explore",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "find-dupes",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "fund",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "get",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "help",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "help-search",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "init",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "install",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "install-ci-test",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "install-scripts",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "install-test",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "link",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "ll",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "login",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "logout",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "ls",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "org",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "outdated",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "owner",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "pack",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "patch",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "ping",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "pkg",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "prefix",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "profile",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "prune",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "publish",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "query",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "rebuild",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "repo",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "restart",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "root",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "run",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "sbom",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "search",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "set",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "stage",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "start",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "stop",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "team",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "test",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "token",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "trust",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "undeprecate",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "uninstall",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "unpublish",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "update",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "version",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "view",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      },
+      {
+        "name": "whoami",
+        "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+      }
+    ]
   }
 ]

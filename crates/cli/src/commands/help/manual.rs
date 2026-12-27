@@ -31,17 +31,19 @@ impl Page {
             .map(String::from)
             .map_err(|_| "Invalid documentation path".into())
     }
-    fn command(&self, viewer: &str) -> Command {
+    fn command(&self, viewer: &str) -> Result<Command, String> {
         if viewer == "woman" {
             let mut cmd = Command::new("emacsclient");
             // Serialize the path as a string literal, never as Lisp syntax.
-            let path = serde_json::to_string(&self.path.to_string_lossy()).unwrap();
+            // A lossy conversion could point the viewer at a different file.
+            let path = self.path.to_str().ok_or("Invalid UTF-8 manual path")?;
+            let path = serde_json::to_string(path).map_err(|e| e.to_string())?;
             cmd.arg("-e").arg(format!("(woman-find-file {path})"));
-            cmd
+            Ok(cmd)
         } else {
             let mut cmd = Command::new("man");
             cmd.arg(&self.path);
-            cmd
+            Ok(cmd)
         }
     }
 }
@@ -159,7 +161,7 @@ pub(super) fn show(topic: &str, section: Option<u8>, viewer: &str) -> Result<boo
         }
     } else {
         let status = page
-            .command(viewer)
+            .command(viewer)?
             .status()
             .map_err(|e| error(e.raw_os_error(), e.to_string()))?;
         if !status.success() {
@@ -222,7 +224,7 @@ mod tests {
             ("package.json", "package-json.5"),
             ("un*", "npm-uninstall.1"),
         ] {
-            let cmd = find(&list, None, topic).unwrap().command("man");
+            let cmd = find(&list, None, topic).unwrap().command("man").unwrap();
             assert_eq!(cmd.get_program(), "man");
             assert_eq!(cmd.get_args().len(), 1);
             assert!(Path::new(cmd.get_args().next().unwrap()).ends_with(name));
@@ -251,7 +253,8 @@ mod tests {
     fn optional_prefix() {
         let d = manuals();
         let list = pages(d.path());
-        let cmd = find(&list, None, "?(un)publish").unwrap().command("woman");
+        let page = find(&list, None, "?(un)publish").unwrap();
+        let cmd = page.command("woman").unwrap();
         assert_eq!(cmd.get_program(), "emacsclient");
         assert_eq!(cmd.get_args().len(), 2);
         assert_eq!(cmd.get_args().next().unwrap(), "-e");
@@ -267,6 +270,40 @@ mod tests {
         assert_eq!(Path::new(&selected), expected);
         assert!(expr.starts_with("(woman-find-file \"") && expr.ends_with("npm-unpublish.1\")"));
     }
+    #[test]
+    fn woman_path_is_one_quoted_argument() {
+        // Inspect the prepared argument vector without launching a viewer.
+        let page = Page {
+            path: PathBuf::from("C:\\Docs\\O'Reilly \"notes\"\n(café)\\npm-unpublish.1"),
+            section: 1,
+            name: "npm-unpublish".into(),
+        };
+        let command = page.command("woman").unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "-e");
+        assert_eq!(
+            args[1],
+            r#"(woman-find-file "C:\\Docs\\O'Reilly \"notes\"\n(café)\\npm-unpublish.1")"#
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn woman_does_not_replace_invalid_path_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::OsStr::from_bytes(b"/tmp/\xff/npm-unpublish.1");
+        let page = Page {
+            path: path.into(),
+            section: 1,
+            name: "npm-unpublish".into(),
+        };
+        let err = page.command("woman").unwrap_err();
+        assert_eq!(err, "Invalid UTF-8 manual path");
+        let man = page.command("man").unwrap();
+        assert_eq!(man.get_args().next(), Some(path));
+    }
+
     #[test]
     fn lower_section() {
         let d = fixture(&[

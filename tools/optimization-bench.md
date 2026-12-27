@@ -220,8 +220,8 @@ The standalone parser tests run with `python3 tools/test-bench-syscalls.py`.
 
 Use **Actions → Release I/O profiles → Run workflow** to measure one
 hosted runner (Ubuntu by default), or select `all` for the three OSes.
-This manual workflow builds only the release CLI. It does not dispatch the
-full compatibility matrix. Choose three or seven runs per condition.
+Updates on main to this workflow, its two profiling scripts or semver
+examples run all three platforms with three repeats and request Linux tracing. Choose three or seven runs per condition.
 Enable tracing for an additional Linux pass when strace is available.
 
 For a local run after `cargo build --locked --release --bin mod`:
@@ -232,14 +232,14 @@ python3 tools/bench-release.py target/release/mod --runs 3 --trace > profile.jso
 
 Use `mod.exe` on Windows. The untraced pass uses the same 12-package,
 three-archive fixture as the debug smoke job. Each runner's step log and
-job summary contain four JSON lines for default and serial operation with
+job summary contain six JSON lines for npm, default and serial operation with
 cold and offline caches. The optional trace adds four lines. Copy the
 JSONL block from the summary to retain raw samples. Each line includes
 the binary digest, OS, architecture, run identity, tracing status and
 original measurement. A skipped trace supplies a reason, never a zero
 count. Compare untraced timings on the same runner type and workload.
-The fixture measures native installs only. Use the Rust workflow's manual
-benchmark for a separate comparison with the pinned npm CLI.
+The local command above measures native installs only. Hosted comparisons
+also pass the pinned npm CLI to the wrapper.
 
 ### Comparing release binaries and the npm oracle
 

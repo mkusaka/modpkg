@@ -748,6 +748,32 @@ fn identity_is_required_without_signature_verification() {
     f.server.join().unwrap();
 }
 
+// Unlike the mismatched identity in test/registry.js:487, an ordinary
+// matching manifest can expose signature metadata without authenticating
+// it. Opting into verification must discard the unverified cached result.
+#[test]
+fn enabling_signature_checks_revalidates_cached_manifest() {
+    let keys = [public_key()];
+    let f = fixture("abbrev", "1.1.1", ABBREV, false, &[], |pack| {
+        let dist = &mut pack["versions"]["1.1.1"]["dist"];
+        dist["signatures"] = json!([{"keyid":KEY_ID,"sig":"nope"}]);
+    });
+    let mut source = RegistryFetcher::new(&f.config, "abbrev", "1.1.1", Some(&f.sri))
+        .unwrap()
+        .with_full_metadata();
+    let pkg = source.manifest().unwrap();
+    assert_eq!(pkg["_id"], "abbrev@1.1.1");
+    assert_eq!(pkg["_signatures"][0]["sig"], "nope");
+    assert!(source.signature_failure().is_none());
+    f.server.join().unwrap();
+    let mut checked = source.with_verification(&keys);
+    let error = checked.manifest().unwrap_err();
+    assert!(error.starts_with("EINTEGRITYSIGNATURE"), "{error}");
+    assert!(!error.contains("nope"));
+    assert_eq!(checked.signature_failure().unwrap().resolved, f.resolved);
+    assert_eq!(checked.resolve().unwrap_err(), error);
+}
+
 // pacote/test/registry.js:1525. Use the original abbrev archive, whose
 // digest is absent from the registry document and computed during extraction.
 #[test]

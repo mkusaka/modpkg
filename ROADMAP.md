@@ -29,7 +29,7 @@ test oracle. User-authored scripts may invoke tools of their choice.
 on d7d0175 reproduced the tree, hidden and public lock digests of e795ee0
 in 261 of 261 comparisons. The [script-enabled run on 22e7c0e](https://github.com/mkusaka/modpkg/actions/runs/52172761153)
 passed both real project jobs. The separate [platform replay](tools/platform-corpus.md)
-and [release benchmarks](tools/optimization-bench.md) are opt-in. Neither
+and [release benchmarks](tools/optimization-bench.md) run on harness changes or manual dispatch. Neither
 workflow counts as evidence until its measurements have been reviewed.
 
 [Run 52163461471](https://github.com/mkusaka/modpkg/actions/runs/52163461471)
@@ -282,6 +282,10 @@ npm, with 100 cold and zero warm requests. Median time increased from
 builds produced cold times ranging from 998 to 4,532 ms. Recheck release
 builds on an idle machine before drawing timing conclusions.
 
+The [semver predicate benchmarks](tools/semver-bench.md) compare direct
+range matching with constructing a Range, separating allocation counters
+from timed runs. Both paths must produce the same match counts.
+
 ### PERF-013 lockfile parsing
 
 Within one install, retain the original lockfile bytes and compare the
@@ -324,11 +328,15 @@ remain open.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,545 of 4,730, leaving 185 unmapped.
-289 dynamic sites have 3,035 reviewed cases tracked separately. The
+literal count is 4,546 of 4,730, leaving 184 unmapped.
+290 dynamic sites have 3,103 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
+The 68 command-loading cases check native dispatch, usage, descriptions,
+parameters and workspace metadata. JavaScript prototype and async-function
+reflection have no Rust equivalent. These checks do not establish that all
+documented options or completions run.
 The overlapping peer matrix currently covers 25 of 25 inputs. The selector matrix has
 158 local and 16 outdated inputs. Seven advisory inputs need a separate
 provider and remain pending. Strict patch rollback covers both

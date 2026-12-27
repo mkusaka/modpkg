@@ -12,6 +12,11 @@ fn failed_resolution_finishes_all_active_phases() {
     drop(guard);
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
-        ["idealTree:init", "idealTree:buildDeps", "idealTree"]
+        [
+            "idealTree:init",
+            "idealTree:#root",
+            "idealTree:buildDeps",
+            "idealTree"
+        ]
     );
 }

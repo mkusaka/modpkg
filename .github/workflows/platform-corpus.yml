@@ -1,5 +1,11 @@
 name: Platform installation comparison
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/platform-corpus.yml'
+      - 'tools/platform-corpus.py'
+      - 'tools/tree-parity.py'
   workflow_dispatch:
     inputs:
       platform:
@@ -18,7 +24,7 @@ jobs:
       matrix:
         os: >-
           ${{ fromJSON(
-            inputs.platform == 'both' && '["macos-latest","windows-latest"]' ||
+            (github.event_name == 'push' || inputs.platform == 'both') && '["macos-latest","windows-latest"]' ||
             inputs.platform == 'macos-latest' && '["macos-latest"]' ||
             '["windows-latest"]'
           ) }}

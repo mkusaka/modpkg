@@ -172,7 +172,11 @@ impl<'a> RemoteFetcher<'a> {
     pub fn packument(&mut self, tag: &str) -> Result<Value, String> {
         let mut doc = self.manifest()?.clone();
         let version = doc["version"].as_str().unwrap().to_owned();
-        doc["dist"] = serde_json::json!({"tarball":doc["_resolved"],"integrity":doc["_integrity"]});
+        // pacote/lib/remote.js delegates this display record to FileFetcher.
+        // Keep _resolved as the actual HTTP URL for extraction and policy.
+        let resolved = doc["_resolved"].as_str().ok_or("Missing remote URL")?;
+        let tarball = format!("file:{resolved}");
+        doc["dist"] = serde_json::json!({"tarball":tarball,"integrity":doc["_integrity"]});
         Ok(
             serde_json::json!({"name":doc["name"],"dist-tags":{(tag):&version},"versions":{(version):doc}}),
         )

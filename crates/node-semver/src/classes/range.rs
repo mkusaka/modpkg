@@ -1,11 +1,11 @@
-use crate::internal::lrucache::LruCache;
+use crate::internal::{constants::whitespace, lrucache::LruCache};
 use crate::{
     Comparator,
     Error::{self, InvalidRange},
     Options, SemVer,
     classes::{comparator::split_operator, semver::number},
 };
-use std::{cell::RefCell, fmt, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, fmt, sync::Arc};
 type Group = Arc<[Comparator]>;
 type Cache = LruCache<(Options, Arc<str>), Group>;
 thread_local! {
@@ -17,9 +17,13 @@ fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
     if raw.len() > 1024 {
         return parse_range(raw, options).map(Arc::from);
     }
-    let key = (options, Arc::from(raw));
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
+        // Packument scans commonly test many versions against one spec.
+        if let Some(group) = cache.recent_if(|(o, key)| *o == options && key.as_ref() == raw) {
+            return Ok(group.clone());
+        }
+        let key = (options, Arc::from(raw));
         if let Some(group) = cache.get(&key) {
             return Ok(group.clone());
         }
@@ -27,6 +31,44 @@ fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
         cache.set(key, Some(group.clone()));
         Ok(group)
     })
+}
+
+// Preserve npm's ECMAScript trim + whitespace collapse. A normalized
+// comparator or comparator list can borrow the input, even after trimming.
+fn normalize(input: &str) -> Cow<'_, str> {
+    let s = input.trim_matches(whitespace);
+    let mut space = false;
+    for c in s.chars() {
+        if whitespace(c) && (c != ' ' || space) {
+            let mut raw = String::with_capacity(s.len());
+            for part in s.split(whitespace).filter(|part| !part.is_empty()) {
+                if !raw.is_empty() {
+                    raw.push(' ');
+                }
+                raw.push_str(part);
+            }
+            return Cow::Owned(raw);
+        }
+        space = c == ' ';
+    }
+    Cow::Borrowed(s)
+}
+
+fn null_set(c: &Comparator) -> bool {
+    c.operator == "<"
+        && c.semver
+            .as_ref()
+            .is_some_and(|v| v.core() == [0, 0, 0] && v.prerelease == ["0"])
+}
+
+fn test_group(group: &[Comparator], v: &SemVer, options: Options) -> bool {
+    group.iter().all(|c| c.test(v))
+        && (options.include_prerelease
+            || v.prerelease.is_empty()
+            || group
+                .iter()
+                .filter_map(|c| c.semver.as_ref())
+                .any(|target| !target.prerelease.is_empty() && target.core() == v.core()))
 }
 
 #[derive(Debug, Clone)]
@@ -50,16 +92,9 @@ impl Range {
     }
     pub fn parse_with(s: &str, options: Options) -> Result<Self, Error> {
         let mut set = Vec::new();
-        let raw = s
-            .split(crate::internal::constants::whitespace)
-            .filter(|v| !v.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let raw = normalize(s).into_owned();
         for group in raw.split("||") {
-            let group = parsed_group(
-                group.trim_matches(crate::internal::constants::whitespace),
-                options,
-            )?;
+            let group = parsed_group(group.trim_matches(whitespace), options)?;
             if !group.is_empty() {
                 set.push(group);
             }
@@ -70,8 +105,8 @@ impl Range {
         if set.len() > 1 {
             if let Some(any) = set.iter().find(|g| g[0].semver.is_none()) {
                 set = vec![any.clone()];
-            } else if set.iter().any(|g| g[0].to_string() != "<0.0.0-0") {
-                set.retain(|g| g[0].to_string() != "<0.0.0-0");
+            } else if set.iter().any(|g| !null_set(&g[0])) {
+                set.retain(|g| !null_set(&g[0]));
             } else {
                 set.truncate(1);
             }
@@ -84,14 +119,17 @@ impl Range {
         })
     }
     pub fn test(&self, v: &SemVer) -> bool {
-        self.set.iter().any(|g| {
-            g.iter().all(|c| c.test(v))
-                && (self.options.include_prerelease
-                    || v.prerelease.is_empty()
-                    || g.iter()
-                        .filter_map(|c| c.semver.as_ref())
-                        .any(|target| !target.prerelease.is_empty() && target.core() == v.core()))
-        })
+        self.set.iter().any(|g| test_group(g, v, self.options))
+    }
+
+    // Boolean callers do not need an owned raw string, group vector or
+    // display cache. Keep the full constructor for union simplification.
+    pub(crate) fn test_spec(spec: &str, v: &SemVer, options: Options) -> bool {
+        if spec.contains("||") {
+            return Self::parse_with(spec, options).is_ok_and(|range| range.test(v));
+        }
+        parsed_group(&normalize(spec), options)
+            .is_ok_and(|group| !group.is_empty() && test_group(&group, v, options))
     }
     pub fn try_intersects(&self, other: Option<&Self>) -> Result<bool, Error> {
         Ok(self.intersects(other.ok_or(Error::MissingRange)?))
@@ -356,11 +394,7 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
             continue;
         }
         let c = Comparator::parse_with(&s, o)?;
-        if c.operator == "<"
-            && c.semver
-                .as_ref()
-                .is_some_and(|v| v.core() == [0, 0, 0] && v.prerelease == ["0"])
-        {
+        if null_set(&c) {
             return Ok(vec![c]);
         }
         if !out.contains(&c) {
@@ -411,7 +445,6 @@ impl Range {
         input: impl Into<RangeInput<'a>>,
         options: Options,
     ) -> Result<std::borrow::Cow<'a, Self>, Error> {
-        use std::borrow::Cow;
         match input.into() {
             RangeInput::Parsed(r) if r.options == options => Ok(Cow::Borrowed(r)),
             RangeInput::Parsed(r) => Self::parse_with(&r.raw, options).map(Cow::Owned),
@@ -422,6 +455,67 @@ impl Range {
                 formatted: Default::default(),
                 options,
             })),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warm_checks_borrow_the_spec_and_reuse_the_same_key() {
+        let options = Options::default();
+        let spec = ">=1.2.0 <2.0.0";
+        let key = || {
+            CACHE.with(|cache| {
+                let cache = cache.borrow();
+                let (o, raw) = cache.recent_key().unwrap();
+                assert_eq!(*o, options);
+                assert_eq!(raw.as_ref(), spec);
+                Arc::clone(raw)
+            })
+        };
+        assert!(matches!(normalize(spec), Cow::Borrowed(_)));
+        assert!(crate::satisfies("1.3.0", spec));
+        let original = key();
+        for _ in 0..1024 {
+            assert!(crate::satisfies("1.9.1", spec));
+            assert!(!crate::satisfies("2.0.0", spec));
+        }
+        assert!(Arc::ptr_eq(&original, &key()));
+    }
+
+    #[test]
+    fn predicate_matches_constructed_ranges_in_every_mode() {
+        let specs = [
+            "", "*", "^1", "1.2.3+build", "01.02.03", "v1.2.3", "invalid",
+            ">1.1.0 invalid", "1.0 - 2.0", "~> 1.2", ">=1.2.3-rc.1 <2",
+            "\u{feff}>=1.2.0\u{2003}\t \r\n<2\u{a0}", "<0.0.0-0 || ^1",
+            "1 || *", "<0.0.0-0 || <0.0.0-0", "<0.0.0-0.1 || ^2",
+        ];
+        for loose in [false, true] {
+            for include_prerelease in [false, true] {
+                let opts = Options { loose, include_prerelease };
+                for spec in specs {
+                    let raw = spec.split(whitespace).filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>().join(" ");
+                    assert_eq!(normalize(spec).as_ref(), raw.as_str());
+                    let range = Range::parse_with(spec, opts);
+                    for version in [
+                        "invalid", "0.0.0-0", "1.2.3-rc.2", "1.2.3", "1.3.0-beta", "02.0.0", "2.0.1",
+                    ] {
+                        let expected = range.as_ref().is_ok_and(|r| {
+                            SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v))
+                        });
+                        assert_eq!(
+                            crate::satisfies_with(version, spec, opts),
+                            expected,
+                            "{version} {spec:?} {opts:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

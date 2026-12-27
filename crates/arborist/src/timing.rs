@@ -1,5 +1,6 @@
 //! Scoped observers for Arborist operations on the calling thread.
 use std::{
+    borrow::Cow,
     cell::RefCell,
     rc::Rc,
     time::{Duration, Instant},
@@ -28,7 +29,7 @@ impl Drop for Guard {
 }
 
 pub(crate) struct Span {
-    name: &'static str,
+    name: Cow<'static, str>,
     start: Instant,
     listener: Listener,
 }
@@ -37,15 +38,30 @@ pub(crate) struct Span {
 pub(crate) fn start(name: &'static str) -> Option<Span> {
     let listener = LISTENERS.with(|stack| stack.borrow().last().cloned())?;
     Some(Span {
-        name,
+        name: Cow::Borrowed(name),
         start: Instant::now(),
         listener,
     })
 }
 
+/// Delay formatting node paths until there is an active listener.
+pub(crate) fn start_node(phase: &'static str, location: &str) -> Option<Span> {
+    let mut span = start(phase)?;
+    let label = if location.is_empty() { "#root" } else { location };
+    span.name = Cow::Owned(format!("{phase}:{label}"));
+    Some(span)
+}
+
+/// The listener stays on the caller thread. Pool workers record only
+/// durations, which are delivered to this observer in job order.
+pub(crate) fn extraction_reporter() -> Option<impl Fn(&str, Duration)> {
+    let listener = LISTENERS.with(|stack| stack.borrow().last().cloned())?;
+    Some(move |location: &str, elapsed| listener(&format!("reifyNode:{location}"), elapsed))
+}
+
 impl Drop for Span {
     fn drop(&mut self) {
-        (self.listener)(self.name, self.start.elapsed());
+        (self.listener)(&self.name, self.start.elapsed());
     }
 }
 

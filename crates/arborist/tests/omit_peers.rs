@@ -1,6 +1,6 @@
 //! npm/cli workspaces/arborist/test/arborist/reify.js:268 (ISC).
 //! Locations from testing-peer-deps, metadata from the pinned registry mocks.
-//! This covers the graph and filesystem assertions, not the JS timer snapshot.
+//! Check graph and filesystem assertions plus per-package extraction timings.
 use modpkg_arborist::{Arborist, Flags, ReifyOptions};
 use serde_json::{json, Value};
 use std::fs;
@@ -47,7 +47,17 @@ fn omit_nested_and_direct_peers() {
             })
             .unwrap();
         drop(guard);
-        let phases: Vec<_> = rx.try_iter().collect();
+        let (mut nodes, phases): (Vec<_>, Vec<_>) = rx
+            .try_iter()
+            .partition(|phase| phase.starts_with("reifyNode:"));
+        let mut expected: Vec<_> = packages
+            .iter()
+            .filter(|(loc, entry)| !loc.is_empty() && (!omit || entry["peer"] != true))
+            .map(|(location, _)| format!("reifyNode:{location}"))
+            .collect();
+        expected.sort();
+        nodes.sort();
+        assert_eq!(nodes, expected);
         assert_eq!(
             phases,
             ["reify:createSparse", "reify:unpack", "reify:build", "reify"]

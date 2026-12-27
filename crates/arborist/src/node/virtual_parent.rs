@@ -27,6 +27,39 @@ impl SubtreeSplit<'_> {
     }
 }
 
+/// The temporary root of a link removed from its installed parent. Until
+/// its target joins it, the link occupies the empty location in a separate
+/// inventory. Like SubtreeSplit this is a staged graph edit, not a disk move.
+pub struct LinkRootSplit<'a> {
+    owner: &'a mut Tree,
+    remaining: Tree,
+    pending: Inventory,
+    realpath: String,
+}
+
+impl LinkRootSplit<'_> {
+    pub fn remaining(&self) -> &Tree {
+        &self.remaining
+    }
+
+    pub fn inventory(&self) -> &Inventory {
+        &self.pending
+    }
+
+    pub fn realpath(&self) -> &str {
+        &self.realpath
+    }
+
+    /// Once the target has the same root, it replaces the unresolved
+    /// link at location "". Keep all its children and their relative links.
+    /// If rebasing would leave an outgoing link, publish neither change.
+    pub fn adopt_target(mut self) -> Result<Tree, Error> {
+        let branch = self.remaining.detach_subtree(&self.realpath)?.commit();
+        self.owner.inventory = self.remaining.inventory;
+        Ok(branch)
+    }
+}
+
 fn suffix<'a>(path: &'a str, base: &str) -> Option<&'a str> {
     let tail = path.strip_prefix(base)?;
     if tail.is_empty() {
@@ -93,6 +126,43 @@ impl Tree {
     pub fn resolve_parent_of(&self, location: &str) -> Option<&Node> {
         self.parent_of(location)
             .or_else(|| self.fs_parent_of(location))
+    }
+
+    /// Model assigning null to the parent of an installed link. Preserve
+    /// the original target in the source graph until it is explicitly moved.
+    pub fn detach_link_root(&mut self, location: &str) -> Result<LinkRootSplit<'_>, Error> {
+        check_base(location)?;
+        let invalid = || Error::new("EINVALIDLOCATION", location);
+        let link = self.link(location).ok_or_else(invalid)?;
+        let realpath = link.target().location.clone();
+        check_base(&realpath)?;
+        if self.is_workspace(link.node())
+            || self.is_project_root(link.target())
+            || self.is_workspace(link.target())
+            || self.parent_of(location).is_none()
+        {
+            return Err(invalid());
+        }
+        let mut pending = Inventory::default();
+        pending.add(Node::new("", serde_json::json!({"name":link.node().name}))?);
+        let mut outside = self.inventory.empty_sibling();
+        for (path, node) in self.inventory.iter() {
+            if path == location {
+                continue;
+            }
+            if suffix(path, location).is_some() || node.target.as_deref() == Some(location) {
+                return Err(invalid());
+            }
+            outside.add(node.clone());
+        }
+        let mut remaining = Tree::from_inventory(outside, self.legacy_peer_deps);
+        remaining.reload_edges()?;
+        Ok(LinkRootSplit {
+            owner: self,
+            remaining,
+            pending,
+            realpath,
+        })
     }
 
     /// Take a node and its physical descendants out of this inventory.

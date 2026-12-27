@@ -14,10 +14,7 @@ pub fn satisfies(s: &str, r: &str) -> bool {
     satisfies_with(s, r, Options::default())
 }
 pub fn satisfies_with(s: &str, r: &str, o: Options) -> bool {
-    match (SemVer::parse_with(s, o), Range::parse_with(r, o)) {
-        (Ok(v), Ok(range)) => range.test(&v),
-        _ => false,
-    }
+    SemVer::parse_with(s, o).is_ok_and(|v| Range::test_spec(r, &v, o))
 }
 
 mod diff;

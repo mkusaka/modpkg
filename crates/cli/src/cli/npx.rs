@@ -200,7 +200,7 @@ pub fn normalize(args: &[String]) -> Invocation {
 }
 
 // npm and npx deliberately assign different meanings to -p and -n.
-fn npm_shorthand(key: &str) -> &'static [&'static str] {
+pub fn npm_shorthand(key: &str) -> &'static [&'static str] {
     match key {
         "p" => &["--parseable"],
         "n" => &["--no-yes"],

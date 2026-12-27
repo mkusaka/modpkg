@@ -10,6 +10,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn serial(
+    jobs: &[(&Node, PathBuf)],
+    mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+) -> Vec<Result<(), Error>> {
+    jobs.iter()
+        .map(|(node, path)| {
+            let _span = crate::timing::start_node("reifyNode", &node.location);
+            extract(node, path)
+        })
+        .collect()
+}
+
 pub(super) struct Scheduler {
     ceiling: usize,
     workers: usize,
@@ -52,11 +64,12 @@ impl Scheduler {
         extract: &(impl Fn(&Node, &Path) -> Result<(), Error> + Sync),
     ) -> Vec<Result<(), Error>> {
         if jobs.len() <= 1 || self.ceiling == 1 {
-            return jobs
-                .iter()
-                .map(|(node, path)| extract(node, path))
-                .collect();
+            return serial(jobs, extract);
         }
+        let report = crate::timing::extraction_reporter();
+        let timings = report
+            .as_ref()
+            .map(|_| (0..jobs.len()).map(|_| OnceLock::new()).collect::<Vec<_>>());
         let next = AtomicUsize::new(0);
         let results: Vec<_> = (0..jobs.len()).map(|_| OnceLock::new()).collect();
         let run = || loop {
@@ -64,7 +77,15 @@ impl Scheduler {
             let Some((node, path)) = jobs.get(index) else {
                 break;
             };
-            let _ = results[index].set(extract(node, path));
+            let result = if let Some(times) = &timings {
+                let start = Instant::now();
+                let result = extract(node, path);
+                let _ = times[index].set(start.elapsed());
+                result
+            } else {
+                extract(node, path)
+            };
+            let _ = results[index].set(result);
         };
         let started = Instant::now();
         let launching = std::thread::scope(|scope| {
@@ -88,6 +109,13 @@ impl Scheduler {
             launching
         });
         self.observe(jobs.len(), launching, started.elapsed());
+        if let (Some(report), Some(times)) = (report, timings) {
+            for ((node, _), slot) in jobs.iter().zip(times) {
+                if let Some(elapsed) = slot.into_inner() {
+                    report(&node.location, elapsed);
+                }
+            }
+        }
         results
             .into_iter()
             .map(|slot| {
@@ -143,6 +171,42 @@ mod tests {
             result.unwrap();
         }
         assert_eq!(expected.load(Ordering::Relaxed), jobs.len());
+    }
+
+    #[test]
+    fn parallel_timings_return_to_the_owner_in_job_order_including_errors() {
+        let owner = std::thread::current().id();
+        let (send, recv) = std::sync::mpsc::channel();
+        let listener = crate::timing::listen(move |name, _| {
+            assert_eq!(std::thread::current().id(), owner);
+            send.send(name.to_owned()).unwrap();
+        });
+        let nodes: Vec<_> = ["a", "b", "c", "d"]
+            .into_iter()
+            .map(|name| Node::new(&format!("node_modules/{name}"), serde_json::json!({})).unwrap())
+            .collect();
+        let jobs: Vec<_> = nodes
+            .iter()
+            .map(|node| (node, PathBuf::from(&node.location)))
+            .collect();
+        let results = Scheduler::new(3).run(&jobs, &|node, _| {
+            if node.name == "c" {
+                Err(Error::new("EFETCH", "c"))
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(results[2].as_ref().unwrap_err().code, "EFETCH");
+        drop(listener);
+        assert_eq!(
+            recv.try_iter().collect::<Vec<_>>(),
+            [
+                "reifyNode:node_modules/a",
+                "reifyNode:node_modules/b",
+                "reifyNode:node_modules/c",
+                "reifyNode:node_modules/d",
+            ]
+        );
     }
 
     #[test]

@@ -939,7 +939,7 @@ impl Arborist {
         let mut tree = self.frozen_tree_with_options(options)?;
         self.hydrate_linked_bundles(&mut tree, options, &mut extract)?;
         self.install_tree(tree, options, InstallMode::Frozen, 1, |jobs| {
-            jobs.iter().map(|(n, d)| extract(n, d)).collect()
+            scheduler::serial(jobs, &mut extract)
         })
         .map(|(tree, _)| tree)
     }
@@ -952,7 +952,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         self.validate_ideal(&tree, options)?;
         self.install_tree(tree, options, InstallMode::Fresh, 1, |jobs| {
-            jobs.iter().map(|(n, d)| extract(n, d)).collect()
+            scheduler::serial(jobs, &mut extract)
         })
         .map(|(tree, _)| tree)
     }
@@ -967,7 +967,7 @@ impl Arborist {
     ) -> Result<(Tree, bool), Error> {
         self.validate_ideal(&tree, options)?;
         self.install_tree(tree, options, InstallMode::Incremental, 1, |jobs| {
-            jobs.iter().map(|(n, d)| extract(n, d)).collect()
+            scheduler::serial(jobs, &mut extract)
         })
     }
 

@@ -18,6 +18,18 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
             by_age: BTreeMap::new(),
         }
     }
+    // A hit at the newest position cannot change eviction order. Check
+    // that key by reference before constructing an owned lookup key.
+    pub(crate) fn recent_key(&self) -> Option<&K> {
+        self.by_age.last_key_value().map(|(_, key)| key)
+    }
+    pub(crate) fn recent_if(&self, matches: impl FnOnce(&K) -> bool) -> Option<&V> {
+        let key = self.recent_key()?;
+        if !matches(key) {
+            return None;
+        }
+        self.by_key.get(key).map(|(_, value)| value)
+    }
     pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
         let (age, value) = self.by_key.get_mut(key)?;
         self.by_age.remove(age);
@@ -46,6 +58,24 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn newest_lookup_only_matches_the_last_live_entry() {
+        let mut c = LruCache::new();
+        for i in 0..MAX {
+            c.set(i, Some(i));
+        }
+        assert_eq!(c.recent_if(|k| *k == 0), None);
+        assert_eq!(c.get(&0), Some(&0));
+        for _ in 0..MAX {
+            assert_eq!(c.recent_if(|k| *k == 0), Some(&0));
+        }
+        c.set(MAX, Some(MAX));
+        assert_eq!(c.get(&1), None);
+        assert_eq!(c.recent_if(|k| *k == MAX), Some(&MAX));
+        c.set(MAX, None);
+        assert_eq!(c.recent_if(|k| *k == 0), Some(&0));
+    }
+
     #[test]
     fn basic_cache_operation() {
         let mut c = LruCache::new();

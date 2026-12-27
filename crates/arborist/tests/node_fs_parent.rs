@@ -195,7 +195,12 @@ fn replacement_evicts_all_physical_children_and_adopts_remote_parent() {
     assert!(tree.parent_of(target).is_none());
     let pkg = json!({"name":"a","version":"1.2.3"});
     tree.inventory.add(Node::new(parent, pkg).unwrap());
-    assert!(tree.set_link_target(parent, Some(target)).is_err());
+    let error = tree.set_link_target(parent, Some(target)).unwrap_err();
+    assert_eq!(error.code, "EINVALIDLOCATION");
+    assert_eq!(
+        error.message,
+        format!("cannot set target on non-Link Nodes: {parent}")
+    );
     assert_eq!(tree.parent_of(target), tree.inventory.get(parent));
     assert!(tree.fs_parent_of(target).is_none());
     tree.check_tree(std::path::Path::new("project"), "", true, true)
@@ -257,4 +262,84 @@ fn a_new_physical_ancestor_adopts_only_its_own_descendants() {
     let other = DetachedNode::new(Some(outside), None, json!({})).unwrap();
     let err = other.attach_fs(&mut tree, project, "").unwrap_err();
     assert_eq!(err.message, "setting fsParent improperly");
+}
+
+// npm/cli workspaces/arborist/test/node.js:438. Move the link's subtree
+// through its filesystem and package parents before detaching the link.
+#[test]
+fn link_root_adopts_the_original_relocated_target() {
+    let mut tree = graph();
+    let packages = tree.reparent_fs("packages", LINK).unwrap();
+    let child = tree.reparent_fs("linkchild", THIRD).unwrap();
+    assert_eq!(child, format!("{packages}/link3/linkchild"));
+    {
+        let split = tree.detach_subtree("link-target").unwrap();
+        assert!(split.remaining().link(LINK).is_none());
+        missing(split.detached(), "", "a");
+        missing(split.detached(), "node_modules/kid", "a");
+    }
+    check_target(&tree, "link-target");
+    let nested = tree.reparent_fs("link-target", SECOND).unwrap();
+    check_target(&tree, &nested);
+    let moved = tree.reparent(&nested, SECOND).unwrap();
+    check_target(&tree, &moved);
+    assert_eq!(moved, format!("{SECOND}/node_modules/link-target"));
+
+    let split = tree.detach_link_root(LINK).unwrap();
+    assert!(split.remaining().inventory.get(LINK).is_none());
+    assert!(split.remaining().inventory.get(&moved).is_some());
+    missing(split.remaining(), "", "link");
+    let pending = split.inventory().get("").unwrap();
+    assert!(split.inventory().has(pending));
+    assert_eq!(split.inventory().iter().len(), 1);
+    assert_eq!(pending.name, "link");
+    assert!(pending.target.is_none());
+    assert_eq!(split.realpath(), moved);
+
+    let mut branch = split.adopt_target().unwrap();
+    let root = branch.root().unwrap();
+    assert_eq!(root.package_name(), "link");
+    assert_eq!(root.version(), "1.2.3");
+    assert!(std::ptr::eq(root, branch.inventory.get("").unwrap()));
+    assert_eq!(branch.parent_of("node_modules/kid"), Some(root));
+    assert_eq!(branch.fs_parent_of("packages"), Some(root));
+    assert!(tree.inventory.get(&moved).is_none());
+    missing(&tree, "", "link");
+    missing(&tree, SECOND, "link");
+    missing(&branch, "", "a");
+    let packages = branch.detach_subtree("packages").unwrap().commit();
+    assert_eq!(packages.root().unwrap().name, "packages");
+    assert_eq!(packages.fs_parent_of("link3"), packages.root());
+    assert_eq!(
+        packages.fs_parent_of("link3/linkchild"),
+        packages.inventory.get("link3")
+    );
+    assert!(branch.inventory.get("packages").is_none());
+}
+
+#[test]
+fn abandoned_or_invalid_link_root_moves_are_atomic() {
+    let mut tree = graph();
+    let before = tree.lockfile_v3().unwrap();
+    for location in ["", "../escape", "node_modules/a", "missing"] {
+        assert!(tree.detach_link_root(location).is_err());
+    }
+    drop(tree.detach_link_root(LINK).unwrap());
+    assert_eq!(tree.lockfile_v3().unwrap(), before);
+
+    let target = tree.inventory.get("node_modules/a").unwrap();
+    let location = "link-target/node_modules/back";
+    let mut link = Node::new(location, target.package.clone()).unwrap();
+    link.target = Some(target.location.clone());
+    tree.inventory.add(link);
+    tree.reload_edges().unwrap();
+    let before = tree.lockfile_v3().unwrap();
+    let split = tree.detach_link_root(LINK).unwrap();
+    assert_eq!(split.adopt_target().unwrap_err().code, "EINVALIDLOCATION");
+    assert_eq!(tree.lockfile_v3().unwrap(), before);
+    check_target(&tree, "link-target");
+    assert_eq!(
+        tree.link(location).unwrap().target().location,
+        "node_modules/a"
+    );
 }

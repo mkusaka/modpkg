@@ -12,14 +12,22 @@ fn all_commands_render_pinned_usage_offline() {
     let dir = tempfile::tempdir().unwrap();
     let mut params = 0;
     let mut workspaces = 0;
-    for (name, metadata) in topics.iter().chain(&groups) {
+    let mut no_params = 0;
+    let mut loaded = std::collections::BTreeSet::new();
+    for row in include_str!("fixtures/command-list.tsv").lines() {
+        let (name, target) = row.split_once('\t').unwrap();
+        if name != target {
+            continue;
+        }
+        assert!(loaded.insert(name), "{name}");
+        let metadata = topics.get(name).or_else(|| groups.get(name)).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(dir.path())
             .env("HOME", dir.path())
             .env("USERPROFILE", dir.path())
             .env("npm_config_offline", "true")
             .env("npm_config_registry", "http://127.0.0.1:1/")
-            .args([name.as_str(), "--usage"])
+            .args([name, "--usage"])
             .output()
             .unwrap();
         assert!(out.status.success(), "{name}: {out:?}");
@@ -51,6 +59,7 @@ fn all_commands_render_pinned_usage_offline() {
             }
             option.rsplit('|').next()?.strip_prefix("--")
         });
+        no_params += usize::from(metadata[2].as_array().unwrap().is_empty());
         for param in metadata[2].as_array().unwrap() {
             assert_eq!(flags.next(), param.as_str(), "{name}");
             params += 1;
@@ -60,6 +69,8 @@ fn all_commands_render_pinned_usage_offline() {
             workspaces += 1;
         }
     }
+    assert_eq!(loaded.len(), 68);
+    assert!(no_params > 0);
     assert_eq!(topics.len() + groups.len(), 68);
     assert_eq!(params, 503);
     assert_eq!(workspaces, 38);

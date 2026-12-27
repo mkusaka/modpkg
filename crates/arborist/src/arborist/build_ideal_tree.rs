@@ -369,6 +369,13 @@ impl Arborist {
             if !visited.insert((from.clone(), source.version.clone(), peer_only)) {
                 continue;
             }
+            // Peer-only passes are a preparatory part of placement, not a
+            // second visit to the package's normal dependency queue.
+            let _node = if peer_only {
+                None
+            } else {
+                crate::timing::start_node("idealTree", &from)
+            };
             if let Some(extract) = &mut extract {
                 if !peer_only
                     && lock.is_some()
@@ -745,6 +752,7 @@ impl Arborist {
             }
         }
         drop(deps);
+        let fix_flags = crate::timing::start("idealTree:fixDepFlags");
         // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous
         // nodes after mutating a tree loaded from disk. A fresh tree or an
         // unchanged lock may still contain a nested optional peer provider.
@@ -759,6 +767,7 @@ impl Arborist {
             tree.dedupe_requested_bundles(update_names)?;
         }
         tree.mark_optional_failures(failures)?;
+        drop(fix_flags);
         for (loc, node) in tree.inventory.iter() {
             if node.inert() {
                 continue;

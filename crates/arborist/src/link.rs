@@ -259,7 +259,10 @@ impl Tree {
             return Err(Error::new("ENOENT", location));
         };
         let Some(old) = current.target.as_deref() else {
-            return Err(Error::new("EINVALIDLOCATION", location));
+            return Err(Error::new(
+                "EINVALIDLOCATION",
+                format!("cannot set target on non-Link Nodes: {location}"),
+            ));
         };
         if let Some(path) = target {
             if !path.is_empty() {

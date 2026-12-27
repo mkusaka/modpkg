@@ -311,7 +311,7 @@ fn packument_is_built_from_one_anonymous_archive() {
     assert_eq!(manifest["_integrity"], actual);
     assert_eq!(
         first["versions"]["1.1.1"]["dist"],
-        json!({"integrity":actual,"tarball":url})
+        json!({"integrity":actual,"tarball":format!("file:{url}")})
     );
     let second = source.packument("other").unwrap();
     assert_eq!(second["versions"], first["versions"]);
@@ -529,8 +529,8 @@ fn direct_metadata_size_boundary_and_one_request_scope() {
 }
 
 // npm/pacote v22.0.1 test/remote.js:53, adapted for independently pinned
-// content. Both upstream TAP snapshots contain the same packument. Native
-// dist.tarball keeps the actual HTTP URL rather than a file: display prefix.
+// content. Both upstream TAP snapshots contain the same packument. The
+// transport still uses a native user agent and a caller-provided pin.
 #[test]
 fn pinned_npm_mirror_retains_source_and_request_metadata() {
     use modpkg_pacote::RemoteFetcher;
@@ -543,10 +543,8 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
     let named = resolve(Some("abbrev"), original, tmp.path()).unwrap();
     let snapshot = include_str!("fixtures/abbrev-remote.json")
         .replace("http://localhost:{PORT}/abbrev.tgz", &url);
-    let mut expected: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
-    let manifest = &mut expected["versions"]["1.1.1"];
-    assert_eq!(manifest["dist"]["tarball"], format!("file:{url}"));
-    manifest["dist"]["tarball"] = json!(url);
+    let expected: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let manifest = &expected["versions"]["1.1.1"];
     let pin = manifest["_integrity"].as_str().unwrap().to_owned();
     let headers = [
         ("npm-session", "foobarbaz"),

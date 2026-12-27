@@ -1,7 +1,8 @@
 # Platform installation comparison
 
 Use **Actions → Platform installation comparison → Run workflow** to run the
-Windows or macOS replay, or choose both. The separate Linux workflow still
+Windows or macOS replay, or choose both. Changes on main to the workflow,
+platform harness or tree comparator trigger both systems. The separate Linux workflow still
 covers all 87 projects. A platform result covers only the projects and modes
 listed in that job's summary.
 

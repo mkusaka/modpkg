@@ -169,12 +169,17 @@ fn unresolvable_peer_deps() {
     assert_eq!(error.code, "ERESOLVE");
 }
 
-// The omit assertions of reify.js, excluding JS-only process timing events.
+// npm/cli reify.js:268, including node spans from the finished timers snapshot.
+// JS-only constructor and in-place retirement phases have no native equivalent.
 #[test]
 fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
     use modpkg_arborist::{Flags, ReifyOptions};
     let tmp = tempfile::tempdir().unwrap();
     let arb = Arborist::new(tmp.path());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let guard = modpkg_arborist::timing::listen(move |name, _| {
+        tx.send(name.to_owned()).unwrap();
+    });
     let tree = direct(&arb);
     let lock = tree.lockfile_v3().unwrap();
     let options = ReifyOptions {
@@ -198,6 +203,35 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
         assert_eq!(installed.inventory.get(loc).is_none(), peer, "{loc}");
     }
     assert_eq!(omitted, 3);
+    let flags = installed.calc_dep_flags(Flags::default());
+    assert!(flags.values().all(|flag| !flag.peer));
+
+    drop(guard);
+    let mut events = rx.try_iter().collect::<Vec<_>>();
+    events.sort();
+    assert_eq!(
+        events,
+        [
+            "idealTree",
+            "idealTree:#root",
+            "idealTree:buildDeps",
+            "idealTree:fixDepFlags",
+            "idealTree:init",
+            "idealTree:node_modules/@isaacs/testing-peer-deps-b",
+            "idealTree:node_modules/@isaacs/testing-peer-deps-c",
+            "idealTree:node_modules/@isaacs/testing-peer-deps-d",
+            "idealTree:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-a",
+            "idealTree:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-b",
+            "idealTree:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-c",
+            "reify",
+            "reify:build",
+            "reify:createSparse",
+            "reify:unpack",
+            "reifyNode:node_modules/@isaacs/testing-peer-deps-b",
+            "reifyNode:node_modules/@isaacs/testing-peer-deps-d",
+            "reifyNode:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-a",
+        ]
+    );
 }
 
 #[test]

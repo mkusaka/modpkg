@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/node.js", 438, "load with a virtual filesystem parent", "tests/node_fs_parent.rs::link_root_adopts_the_original_relocated_target"]
+]
