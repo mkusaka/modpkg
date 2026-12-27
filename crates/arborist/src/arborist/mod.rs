@@ -243,6 +243,40 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// Resolve filters in request order, distinguishing an absent map from
+    /// a missing name or a detached target. Return the targets, not links.
+    pub fn workspace_nodes(
+        &self,
+        owner: &Node,
+        filters: &[&str],
+        mut warn: impl FnMut(&str, &str),
+    ) -> Vec<&Node> {
+        let Some(members) = owner.workspaces(Path::new("")) else {
+            warn("workspaces", "filter set, but no workspaces present");
+            return Vec::new();
+        };
+        let mut nodes = Vec::new();
+        for &name in filters {
+            let Some(path) = members.get(name) else {
+                warn(
+                    "workspaces",
+                    &format!("{name} in filter set, but not in workspaces"),
+                );
+                continue;
+            };
+            let location = path.to_string_lossy().replace('\\', "/");
+            if let Some(node) = self.inventory.get(&location) {
+                nodes.push(node);
+            } else {
+                warn(
+                    "workspaces",
+                    &format!("{name} in filter set, but no workspace folder present"),
+                );
+            }
+        }
+        nodes
+    }
+
     pub fn root(&self) -> Option<&Node> {
         self.inventory.get("")
     }

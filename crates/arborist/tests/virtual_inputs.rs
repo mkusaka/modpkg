@@ -93,7 +93,8 @@ fn supplied_filesystem_root() {
     let mut root = Arborist::new(tmp.path()).load_actual().unwrap();
     let before = std::ptr::from_ref(&root);
     let arb = Arborist::new(std::path::absolute("/").unwrap());
-    let after = arb.load_virtual_into(&mut root, None).unwrap();
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{}})).unwrap();
+    let after = arb.load_virtual_into(&mut root, Some(lock)).unwrap();
     assert!(std::ptr::eq(before, after));
     assert_eq!(after.root().unwrap().package, manifest);
 }
@@ -126,5 +127,10 @@ fn supplied_lock_metadata() {
     assert!(std::ptr::eq(before, after));
     assert_eq!(after.inventory.iter().len(), 5);
     assert_eq!(after.root().unwrap().package, manifest);
-    assert!(arb.load_virtual_for_install().is_err());
+    let error = arb.load_virtual_for_install().unwrap_err();
+    assert_eq!(error.code, "ENOLOCK");
+    let mut fresh = arb.load_actual().unwrap();
+    let empty = arb.load_virtual_into(&mut fresh, None).unwrap();
+    assert_eq!(empty.inventory.iter().len(), 1);
+    assert_eq!(empty.root().unwrap().package, manifest);
 }

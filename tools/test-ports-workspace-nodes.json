@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/get-workspace-nodes.js", 22, "basic behavior", "tests/workspace_nodes.rs::basic"],
+  ["arborist", "test/get-workspace-nodes.js", 31, "filter set, but no workspaces present", "tests/workspace_nodes.rs::no_map"],
+  ["arborist", "test/get-workspace-nodes.js", 41, "name in filter set, but not in workspaces", "tests/workspace_nodes.rs::unknown_name"],
+  ["arborist", "test/get-workspace-nodes.js", 51, "name in filter set, but no workspace folder present", "tests/workspace_nodes.rs::detached_target"]
+]
