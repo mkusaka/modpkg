@@ -208,3 +208,34 @@ fn no_args() {
         }
     }
 }
+
+#[test]
+fn mismatched_registry_pin_does_not_authorize_rebuild() {
+    for url in [
+        "https://registry.npmjs.org/other/-/other-1.0.0.tgz",
+        "https://example.org/canvas/-/canvas-1.0.0.tgz",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let host = serde_json::json!({
+            "name":"host","version":"1.0.0","dependencies":{"canvas":"1.0.0"},
+            "allowScripts":{"canvas":true}
+        });
+        let lock = serde_json::json!({
+            "lockfileVersion":3,"packages":{"":host,"node_modules/canvas":{
+                "version":"1.0.0","hasInstallScript":true,"resolved":url
+            }}
+        });
+        fs::write(root.join("package.json"), host.to_string()).unwrap();
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        canvas(root);
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["rebuild", "--strict-allow-scripts"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("ESTRICTALLOWSCRIPTS"));
+        assert!(!root.join("node_modules/canvas/ran").exists());
+    }
+}

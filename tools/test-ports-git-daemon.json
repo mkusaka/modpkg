@@ -1,0 +1,3 @@
+[
+  ["git", "test/clone.js", 76, "spawn daemon", "tests/clone.rs::spawn_daemon"]
+]

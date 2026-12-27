@@ -32,6 +32,9 @@ fn invoke(
     let server = registry::serve(listener, replies);
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(dir)
+        .env_clear()
+        .env("npm_config_userconfig", dir.join("user.npmrc"))
+        .env("npm_config_globalconfig", dir.join("global.npmrc"))
         .env("HOME", dir)
         .env("USERPROFILE", dir)
         .env("NO_PROXY", "*")
@@ -84,14 +87,17 @@ fn last_and_missing_versions() {
         err.contains("Refusing to delete the last version of the package"),
         "{err}"
     );
-    doc["versions"] = json!({});
-    for args in [vec![SPEC], vec![SPEC, "--force"]] {
-        let (err, req) = invoke(d.path(), &args, vec![doc.clone()], false);
-        assert_eq!(req[0].0, "GET /test-package?write=true");
-        assert!(
-            err.contains("the registry returned no versions for test-package"),
-            "{err}"
-        );
+    doc.as_object_mut().unwrap().remove("versions");
+    for packument in [doc, json!({"name":PKG,"_rev":"1-old","versions":{}})] {
+        for args in [vec![SPEC], vec![SPEC, "--force"]] {
+            let (err, req) = invoke(d.path(), &args, vec![packument.clone()], false);
+            assert_eq!(req.len(), 1);
+            assert_eq!(req[0].0, "GET /test-package?write=true");
+            assert!(
+                err.contains("the registry returned no versions for test-package"),
+                "{err}"
+            );
+        }
     }
 }
 #[test]

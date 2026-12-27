@@ -13,6 +13,37 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// npm rebuild accepts a direct registry pin without an integrity field.
+// Require both root declarations and the exact canonical tarball identity.
+// This never supplies approval: script_decision still applies allowScripts.
+fn direct_registry_pin(
+    lock: &Shrinkwrap,
+    project: &crate::Node,
+    node: &crate::Node,
+    meta: &Value,
+) -> bool {
+    let name = node.name.as_str();
+    let Some(version) = node.version.as_deref() else {
+        return false;
+    };
+    if lock.version != 3
+        || meta.get("integrity").is_some()
+        || meta["hasInstallScript"] != true
+        || node.location != format!("node_modules/{name}")
+        || node.package_name() != name
+        || !resolve(Some(name), version, Path::new(".")).is_ok_and(|s| s.kind == Kind::Version)
+        || project.package["dependencies"][name] != version
+        || !lock
+            .packages
+            .get("")
+            .is_some_and(|root| root["dependencies"][name] == version)
+    {
+        return false;
+    }
+    let base = name.rsplit('/').next().unwrap_or(name);
+    meta["resolved"] == format!("https://registry.npmjs.org/{name}/-/{base}-{version}.tgz")
+}
+
 #[derive(Debug, Default)]
 pub struct RebuildReport {
     pub scripts_run: Vec<(String, String)>,
@@ -897,7 +928,11 @@ impl Arborist {
             } else if let Some(meta) = lock.as_ref().and_then(|lock| lock.packages.get(location)) {
                 if meta["version"] == node.package["version"]
                     && meta["link"] != true
-                    && meta["integrity"].is_string()
+                    && (meta["integrity"].is_string()
+                        || global.is_none()
+                            && lock.as_ref().is_some_and(|lock| {
+                                direct_registry_pin(lock, project, node, meta)
+                            }))
                     && meta["name"].as_str().unwrap_or(&node.name) == node.package_name()
                 {
                     metadata = meta.clone();

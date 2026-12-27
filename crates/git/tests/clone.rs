@@ -245,3 +245,103 @@ fn local_replacement_history() {
     assert_eq!(git(pinned.path(), &["rev-parse", "HEAD"]), original);
     assert!(!pinned.path().join("replacement-file").exists());
 }
+
+// npm/git test/clone.js:76. Launch git-daemon directly so Drop owns the
+// listening process, not a wrapper. Never signal a PID parsed from output.
+// The fixture uses git:// only as a local oracle for the file transport.
+#[cfg(target_os = "linux")]
+#[test]
+fn spawn_daemon() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        process::{Child, Stdio},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    struct Daemon(Child);
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let repo = base.join("fixture");
+    fs::create_dir(&repo).unwrap();
+    init(&repo);
+    let parent = history(&repo);
+    let exported = repo.join(".git");
+    fs::write(exported.join("git-daemon-export-ok"), "").unwrap();
+    let exec_path = git(&base, &["--exec-path"]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut server = Command::new(Path::new(&exec_path).join("git-daemon"));
+    server
+        .current_dir(&base)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .arg("--listen=127.0.0.1")
+        .arg(format!("--port={}", addr.port()))
+        .arg(format!("--base-path={}", base.display()))
+        .args([
+            "--verbose",
+            "--strict-paths",
+            "--init-timeout=5",
+            "--timeout=5",
+            "--max-connections=2",
+        ])
+        .arg(&exported)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    drop(listener);
+    let mut daemon = Daemon(server.spawn().unwrap());
+    let stderr = daemon.0.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let ready = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(ready.contains("Ready to rumble"), "{ready}");
+
+    let client = Command::new("git")
+        .current_dir(&base)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ALLOW_PROTOCOL", "git")
+        .args(["ls-remote", "--"])
+        .arg(format!("git://{addr}/fixture/.git"))
+        .output()
+        .unwrap();
+    assert!(client.status.success(), "{client:?}");
+    drop(daemon);
+    reader.join().unwrap();
+
+    let refs = modpkg_git::lines_to_revs(std::str::from_utf8(&client.stdout).unwrap());
+    let remote = Url::from_directory_path(&repo).unwrap();
+    assert_eq!(refs, revs(remote.as_str(), true).unwrap());
+    assert_eq!(refs.versions["1.2.3"].sha, parent);
+    for (reference, file) in [
+        ("HEAD", "gleep"),
+        ("refs/rando/file", "rando-ref"),
+        ("pull/1", "pull-file"),
+        ("version-1.2.3", "other-file"),
+    ] {
+        let sha = &refs.refs[reference].sha;
+        assert!(valid_sha(sha));
+        let dir = checkout(remote.as_str(), sha, &base, true).unwrap();
+        assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), *sha);
+        assert!(dir.path().join(file).is_file());
+    }
+}

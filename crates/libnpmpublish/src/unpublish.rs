@@ -180,7 +180,7 @@ impl<'a> WorkspaceUnpublish<'a> {
             self.cfg,
             true,
             false,
-            Some(&self.rev),
+            Selection::Workspace(&self.rev),
         )
     }
 }
@@ -193,7 +193,30 @@ pub fn unpublish(
     force: bool,
     dry: bool,
 ) -> Result<usize, String> {
-    unpublish_inner(spec, registry, cfg, force, dry, None)
+    unpublish_inner(spec, registry, cfg, force, dry, Selection::Normal)
+}
+
+/// Explicit library-only cleanup for npm packuments that have no versions.
+/// Although the caller supplies an exact spec, this deletes the entire
+/// document. The CLI and workspace operations never opt into this mode.
+/// Refuse a nonempty or malformed versions field, even when forced.
+pub fn unpublish_versionless(
+    spec: &PackageSpec,
+    registry: &str,
+    cfg: &Config,
+    force: bool,
+    dry: bool,
+) -> Result<usize, String> {
+    if !force || spec.kind != Kind::Version || SemVer::parse(&spec.raw_spec).is_err() {
+        return Err("EUSAGE: versionless cleanup requires force and an exact version".into());
+    }
+    unpublish_inner(spec, registry, cfg, force, dry, Selection::Versionless)
+}
+
+enum Selection<'a> {
+    Normal,
+    Workspace(&'a str),
+    Versionless,
 }
 
 fn unpublish_inner(
@@ -202,7 +225,7 @@ fn unpublish_inner(
     cfg: &Config,
     force: bool,
     dry: bool,
-    expected_rev: Option<&str>,
+    selection: Selection<'_>,
 ) -> Result<usize, String> {
     let name = spec.name.as_deref().ok_or("Missing package name")?;
     let version = spec.raw_spec.as_str();
@@ -223,13 +246,13 @@ fn unpublish_inner(
         check_destination(&target, registry, cfg)?;
     }
     let Some(mut doc) = read(&target, cfg)? else {
-        if expected_rev.is_some() {
+        if matches!(selection, Selection::Workspace(_)) {
             return Err("E404: workspace package disappeared after validation".into());
         }
         // An absent document has no revision to delete.
         return Ok(0);
     };
-    if let Some(expected) = expected_rev
+    if let Selection::Workspace(expected) = selection
         && (revision(&doc, name)? != expected
             || !doc["versions"].get(version).is_some_and(Value::is_object))
     {
@@ -239,7 +262,12 @@ fn unpublish_inner(
     }
     let versions = doc["versions"].as_object();
     let count = versions.map_or(0, |v| v.len());
-    if !all {
+    if matches!(selection, Selection::Versionless) {
+        if doc.get("versions").is_some() && versions.is_none_or(|v| !v.is_empty()) {
+            return Err("EUSAGE: expected a package without versions".into());
+        }
+        revision(&doc, name)?;
+    } else if !all {
         if count == 0 {
             return Err(format!(
                 "EUSAGE: Refusing to delete {name}@{version}: the registry returned no versions for {name}."
@@ -257,7 +285,7 @@ fn unpublish_inner(
     }
     let rev = revision(&doc, name)?.to_owned();
     let change = endpoint(target.as_str(), &format!("-rev/{rev}"))?;
-    if all || count == 1 {
+    if all || count == 1 || matches!(selection, Selection::Versionless) {
         delete(change.as_str(), cfg).map_err(|e| e.to_string())?;
     } else {
         let attachment = tarball(registry, name, version, &doc["versions"][version])?;

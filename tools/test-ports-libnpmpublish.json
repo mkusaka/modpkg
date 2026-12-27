@@ -7,6 +7,7 @@
   ["libnpmpublish", "test/unpublish.js", 72, "unpublishing specific version from a registry with a pathname", "tests/unpublish.rs::pathname"],
   ["libnpmpublish", "test/unpublish.js", 98, "404 considered a success", "tests/unpublish.rs::absent"],
   ["libnpmpublish", "test/unpublish.js", 110, "non-404 errors", "tests/unpublish.rs::server_error"],
+  ["libnpmpublish", "test/unpublish.js", 125, "packument with missing versions unpublishes whole thing", "tests/unpublish.rs::missing_versions"],
   ["libnpmpublish", "test/unpublish.js", 139, "packument with missing specific version assumed unpublished", "tests/unpublish.rs::missing_version"],
   ["libnpmpublish", "test/unpublish.js", 150, "unpublish specific version without dist-tag update", "tests/unpublish.rs::keep_latest"],
   ["libnpmpublish", "test/publish.js", 27, "basic publish - no npmVersion", "src/upstream.rs::basic_publish"],
