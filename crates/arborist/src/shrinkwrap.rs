@@ -372,6 +372,9 @@ impl crate::Tree {
             let Some(flags) = include(loc) else {
                 continue;
             };
+            if node.inert() {
+                continue;
+            }
             if let Some(err) = node.errors.first() {
                 return Err(err.clone());
             }

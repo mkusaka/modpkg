@@ -53,6 +53,13 @@ options and workspace behavior. Use isolated registries for writes.
 - [ ] CLI-P2 — publish, unpublish, login, logout, whoami, token, access, owner, team, org, profile, dist-tag, deprecate, version, search, ping
 - [ ] CLI-P3 — remaining commands, aliases, abbreviations, options, diagnostics and output formats across the CLI
 
+The [Rust matrix on 6ead1a0](https://github.com/mkusaka/modpkg/actions/runs/52105787063)
+passed on Linux, macOS and Windows after correcting directory link fixtures.
+The pack comparison checks all uncompressed tar bytes for a scoped package
+with a binary, README and nested file. It verifies each reported size and
+digest against its own archive. Compressed streams still differ between
+the Rust and Node compressors. This does not establish publish byte parity.
+
 ## Compatibility backlog
 
 Checked items have a repeatable test for the stated scope. They do not certify
@@ -165,9 +172,9 @@ TLS and mixed-origin measurements are still open.
 
 ## Upstream inventory
 
-After the peer repair, exec, version and outdated batches the reviewed
-literal count is 2,077 of 4,727, leaving 2,650 unmapped.
-Four dynamic sites have 32 reviewed cases tracked separately. The
+After the cache, optional failure, retained link and pack batches the reviewed
+literal count is 2,125 of 4,727, leaving 2,602 unmapped.
+Five dynamic sites have 34 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

@@ -39,6 +39,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "dry-run"
                     | "json"
                     | "strict-allow-scripts"
+                    | "package-lock"
+                    | "dangerously-allow-all-scripts"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
                     | "foreground-scripts"
@@ -357,11 +359,11 @@ pub(super) fn script_arborist(
         .get("script-shell")
         .filter(|s| !s.is_empty())
         .map(Into::into);
-    Ok(Arborist::new(".").with_script_options(
-        env,
-        shell,
-        cfg.get("foreground-scripts") == Some("true"),
-    ))
+    let bypass = cfg.source("dangerously-allow-all-scripts") == Some(modpkg_config::Source::Cli)
+        && cfg.get("dangerously-allow-all-scripts") == Some("true");
+    Ok(Arborist::new(".")
+        .with_allow_all_scripts(bypass)
+        .with_script_options(env, shell, cfg.get("foreground-scripts") == Some("true")))
 }
 
 pub fn reify_quiet(
@@ -435,6 +437,14 @@ fn reify_selected(
     } else {
         None
     };
+    if run_root_scripts
+        && command == "install"
+        && cfg.get("package-lock") == Some("false")
+        && !matches!(cfg.get("allow-directory"), Some("none" | "root"))
+        && let Some(current) = &actual
+    {
+        arb = arb.with_retained_links(current);
+    }
     let (tree, unchanged) = match (ideal, dry) {
         (Some(t), true) => arb.validate_ideal(&t, options).map(|_| (t, false)),
         (None, true) => arb.preview_frozen_tree(options).map(|t| (t, false)),
@@ -567,8 +577,31 @@ fn reify_selected(
         if let Some(metadata) = audit {
             result["audit"] = metadata;
         }
+        if !tree.unreviewed_scripts.is_empty() {
+            let mut entries = tree.unreviewed_scripts.clone();
+            for item in &mut entries {
+                if let Some(path) = item["path"].as_str() {
+                    item["path"] = serde_json::json!(cwd.join(path));
+                }
+            }
+            result["unreviewedScripts"] = entries.into();
+        }
         println!("{result}");
     } else {
+        if !tree.unreviewed_scripts.is_empty()
+            && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+        {
+            let count = tree.unreviewed_scripts.len();
+            let label = if count == 1 { "package" } else { "packages" };
+            eprintln!(
+                "mod warn install-scripts {count} {label} had install scripts blocked because they are not covered by allowScripts:"
+            );
+            for entry in &tree.unreviewed_scripts {
+                let name = entry["name"].as_str().unwrap_or("<unknown>");
+                let version = entry["version"].as_str().unwrap_or("");
+                eprintln!("mod warn install-scripts   {name}@{version}");
+            }
+        }
         let parts: Vec<_> = [("added", added), ("removed", removed), ("changed", changed)]
             .into_iter()
             .filter(|(_, n)| *n > 0)

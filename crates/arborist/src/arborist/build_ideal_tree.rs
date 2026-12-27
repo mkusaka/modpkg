@@ -73,7 +73,8 @@ impl Arborist {
                 if loc.is_empty() {
                     continue;
                 }
-                if node.target.is_some()
+                if node.inert()
+                    || node.target.is_some()
                     || (!loc.starts_with("node_modules/")
                         && super::workspace_modules::split(loc, &workspaces).is_none())
                 {
@@ -118,6 +119,7 @@ impl Arborist {
         }
         let original = lock.and_then(|tree| tree.original.clone());
         let mut tree = Tree {
+            unreviewed_scripts: Vec::new(),
             trust_optional_peers: !self.save && update_names.is_empty() && self.removals.is_empty(),
             legacy_peer_deps: self.legacy_peer_deps,
             overlays: self.overlays.clone(),
@@ -173,6 +175,7 @@ impl Arborist {
         // Otherwise two competing consumers can both be hoisted while their
         // incompatible providers are still waiting on the ordinary queue.
         let mut peer_queue = VecDeque::new();
+        let mut failures = Vec::<(Edge, Error)>::new();
         let mut repaired = HashSet::new();
         let mut visited = HashSet::new();
         while let Some((from, peer_only)) = peer_queue
@@ -275,7 +278,45 @@ impl Arborist {
                         format!("Invalid local package {name}"),
                     ));
                 }
-                let manifest = match peers.take(&edge).map_or_else(|| fetch(&edge), Ok) {
+                // A failed root provider cannot be replaced by a different
+                // version for its peer consumer. Resolve the failure boundary
+                // once all consumers have entered the graph.
+                if edge.peer()
+                    && edge.to.is_none()
+                    && failures
+                        .iter()
+                        .any(|(failed, _)| failed.from.is_empty() && failed.name == edge.name)
+                {
+                    continue;
+                }
+                let fetched = peers.take(&edge).map_or_else(|| fetch(&edge), Ok);
+                let fetched = match fetched {
+                    Ok(ref pkg)
+                        if !pkg["version"].is_string()
+                            && modpkg_node_semver::Range::parse(&edge.spec).is_ok() =>
+                    {
+                        Err(Error::new("EINCOMPLETEMANIFEST", &name))
+                    }
+                    Err(ref err)
+                        if err.code == "EFETCH"
+                            && err.message == "EMANIFESTMISMATCH: missing version" =>
+                    {
+                        Err(Error::new("EINCOMPLETEMANIFEST", &name))
+                    }
+                    other => other,
+                };
+                let manifest = match fetched {
+                    Err(e)
+                        if edge.kind == crate::EdgeType::Optional
+                            && edge.to.is_none()
+                            && (matches!(e.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
+                                || e.code == "EFETCH"
+                                    && (e.message.starts_with("ETARGET:")
+                                        || e.message.starts_with("E404:"))) =>
+                    {
+                        failures.push((edge, e));
+                        continue;
+                    }
                     Err(e)
                         if (e.code == "ENOTCACHED"
                             || e.code == "EFETCH" && e.message.starts_with("ENOTCACHED:"))
@@ -357,7 +398,11 @@ impl Arborist {
         // nodes after mutating a tree loaded from disk. A fresh tree or an
         // unchanged lock may still contain a nested optional peer provider.
         tree.prune_for_install(tree.original.is_none() || !mutated);
+        tree.mark_optional_failures(failures)?;
         for (loc, node) in tree.inventory.iter() {
+            if node.inert() {
+                continue;
+            }
             if !loc.starts_with("node_modules/")
                 && loc.contains("/node_modules/")
                 && super::workspace_modules::split(loc, &workspaces).is_none()
@@ -385,6 +430,45 @@ impl Arborist {
 }
 
 impl Tree {
+    // #pruneFailedOptional retains the error in the ideal inventory for
+    // diagnostics, but excludes failed branches from both disk and the lock.
+    fn mark_optional_failures(&mut self, failures: Vec<(Edge, Error)>) -> Result<(), Error> {
+        let mut failed = Vec::new();
+        for (edge, err) in failures {
+            let current = self
+                .inventory
+                .get(&edge.from)
+                .and_then(|n| n.edges_out.get(&edge.name));
+            if current != Some(&edge) {
+                continue;
+            }
+            let loc = crate::can_place_dep::child_location(&edge.from, &edge.name);
+            if self.inventory.get(&loc).is_some() {
+                continue;
+            }
+            let mut node = Node::new(&loc, serde_json::json!({}))?;
+            node.errors.push(err);
+            self.inventory.add(node);
+            failed.push(loc);
+        }
+        if failed.is_empty() {
+            return Ok(());
+        }
+        self.resolve_edges();
+        let flags = self.calc_dep_flags(Flags::default());
+        let mut inert = indexmap::IndexSet::new();
+        for loc in failed {
+            if !flags[loc.as_str()].optional {
+                return Err(self.inventory.nodes[&loc].errors[0].clone());
+            }
+            inert.extend(self.optional_set(&loc, &inert).unwrap());
+        }
+        for loc in inert {
+            self.inventory.nodes[&loc].failed_optional = true;
+        }
+        Ok(())
+    }
+
     fn has_pending_request(&self, peer: &Edge) -> bool {
         self.inventory.iter().any(|(_, node)| {
             node.edges_out.get(&peer.name).is_some_and(|other| {

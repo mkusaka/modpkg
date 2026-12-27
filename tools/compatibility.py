@@ -224,7 +224,30 @@ def repair(root, command, registry):
     return json.loads(path.read_text())
 
 
+def pack(root, command):
+    root.mkdir()
+    (root / "lib").mkdir()
+    (root / "package.json").write_bytes(b'{"name":"@team/test","version":"1.0.0","bin":"bin.js"}\n')
+    for path in ["README.md", "bin.js", "lib/test.js"]:
+        (root / path).write_bytes(b"hello\n")
+    output = subprocess.check_output(command + ["pack", "--json", "--ignore-scripts"],
+                                     cwd=root, timeout=30)
+    report = json.loads(output)
+    assert list(report) == ["@team/test"]
+    info = report["@team/test"]
+    assert info["filename"] == "team-test-1.0.0.tgz"
+    blob = (root / info["filename"]).read_bytes()
+    # Deflate streams differ by backend. Verify each digest against the actual
+    # archive, then compare the entire uncompressed tar including header bytes.
+    assert info.pop("size") == len(blob)
+    assert info.pop("shasum") == hashlib.sha1(blob).hexdigest()
+    assert info.pop("integrity") == "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode()
+    return report, gzip.decompress(blob)
+
+
 with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
+    assert pack(Path(d) / "npm-pack", oracle) == pack(Path(d) / "mod-pack", [binary])
+    print("Pack metadata, archive digests and uncompressed tar comparison passed")
     # Compare the public command vocabulary without invoking destructive
     # commands. A successful help lookup does not imply behavior parity.
     cmd_list = Path(oracle[1]).parents[1] / "lib" / "utils" / "cmd-list.js"

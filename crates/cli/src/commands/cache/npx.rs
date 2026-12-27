@@ -1,0 +1,198 @@
+//! npm/cli cache.js npx subcommands. Resolve keys only against directory entries.
+use super::{Config, Kind, Path, Value, npa};
+use modpkg_arborist::{Arborist, Shrinkwrap};
+use std::{fs, path::PathBuf};
+
+fn read_json(path: &Path) -> Option<Value> {
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let data: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    data.is_object().then_some(data)
+}
+
+fn style(color: bool, code: u8, s: &str) -> String {
+    let safe = s.chars().filter(|c| !c.is_control()).collect::<String>();
+    if color {
+        format!("\x1b[{code}m{safe}\x1b[39m")
+    } else {
+        safe
+    }
+}
+
+fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
+    let mut raw = read_json(&path.join("npm-shrinkwrap.json"))
+        .or_else(|| read_json(&path.join("package-lock.json")))?;
+    // A legacy npx lock may point to a sibling of the cache entry.
+    // Display these paths lexically, without loading or following outside links.
+    let mut links = std::collections::HashMap::new();
+    if raw["packages"].is_null()
+        && let Some(deps) = raw["dependencies"].as_object_mut()
+    {
+        deps.retain(|name, item| {
+            if let Some(link) = item["version"]
+                .as_str()
+                .and_then(|v| v.strip_prefix("file:"))
+                .filter(|link| !link.ends_with(".tgz"))
+            {
+                links.insert(name.clone(), link.to_string());
+                false
+            } else {
+                true
+            }
+        });
+    }
+    let lock = Shrinkwrap::from_json(raw).ok()?;
+    let tree = Arborist::load_from_shrinkwrap(lock, Some(pkg.clone())).ok()?;
+    let child = |name: &str| tree.inventory.get(&format!("node_modules/{name}"));
+    let mut out = vec![];
+    if let Some(packages) = pkg["_npx"]["packages"].as_array() {
+        out.push("packages:".to_string());
+        for item in packages {
+            let spec = item.as_str()?;
+            let parsed = npa(spec, path).ok()?;
+            let mut line = format!("- {}", style(color, 36, spec));
+            if parsed.kind != Kind::Directory {
+                let id = child(parsed.name.as_deref()?)?.pkgid();
+                line.push_str(&format!(" ({})", style(color, 34, &id)));
+            }
+            out.push(line);
+        }
+    } else {
+        out.push("packages: (unknown)".to_string());
+        out.push("dependencies:".to_string());
+        for name in pkg["dependencies"]
+            .as_object()
+            .into_iter()
+            .flat_map(|m| m.keys())
+        {
+            let node = child(name);
+            let link = links
+                .get(name)
+                .map(String::as_str)
+                .or_else(|| node?.target.as_deref());
+            let id = if let Some(link) = link {
+                // Resolve the displayed lock location lexically. Never open a link target.
+                let mut full = PathBuf::new();
+                for component in path.join(link).components() {
+                    match component {
+                        std::path::Component::ParentDir => {
+                            full.pop();
+                        }
+                        c => full.push(c),
+                    }
+                }
+                full.display().to_string()
+            } else {
+                node?.pkgid()
+            };
+            out.push(format!("- {}", style(color, 36, &id)));
+        }
+    }
+    Some(out)
+}
+
+pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), String> {
+    let Some((cmd, keys)) = args.split_first() else {
+        return Err("EUSAGE: expected npx command".into());
+    };
+    let action = cmd.as_str();
+    if !matches!(action, "ls" | "info" | "rm") || (action == "info" && keys.is_empty()) {
+        return Err("EUSAGE: mod cache npx ls | info <key...> | rm [key...]".into());
+    }
+    let root = cfg.cache().with_file_name("_npx");
+    let dry = cfg.get("dry-run") == Some("true");
+    if action == "rm" {
+        if keys.is_empty() && !force {
+            return Err("EUSAGE: Please use --force to remove entire npx cache".into());
+        }
+        super::validate_root(cfg, &root)?;
+    }
+    match root.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err("Invalid npx cache directory".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if action != "rm" || !keys.is_empty() || dry {
+                println!("npx cache does not exist");
+            }
+            return Ok(());
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    if action == "rm" && keys.is_empty() && !dry {
+        return fs::remove_dir_all(root).map_err(|e| e.to_string());
+    }
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir()
+            && let Ok(name) = entry.file_name().into_string()
+            && !name.chars().any(char::is_control)
+        {
+            dirs.push(name)
+        }
+    }
+    dirs.sort();
+    let mut selected = Vec::new();
+    if action == "ls" || keys.is_empty() {
+        selected.extend(&dirs);
+    } else {
+        for key in keys {
+            let mut matches = dirs.iter().filter(|id| id.starts_with(key));
+            let first = matches.next();
+            let Some(id) =
+                first.filter(|id| !key.is_empty() && (*id == key || matches.next().is_none()))
+            else {
+                return Err(format!("EUSAGE: Invalid npx key {}", style(false, 0, key)));
+            };
+            if !selected.contains(&id) {
+                selected.push(id);
+            }
+        }
+    }
+    let color = matches!(cfg.get("color"), Some("true" | "always"));
+    for id in selected {
+        let path = root.join(id);
+        if action == "rm" {
+            println!("Removing npx key at {}", path.display());
+            if !dry {
+                fs::remove_dir_all(path).map_err(|e| e.to_string())?;
+            }
+            continue;
+        }
+        let pkg = read_json(&path.join("package.json"));
+        if action == "ls" {
+            let desc = match pkg {
+                None => "(empty/invalid)".to_owned(),
+                Some(p) => p["_npx"]["packages"]
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_else(|| "(unknown)".into()),
+            };
+            println!("{id}: {}", style(false, 0, &desc));
+            continue;
+        }
+        let lines = pkg.as_ref().and_then(|pkg| info(&path, pkg, color));
+        let valid = if lines.is_some() {
+            style(color, 32, "valid")
+        } else {
+            style(color, 31, "invalid")
+        };
+        println!("{valid} npx cache entry with key {}", style(color, 34, id));
+        println!(
+            "location: {}",
+            style(color, 34, &path.display().to_string())
+        );
+        if let Some(lines) = lines {
+            println!("{}", lines.join("\n"));
+        }
+        println!();
+    }
+    Ok(())
+}

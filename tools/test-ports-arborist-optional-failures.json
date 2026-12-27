@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 5635, "incomplete manifest from proxy registry prunes optional dep (#9342)", "tests/optional_failures.rs::incomplete_optional_manifest_is_inert_and_unsaved"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5750, "unresolvable optional dep drops its optional peer dependent instead of ERESOLVE", "tests/optional_failures.rs::failed_optional_peer_disables_its_optional_consumer"]
+]

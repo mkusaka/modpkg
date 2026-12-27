@@ -1,0 +1,8 @@
+[
+  ["cli", "test/lib/commands/install.js", 664, "strict install restores the previous dependency when an upgrade discovers node-gyp", "tests/ci.rs::strict_native_upgrade_preserves_previous_package"],
+  ["cli", "test/lib/commands/install.js", 837, "strict mode rejects a retained link target", "tests/install_retained.rs::strict_rejects_retained_link"],
+  ["cli", "test/lib/commands/install.js", 846, "normal mode keeps the blocked-script warning", "tests/install_retained.rs::retained_link_warns"],
+  ["cli", "test/lib/commands/install.js", 854, "JSON keeps the blocked-script entry", "tests/install_retained.rs::retained_link_json"],
+  ["cli", "test/lib/commands/install.js", 865, "the bypass still rebuilds the retained link", "tests/install_retained.rs::explicit_bypass_rebuilds_retained_link_only_once"],
+  ["cli", "test/lib/commands/install.js", 879, "pruning the link does not reject or warn about its detached target", "tests/install_retained.rs::pruning_skips_detached_target"]
+]

@@ -964,6 +964,10 @@ fn seed_peer_packument(root: &Path, name: &str, entries: &[serde_json::Value]) {
         pkg["dist"] = json!({"tarball":entry["resolved"],"integrity":entry["integrity"]});
         data["versions"][version] = pkg;
     }
+    write_packument(root, name, &data);
+}
+
+fn write_packument(root: &Path, name: &str, data: &serde_json::Value) {
     let bytes = data.to_string();
     let cache = root.join("cache/_cacache");
     let sri = modpkg_ssri::from_data(bytes.as_bytes(), "sha512").unwrap();
@@ -1079,4 +1083,154 @@ fn no_save_install_preserves_invalid_optional_peer() {
         read(root, "node_modules/shared/package.json")["version"],
         "1.1.0"
     );
+}
+
+// npm/cli #9342. A proxy has a version key but no manifest version.
+// The optional package must never enter public or hidden lock metadata.
+#[test]
+fn incomplete_optional_proxy_manifest_is_not_installed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"test-incomplete-manifest","version":"1.0.0","devDependencies":{"esbuild":"^0.27.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let parent = cached_package(
+        root,
+        "esbuild",
+        json!({"version":"0.27.7","optionalDependencies":{"aix-ppc64":"0.27.7"}}),
+    );
+    seed_peer_packument(root, "esbuild", &[parent]);
+    write_packument(
+        root,
+        "aix-ppc64",
+        &json!({
+            "name":"aix-ppc64","dist-tags":{"latest":"0.27.7"},
+            "versions":{"0.27.7":{
+                "_id":"aix-ppc64@0.27.7","name":"aix-ppc64",
+                "dist":{"tarball":"https://registry.npmjs.org/aix-ppc64/-/aix-ppc64-0.27.7.tgz"}
+            }}
+        }),
+    );
+    for cmd in ["install", "ci"] {
+        invoke(
+            root,
+            &[cmd, "--no-audit", "--registry=https://registry.npmjs.org/"],
+        );
+        assert_eq!(
+            read(root, "node_modules/esbuild/package.json")["version"],
+            "0.27.7"
+        );
+        assert!(!root.join("node_modules/aix-ppc64").exists());
+        for file in ["package-lock.json", "node_modules/.package-lock.json"] {
+            let lock = read(root, file);
+            assert_eq!(
+                lock["packages"]["node_modules/esbuild"]["optionalDependencies"]["aix-ppc64"],
+                "0.27.7"
+            );
+            assert!(lock["packages"].get("node_modules/aix-ppc64").is_none());
+        }
+    }
+}
+
+// npm/cli test/lib/commands/install.js uses a mock registry to conceal
+// binding.gyp until extraction. Seed the real cache with a local archive.
+fn strict_native_install(optional: bool, upgrade: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut project = json!({"name":"project","version":"1.0.0","scripts":{"preinstall":"echo preinstall >> events","install":"echo install >> events"}});
+    if optional {
+        project["optionalDependencies"] = json!({"native-addon":"1.0.0"});
+    }
+    if upgrade {
+        project["dependencies"] = json!({"native-addon":"1.0.0"});
+    }
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let installed = root.join("node_modules/native-addon");
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    fs::write(root.join("node_modules/keep.txt"), "keep").unwrap();
+    let lock = json!({"name":"project","version":"1.0.0","lockfileVersion":3,"packages":{
+        "":project,
+        "node_modules/native-addon":{"version":"1.0.0","resolved":"https://registry.npmjs.org/native-addon/-/native-addon-1.0.0.tgz"}
+    }});
+    if upgrade {
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        fs::create_dir(&installed).unwrap();
+        fs::write(
+            installed.join("package.json"),
+            r#"{"name":"native-addon","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(installed.join("old.txt"), "keep").unwrap();
+    }
+    let version = if upgrade { "2.0.0" } else { "1.0.0" };
+    let package = root.join(format!("tarballs/native-addon-{version}"));
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("binding.gyp"), "{}").unwrap();
+    let meta = cached_package(root, "native-addon", json!({"version":version}));
+    seed_peer_packument(root, "native-addon", &[meta]);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+    command
+        .current_dir(root)
+        .args([
+            "install",
+            "--offline",
+            "--strict-allow-scripts",
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+        ])
+        .env("npm_config_cache", root.join("cache"))
+        .env("HOME", root)
+        .env("USERPROFILE", root);
+    if !optional {
+        command.arg(if upgrade {
+            "native-addon@2.0.0"
+        } else {
+            "native-addon"
+        });
+    }
+    let out = command.output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("ESTRICTALLOWSCRIPTS")
+            && error.contains(&format!(
+                "native-addon@{version} (install: node-gyp rebuild)"
+            )),
+        "{error}"
+    );
+    assert!(!installed.join("binding.gyp").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("node_modules/keep.txt")).unwrap(),
+        "keep"
+    );
+    assert_eq!(read(root, "package.json"), project);
+    if upgrade {
+        assert_eq!(read(root, "package-lock.json"), lock);
+        assert_eq!(
+            fs::read_to_string(installed.join("old.txt")).unwrap(),
+            "keep"
+        );
+    } else {
+        assert!(installed.symlink_metadata().is_err());
+        assert!(!root.join("package-lock.json").exists());
+    }
+    if optional {
+        assert_eq!(
+            fs::read_to_string(root.join("events")).unwrap().trim(),
+            "preinstall"
+        );
+    } else {
+        assert!(!root.join("events").exists());
+    }
+}
+#[test]
+fn strict_rejects_native_addition() {
+    strict_native_install(false, false);
+}
+#[test]
+fn strict_rejects_native_optional_dependency() {
+    strict_native_install(true, false);
+}
+#[test]
+fn strict_native_upgrade_preserves_previous_package() {
+    strict_native_install(false, true);
 }

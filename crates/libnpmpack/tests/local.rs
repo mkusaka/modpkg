@@ -36,8 +36,8 @@ fn local_archive_is_reproducible_and_portable() {
         let path = file.path().unwrap().to_string_lossy().replace('\\', "/");
         let header = file.header();
         assert_eq!(header.mtime().unwrap(), 499_162_500);
-        assert_eq!(header.uid().unwrap(), 0);
-        assert_eq!(header.gid().unwrap(), 0);
+        // Portable node-tar omits ownership instead of encoding numeric zero.
+        assert_eq!(&header.as_bytes()[108..124], &[0; 16]);
         assert_eq!(
             header.mode().unwrap(),
             if path == "package/bin.js" {

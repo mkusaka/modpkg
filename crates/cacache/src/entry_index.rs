@@ -124,6 +124,18 @@ pub fn ls(cache: &Path) -> Result<BTreeMap<String, Value>> {
     }
     Ok(items)
 }
+/// Remove the mod-specific pointer for a previously recorded request.
+pub fn delete_record(cache: &Path, key: &str) -> Result<()> {
+    let path = bucket(cache, "mod-index-v1", key)?;
+    if !crate::util::check_parent(cache, &path, false)? {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 /// Index already verified content for an explicit public request.
 pub fn record(cache: &Path, url: &str, integrity: &Integrity, size: usize) -> Result<()> {
     let key = format!("{HTTP_KEY}{url}");

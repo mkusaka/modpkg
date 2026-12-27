@@ -199,6 +199,9 @@ impl Tree {
         let Some(source) = self.inventory.get(&edge.from) else {
             return false;
         };
+        if target.inert() {
+            return edge.optional();
+        }
         if self.changed_git_ref(edge, target) {
             return false;
         }

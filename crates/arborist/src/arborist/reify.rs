@@ -173,6 +173,10 @@ impl Tree {
         let environment = Environment::current();
         let mut inert = IndexSet::new();
         for (location, node) in self.inventory.iter() {
+            if node.inert() {
+                inert.insert(location.to_owned());
+                continue;
+            }
             // Node.shouldOmit requires the physical top to be the root
             // or a workspace identified by its manifest's package name.
             // map-workspaces can still create links for unnamed directories.
@@ -373,7 +377,7 @@ impl Arborist {
         if edited && !self.frozen_registry_edits(&lock, &pkg)? {
             return Err(Error::new("EUSAGE", "Lockfile out of sync: dependencies"));
         }
-        if options.strict_allow_scripts && !options.ignore_scripts {
+        if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
             let mut preview = self.read_virtual(lock.clone(), Some(pkg.clone()))?;
             if edited {
                 preview.prune_extraneous();
@@ -607,6 +611,9 @@ impl Arborist {
         }
         let flags = tree.flags_for_install(Flags::default(), true);
         for (location, node) in tree.inventory.iter() {
+            if node.inert() {
+                continue;
+            }
             if !node.is_top()
                 && node.package["resolved"]
                     .as_str()
@@ -846,6 +853,7 @@ impl Arborist {
             packages: tree
                 .inventory
                 .iter()
+                .filter(|(_, node)| !node.inert())
                 .map(|(key, n)| {
                     (
                         key.to_owned(),
@@ -904,6 +912,31 @@ impl Arborist {
         limit: usize,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
+        // Load failures exist only in the ideal inventory. Unlike a platform
+        // exclusion they have no valid package metadata to install or save.
+        let failed: Vec<_> = tree
+            .inventory
+            .iter()
+            .filter(|(_, n)| n.inert())
+            .map(|(loc, _)| loc.to_owned())
+            .collect();
+        if !failed.is_empty() {
+            for location in failed {
+                tree.inventory.delete(&location);
+            }
+            tree.resolve_edges();
+        }
+        if incremental {
+            for link in &self.retained_links {
+                if tree.inventory.get(&link.location).is_none()
+                    && tree
+                        .root()
+                        .is_some_and(|root| !root.edges_out.contains_key(&link.name))
+                {
+                    tree.inventory.add(link.clone());
+                }
+            }
+        }
         tree.carry_registry_names();
         let workspaces = workspace::workspace_paths(
             tree.root()
@@ -1219,15 +1252,19 @@ impl Arborist {
             for task in &mut staged {
                 task.path = self.path.join(&task.location);
             }
+            let mut unreviewed = Vec::new();
             workspace::publish(&self.path, &stage.0, &workspaces, || {
-                tree.build_queues(self, staged, options, &project["allowScripts"])?;
+                unreviewed = tree
+                    .build_queues(self, staged, options, &project["allowScripts"])?
+                    .unreviewed_scripts;
                 let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
                 Tree::write_hidden(&hidden, &self.path.join("node_modules"), &reference)?;
                 finish()
             })?;
+            tree.unreviewed_scripts = unreviewed;
             return Ok((tree, false));
         }
-        tree.build_queues(self, staged, options, &project["allowScripts"])?;
+        let report = tree.build_queues(self, staged, options, &project["allowScripts"])?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 let temp = stage.0.join(location);
@@ -1264,6 +1301,7 @@ impl Arborist {
             Tree::write_hidden(&hidden, &modules, &reference)?;
         }
         workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
+        tree.unreviewed_scripts = report.unreviewed_scripts;
         Ok((tree, false))
     }
 

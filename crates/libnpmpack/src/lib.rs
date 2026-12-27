@@ -1,4 +1,5 @@
 //! Local directory packing from libnpmpack, pacote/lib/dir and npm/cli/lib/utils/tar.
+mod header;
 mod inspect;
 mod source;
 use flate2::{Compression, write::GzEncoder};
@@ -203,17 +204,19 @@ impl Package {
             if bins.contains(&path) {
                 mode |= 0o111;
             }
-            let mut header = Header::new_ustar();
-            header.set_mode(mode);
-            header.set_size(data.len() as u64);
-            header.set_mtime(499_162_500);
-            header.set_uid(0);
-            header.set_gid(0);
-            tar.append_data(
-                &mut header,
-                Path::new("package").join(&path),
-                data.as_slice(),
-            )?;
+            let target = Path::new("package").join(&path);
+            match header::portable(&target, mode, data.len() as u64) {
+                Ok(header) => tar.append(&header, data.as_slice())?,
+                Err(_) => {
+                    // Preserve extended path support for names beyond USTAR limits.
+                    let mut header = Header::new_ustar();
+                    header.set_mode(mode);
+                    header.set_size(data.len() as u64);
+                    header.set_mtime(499_162_500);
+                    header.set_entry_type(tar::EntryType::Regular);
+                    tar.append_data(&mut header, &target, data.as_slice())?;
+                }
+            }
             unpacked += data.len();
             files.push(json!({"path":path,"size":data.len(),"mode":mode}));
         }

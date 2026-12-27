@@ -15,6 +15,7 @@ pub struct RebuildReport {
     pub scripts_run: Vec<(String, String)>,
     pub linked: Vec<PathBuf>,
     pub unreviewed: Vec<String>,
+    pub unreviewed_scripts: Vec<Value>,
 }
 
 fn io_error(e: io::Error) -> Error {
@@ -48,6 +49,25 @@ pub(super) struct Task {
 impl Task {
     fn has_script(&self, event: &str) -> bool {
         script_command(&RunOptions::new(&self.path, event), &self.manifest).is_some()
+    }
+
+    fn script_details(&self, tree: &Tree) -> Value {
+        let mut scripts = serde_json::Map::new();
+        for event in ["preinstall", "install", "postinstall", "prepare"] {
+            if event == "prepare" && !self.link {
+                continue;
+            }
+            let options = RunOptions::new(&self.path, event);
+            if let Some(command) = script_command(&options, &self.manifest) {
+                scripts.insert(event.to_owned(), command.into());
+            }
+        }
+        let target = tree
+            .inventory
+            .get(&self.location)
+            .and_then(|n| n.target.as_deref())
+            .unwrap_or(&self.location);
+        serde_json::json!({"name":self.manifest["name"],"version":self.manifest["version"],"path":target,"scripts":scripts})
     }
 
     fn run(&self, arb: &Arborist, event: &str, options: ReifyOptions) -> Result<(), Error> {
@@ -166,7 +186,7 @@ impl Tree {
         });
         let mut reviewed = Vec::new();
         for mut task in tasks {
-            if !options.no_bin_links {
+            if !options.no_bin_links && !(task.link && task.flags.extraneous) {
                 expand_bin_directory(&task.path, &mut task.manifest)?;
             }
             let mut run = false;
@@ -177,8 +197,12 @@ impl Tree {
                     || task.link && task.has_script("prepare"))
             {
                 match self.script_decision(&task, policy) {
+                    _ if arb.allow_all_scripts => run = true,
                     Some(allowed) => run = allowed,
-                    None => report.unreviewed.push(task.location.clone()),
+                    None => {
+                        report.unreviewed.push(task.location.clone());
+                        report.unreviewed_scripts.push(task.script_details(self));
+                    }
                 }
             }
             reviewed.push((task, run));
@@ -199,7 +223,9 @@ impl Tree {
                                 let version = task.manifest["version"].as_str().unwrap_or("");
                                 format!("{name}@{version} (install: node-gyp rebuild)")
                             } else {
-                                task.location.clone()
+                                let name = task.manifest["name"].as_str().unwrap_or(&task.location);
+                                let version = task.manifest["version"].as_str().unwrap_or("");
+                                format!("{name}@{version} ({})", task.location)
                             }
                         })
                         .collect::<Vec<_>>()
@@ -217,7 +243,9 @@ impl Tree {
                         continue;
                     }
                     if event == "bin" {
-                        if !options.no_bin_links && !task.manifest["bin"].is_null() {
+                        if !(options.no_bin_links || task.link && task.flags.extraneous)
+                            && !task.manifest["bin"].is_null()
+                        {
                             report.linked.extend(
                                 bins.link(&task.path, &task.manifest, false, false, false)
                                     .map_err(io_error)?,

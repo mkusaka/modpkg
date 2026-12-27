@@ -5,19 +5,104 @@ use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
+mod npx;
+
 pub fn cache(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, rest) = super::config::parse_options(args)?;
+    let mut force = false;
+    let rest: Vec<_> = args
+        .iter()
+        .filter(|s| match s.as_str() {
+            "--force" | "-f" | "--force=true" => {
+                force = true;
+                false
+            }
+            "--no-force" | "--force=false" => {
+                force = false;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    let (cfg, rest) = super::config::parse_options(&rest)?;
     if let [action, specs @ ..] = rest.as_slice() {
         match action.as_str() {
             "ls" | "list" => return list(&cfg, specs, json),
-            "add" if !specs.is_empty() => return add(&cfg, specs),
+            "add" if specs.is_empty() => {
+                return Err("EUSAGE: First argument to `add` is required".into());
+            }
+            "add" => return add(&cfg, specs),
+            "npx" => return npx::run(&cfg, specs, force),
+            "rm" | "clean" | "clear" => return clean(&cfg, specs, force),
+            "verify" | "check" => return verify(&cfg, json),
             _ => {}
         }
     }
-    if rest != ["verify"] {
-        return Err("EUSAGE: mod cache verify | ls [spec ...] | add <spec ...>".into());
+    Err("EUSAGE: mod cache verify | ls [spec ...] | add <spec ...> | clean [key ...] | npx <ls|info|rm>".into())
+}
+
+fn validate_root(cfg: &Config, path: &Path) -> Result<(), String> {
+    if cfg.source("cache") == Some(modpkg_config::Source::Project) {
+        return Err(
+            "EUSAGE: Pass --cache explicitly to remove entries in a project-configured cache"
+                .into(),
+        );
     }
+    if path.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+        return Err("Invalid cache directory".into());
+    }
+    Ok(())
+}
+fn clean(cfg: &Config, keys: &[String], force: bool) -> Result<(), String> {
     let path = cfg.cache();
+    validate_root(cfg, &path)?;
+    let dry = cfg.get("dry-run") == Some("true");
+    if keys.is_empty() {
+        if !force {
+            return Err("As of npm@5, the npm cache self-heals from corruption issues by treating integrity mismatches as cache misses. Use `mod cache verify` or rerun with --force to remove the entire cache.".into());
+        }
+        if dry {
+            return Ok(());
+        }
+        return match std::fs::remove_dir_all(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other.map_err(|e| e.to_string()),
+        };
+    }
+    for key in keys {
+        let label = if visible(key) {
+            key.as_str()
+        } else {
+            "[redacted]"
+        };
+        let Some(item) = entry_index::find(&path, key)
+            .map_err(|e| e.to_string())?
+            .filter(|item| entry_index::read_entry(&path, item).is_ok())
+        else {
+            eprintln!("mod warn cache Not Found: {label}");
+            break;
+        };
+        if !dry {
+            let digest = modpkg_ssri::Integrity::parse(
+                item["integrity"].as_str().ok_or("Invalid cache entry")?,
+            )
+            .map_err(|e| e.to_string())?;
+            entry_index::delete_record(&path, key).map_err(|e| e.to_string())?;
+            entry_index::delete(&path, key, false).map_err(|e| e.to_string())?;
+            modpkg_cacache::remove_content(&path, &digest).map_err(|e| e.to_string())?;
+        }
+        println!("Deleted: {label}");
+    }
+    Ok(())
+}
+
+fn verify(cfg: &Config, json: bool) -> Result<(), String> {
+    let start = std::time::Instant::now();
+    let path = cfg.cache();
+    if path.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+        return Err("Invalid cache directory".into());
+    }
+    // Keep digest-only tarballs live. npm's indexed GC cannot see those objects.
     let stats = modpkg_cacache::verify(&path).map_err(|e| e.to_string())?;
     if json {
         println!(
@@ -25,20 +110,82 @@ pub fn cache(args: &[String], json: bool) -> Result<(), String> {
             json!({"verifiedContent":stats.verified_content,"keptSize":stats.kept_size,"badContentCount":stats.bad_content_count,"reclaimedCount":stats.bad_content_count,"reclaimedSize":stats.reclaimed_size})
         );
     } else {
-        println!("Cache verified ({})", path.display());
-        println!(
-            "Content verified: {} ({} bytes)",
-            stats.verified_content, stats.kept_size
-        );
-        if stats.bad_content_count != 0 {
-            println!("Corrupted content removed: {}", stats.bad_content_count);
-            println!(
-                "Content garbage-collected: {} ({} bytes)",
-                stats.bad_content_count, stats.reclaimed_size
-            );
+        let entries = entry_index::ls(&path).map_err(|e| e.to_string())?;
+        let mut counts = modpkg_cacache::IndexStats {
+            reclaimed_count: stats.bad_content_count,
+            content: stats,
+            ..Default::default()
+        };
+        for entry in entries.values() {
+            if entry["integrity"]
+                .as_str()
+                .is_some_and(|sri| modpkg_cacache::probe(&path, sri).is_ok_and(|res| res.is_some()))
+            {
+                counts.total_entries += 1
+            } else {
+                counts.missing_content += 1
+            }
         }
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        let short = home
+            .as_ref()
+            .and_then(|home| path.strip_prefix(home).ok())
+            .map(|p| Path::new("~").join(p))
+            .unwrap_or(path);
+        println!(
+            "{}",
+            verify_output(&short, &counts, start.elapsed().as_millis())
+        );
     }
     Ok(())
+}
+fn verify_output(path: &Path, counts: &modpkg_cacache::IndexStats, ms: u128) -> String {
+    let stats = &counts.content;
+    let mut lines = vec![
+        format!("Cache verified and compressed ({})", path.display()),
+        format!(
+            "Content verified: {} ({} bytes)",
+            stats.verified_content, stats.kept_size
+        ),
+    ];
+    if stats.bad_content_count > 0 {
+        lines.push(format!(
+            "Corrupted content removed: {}",
+            stats.bad_content_count
+        ));
+    }
+    if counts.reclaimed_count > 0 {
+        lines.push(format!(
+            "Content garbage-collected: {} ({} bytes)",
+            counts.reclaimed_count, stats.reclaimed_size
+        ));
+    }
+    if counts.missing_content > 0 {
+        lines.push(format!("Missing content: {}", counts.missing_content));
+    }
+    lines.push(format!("Index entries: {}", counts.total_entries));
+    lines.push(format!("Finished in {}s", ms as f64 / 1000.0));
+    lines.join("\n")
+}
+
+#[test]
+fn cache_verify_extra_output() {
+    let stats = modpkg_cacache::IndexStats {
+        content: modpkg_cacache::VerifyStats {
+            verified_content: 17057,
+            kept_size: 1644485260,
+            bad_content_count: 12345,
+            reclaimed_size: 248164665,
+        },
+        reclaimed_count: 1144,
+        missing_content: 92,
+        total_entries: 20175,
+        rejected_entries: 92,
+    };
+    assert_eq!(
+        verify_output(Path::new("{PATH}"), &stats, 62783),
+        "Cache verified and compressed ({PATH})\nContent verified: 17057 (1644485260 bytes)\nCorrupted content removed: 12345\nContent garbage-collected: 1144 (248164665 bytes)\nMissing content: 92\nIndex entries: 20175\nFinished in 62.783s"
+    );
 }
 
 fn visible(key: &str) -> bool {

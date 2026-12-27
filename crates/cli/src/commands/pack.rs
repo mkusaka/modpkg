@@ -1,9 +1,12 @@
 //! Directory, tarball, Git and registry subset of npm/cli lib/commands/pack.js.
+mod notices;
 use modpkg_libnpmpack::{Options, Package, Source};
 use serde_json::Map;
 use std::path::Path;
 
 pub fn pack(args: &[String], json: bool) -> Result<(), String> {
+    let mut foreground = None;
+    let mut silent = false;
     let mut registry_args = vec![];
     let mut options = Options {
         workspace_prefix: None,
@@ -11,7 +14,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         destination: ".".into(),
         dry_run: false,
         ignore_scripts: false,
-        foreground: !json,
+        foreground: true,
     };
     let selection = super::workspaces::select(args)?;
     let mut iter = selection.args.iter();
@@ -30,8 +33,10 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             }
             "--ignore-scripts" => options.ignore_scripts = true,
             "--dry-run" => options.dry_run = true,
-            "--foreground-scripts" => options.foreground = true,
-            "--no-foreground-scripts" => options.foreground = false,
+            "--foreground-scripts" | "--foreground-scripts=true" => foreground = Some(true),
+            "--no-foreground-scripts" | "--foreground-scripts=false" => foreground = Some(false),
+            "-s" | "--silent" | "--loglevel=silent" => silent = true,
+            "--unicode" | "--no-unicode" => registry_args.push(arg.clone()),
             "--pack-destination" => {
                 options.destination = iter
                     .next()
@@ -72,6 +77,12 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let (config, _) = super::config::parse_options(&registry_args)?;
+    options.foreground = foreground.unwrap_or(config.get("foreground-scripts") != Some("false"));
+    silent |= matches!(config.get("loglevel"), Some("silent" | "error" | "warn"));
+    let unicode = config.get("unicode").map_or_else(
+        || std::env::var("LANG").is_ok_and(|s| s.to_ascii_lowercase().contains("utf")),
+        |s| s == "true",
+    );
     options.dry_run |= config.get("dry-run") == Some("true");
     options.ignore_scripts |= config.get("ignore-scripts") == Some("true");
     if options.global_ignore_file.is_none() {
@@ -114,6 +125,9 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut filenames = vec![];
     for package in packages {
         let data = package.pack(&options, &workspace_paths)?;
+        if !json && !silent {
+            notices::report(&data, unicode);
+        }
         filenames.push(
             data["filename"]
                 .as_str()

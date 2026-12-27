@@ -162,5 +162,22 @@
         "rust": "tests/file_fetcher.rs::bin_string"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/install.js",
+    "line": 611,
+    "expression": "name",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "local",
+        "rust": "tests/ci.rs::strict_rejects_native_addition"
+      },
+      {
+        "name": "optional dependency",
+        "rust": "tests/ci.rs::strict_rejects_native_optional_dependency"
+      }
+    ]
   }
 ]

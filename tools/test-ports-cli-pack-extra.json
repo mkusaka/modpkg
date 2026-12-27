@@ -1,0 +1,7 @@
+[
+  ["cli", "test/lib/commands/pack.js", 43, "should pack given directory for scoped package", "tests/pack.rs::scoped_filename"],
+  ["cli", "test/lib/commands/pack.js", 58, "should log output as valid json", "tests/pack.rs::json_report"],
+  ["cli", "test/lib/commands/pack.js", 134, "foreground-scripts defaults to true", "tests/pack.rs::pack_foreground_scripts"],
+  ["cli", "test/lib/commands/pack.js", 161, "foreground-scripts can still be set to false", "tests/pack.rs::pack_foreground_scripts"],
+  ["cli", "test/lib/commands/pack.js", 306, "specific package", "tests/pack.rs::explicit_workspace_root"]
+]

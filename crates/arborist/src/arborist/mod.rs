@@ -52,6 +52,8 @@ pub struct Arborist {
     script_shell: Option<PathBuf>,
     foreground_scripts: bool,
     clean_before_scripts: bool,
+    retained_links: Vec<Node>,
+    allow_all_scripts: bool,
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
@@ -68,6 +70,12 @@ impl Arborist {
     /// the library default transactional for callers managing their own tree.
     pub fn with_clean_before_scripts(mut self) -> Self {
         self.clean_before_scripts = true;
+        self
+    }
+
+    /// Only an explicit command-line decision can enable this bypass.
+    pub fn with_allow_all_scripts(mut self, enabled: bool) -> Self {
+        self.allow_all_scripts = enabled;
         self
     }
 
@@ -133,6 +141,8 @@ impl Arborist {
             script_shell: None,
             foreground_scripts: false,
             clean_before_scripts: false,
+            retained_links: Vec::new(),
+            allow_all_scripts: false,
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
@@ -147,6 +157,7 @@ impl Arborist {
 
 #[derive(Debug)]
 pub struct Tree {
+    pub unreviewed_scripts: Vec<serde_json::Value>,
     trust_optional_peers: bool,
     pub(crate) legacy_peer_deps: bool,
     overlays: Overlays,

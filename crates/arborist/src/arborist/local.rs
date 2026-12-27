@@ -1,5 +1,5 @@
 //! Local link targets for a single project. Never extract archives through a link.
-use crate::{Arborist, EdgeType, Error, Inventory, Node};
+use crate::{Arborist, EdgeType, Error, Inventory, Node, Tree};
 use serde_json::Value;
 use std::{
     fs,
@@ -126,6 +126,36 @@ impl Arborist {
             return Err(Error::new("EINVALIDPACKAGEDATA", spec));
         }
         Ok((relative, pkg))
+    }
+
+    /// A bare install without a project lock retains existing in-project
+    /// directory links. Do not trust metadata read from a lockfile, import
+    /// undeclared dependencies or promote a link to a workspace.
+    pub fn with_retained_links(mut self, actual: &Tree) -> Self {
+        for (loc, node) in actual.inventory.iter() {
+            let Some(target) = node.target.as_deref() else {
+                continue;
+            };
+            if loc != format!("node_modules/{}", node.name)
+                || super::reify::validate_parents(loc, |_| true).is_err()
+                || !self.path.join(loc).is_symlink()
+                || !node.errors.is_empty()
+            {
+                continue;
+            }
+            let Ok((_, pkg)) = self.local_package(target) else {
+                continue;
+            };
+            if pkg["name"] != node.name {
+                continue;
+            }
+            let mut link = node.clone();
+            link.package = pkg;
+            link.edges_in.clear();
+            link.edges_out.clear();
+            self.retained_links.push(link);
+        }
+        self
     }
 
     /// Preview workspace dependency edits without writing package.json.

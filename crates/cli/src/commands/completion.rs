@@ -60,6 +60,14 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let cmd = previous
             .get(1)
             .and_then(|s| crate::utils::cmd_list::deref(s));
+        if cmd == Some("cache") {
+            for name in ["add", "clean", "verify", "ls", "npx"] {
+                if name.starts_with(prefix) {
+                    println!("{name}");
+                }
+            }
+            return Ok(());
+        }
         if cmd == Some("version") {
             for name in [
                 "major",

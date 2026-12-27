@@ -379,3 +379,111 @@ fn pack_release_age_uses_target_scope() {
         }
     }
 }
+
+#[test]
+fn scoped_filename() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("package.json"),
+        r#"{"name":"@npm/test-package","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let filename = "npm-test-package-1.0.0.tgz";
+    assert_eq!(run(cwd, &[], true).trim(), filename);
+    assert!(cwd.join(filename).is_file());
+}
+
+#[test]
+fn json_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let manifest = r#"{"name":"test-package","version":"1.0.0"}"#;
+    fs::write(cwd.join("package.json"), manifest).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .args(["pack", "--json"])
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let report = &data["test-package"];
+    let filename = "test-package-1.0.0.tgz";
+    assert_eq!(report["filename"], filename);
+    assert_eq!(report["id"], "test-package@1.0.0");
+    assert_eq!(report["unpackedSize"], manifest.len());
+    assert_eq!(report["entryCount"], 1);
+    assert_eq!(report["files"][0]["path"], "package.json");
+    assert_eq!(
+        report["size"],
+        fs::metadata(cwd.join(filename)).unwrap().len()
+    );
+}
+
+#[test]
+fn pack_foreground_scripts() {
+    for flag in [
+        None,
+        Some("--foreground-scripts=false"),
+        Some("--no-foreground-scripts"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path();
+        let manifest = r#"{"name":"test-fg-scripts","version":"0.0.0","scripts":{"prepack":"echo prepack!","postpack":"echo postpack!"}}"#;
+        fs::write(cwd.join("package.json"), manifest).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .args(["pack", "--dry-run", "--no-unicode"])
+            .args(flag)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let filename = "test-fg-scripts-0.0.0.tgz";
+        assert_eq!(stdout.lines().last(), Some(filename));
+        if flag.is_some() {
+            assert_eq!(stdout.trim(), filename);
+        } else {
+            assert!(
+                stdout.contains("prepack!") && stdout.contains("postpack!"),
+                "{stdout}"
+            );
+        }
+        for notice in [
+            "package: test-fg-scripts@0.0.0",
+            "Tarball Contents",
+            "110B package.json",
+            "Tarball Details",
+            "unpacked size: 110 B",
+            "integrity: sha512-",
+            "total files: 1",
+        ] {
+            assert!(stderr.contains(notice), "{stderr}");
+        }
+        assert!(!cwd.join(filename).exists());
+    }
+}
+
+#[test]
+fn explicit_workspace_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("package.json"),
+        r#"{"name":"workspaces-test","version":"1.0.0","workspaces":["child"]}"#,
+    )
+    .unwrap();
+    fs::create_dir(cwd.join("child")).unwrap();
+    fs::write(
+        cwd.join("child/package.json"),
+        r#"{"name":"child","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        run(cwd, &["--workspaces", cwd.to_str().unwrap()], true).trim(),
+        "workspaces-test-1.0.0.tgz"
+    );
+    assert!(!cwd.join("child-1.0.0.tgz").exists());
+}

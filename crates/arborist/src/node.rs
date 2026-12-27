@@ -18,6 +18,7 @@ pub struct Node {
     pub(crate) locked_git: bool,
     /// A named update selected this provider for an optional peer.
     pub(crate) requested_optional_peer: bool,
+    pub(crate) failed_optional: bool,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
     pub edges_in: Vec<(String, String)>,
@@ -51,6 +52,7 @@ impl Node {
             registry_names: Vec::new(),
             locked_git: false,
             requested_optional_peer: false,
+            failed_optional: false,
             unnamed_local: false,
             edges_in: Vec::new(),
         };
@@ -60,6 +62,11 @@ impl Node {
 
     pub(crate) fn ignore_peers(&mut self) {
         self.edges_out.retain(|_, edge| !edge.peer());
+    }
+
+    /// An optional load failure or a dependency reachable only through it.
+    pub fn inert(&self) -> bool {
+        self.failed_optional
     }
 
     pub fn is_top(&self) -> bool {

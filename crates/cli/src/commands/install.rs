@@ -156,7 +156,6 @@ fn save_updates(
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut flags = Vec::new();
     let mut specs = Vec::new();
-    let mut use_lock = None;
     let mut lock_only = false;
     let mut requested = None;
     let mut save = None;
@@ -170,8 +169,6 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut it = selection.args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--no-package-lock" | "--package-lock=false" => use_lock = Some(false),
-            "--package-lock" | "--package-lock=true" => use_lock = Some(true),
             "--package-lock-only" => lock_only = true,
             "-D" | "--save-dev" => requested = Some("devDependencies"),
             "-P" | "--save-prod" => requested = Some("dependencies"),
@@ -239,7 +236,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let persist = save.unwrap_or(cfg.get("save") != Some("false"));
     exact |= cfg.get("save-exact") == Some("true");
     lock_only |= cfg.get("package-lock-only") == Some("true");
-    let use_lock = lock_only || use_lock.unwrap_or(cfg.get("package-lock") != Some("false"));
+    let use_lock = lock_only || cfg.get("package-lock") != Some("false");
     let run_root = cmd == "install" && specs.is_empty();
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
     let fresh = matches!(cmd, "install" | "uninstall")

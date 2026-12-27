@@ -1,0 +1,731 @@
+{
+  "32": {
+    "steps": [
+      {
+        "args": [
+          "cache"
+        ],
+        "error": "EUSAGE"
+      }
+    ]
+  },
+  "41": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "clean"
+        ],
+        "error": "the npm cache self-heals"
+      }
+    ]
+  },
+  "50": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "clean",
+          "--force"
+        ],
+        "absent": [
+          "cache/_cacache"
+        ]
+      }
+    ],
+    "dirs": [
+      "cache/_cacache"
+    ]
+  },
+  "60": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "add"
+        ],
+        "error": "First argument to `add` is required"
+      }
+    ]
+  },
+  "135": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls"
+        ],
+        "expected": "make-fetch-happen:request-cache:https://registry.npmjs.org/test-package\nmake-fetch-happen:request-cache:https://registry.npmjs.org/test-package/-/test-package-1.0.0.tgz"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/test-package": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/test-package/-/test-package-1.0.0.tgz": "test data"
+    }
+  },
+  "149": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls",
+          "webpack@>4.44.1",
+          "npm"
+        ],
+        "expected": "make-fetch-happen:request-cache:https://registry.npmjs.org/npm\nmake-fetch-happen:request-cache:https://registry.npmjs.org/npm/-/npm-1.2.0.tgz\nmake-fetch-happen:request-cache:https://registry.npmjs.org/webpack\nmake-fetch-happen:request-cache:https://registry.npmjs.org/webpack/-/webpack-4.47.0.tgz"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/npm": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/npm/-/npm-1.2.0.tgz": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/webpack/-/webpack-4.47.0.tgz": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/webpack/-/webpack-4.40.0.tgz": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/webpack": "{\"versions\":{\"4.40.0\":{\"dist\":{\"tarball\":\"https://registry.npmjs.org/webpack/-/webpack-4.40.0.tgz\"}},\"4.47.0\":{\"dist\":{\"tarball\":\"https://registry.npmjs.org/webpack/-/webpack-4.47.0.tgz\"}}}}"
+    }
+  },
+  "172": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls",
+          "foo@1.2.3-beta"
+        ],
+        "expected": "make-fetch-happen:request-cache:https://registry.npmjs.org/foo\nmake-fetch-happen:request-cache:https://registry.npmjs.org/foo/-/foo-1.2.3-beta.tgz"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/foo": "{\"versions\":{\"1.2.3-beta\":{}}}",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/foo/-/foo-1.2.3-beta.tgz": "test-data"
+    }
+  },
+  "187": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls",
+          "extemporaneously"
+        ],
+        "expected": "make-fetch-happen:request-cache:https://somerepo.github.org/aabbcc/\nmake-fetch-happen:request-cache:https://somerepo.github.org/extemporaneously"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://somerepo.github.org/extemporaneously": "{\"versions\":{\"1.0.0\":{\"dist\":{\"tarball\":\"https://somerepo.github.org/aabbcc/\"}}}}",
+      "make-fetch-happen:request-cache:https://somerepo.github.org/aabbcc/": "test data"
+    }
+  },
+  "204": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls",
+          "webpack@latest"
+        ],
+        "error": "EUSAGE"
+      }
+    ]
+  },
+  "213": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls",
+          "@fritzy/staydown",
+          "@gar/npm-expansion"
+        ],
+        "expected": "make-fetch-happen:request-cache:https://registry.npmjs.org/@fritzy%2fstaydown\nmake-fetch-happen:request-cache:https://registry.npmjs.org/@gar%2fnpm-expansion"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/@fritzy/staydown/-/@fritzy/staydown-3.1.1.tgz": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/@fritzy%2fstaydown": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/@gar/npm-expansion/-/@gar/npm-expansion-2.1.0.tgz": "test data",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/@gar%2fnpm-expansion": "test data"
+    }
+  },
+  "229": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls",
+          "corrupted"
+        ],
+        "expected": "make-fetch-happen:request-cache:https://registry.npmjs.org/corrupted\nmake-fetch-happen:request-cache:https://registry.npmjs.org/corrupted/-/corrupted-3.1.0.tgz"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/corrupted": "<>>>}\"",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/corrupted/-/corrupted-3.1.0.tgz": "<>>>}\""
+    }
+  },
+  "243": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "ls",
+          "missing-version"
+        ],
+        "expected": "make-fetch-happen:request-cache:https://registry.npmjs.org/missing-version"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/missing-version": "{\"versions\":\"not an object\"}"
+    }
+  },
+  "254": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "rm",
+          "make-fetch-happen:request-cache:https://registry.npmjs.org/test-package/-/test-package-1.0.0.tgz"
+        ],
+        "expected": "Deleted: make-fetch-happen:request-cache:https://registry.npmjs.org/test-package/-/test-package-1.0.0.tgz"
+      }
+    ],
+    "entries": {
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/test-package": "{}",
+      "make-fetch-happen:request-cache:https://registry.npmjs.org/test-package/-/test-package-1.0.0.tgz": "test data"
+    }
+  },
+  "265": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "rm",
+          "made-up-key"
+        ]
+      }
+    ]
+  },
+  "271": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "verify"
+        ],
+        "expected": "Cache verified and compressed ({PATH})\nContent verified: 0 (0 bytes)\nIndex entries: 0\nFinished in xxxs"
+      }
+    ]
+  },
+  "277": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "verify"
+        ]
+      }
+    ]
+  },
+  "329": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "ls"
+        ],
+        "expected": "npx cache does not exist"
+      }
+    ]
+  },
+  "335": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "ls"
+        ],
+        "expected": "abc123: fake-npx-package@1.0.0\nz9y8x7: (empty/invalid)"
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/abc123",
+      "cache/_npx/z9y8x7"
+    ],
+    "files": {
+      "cache/_npx/abc123/package.json": {
+        "name": "fake-npx-package",
+        "version": "1.0.0",
+        "_npx": {
+          "packages": [
+            "fake-npx-package@1.0.0"
+          ]
+        }
+      }
+    }
+  },
+  "359": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "info",
+          "deadbeef"
+        ],
+        "expected": "invalid npx cache entry with key deadbeef\nlocation: {CWD}/cache/_npx/deadbeef"
+      },
+      {
+        "args": [
+          "cache",
+          "npx",
+          "info",
+          "badc0de"
+        ],
+        "expected": "invalid npx cache entry with key deadbeef\nlocation: {CWD}/cache/_npx/deadbeef\n\ninvalid npx cache entry with key badc0de\nlocation: {CWD}/cache/_npx/badc0de"
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/deadbeef",
+      "cache/_npx/badc0de"
+    ],
+    "files": {
+      "cache/_npx/deadbeef/package.json": {
+        "name": "good-npx-package",
+        "version": "2.0.0",
+        "dependencies": {
+          "rimraf": "^3.0.0"
+        },
+        "_npx": {
+          "packages": [
+            "good-npx-package@2.0.0"
+          ]
+        }
+      }
+    }
+  },
+  "388": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm",
+          "123removeme",
+          "--dry-run"
+        ],
+        "exists": [
+          "cache/_npx/123removeme"
+        ]
+      },
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm",
+          "123removeme"
+        ],
+        "expected": "Removing npx key at {CWD}/cache/_npx/123removeme\nRemoving npx key at {CWD}/cache/_npx/123removeme",
+        "absent": [
+          "cache/_npx/123removeme"
+        ]
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/123removeme"
+    ],
+    "files": {
+      "cache/_npx/123removeme/package.json": {
+        "name": "removable-package",
+        "_npx": {
+          "packages": [
+            "removable-package@1.0.0"
+          ]
+        }
+      }
+    }
+  },
+  "410": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm"
+        ],
+        "error": "Please use --force to remove entire npx cache",
+        "expected": "",
+        "exists": [
+          "cache/_npx/remove-all-no-force"
+        ]
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/remove-all-no-force"
+    ],
+    "files": {
+      "cache/_npx/remove-all-no-force/package.json": {
+        "name": "no-force-pkg",
+        "_npx": {
+          "packages": [
+            "no-force-pkg@1.0.0"
+          ]
+        }
+      }
+    }
+  },
+  "432": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm",
+          "--force",
+          "--dry-run"
+        ],
+        "exists": [
+          "cache/_npx"
+        ]
+      },
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm",
+          "--force"
+        ],
+        "expected": "Removing npx key at {CWD}/cache/_npx/remove-all-yes-force",
+        "absent": [
+          "cache/_npx"
+        ]
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/remove-all-yes-force"
+    ],
+    "files": {
+      "cache/_npx/remove-all-yes-force/package.json": {
+        "name": "yes-force-pkg",
+        "_npx": {
+          "packages": [
+            "yes-force-pkg@1.0.0"
+          ]
+        }
+      }
+    }
+  },
+  "457": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm",
+          "123removeme",
+          "456removeme",
+          "--dry-run"
+        ],
+        "exists": [
+          "cache/_npx/123removeme",
+          "cache/_npx/456removeme",
+          "cache/_npx/999keep"
+        ]
+      },
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm",
+          "123removeme",
+          "456removeme"
+        ],
+        "expected": "Removing npx key at {CWD}/cache/_npx/123removeme\nRemoving npx key at {CWD}/cache/_npx/456removeme\nRemoving npx key at {CWD}/cache/_npx/123removeme\nRemoving npx key at {CWD}/cache/_npx/456removeme",
+        "absent": [
+          "cache/_npx/123removeme",
+          "cache/_npx/456removeme"
+        ],
+        "exists": [
+          "cache/_npx/999keep"
+        ]
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/123removeme",
+      "cache/_npx/456removeme",
+      "cache/_npx/999keep"
+    ],
+    "files": {
+      "cache/_npx/123removeme/package.json": {
+        "name": "removable-package",
+        "_npx": {
+          "packages": [
+            "removable-package@1.0.0"
+          ]
+        }
+      },
+      "cache/_npx/456removeme/package.json": {
+        "name": "another-removable-package",
+        "_npx": {
+          "packages": [
+            "another-removable-package@1.0.0"
+          ]
+        }
+      },
+      "cache/_npx/999keep/package.json": {
+        "name": "keep-package",
+        "_npx": {
+          "packages": [
+            "keep-package@1.0.0"
+          ]
+        }
+      }
+    }
+  },
+  "501": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "badcommand"
+        ],
+        "error": "EUSAGE"
+      }
+    ]
+  },
+  "510": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "rm",
+          "badkey"
+        ],
+        "error": "EUSAGE"
+      }
+    ],
+    "dirs": [
+      "cache/_npx"
+    ]
+  },
+  "523": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "ls"
+        ],
+        "expected": "unknown123: (unknown)"
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/unknown123"
+    ],
+    "files": {
+      "cache/_npx/unknown123/package.json": {
+        "name": "unknown-package",
+        "version": "1.0.0"
+      }
+    }
+  },
+  "543": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "info"
+        ],
+        "error": "EUSAGE"
+      }
+    ]
+  },
+  "552": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "info",
+          "valid123"
+        ],
+        "expected": "valid npx cache entry with key valid123\nlocation: {CWD}/cache/_npx/valid123\npackages:\n- valid-package@1.0.0 (valid-package@1.0.0)"
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/valid123",
+      "cache/_npx/valid123/node_modules",
+      "cache/_npx/valid123/node_modules/valid-package"
+    ],
+    "files": {
+      "cache/_npx/valid123/package.json": {
+        "name": "valid-package",
+        "version": "1.0.0",
+        "_npx": {
+          "packages": [
+            "valid-package@1.0.0"
+          ]
+        }
+      },
+      "cache/_npx/valid123/package-lock.json": {
+        "name": "valid-package",
+        "version": "1.0.0",
+        "dependencies": {
+          "valid-package": {
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/valid-package/-/valid-package-1.0.0.tgz",
+            "integrity": "sha512-..."
+          }
+        }
+      },
+      "cache/_npx/valid123/node_modules/valid-package/package.json": {
+        "name": "valid-package",
+        "version": "1.0.0"
+      }
+    }
+  },
+  "589": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "info",
+          "valid456"
+        ],
+        "expected": "valid npx cache entry with key valid456\nlocation: {CWD}/cache/_npx/valid456\npackages: (unknown)\ndependencies:\n- dep-package@1.0.0"
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/valid456",
+      "cache/_npx/valid456/node_modules",
+      "cache/_npx/valid456/node_modules/dep-package"
+    ],
+    "files": {
+      "cache/_npx/valid456/package.json": {
+        "name": "valid-package",
+        "version": "1.0.0",
+        "dependencies": {
+          "dep-package": "1.0.0"
+        }
+      },
+      "cache/_npx/valid456/package-lock.json": {
+        "name": "valid-package",
+        "version": "1.0.0",
+        "dependencies": {
+          "dep-package": {
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/dep-package/-/dep-package-1.0.0.tgz",
+            "integrity": "sha512-..."
+          }
+        }
+      },
+      "cache/_npx/valid456/node_modules/dep-package/package.json": {
+        "name": "dep-package",
+        "version": "1.0.0"
+      }
+    }
+  },
+  "628": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "info",
+          "valid123"
+        ],
+        "expected": "valid npx cache entry with key valid123\nlocation: {CWD}/cache/_npx/valid123\npackages:\n- /path/to/valid-package"
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/valid123",
+      "cache/_npx/valid123/node_modules",
+      "cache/_npx/valid123/node_modules/valid-package"
+    ],
+    "files": {
+      "cache/_npx/valid123/package.json": {
+        "name": "valid-package",
+        "version": "1.0.0",
+        "_npx": {
+          "packages": [
+            "/path/to/valid-package"
+          ]
+        }
+      },
+      "cache/_npx/valid123/package-lock.json": {
+        "name": "valid-package",
+        "version": "1.0.0",
+        "dependencies": {
+          "valid-package": {
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/valid-package/-/valid-package-1.0.0.tgz",
+            "integrity": "sha512-..."
+          }
+        }
+      },
+      "cache/_npx/valid123/node_modules/valid-package/package.json": {
+        "name": "valid-package",
+        "version": "1.0.0"
+      }
+    }
+  },
+  "665": {
+    "steps": [
+      {
+        "args": [
+          "cache",
+          "npx",
+          "info",
+          "link123"
+        ],
+        "expected": "valid npx cache entry with key link123\nlocation: {CWD}/cache/_npx/link123\npackages: (unknown)\ndependencies:\n- {CWD}/cache/_npx/some-other-loc"
+      }
+    ],
+    "dirs": [
+      "cache/_npx",
+      "cache/_npx/link123",
+      "cache/_npx/link123/node_modules",
+      "cache/_npx/link123/some-other-loc"
+    ],
+    "files": {
+      "cache/_npx/link123/package.json": {
+        "name": "link-package",
+        "version": "1.0.0",
+        "dependencies": {
+          "linked-dep": "file:./some-other-loc"
+        }
+      },
+      "cache/_npx/link123/package-lock.json": {
+        "name": "link-package",
+        "version": "1.0.0",
+        "dependencies": {
+          "linked-dep": {
+            "version": "file:../some-other-loc"
+          }
+        }
+      },
+      "cache/_npx/link123/some-other-loc/package.json": {
+        "name": "linked-dep",
+        "version": "1.0.0"
+      }
+    },
+    "link": [
+      "cache/_npx/link123/node_modules/linked-dep",
+      "../some-other-loc"
+    ]
+  }
+}
