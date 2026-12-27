@@ -27,7 +27,7 @@ jobs:
       - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace
-      - run: cargo nextest run --locked --workspace
+      - run: cargo nextest run --locked --workspace --no-fail-fast
       - run: cargo test --locked --workspace --doc
       - name: Compare native CLI with npm 12.2.3
         if: runner.os == 'Linux'

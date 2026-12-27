@@ -266,7 +266,9 @@ pub(super) fn link_directory(
         relative.push("..");
     }
     if !target.is_empty() {
-        relative.push(target);
+        // A Windows symlink stores the target verbatim. Build each component
+        // separately so a lock path cannot embed POSIX separators in it.
+        relative.extend(target.split('/'));
     }
     #[cfg(unix)]
     let result = std::os::unix::fs::symlink(relative, dest);

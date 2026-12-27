@@ -163,6 +163,9 @@ fn frozen_workspace_reports_lock_version_and_install_refreshes_it() {
                 "{report}"
             );
             if args.len() == 1 {
+                let target = fs::read_link(root.join("node_modules").join(name)).unwrap();
+                let expected = Path::new("..").join("packages").join(name);
+                assert_eq!(target.as_os_str(), expected.as_os_str());
                 let hidden = read(root, "node_modules/.package-lock.json");
                 assert_eq!(
                     hidden["packages"][format!("packages/{name}")]["version"],
