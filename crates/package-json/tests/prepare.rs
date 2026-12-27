@@ -257,6 +257,41 @@ fn types() {
     );
 }
 
+// Upstream skips the hypothetical exports-based inference in prepare.js.
+// Verify the active normalize.js behavior with the same files and with
+// exports in the manifest itself. Only main (default index.js) is probed.
+#[test]
+fn declaration_inference_ignores_esm_exports() {
+    for (sidecar, manifest, base) in [
+        (
+            "exports.json",
+            json!({"type":"module","exports":{".":"./a/b/c.js","./a":"./a.mjs"}}),
+            "a/b/c",
+        ),
+        ("sugar.json", json!({"exports":"./a/b.js"}), "a/b"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, sidecar, &manifest.to_string());
+        write(root, &format!("{base}.js"), "export {}");
+        write(root, &format!("{base}.d.ts"), "export {}");
+        let plain = prepare(root, json!({}));
+        for field in ["type", "types", "exports"] {
+            assert!(plain.get(field).is_none(), "{field}");
+        }
+        let esm = prepare(root, manifest.clone());
+        assert_eq!(esm["exports"], manifest["exports"]);
+        assert!(esm.get("types").is_none());
+        write(root, "index.d.ts", "export {}");
+        let mut input = manifest;
+        assert_eq!(prepare(root, input.clone())["types"], "./index.d.ts");
+        input["typings"] = "./provided.d.ts".into();
+        let declared = prepare(root, input);
+        assert_eq!(declared["typings"], "./provided.d.ts");
+        assert!(declared.get("types").is_none());
+    }
+}
+
 #[test]
 fn index_comment() {
     let dir = tempfile::tempdir().unwrap();

@@ -60,7 +60,8 @@ fn install_with(
     if !ignore {
         extension = trusted(root)?;
     }
-    let expects_bar = !ignore || pkg["packageExtensions"]["foo@1"]["dependencies"]["bar"].is_string();
+    let expects_bar =
+        !ignore || pkg["packageExtensions"]["foo@1"]["dependencies"]["bar"].is_string();
     arb.reify_with_extension(
         pkg,
         &mut extension,
@@ -344,7 +345,10 @@ fn linked_provenance() {
         .load_actual_with_extension(&mut trusted(root).unwrap())
         .unwrap();
     let link = actual.inventory.get("node_modules/foo").unwrap();
-    let target = actual.inventory.get(link.target.as_deref().unwrap()).unwrap();
+    let target = actual
+        .inventory
+        .get(link.target.as_deref().unwrap())
+        .unwrap();
     assert_eq!(link.package[field], meta);
     assert_eq!(target.package[field], meta);
 }

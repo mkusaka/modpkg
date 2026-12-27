@@ -142,10 +142,11 @@ fn diff_follows_root_target() {
         let root = tmp.path().join("real");
         let alias = tmp.path().join("linked");
         let child = root.join("node_modules/child");
-        fs::create_dir_all(&child).unwrap();
+        fs::create_dir(&root).unwrap();
         fs::write(root.join("package.json"), "{}").unwrap();
         link_root(&root, &alias);
         let ideal = Arborist::new(&root).load_actual().unwrap();
+        fs::create_dir_all(&child).unwrap();
         fs::write(
             child.join("package.json"),
             r#"{"name":"child","version":"1.2.3"}"#,

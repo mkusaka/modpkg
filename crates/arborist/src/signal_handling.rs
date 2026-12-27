@@ -3,6 +3,48 @@
 //! from a normal thread, never from an asynchronous signal handler.
 use std::collections::BTreeMap;
 
+/// Cooperative interruption points on the staging and publication paths.
+/// Committed is reported after the old tree is no longer recoverable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReifyStep {
+    Prepare,
+    Stage,
+    Plan,
+    Extract,
+    Link,
+    Build,
+    Committed,
+}
+
+type Check = dyn Fn(ReifyStep) -> Option<&'static str> + Send + Sync;
+
+pub(crate) struct Checkpoint(Box<Check>);
+
+impl std::fmt::Debug for Checkpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Checkpoint")
+    }
+}
+
+impl crate::Arborist {
+    /// The embedding application can forward pending signals from its
+    /// event loop. Never run a Rust callback inside a POSIX signal handler.
+    pub fn with_reify_checkpoint(
+        mut self,
+        poll: impl Fn(ReifyStep) -> Option<&'static str> + Send + Sync + 'static,
+    ) -> Self {
+        self.checkpoint = Some(Checkpoint(Box::new(poll)));
+        self
+    }
+
+    pub(crate) fn interrupted(&self, step: ReifyStep) -> Result<(), crate::Error> {
+        if let Some(signal) = self.checkpoint.as_ref().and_then(|hook| (hook.0)(step)) {
+            return Err(crate::Error::new(signal, "process terminated"));
+        }
+        Ok(())
+    }
+}
+
 pub fn signals(platform: &str) -> Vec<&'static str> {
     let mut result = vec!["SIGABRT", "SIGALRM", "SIGHUP", "SIGINT", "SIGTERM"];
     if platform != "win32" {

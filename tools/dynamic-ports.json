@@ -8351,8 +8351,172 @@
       {
         "name": "direct collision forcing metadep duplication, order 2",
         "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "metadep without conflicts, partly overlapping peerSets, resolvable",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "metadep without conflicts, partly overlapping peerSets, resolvable order 2",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "peerDep replacement of top level dep with different version resulting detached top level dep",
+        "rust": "tests/ideal_peer_chains.rs::detached_top_level_peer_replacement"
+      },
+      {
+        "name": "metadeps with conflicting peers",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "metadep conflict that warns because source is target",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "conflict on root edge, order 1",
+        "rust": "tests/ideal_peer_chains.rs::conflict_on_root_edge"
+      },
+      {
+        "name": "conflict on root edge, order 2",
+        "rust": "tests/ideal_peer_chains.rs::conflict_on_root_edge"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, meta peer set, older",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "dep indirectly on conflicted peer",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "dep with conflicting peers",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "metadep conflict triggering the peerConflict code path",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "metadep conflict triggering the peerConflict code path, order 2",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
       }
     ],
     "expectedCases": 25
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 1846,
+    "expression": "clean install",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "clean install",
+        "inputs": [
+          "retireShallowNodes"
+        ],
+        "rust": "tests/reify_interrupt.rs::clean_install"
+      },
+      {
+        "name": "clean install",
+        "inputs": [
+          "createSparseTree"
+        ],
+        "rust": "tests/reify_interrupt.rs::clean_install"
+      },
+      {
+        "name": "clean install",
+        "inputs": [
+          "loadBundlesAndUpdateTrees"
+        ],
+        "rust": "tests/reify_interrupt.rs::clean_install"
+      },
+      {
+        "name": "clean install",
+        "inputs": [
+          "unpackNewModules"
+        ],
+        "rust": "tests/reify_interrupt.rs::clean_install"
+      },
+      {
+        "name": "clean install",
+        "inputs": [
+          "moveBackRetiredUnchanged"
+        ],
+        "rust": "tests/reify_interrupt.rs::clean_install"
+      },
+      {
+        "name": "clean install",
+        "inputs": [
+          "build"
+        ],
+        "rust": "tests/reify_interrupt.rs::clean_install"
+      },
+      {
+        "name": "clean install",
+        "inputs": [
+          "removeTrash"
+        ],
+        "rust": "tests/reify_interrupt.rs::clean_install"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 1861,
+    "expression": "upgrade install",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "upgrade install",
+        "inputs": [
+          "retireShallowNodes"
+        ],
+        "rust": "tests/reify_interrupt.rs::upgrade_install"
+      },
+      {
+        "name": "upgrade install",
+        "inputs": [
+          "createSparseTree"
+        ],
+        "rust": "tests/reify_interrupt.rs::upgrade_install"
+      },
+      {
+        "name": "upgrade install",
+        "inputs": [
+          "loadBundlesAndUpdateTrees"
+        ],
+        "rust": "tests/reify_interrupt.rs::upgrade_install"
+      },
+      {
+        "name": "upgrade install",
+        "inputs": [
+          "unpackNewModules"
+        ],
+        "rust": "tests/reify_interrupt.rs::upgrade_install"
+      },
+      {
+        "name": "upgrade install",
+        "inputs": [
+          "moveBackRetiredUnchanged"
+        ],
+        "rust": "tests/reify_interrupt.rs::upgrade_install"
+      },
+      {
+        "name": "upgrade install",
+        "inputs": [
+          "build"
+        ],
+        "rust": "tests/reify_interrupt.rs::upgrade_install"
+      },
+      {
+        "name": "upgrade install",
+        "inputs": [
+          "removeTrash"
+        ],
+        "rust": "tests/reify_interrupt.rs::upgrade_install"
+      }
+    ]
   }
 ]

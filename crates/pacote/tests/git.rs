@@ -999,14 +999,15 @@ mod local_packages {
         .unwrap();
         worker.join().unwrap();
         assert_eq!(bytes, fs::read(tmp.path().join("source.tgz")).unwrap());
-        let digest = modpkg_ssri::from_data(&bytes, "sha512").unwrap().to_string();
+        let digest = modpkg_ssri::from_data(&bytes, "sha512")
+            .unwrap()
+            .to_string();
         let cfg = Config::default();
         let registry = origins();
         let raw = format!("localhost:foo/y#{head}");
         let resolved = format!("{url}#{head}");
-        let target = |_: &modpkg_hosted_git_info::GitHost| {
-            url.strip_prefix("git+").map(str::to_owned)
-        };
+        let target =
+            |_: &modpkg_hosted_git_info::GitHost| url.strip_prefix("git+").map(str::to_owned);
         let archive = || HostedArchive {
             resolved: &resolved,
             data: &bytes,
@@ -1039,7 +1040,10 @@ mod local_packages {
             .map(|item| item.unwrap().file_name().into_string().unwrap())
             .collect::<Vec<_>>();
         names.sort();
-        assert_eq!(names, ["index.js", "package.json", "prepare_ran_successfully"]);
+        assert_eq!(
+            names,
+            ["index.js", "package.json", "prepare_ran_successfully"]
+        );
 
         let wrong_origin = format!("{url}-other#{head}");
         let wrong_commit = format!("{url}#{}", "0".repeat(40));
@@ -1058,7 +1062,9 @@ mod local_packages {
             assert!(matches!(result, Err(e) if e.starts_with("EGITCHECKOUT")));
         }
         let corrupt = b"not an archive";
-        let corrupt_digest = modpkg_ssri::from_data(corrupt, "sha512").unwrap().to_string();
+        let corrupt_digest = modpkg_ssri::from_data(corrupt, "sha512")
+            .unwrap()
+            .to_string();
         for pin in [&digest, &corrupt_digest] {
             let result = GitFetcher::from_hosted_archive(
                 &cfg,

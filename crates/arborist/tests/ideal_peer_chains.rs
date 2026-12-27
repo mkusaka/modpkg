@@ -1,8 +1,8 @@
 //! npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js, "more peer dep conflicts".
 //! Registry inputs come from test/fixtures/registry-mocks/content/isaacs/*.min.json.
 //! Expected locations, versions, peer flags and invalid edges are projections
-//! of TAP's force snapshots. Successful default and strict snapshots for these
-//! scenarios have the same projection. No snapshot is used to select a package.
+//! of TAP's force snapshots. The default and strict snapshots use the same
+//! projection when present. No snapshot is used to select a package.
 use modpkg_arborist::{Arborist, Flags};
 use modpkg_node_semver::satisfies;
 use serde_json::{json, Value};
@@ -47,7 +47,7 @@ fn overlapping_peer_chains() {
                     .unwrap_or_else(|| panic!("{mode}: {edge:?}"));
                 Ok(pkg.clone())
             });
-            if case["error"] == true && !force {
+            if case["error"] == true && !force || strict && case["strictError"] == true {
                 assert_eq!(result.err().unwrap().code, "ERESOLVE", "{mode}");
                 continue;
             }
@@ -84,29 +84,157 @@ fn overlapping_peer_chains() {
 }
 
 #[test]
-fn forced_peer_cycle_needs_an_explicit_opening_conflict() {
-    // Keep the existing conservative behavior for transitive conflicts
-    // without a disjoint pair of project requests. A requires B1 and C1
-    // requires A2, but B1 remains compatible.
+fn forced_peer_cycle_does_not_mask_intersecting_ranges() {
+    // Both ranges can accept a@3, so a@1 is not a forced winner. The
+    // fixture deliberately has no a@3 that could repair the conflict.
     let dir = tempfile::tempdir().unwrap();
     let result = Arborist::new(dir.path())
         .with_force_peer_deps(true)
         .build_ideal_tree_at(
-            json!({"dependencies":{"a":"1","b":"1"}}),
+            json!({"dependencies":{"a":"1 || 3","b":"1"}}),
             None,
             &[],
             |edge| {
                 let (name, spec) = match edge.name.as_str() {
                     "a" => ("b", "1"),
                     "b" => ("c", "1"),
-                    "c" => ("a", "2"),
+                    "c" => ("a", "2 || 3"),
                     _ => panic!("{edge:?}"),
                 };
+                let version = if edge.spec == "2 || 3" {
+                    "2.0.0"
+                } else {
+                    "1.0.0"
+                };
                 Ok(json!({
-                    "name":edge.name,"version":format!("{}.0.0", edge.spec),
+                    "name":edge.name,"version":version,
                     "peerDependencies":{(name):spec}
                 }))
             },
         );
     assert_eq!(result.err().unwrap().code, "ERESOLVE");
+}
+
+// Registry mocks content/test/{a,b}.json. @test/a@1.2.0 initially satisfies
+// the dev request. @test/b@1.1.0 requires a replacement at the same path,
+// retiring the previous version's optional peers along with it.
+#[test]
+fn detached_top_level_peer_replacement() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/ideal-peer-chains.json")).unwrap();
+    for (strict, force) in [(true, false), (false, true), (false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = json!({"devDependencies":{"@test/a":"^1.1.0","@test/b":"1.1.0"}});
+        let mut requested = vec![];
+        let tree = Arborist::new(dir.path())
+            .with_strict_peer_deps(strict)
+            .with_force_peer_deps(force)
+            .build_ideal_tree_at(root, None, &[], |edge| {
+                let pkg = fixture["registry"][&edge.name]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .find(|pkg| satisfies(pkg["version"].as_str().unwrap(), &edge.spec))
+                    .unwrap();
+                if edge.name == "@test/a" {
+                    requested.push(pkg["version"].as_str().unwrap().to_owned());
+                }
+                Ok(pkg.clone())
+            })
+            .unwrap();
+        assert_eq!(requested.first().unwrap(), "1.2.0");
+        assert_eq!(requested.last().unwrap(), "1.1.0");
+        assert_eq!(tree.inventory.iter().len(), 3);
+        assert_eq!(tree.peer_overrides().count(), 0);
+        let flags = tree.calc_dep_flags(Flags::default());
+        for loc in ["node_modules/@test/a", "node_modules/@test/b"] {
+            let node = tree.inventory.get(loc).unwrap();
+            assert_eq!(node.version(), "1.1.0");
+            assert!(flags[loc].dev && !flags[loc].peer);
+            for edge in node.edges_out.values() {
+                assert!(tree.edge_valid(edge), "{edge:?}");
+            }
+        }
+        let a = tree.inventory.get("node_modules/@test/a").unwrap();
+        assert!(!a.edges_out.contains_key("underscore"));
+        assert_eq!(a.edges_out["uniq"].spec, "^1.0.0");
+        assert_eq!(a.edges_out["lodash"].spec, "^4.17.0");
+        assert_eq!(a.edges_out["@test/b"].spec, "1.1.0");
+        assert_eq!(a.edges_out["@test/c"].spec, "1.1.0");
+    }
+}
+
+// The self dependency is the project, never the same-name registry package.
+// npm's two forced trees contain D -> E -> (self A) and A -> B -> C -> (self D).
+#[test]
+fn conflict_on_root_edge() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/ideal-peer-chains.json")).unwrap();
+    for (own, chain) in [("a", &["d", "e"][..]), ("d", &["a", "b", "c"][..])] {
+        let name = format!("{PREFIX}{own}");
+        let direct = format!("{PREFIX}{}", chain[0]);
+        let root = json!({
+            "name":name,"version":"2.3.4",
+            "dependencies":{(name.clone()):"file:.",(direct):"1"}
+        });
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("package.json"), root.to_string()).unwrap();
+        for (strict, force) in [(true, false), (false, true), (false, false)] {
+            let result = Arborist::new(dir.path())
+                .with_strict_peer_deps(strict)
+                .with_force_peer_deps(force)
+                .build_ideal_tree_from_disk(&[], |edge| {
+                    assert_ne!(edge.name, name, "must not replace the project");
+                    assert_eq!(edge.spec, "1");
+                    Ok(fixture["registry"][&edge.name][0].clone())
+                });
+            if !force {
+                assert_eq!(result.err().unwrap().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let flags = tree.calc_dep_flags(Flags::default());
+            assert_eq!(tree.inventory.iter().len(), chain.len() + 2);
+            let own_path = location(own);
+            let link = tree.inventory.get(&own_path).unwrap();
+            assert_eq!(link.target.as_deref(), Some(""));
+            assert_eq!(link.version(), "2.3.4");
+            let mut previous = String::new();
+            for (index, part) in chain.iter().enumerate() {
+                let loc = location(part);
+                let node = tree.inventory.get(&loc).unwrap();
+                assert_eq!(node.version(), "1.0.0");
+                assert_eq!(flags[loc.as_str()].peer, index > 0);
+                let incoming = &tree.inventory.get(&previous).unwrap().edges_out[&node.name];
+                assert_eq!(incoming.to.as_ref(), Some(&loc));
+                assert!(tree.edge_valid(incoming));
+                previous = loc;
+            }
+            let conflict = &tree.inventory.get(&previous).unwrap().edges_out[&name];
+            assert!(!tree.edge_valid(conflict));
+            assert_eq!(conflict.to.as_ref(), Some(&own_path));
+            assert_eq!(tree.peer_overrides().count(), 1);
+        }
+    }
+}
+
+#[test]
+fn orphan_cycle_cannot_authorize_a_forced_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"dependencies":{"a":"1"}},
+            "node_modules/a":{"version":"1.0.0"},
+            "node_modules/b":{"version":"1.0.0","peerDependencies":{"a":"2","c":"1"}},
+            "node_modules/c":{"version":"1.0.0","peerDependencies":{"b":"1"}}
+        }
+    });
+    fs::write(dir.path().join("package-lock.json"), lock.to_string()).unwrap();
+    let tree = Arborist::new(dir.path()).load_virtual().unwrap();
+    let node = tree.inventory.get("node_modules/b").unwrap();
+    assert!(!tree.edge_valid(&node.edges_out["a"]));
+    assert!(tree.edge_valid(&node.edges_out["c"]));
+    assert_eq!(tree.peer_overrides().count(), 0);
 }

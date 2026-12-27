@@ -137,7 +137,7 @@ impl CanPlaceDep {
                                 && edge.override_key.is_none()
                                 && dep.name == dep.package_name()
                                 && dep.target.is_none()
-                                && tree.closes_project_peer_cycle(&edge.from, peer, provider));
+                                && tree.forced_peer_group(&edge.from, peer, provider));
                     if !can_refine && !can_force {
                         return Conflict;
                     }

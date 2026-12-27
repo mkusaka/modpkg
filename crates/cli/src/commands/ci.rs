@@ -1,4 +1,6 @@
 //! Initial frozen install path for npm/cli lib/commands/ci.js.
+#[cfg(unix)]
+mod interrupt;
 use modpkg_arborist::{Arborist, Error};
 use std::{collections::BTreeMap, path::Path};
 pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
@@ -577,6 +579,12 @@ pub(super) fn reify_selected(
                         cpus.saturating_mul(2).clamp(8, 16)
                     }
                 });
+            #[cfg(unix)]
+            let _signals = interrupt::Guard::install().map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            {
+                arb = arb.with_reify_checkpoint(|_| interrupt::pending());
+            }
             arb.reify_parallel_with_reuse(tree, options, limit, extract, |edge| {
                 // Arborist only requests verified v1 registry identities and
                 // direct file declarations, never a URL taken from the lock.

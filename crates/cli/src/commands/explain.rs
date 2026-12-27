@@ -1,7 +1,8 @@
 //! npm/cli lib/commands/explain.js and the node and edge explain methods.
 use modpkg_arborist::{Arborist, Flags, Node, node::explain::Explainer};
+use modpkg_cli::error_report::explain_eresolve::explain_node;
 use modpkg_npm_package_arg::{Kind, npa};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{collections::HashSet, path::Path};
 
 pub(super) fn matches_spec(node: &Node, spec: &str) -> bool {
@@ -15,48 +16,30 @@ pub(super) fn matches_spec(node: &Node, spec: &str) -> bool {
     })
 }
 
-fn human(node: &Value, depth: usize) -> String {
-    let indent = "  ".repeat(depth);
-    let mut text = if let Some(name) = node["name"].as_str() {
-        format!("{}@{}", name, node["version"].as_str().unwrap_or_default())
-    } else {
-        return "the root project".into();
-    };
-    if node["extraneous"] == true {
-        text.push_str(" extraneous");
-    }
-    if node["dev"] == true {
-        text.push_str(" dev");
-    }
-    if let Some(loc) = node["location"].as_str() {
-        text.push_str(&format!("\n{indent}{loc}"));
-    }
-    if let Some(edges) = node["dependents"].as_array() {
-        for edge in edges {
-            let kind = edge["type"].as_str().unwrap_or_default();
-            let role = if kind == "prod" {
-                String::new()
-            } else {
-                format!("{kind} ")
-            };
-            text.push_str(&format!(
-                "\n{indent}  {role}{}@{} from {}",
-                edge["name"].as_str().unwrap_or_default(),
-                edge["spec"],
-                human(&edge["from"], depth + 1)
-            ));
-        }
-    }
-    text
-}
-
 pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let mut args = Vec::new();
     let mut strategy = None;
+    let mut color = None;
     let mut iter = selection.args.iter();
     while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--" => {
+                args.extend(iter.map(String::as_str));
+                break;
+            }
+            "--json" | "--json=true" | "--json=false" | "--no-json" | "--silent" | "-s" => continue,
+            "--color" | "--color=always" | "--color=true" => {
+                color = Some(true);
+                continue;
+            }
+            "--no-color" | "--color=false" => {
+                color = Some(false);
+                continue;
+            }
+            _ => {}
+        }
         if arg == "--install-strategy" {
             strategy = Some(
                 iter.next()
@@ -65,11 +48,13 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
             );
         } else if let Some(value) = arg.strip_prefix("--install-strategy=") {
             strategy = Some(value);
+        } else if arg.starts_with('-') {
+            return Err("EUSAGE: explain <package-spec> ...".into());
         } else {
             args.push(arg.as_str());
         }
     }
-    if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
+    if args.is_empty() {
         return Err("EUSAGE: explain <package-spec> ...".into());
     }
     let root = selection
@@ -144,11 +129,18 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
             serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?
         );
     } else {
+        let color = color.unwrap_or(config.get("color") == Some("always"));
         println!(
             "{}",
             results
                 .iter()
-                .map(|v| human(v, 0))
+                .map(|v| {
+                    if v["name"].is_null() {
+                        "the root project".to_owned()
+                    } else {
+                        explain_node(v, color, usize::MAX)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n\n")
         );

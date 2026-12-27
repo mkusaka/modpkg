@@ -45,5 +45,8 @@ fn mixed_chunks_preserve_utf8_and_parser_errors() {
         .downcast_ref::<JsonStreamError>()
         .unwrap();
     assert_eq!(cause.name(), "JSONStreamError");
-    assert_eq!(cause.message(), "Unexpected \"o\" at position 1 in state STOP");
+    assert_eq!(
+        cause.message(),
+        "Unexpected \"o\" at position 1 in state STOP"
+    );
 }

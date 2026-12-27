@@ -598,3 +598,124 @@ fn reify_registry_swap_protocol() {
         false,
     );
 }
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:3642,3682,3722.
+// Exercise the same three sources. The JS fixture stubs Git extraction and
+// silently drops the malformed source. Native registry ingestion rejects
+// both, so keep the policy checks separate from the successful install.
+const ABBREV_111: &[u8] = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
+const ABBREV_PATH: &str = "/abbrev/-/abbrev-1.1.1.tgz";
+
+#[test]
+fn registry_host_modes_do_not_reinterpret_non_http_sources() {
+    use modpkg_arborist::registry_resolved::registry_resolved;
+    use modpkg_pacote::registry::from_packument;
+
+    let registry = "http://127.0.0.1:12345/";
+    let git = "git+ssh://git@github.com:a/b/c.git#lkjadflkjasdf";
+    let invalid = "hey been trying to break this test";
+    for mode in ["never", "npmjs", "always"] {
+        for (name, raw, expected) in [("gitssh", git, Some(git)), ("notaurl", invalid, None)] {
+            assert_eq!(registry_resolved(raw, registry, mode).as_deref(), expected);
+            let doc = json!({
+                "name":name,"dist-tags":{"latest":"1.1.1"},"versions":{
+                    "1.1.1":{"name":name,"version":"1.1.1","dist":{
+                        "tarball":raw,"integrity":from_data(ABBREV_111,"sha512").unwrap().to_string()
+                    }}
+                }
+            });
+            let error = from_packument(&doc, name, "1.1.1", &Default::default()).unwrap_err();
+            assert!(error.contains("no `dist.tarball` field"), "{error}");
+            assert!(!error.contains(raw));
+        }
+    }
+}
+
+fn pinned_reify(mode: &str, corrupt: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let registry = TcpListener::bind("127.0.0.1:0").unwrap();
+    let original = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mirror = format!("http://{}", registry.local_addr().unwrap());
+    let origin = format!("http://{}", original.local_addr().unwrap());
+    let (url, destination, unused, policy) = match mode {
+        "never" => (
+            format!("{origin}{ABBREV_PATH}"),
+            original,
+            registry,
+            "--allow-remote=all",
+        ),
+        "npmjs" => (
+            format!("https://registry.npmjs.org{ABBREV_PATH}"),
+            registry,
+            original,
+            "--allow-remote=none",
+        ),
+        "always" => (
+            format!("{origin}{ABBREV_PATH}"),
+            registry,
+            original,
+            "--allow-remote=none",
+        ),
+        _ => unreachable!(),
+    };
+    fs::write(
+        root.join(".npmrc"),
+        format!("registry={mirror}/\nfetch-retries=0\nfetch-timeout=2000\n"),
+    )
+    .unwrap();
+    let project = json!({"name":"myproject","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let pin = from_data(ABBREV_111, "sha512").unwrap().to_string();
+    let lock = json!({"name":"myproject","version":"1.0.0","lockfileVersion":3,"packages":{
+        "":project,"node_modules/abbrev":{"version":"1.1.1","resolved":url,"integrity":pin}
+    }})
+    .to_string();
+    let public = root.join("package-lock.json");
+    fs::write(&public, &lock).unwrap();
+    let mut data = ABBREV_111.to_vec();
+    if corrupt {
+        data[0] ^= 1;
+    }
+    let worker = serve(destination, ABBREV_PATH, data);
+    let stderr = run(
+        root,
+        &[
+            "ci",
+            "--no-audit",
+            "--ignore-scripts",
+            "--replace-registry-host",
+            mode,
+            policy,
+        ],
+        !corrupt,
+    );
+    assert_eq!(fs::read_to_string(public).unwrap(), lock);
+    let package = root.join("node_modules/abbrev/package.json");
+    if corrupt {
+        assert!(stderr.contains("EINTEGRITY"), "{stderr}");
+        assert!(!package.exists());
+    } else {
+        let manifest: Value = serde_json::from_slice(&fs::read(package).unwrap()).unwrap();
+        assert_eq!(manifest["name"], "abbrev");
+        assert_eq!(manifest["version"], "1.1.1");
+        let hidden: Value = serde_json::from_slice(
+            &fs::read(root.join("node_modules/.package-lock.json")).unwrap(),
+        )
+        .unwrap();
+        let entry = &hidden["packages"]["node_modules/abbrev"];
+        assert_eq!(entry["integrity"], pin);
+        assert_eq!(entry["resolved"], url);
+    }
+    worker.join().unwrap();
+    unused.set_nonblocking(true).unwrap();
+    assert_eq!(unused.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn registry_host_modes_preserve_lock_pins() {
+    for mode in ["never", "npmjs", "always"] {
+        pinned_reify(mode, false);
+        pinned_reify(mode, true);
+    }
+}

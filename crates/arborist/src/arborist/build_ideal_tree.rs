@@ -333,12 +333,16 @@ impl Arborist {
         // Otherwise two competing consumers can both be hoisted while their
         // incompatible providers are still waiting on the ordinary queue.
         let mut peer_queue = VecDeque::new();
+        let mut deferred_peers = VecDeque::new();
         let mut failures = Vec::<(Edge, Error)>::new();
         let mut repaired = HashSet::new();
         let mut visited = HashSet::new();
         let mut updated = Vec::new();
-        while let Some((from, peer_only)) =
-            peer_queue.pop_front().map(|loc| (loc, true)).or_else(|| {
+        while let Some((from, peer_only)) = peer_queue
+            .pop_front()
+            .or_else(|| deferred_peers.pop_front())
+            .map(|loc| (loc, true))
+            .or_else(|| {
                 pending
                     .pop_with_deferred(&mut deferred_members)
                     .map(|loc| (loc, false))
@@ -581,12 +585,15 @@ impl Arborist {
                 }
                 let mut constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
                 if self.force_peer_deps && edge.kind == crate::EdgeType::Peer {
+                    if peer_only && tree.competing_peer_cycle(&edge, &constraints, &peer_queue) {
+                        continue;
+                    }
                     // A peer of a peer can close a direct conflict during
                     // lookahead. Recheck the real consumer at placement.
                     constraints.retain(|peer| {
                         let key = crate::can_place_dep::child_location("", &peer.edge.name);
                         !tree.inventory.get(&key).is_some_and(|provider| {
-                            tree.closes_project_peer_cycle(&from, &peer.edge, provider)
+                            tree.forced_peer_group(&from, &peer.edge, provider)
                         })
                     });
                 }
@@ -680,6 +687,23 @@ impl Arborist {
                     }
                 }
                 pending.push(placed);
+            }
+            if from.is_empty()
+                && self.install_strategy == crate::InstallStrategy::Hoisted
+                && peer_queue.len() > 1
+                && tree.inventory.nodes[""].package["overrides"].is_null()
+            {
+                tree.order_root_peers(&mut peer_queue, &mut deferred_peers);
+            }
+            // Finish the first forced root group before an adjacent group
+            // claims one of its providers via a conflicting peer.
+            if self.force_peer_deps
+                && peer_only
+                && first_peer > 0
+                && first_peer < peer_queue.len()
+                && !from.contains("/node_modules/")
+            {
+                peer_queue.rotate_left(first_peer);
             }
             // Providers kept alive only by a removed request must not force
             // the updated package's new peer group below the root.

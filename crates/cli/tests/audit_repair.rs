@@ -117,6 +117,7 @@ fn repair(policy: Option<bool>) {
         .current_dir(root)
         .env("HOME", root)
         .env("USERPROFILE", root)
+        .env("npm_config_cache", root.join("cache"))
         .env("NO_PROXY", "*")
         .args([
             "audit",

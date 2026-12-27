@@ -164,6 +164,11 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if cmd == "help-search" {
             return commands::help::help_search(tail);
         }
+        if matches!(cmd.as_str(), "explain" | "why") {
+            // Keep the raw operands, including literals after --, and share
+            // the exit handler's last-option-wins JSON selection.
+            return commands::explain::explain(tail, exit.json);
+        }
         if cmd == "explore" {
             let code = commands::explore::explore(tail)?;
             exit.status = code;
@@ -261,9 +266,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, ..] if matches!(a.as_str(), "get" | "set") => commands::config::config(&args, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
             commands::outdated::outdated(rest, json)?
-        }
-        [a, rest @ ..] if matches!(a.as_str(), "explain" | "why") => {
-            commands::explain::explain(rest, json)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "ls" | "list" | "ll") => {
             commands::ls::ls(rest, json, a == "ll", &mut exit.written)?

@@ -31,6 +31,7 @@ fn setup(spec: &str, name: &str) -> (tempfile::TempDir, Arborist) {
 fn linked_dep_postinstall_runs_once() {
     let (temp, arb) = setup("file:../foo", "foo");
     let report = arb
+        .with_rebuild_sibling(temp.path().join("foo").canonicalize().unwrap())
         .with_allow_all_scripts(true)
         .rebuild(Default::default(), &[])
         .unwrap();
@@ -49,6 +50,7 @@ fn linked_dep_ignore_scripts_runs_nothing() {
         ignore_scripts: true,
         ..Default::default()
     };
+    let arb = arb.with_rebuild_sibling(temp.path().join("foo").canonicalize().unwrap());
     let report = arb.rebuild(options, &[]).unwrap();
     assert!(report.scripts_run.is_empty());
     assert!(!temp.path().join("foo/ran").exists());
@@ -72,6 +74,7 @@ fn mismatched_link_or_manifest_remains_outside_the_project() {
     ] {
         let (temp, arb) = setup(spec, name);
         let err = arb
+            .with_rebuild_sibling(temp.path().join("foo").canonicalize().unwrap())
             .with_allow_all_scripts(true)
             .rebuild(Default::default(), &[])
             .unwrap_err();
@@ -88,6 +91,7 @@ fn sibling_rebuild_does_not_link_external_bins() {
     pkg["bin"] = "bin.js".into();
     fs::write(manifest, pkg.to_string()).unwrap();
     let err = arb
+        .with_rebuild_sibling(temp.path().join("foo").canonicalize().unwrap())
         .with_allow_all_scripts(true)
         .rebuild(Default::default(), &[])
         .unwrap_err();

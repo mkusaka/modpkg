@@ -86,4 +86,5 @@ version = "0.4"
 path = "../libnpmsearch"
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 rustix = { version = "1", features = ["fs", "process"] }

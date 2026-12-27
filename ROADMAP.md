@@ -25,6 +25,12 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Run 52163461471](https://github.com/mkusaka/modpkg/actions/runs/52163461471)
+on e795ee0 repeated all 261 successful comparisons. Every project and mode
+had the same installation and hidden-lock digests as ed9877b. The separate
+[lifecycle run](https://github.com/mkusaka/modpkg/actions/runs/52163461445)
+matched 16,734 checkout entries and 819 lowdb entries and passed all 155 tests.
+
 [Run 52159820716](https://github.com/mkusaka/modpkg/actions/runs/52159820716)
 checked commit ed9877b across all 87 pinned projects. All 261 comparisons
 matched, including 256 byte-identical hidden locks. The remaining five
@@ -309,18 +315,19 @@ remain open.
 
 After the workspace, extension, peer placement and staged package batches the reviewed
 literal count is 4,501 of 4,730, leaving 229 unmapped.
-276 dynamic sites have 2,947 reviewed cases tracked separately. The
+278 dynamic sites have 2,973 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
-The overlapping peer matrix currently covers 13 of 25 inputs. Of the 32 files, 28 exercise direct assertions
+The overlapping peer matrix currently covers 25 of 25 inputs. Of the 32 files, 28 exercise direct assertions
 and 4 are helpers in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
 
 Some ports cover library behavior before CLI integration. The notification
-renderer has no startup network hook. Signal delivery is tested through the
-event adapter, with process registration and rollback wiring still open.
+renderer has no startup network hook. The event adapter can now interrupt
+staged reification. Tests cover six rollback boundaries and the commit
+boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and SIGTERM through cleanup. Windows process registration remains open.
 Structured error reports do not yet drive every exit path. Global update
 planning supports nested repairs in the Arborist API, while the CLI still
 updates selected top-level packages. Link preflight covers existing sources,
@@ -377,7 +384,10 @@ installation configuration. Other command-specific parsers still need review.
 Pruning an ordinary registry tree can recover an absent public lock before
 omitting development dependencies. A fully pruned installation gets an empty
 hidden lock. Partial registry trees reuse public v2/v3 lock metadata only when the retained
-packages match. Linked trees and mismatched declarations remain uncached. Windows bin
+packages match. Linked trees and mismatched declarations remain uncached.
+A direct rebuild outside the root requires a caller-selected canonical
+sibling through the library API. Blanket lifecycle approval alone does not
+authorize crossing the project boundary. Windows bin
 cleanup preserves unrelated files, including foreign plain .cmd files.
 
 Git executable discovery uses absolute PATH entries and looks for git.exe

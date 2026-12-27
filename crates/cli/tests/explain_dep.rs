@@ -5,8 +5,7 @@ use serde_json::Value;
 
 #[test]
 fn dependency_snapshots() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/explain-dep.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/explain-dep.json")).unwrap();
     let cases = fixture.as_object().unwrap();
     assert_eq!(cases.len(), 11);
     for (name, case) in cases {

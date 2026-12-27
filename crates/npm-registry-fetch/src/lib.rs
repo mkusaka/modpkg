@@ -363,7 +363,12 @@ fn check_remote_headers(
     if headers.is_empty() {
         return Ok(());
     }
-    let denied = || Error::new(ErrorKind::PermissionDenied, "invalid direct download metadata");
+    let denied = || {
+        Error::new(
+            ErrorKind::PermissionDenied,
+            "invalid direct download metadata",
+        )
+    };
     let registry = c.get("registry").ok_or_else(denied)?;
     if !remote
         || c.source("registry") != Some(modpkg_config::Source::Cli)
@@ -378,7 +383,11 @@ fn check_remote_headers(
     for (idx, &(name, value)) in headers.iter().enumerate() {
         if !matches!(
             name,
-            "npm-session" | "npm-scope" | "not-referer" | "traceparent" | "x-request-id"
+            "npm-session"
+                | "npm-scope"
+                | "not-referer"
+                | "traceparent"
+                | "x-request-id"
                 | "x-correlation-id"
         ) || value.len() > 1024
             || value.is_empty()

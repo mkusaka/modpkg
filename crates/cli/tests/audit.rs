@@ -418,7 +418,9 @@ fn install_keeps_success_status() {
         let pack = invoke(root, &["pack", "./dep", "--ignore-scripts", "--offline"]);
         assert!(pack.status.success(), "{pack:?}");
         let bytes = fs::read(root.join("example-1.2.0.tgz")).unwrap();
-        let digest = modpkg_ssri::from_data(&bytes, "sha512").unwrap().to_string();
+        let digest = modpkg_ssri::from_data(&bytes, "sha512")
+            .unwrap()
+            .to_string();
         let sri = modpkg_ssri::Integrity::parse(&digest).unwrap();
         modpkg_cacache::write(&root.join("cache/_cacache"), &sri, &bytes).unwrap();
         let pkg = json!({"name":"root","version":"1.0.0","dependencies":{"example":"1.2.0"}});
@@ -431,7 +433,13 @@ fn install_keeps_success_status() {
         fs::write(root.join("package.json"), pkg.to_string()).unwrap();
         fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
         let worker = loopback::serve(listener, vec![("200 OK", low_advisory())]);
-        let mut args = vec!["install", "--ignore-scripts", "--audit", "--registry", &base];
+        let mut args = vec![
+            "install",
+            "--ignore-scripts",
+            "--audit",
+            "--registry",
+            &base,
+        ];
         if json {
             args.push("--json");
         }

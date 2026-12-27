@@ -56,9 +56,11 @@ impl std::str::FromStr for InstallStrategy {
 
 #[derive(Debug)]
 pub struct Arborist {
+    pub(crate) checkpoint: Option<crate::signal_handling::Checkpoint>,
     script_env: std::collections::BTreeMap<String, String>,
     script_shell: Option<PathBuf>,
     foreground_scripts: bool,
+    rebuild_sibling: Option<PathBuf>,
     clean_before_scripts: bool,
     retained_links: Vec<Node>,
     allow_all_scripts: bool,
@@ -252,7 +254,9 @@ impl Arborist {
             path: path.as_ref().to_owned(),
             script_env: Default::default(),
             script_shell: None,
+            checkpoint: None,
             foreground_scripts: false,
+            rebuild_sibling: None,
             clean_before_scripts: false,
             retained_links: Vec::new(),
             allow_all_scripts: false,

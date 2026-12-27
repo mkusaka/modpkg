@@ -14,6 +14,7 @@ fn run(root: &Path, prefix: &Path, args: &[&str], registry: &str) -> Output {
         .current_dir(root)
         .env("HOME", root.join("home"))
         .env("USERPROFILE", root.join("home"))
+        .env("npm_config_cache", root.join("cache"))
         .env("npm_config_offline", "false")
         .args(["install", "--prefix"])
         .arg(prefix)

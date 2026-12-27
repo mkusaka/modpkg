@@ -7,6 +7,15 @@ use std::path::{Path, PathBuf};
 
 type Siblings = HashMap<String, PathBuf>;
 
+impl Arborist {
+    /// Permit a direct rebuild of one caller-selected canonical sibling.
+    /// Neither project metadata nor blanket script approval enables this.
+    pub fn with_rebuild_sibling(mut self, canonical: PathBuf) -> Self {
+        self.rebuild_sibling = Some(canonical);
+        self
+    }
+}
+
 pub(super) fn scan(arb: &Arborist, root: &Path) -> Option<(Tree, Siblings)> {
     let parent = root.parent()?;
     let modules = root.join("node_modules");
@@ -36,7 +45,8 @@ pub(super) fn scan(arb: &Arborist, root: &Path) -> Option<(Tree, Siblings)> {
         }
         let sibling = parent.join(name);
         let manifest = sibling.join("package.json");
-        if sibling == root
+        if arb.rebuild_sibling.as_ref() != Some(&sibling)
+            || sibling == root
             || !sibling.symlink_metadata().ok()?.is_dir()
             || path.canonicalize().ok()? != sibling
             || !manifest.symlink_metadata().ok()?.is_file()

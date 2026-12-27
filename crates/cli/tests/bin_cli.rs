@@ -124,7 +124,9 @@ try {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap().replace("\r\n", "\n");
+    let stdout = String::from_utf8(output.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
     let usage = concat!(
         "Inspect the local dependency tree.\n\nUsage\n",
         "  mod ls [package...] [--all] [--depth n] [--package-lock-only] ",
