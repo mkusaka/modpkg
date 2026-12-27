@@ -1,6 +1,8 @@
 use crate::{Error, Options, Range, SemVer};
+mod parse;
+pub use parse::{VersionInput, parse, parse_with, valid_with};
 pub fn valid(s: &str) -> Option<String> {
-    SemVer::parse(s).ok().map(|v| v.to_string())
+    valid_with(s, Options::default())
 }
 pub fn compare(a: &str, b: &str) -> Result<std::cmp::Ordering, Error> {
     compare_with(a, b, Options::default())

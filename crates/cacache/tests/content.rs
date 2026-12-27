@@ -122,3 +122,33 @@ fn alternate_bytes_at_the_wrong_content_path_are_rejected() {
     fs::write(path(&other), b"def").unwrap();
     assert_eq!(read(cache, &both).unwrap(), b"def");
 }
+
+#[test]
+fn copies_verified_content_to_a_file() {
+    let d = tempfile::tempdir().unwrap();
+    let data = b"foobarbaz";
+    let key = sri(data, "sha512");
+    write(d.path(), &key, data).unwrap();
+    let out = d.path().join("foobar-file");
+    modpkg_cacache::copy(d.path(), &key, &out).unwrap();
+    assert_eq!(fs::read(out).unwrap(), data);
+}
+
+#[test]
+fn missing_and_alternate_digests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let empty = sri(b"", "sha1");
+    write(d, &empty, b"").unwrap();
+    assert_eq!(
+        has_content(d, &empty).unwrap(),
+        Some((empty.preferred().clone(), 0))
+    );
+    let foo = sri(b"foo", "sha512");
+    let bar = sri(b"bar", "sha512");
+    let both = Integrity::parse(&format!("{foo} {bar}")).unwrap();
+    assert!(has_content(d, &foo).unwrap().is_none());
+    assert!(has_content(d, &both).unwrap().is_none());
+    write(d, &bar, b"bar").unwrap();
+    assert_eq!(read(d, &both).unwrap(), b"bar");
+}

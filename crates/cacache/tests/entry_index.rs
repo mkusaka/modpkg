@@ -4,10 +4,16 @@ use modpkg_ssri::from_data;
 use serde_json::json;
 use std::{fs, io::Write, path::Path};
 fn append(cache: &Path, key: &str, sri: Option<&str>) {
+    append_record(
+        cache,
+        key,
+        json!({"key":key,"integrity":sri,"time":12345,"metadata":"omgsometa","size":5}),
+    );
+}
+fn append_record(cache: &Path, key: &str, record: serde_json::Value) {
     let path = bucket_path(cache, key).unwrap();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let entry =
-        json!({"key":key,"integrity":sri,"time":12345,"metadata":"omgsometa","size":5}).to_string();
+    let entry = record.to_string();
     let hash = from_data(entry.as_bytes(), "sha1").unwrap().hex_digest();
     let mut file = fs::OpenOptions::new()
         .create(true)
@@ -47,4 +53,95 @@ fn case_sensitive_and_path_breaking_keys() {
     }
     assert!(find(d, "jsonStream").unwrap().is_none());
     assert_eq!(ls(d).unwrap().len(), 3);
+}
+
+#[test]
+fn missing_cache_and_unrelated_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path().join("adirectorythatdoesnotexit");
+    assert!(find(&d, "whatever").unwrap().is_none());
+    assert!(ls(&d).unwrap().is_empty());
+    assert!(!d.exists());
+    for key in ["foo", "w/e"] {
+        append_record(&d, key, json!({"key":key}));
+    }
+    assert!(find(&d, "whatever").unwrap().is_none());
+}
+
+#[test]
+fn unusual_keys_preserve_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let long = (0..10000).map(|n| n.to_string()).collect::<String>();
+    for (key, metadata, size) in [
+        (
+            ";;!registry\nhttps://registry.npmjs.org/back \\ slash@Cool™?",
+            "omgsometa",
+            9,
+        ),
+        (long.as_str(), "woo", 10),
+    ] {
+        let entry = json!({"key":key,"integrity":"sha1-deadbeef","time":12345,"metadata":metadata,"size":size});
+        append_record(d, key, entry.clone());
+        assert_eq!(find(d, key).unwrap().unwrap(), entry);
+    }
+}
+
+#[test]
+fn last_valid_record_wins_even_if_older() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let key = "whatever";
+    append_record(
+        d,
+        key,
+        json!({"key":key,"integrity":"sha1-deadbeef","time":54321}),
+    );
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(bucket_path(d, key).unwrap())
+        .unwrap();
+    file.write_all(b"\n{\"key\": \"whatever\"\noway").unwrap();
+    assert_eq!(find(d, key).unwrap().unwrap()["integrity"], "sha1-deadbeef");
+    append_record(
+        d,
+        key,
+        json!({"key":key,"integrity":"sha1-bada55","time":12345}),
+    );
+    assert_eq!(find(d, key).unwrap().unwrap()["integrity"], "sha1-bada55");
+}
+
+#[test]
+fn conflicting_bucket_preserves_distinct_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let key = "whatever";
+    let entry =
+        json!({"key":key,"integrity":"sha1-deadbeef","time":12345,"metadata":"yay","size":8});
+    append_record(d, key, json!({"key":"ohnoes","integrity":"sha1-welp!"}));
+    append_record(d, key, entry.clone());
+    append_record(d, key, json!({"key":"nope","integrity":"sha1-bada55"}));
+    assert_eq!(find(d, key).unwrap().unwrap(), entry);
+    let listing = ls(d).unwrap();
+    assert_eq!(listing[key], entry);
+    assert_eq!(listing["nope"]["integrity"], "sha1-bada55");
+    assert_eq!(listing["ohnoes"]["integrity"], "sha1-welp!");
+}
+
+#[test]
+fn listing_skips_garbage_and_deleted_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    append(d, "whatever", Some("sha512-deadbeef"));
+    fs::write(d.join("index-v5/garbage"), "hello world").unwrap();
+    let listing = ls(d).unwrap();
+    assert_eq!(listing.len(), 1);
+    assert_eq!(listing["whatever"]["key"], "whatever");
+    append(d, "whatnot", Some("sha512-bada55"));
+    append(d, "whatwhere", Some("sha512-bada55e5"));
+    append(d, "whatnot", None);
+    let listing = ls(d).unwrap();
+    assert_eq!(listing.len(), 2);
+    assert!(listing.contains_key("whatever"));
+    assert!(listing.contains_key("whatwhere"));
 }

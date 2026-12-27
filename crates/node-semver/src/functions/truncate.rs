@@ -1,6 +1,6 @@
-use crate::SemVer;
-pub fn truncate(s: &str, release: &str) -> Option<String> {
-    let mut v = SemVer::parse(s).ok()?;
+use super::{VersionInput, parse};
+pub fn truncate<'a>(s: impl Into<VersionInput<'a>>, release: &str) -> Option<String> {
+    let mut v = parse(s)?.into_owned();
     match release {
         "major" => {
             v.minor = 0;

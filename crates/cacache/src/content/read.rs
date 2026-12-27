@@ -50,3 +50,13 @@ pub fn read_with_size(cache: &Path, sri: &Integrity, size: Option<u64>) -> Resul
         Ok(data)
     })
 }
+
+/// Only publish a destination after verifying the cache object.
+pub fn copy(cache: &Path, sri: &Integrity, dest: &Path) -> Result<()> {
+    use std::io::Write;
+    let bytes = read(cache, sri)?;
+    let mut output = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(Path::new(".")))?;
+    output.write_all(&bytes)?;
+    output.persist(dest)?;
+    Ok(())
+}

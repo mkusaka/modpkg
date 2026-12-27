@@ -1,10 +1,12 @@
 //! Content-v2 layout from cacache/lib/content/path.js.
 mod content {
     pub mod read;
+    pub mod write;
 }
 pub mod entry_index;
 mod verify;
-pub use content::read::{has_content, read, read_with_size};
+pub use content::read::{copy, has_content, read, read_with_size};
+pub use content::write::write_stream;
 use modpkg_ssri::{Hash, Integrity};
 use std::{
     fs,

@@ -28,6 +28,9 @@ impl Comparator {
         };
         Ok(Self { operator, semver })
     }
+    pub fn test_str(&self, value: &str, options: Options) -> bool {
+        self.semver.is_none() || SemVer::parse_with(value, options).is_ok_and(|v| self.test(&v))
+    }
     pub fn test(&self, v: &SemVer) -> bool {
         let Some(target) = &self.semver else {
             return true;

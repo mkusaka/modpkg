@@ -123,6 +123,55 @@ impl Integrity {
         }
         Ok(Self(hashes))
     }
+    /// Compare integrity metadata using only the strongest common algorithm.
+    /// This does not authenticate content. Use check_data to verify bytes.
+    pub fn matches(&self, other: &Self) -> Option<&Hash> {
+        let common = PRIORITY.iter().rev().find(|&&a| {
+            self.0.iter().any(|h| h.algorithm == a) && other.0.iter().any(|h| h.algorithm == a)
+        })?;
+        self.0
+            .iter()
+            .find(|h| h.algorithm == *common && other.0.contains(h))
+    }
+
+    /// Add new algorithms only when every shared algorithm agrees. Perform
+    /// validation first so a failed update leaves the original SRI intact.
+    pub fn merge(&mut self, other: &Self) -> Result<()> {
+        for algorithm in PRIORITY {
+            if self.0.iter().any(|h| h.algorithm == algorithm)
+                && other.0.iter().any(|h| h.algorithm == algorithm)
+                && !self
+                    .0
+                    .iter()
+                    .any(|h| h.algorithm == algorithm && other.0.contains(h))
+            {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "hashes do not match, cannot update integrity",
+                ));
+            }
+        }
+        let original = self.0.len();
+        for hash in &other.0 {
+            if !self.0[..original]
+                .iter()
+                .any(|h| h.algorithm == hash.algorithm)
+            {
+                self.0.push(hash.clone());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn stringify(&self, strict: bool, separator: &str) -> String {
+        self.0
+            .iter()
+            .filter(|h| !strict || h.algorithm != "sha1")
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(separator)
+    }
+
     pub fn preferred(&self) -> &Hash {
         PRIORITY
             .iter()
