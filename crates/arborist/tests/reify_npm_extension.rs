@@ -220,7 +220,10 @@ fn round_trip() {
     assert!(tree.edge_valid(&foo.edges_out["bar"]));
     let meta = json!({"extensionPoint":"transformManifest","dependencies":["bar"]});
     assert_eq!(foo.package["npmExtensionApplied"], meta);
-    assert_eq!(lock["packages"]["node_modules/foo"]["npmExtensionApplied"], meta);
+    assert_eq!(
+        lock["packages"]["node_modules/foo"]["npmExtensionApplied"],
+        meta
+    );
     assert_eq!(lock, read(root, "package-lock.json"));
 }
 
@@ -233,7 +236,9 @@ fn changed_extension() {
     let (_, lock) = install(root, "cjs", json!({}), false, false).unwrap();
     let packages = &lock["packages"];
     assert!(packages.get("node_modules/bar").is_none());
-    assert!(packages["node_modules/foo"].get("npmExtensionApplied").is_none());
+    assert!(packages["node_modules/foo"]
+        .get("npmExtensionApplied")
+        .is_none());
     assert!(!root.join("node_modules/bar").exists());
     let hash = hash_file("cjs", code.as_bytes()).unwrap();
     assert_eq!(packages[""]["npmExtensionHash"], hash);
@@ -248,7 +253,9 @@ fn removed_extension() {
     let packages = &lock["packages"];
     assert!(packages.get("node_modules/bar").is_none());
     assert!(packages[""].get("npmExtensionHash").is_none());
-    assert!(packages["node_modules/foo"].get("npmExtensionApplied").is_none());
+    assert!(packages["node_modules/foo"]
+        .get("npmExtensionApplied")
+        .is_none());
     assert!(!root.join("node_modules/bar").exists());
 }
 
@@ -257,8 +264,7 @@ fn replay_checks_original_pin() {
     let tmp = installed();
     let root = tmp.path();
     let mut lock = read(root, "package-lock.json");
-    lock["packages"]["node_modules/foo"]["integrity"] =
-        "sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M=".into();
+    lock["packages"]["node_modules/foo"]["integrity"] = "sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M=".into();
     fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
     let err = install(root, "cjs", json!({}), false, false).unwrap_err();
     assert_eq!(err.code, "EINTEGRITY");

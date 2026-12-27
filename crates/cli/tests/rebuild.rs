@@ -91,3 +91,69 @@ fn reject_non_semver_registry_and_git_specifiers() {
         );
     }
 }
+
+
+fn canvas(root: &std::path::Path) {
+    let dir = root.join("node_modules/canvas");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"canvas","version":"1.0.0","scripts":{"install":"echo install > ran"}}"#,
+    )
+    .unwrap();
+}
+
+// test/lib/commands/rebuild.js:249
+#[test]
+fn reject_extraneous_before_running_scripts() {
+    for extra in [vec![], vec!["canvas"]] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"host","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        canvas(root);
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["rebuild", "--strict-allow-scripts"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("ESTRICTALLOWSCRIPTS"), "{stderr}");
+        assert!(stderr.contains("canvas@1.0.0"), "{stderr}");
+        assert!(!root.join("node_modules/canvas/ran").exists());
+    }
+}
+
+// test/lib/commands/rebuild.js:299
+#[test]
+fn approved_install_without_advisory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut host = serde_json::json!({
+        "name":"host","version":"1.0.0","dependencies":{"canvas":"1.0.0"}
+    });
+    let lock = serde_json::json!({
+        "name":"host","version":"1.0.0","requires":true,"lockfileVersion":3,
+        "packages":{"":host,"node_modules/canvas":{
+            "version":"1.0.0","hasInstallScript":true,
+            "resolved":"https://registry.npmjs.org/canvas/-/canvas-1.0.0.tgz"
+        }}
+    });
+    host["allowScripts"] = serde_json::json!({"canvas":true});
+    fs::write(root.join("package.json"), host.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    canvas(root);
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .arg("rebuild")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warn rebuild"));
+    assert!(root.join("node_modules/canvas/ran").is_file());
+}

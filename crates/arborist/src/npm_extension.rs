@@ -425,12 +425,15 @@ impl crate::Arborist {
             // A different function can also affect previously untouched nodes.
             return Ok(None);
         }
-        let rules = crate::package_extensions::PackageExtensions::new(root.get("packageExtensions"))?;
+        let rules =
+            crate::package_extensions::PackageExtensions::new(root.get("packageExtensions"))?;
         for location in transformed {
             let meta = lock.packages.get_mut(&location).unwrap();
             let node = crate::Node::new(&location, meta.clone())?;
             let name = node.package_name().to_owned();
-            let version = node.version.ok_or_else(|| Error::new("EINVALIDLOCK", &location))?;
+            let version = node
+                .version
+                .ok_or_else(|| Error::new("EINVALIDLOCK", &location))?;
             let candidate = request(&crate::Edge {
                 from: String::new(),
                 to: None,

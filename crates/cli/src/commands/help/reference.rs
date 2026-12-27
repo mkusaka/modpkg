@@ -44,18 +44,8 @@ fn topic(name: &str) -> Option<Topic> {
             &["long"],
             false,
         ),
-        "help" => (
-            "Get help on npm",
-            "<term> [<terms..>]",
-            &["viewer"],
-            false,
-        ),
-        "help-search" => (
-            "Search npm help documentation",
-            "<text>",
-            &["long"],
-            false,
-        ),
+        "help" => ("Get help on npm", "<term> [<terms..>]", &["viewer"], false),
+        "help-search" => ("Search npm help documentation", "<text>", &["long"], false),
         "ping" => ("Ping npm registry", "", &["registry"], false),
         "prefix" => ("Display prefix", "", &["global"], false),
         "restart" => (

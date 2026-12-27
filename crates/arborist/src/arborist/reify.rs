@@ -1425,7 +1425,11 @@ impl Arborist {
                 }
             }
         }
-        staged.retain(|task| !inert.contains(&task.location));
+        staged.retain(|task| {
+            !inert.contains(&task.location)
+                && (self.rebuild_bundle
+                    || !tree.is_archive_member(&tree.inventory.nodes[&task.location]))
+        });
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 if inert.contains(location) {
@@ -1567,9 +1571,15 @@ impl Arborist {
             workspace::preserve_unmanaged(&self.path, &stage.0, &selected, incremental)?;
         }
         let mut failed_scripts = IndexSet::new();
-        // Linked lifecycle scripts run against the proposed root and workspace
-        // directories. On failure, restore every previous directory together.
-        if !workspaces.is_empty() {
+        // Explicitly enabled archive hooks, like workspace hooks, must see
+        // their final paths. Restore every directory together on failure.
+        let build_bundles = self.allow_all_scripts
+            && !options.ignore_scripts
+            && !creating_manifest
+            && staged
+                .iter()
+                .any(|task| tree.is_archive_member(&tree.inventory.nodes[&task.location]));
+        if !workspaces.is_empty() || build_bundles {
             workspace::check(&self.path, &active)?;
             for path in active.difference(&declared).cloned().collect::<Vec<_>>() {
                 if stage.0.join(&path).join("node_modules").is_dir() {

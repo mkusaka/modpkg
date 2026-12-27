@@ -5092,5 +5092,22 @@
         "rust": "tests/publish_upstream.rs::dry_run_without_auth"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/rebuild.js",
+    "line": 249,
+    "expression": "args.length ? 'named package' : 'all packages'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "all packages",
+        "rust": "tests/rebuild.rs::reject_extraneous_before_running_scripts"
+      },
+      {
+        "name": "named package",
+        "rust": "tests/rebuild.rs::reject_extraneous_before_running_scripts"
+      }
+    ]
   }
 ]

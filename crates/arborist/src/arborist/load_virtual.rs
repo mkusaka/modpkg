@@ -93,7 +93,9 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let original = Some(std::sync::Arc::new(lock.clone()));
         let root = manifest
-            .or_else(|| lock.packages.remove(""))
+            // Incoming edge order follows package insertion order. Swapping
+            // the last package into the root slot changes cyclic explanations.
+            .or_else(|| lock.packages.shift_remove(""))
             .unwrap_or_else(|| json!({}));
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;

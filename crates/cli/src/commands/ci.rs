@@ -63,6 +63,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
                     | "dangerously-allow-all-scripts"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
+                    | "rebuild-bundle"
                     | "install-links"
                     | "foreground-scripts"
                     | "engine-strict"
@@ -408,6 +409,7 @@ pub(super) fn script_arborist(
             modpkg_cli::cli_only_flag::patch_relax_opts(cfg).allow_unused_patches == Some(true),
         )
         .with_allow_all_scripts(bypass)
+        .with_rebuild_bundle(cfg.get("rebuild-bundle") != Some("false"))
         .with_script_options(env, shell, cfg.get("foreground-scripts") == Some("true")))
 }
 

@@ -452,9 +452,17 @@ impl Tree {
                     .any(|event| task.has_script(event))
                     || task.link && task.has_script("prepare"))
             {
+                // Archive payloads cannot be reviewed independently. Strict
+                // mode excludes them too, but the explicit bypass still wins.
+                let bundled = task.metadata["inBundle"] == true
+                    && (dispatch.direct
+                        || self
+                            .inventory
+                            .get(&task.location)
+                            .is_some_and(|node| self.is_archive_member(node)));
                 match self.script_decision(&task, policy, global.is_some()) {
                     _ if arb.allow_all_scripts => run = true,
-                    _ if dispatch.direct && task.metadata["inBundle"] == true => (),
+                    _ if bundled => (),
                     Some(allowed) => run = allowed,
                     None => {
                         report.unreviewed.push(task.location.clone());

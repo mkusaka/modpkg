@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 358, "rebuild the bundle", "tests/reify_bundles.rs::rebuild_the_bundle"],
+  ["arborist", "test/arborist/reify.js", 367, "do not rebuild the bundle", "tests/reify_bundles.rs::do_not_rebuild_the_bundle"]
+]

@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/commands/rebuild.js", 299, "no advisory warning when allowScripts covers the package", "tests/rebuild.rs::approved_install_without_advisory"]
+]

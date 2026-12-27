@@ -61,6 +61,7 @@ pub struct Arborist {
     clean_before_scripts: bool,
     retained_links: Vec<Node>,
     allow_all_scripts: bool,
+    rebuild_bundle: bool,
     global_scripts: bool,
     script_policy: Option<serde_json::Value>,
     install_links: bool,
@@ -117,6 +118,12 @@ impl Arborist {
     /// Only an explicit command-line decision can enable this bypass.
     pub fn with_allow_all_scripts(mut self, enabled: bool) -> Self {
         self.allow_all_scripts = enabled;
+        self
+    }
+
+    /// Include archive members in install-time bin and script queues.
+    pub fn with_rebuild_bundle(mut self, enabled: bool) -> Self {
+        self.rebuild_bundle = enabled;
         self
     }
 
@@ -234,6 +241,7 @@ impl Arborist {
             clean_before_scripts: false,
             retained_links: Vec::new(),
             allow_all_scripts: false,
+            rebuild_bundle: true,
             global_scripts: false,
             script_policy: None,
             install_links: false,
