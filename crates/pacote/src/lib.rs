@@ -96,7 +96,15 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
             "invalid extraction directory",
         ));
     }
-    let mut archive = tar::Archive::new(GzDecoder::new(data));
+    // npm/pacote's weird-pkg.tgz fixture is an uncompressed POSIX tar.
+    if !data.starts_with(&[0x1f, 0x8b]) && data.get(257..262) == Some(b"ustar") {
+        return unpack(data, dest);
+    }
+    unpack(GzDecoder::new(data), dest)
+}
+
+fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<()> {
+    let mut archive = tar::Archive::new(reader);
     let mut remaining = 1024_u64 * 1024 * 1024;
     let mut dirs = HashSet::new();
     let mut files = HashSet::new();

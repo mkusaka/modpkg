@@ -173,3 +173,17 @@ fn reject_special_files_and_unsafe_pax_paths() {
     assert!(extract(&bytes, &dest).is_err());
     assert!(!d.path().join("outside").exists());
 }
+
+#[test]
+fn uncompressed_posix_tar_with_tgz_extension() {
+    // npm/pacote test/fixtures/weird-pkg.tgz is a raw ustar archive.
+    let mut tar = Builder::new(Vec::new());
+    let mut header = Header::new_ustar();
+    header.set_size(3);
+    header.set_mode(0o644);
+    tar.append_data(&mut header, "weird-pkg/lib/.gitignore", &b"foo"[..])
+        .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    extract(&tar.into_inner().unwrap(), d.path()).unwrap();
+    assert_eq!(fs::read(d.path().join("lib/.npmignore")).unwrap(), b"foo");
+}
