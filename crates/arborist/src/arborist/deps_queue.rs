@@ -54,11 +54,50 @@ impl DepsQueue {
     pub(super) fn pop(&mut self) -> Option<String> {
         self.0.pop_first().map(|e| e.location)
     }
+    /// Prefer the selected members at the same depth. All workspace roots
+    /// precede their transitive packages, which then share one sorted queue.
+    pub(super) fn pop_with_deferred(&mut self, deferred: &mut Self) -> Option<String> {
+        if let Some(member) = deferred.0.first() {
+            if self.0.first().is_none_or(|entry| entry.depth > member.depth) {
+                return deferred.pop();
+            }
+        }
+        self.pop()
+    }
+
     pub(super) fn relocate(&mut self, moves: &BTreeMap<String, String>) {
         for (from, to) in moves {
             if self.0.remove(&Entry::new(from.clone())) {
                 self.push(to.clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DepsQueue;
+
+    #[test]
+    fn workspace_selection_preserves_transitive_depth_order() {
+        let mut queue = DepsQueue::default();
+        let mut deferred = DepsQueue::default();
+        deferred.push("packages/a".into());
+        queue.push("packages/b".into());
+        let next = |queue: &mut DepsQueue, other: &mut DepsQueue| {
+            queue.pop_with_deferred(other).unwrap()
+        };
+        assert_eq!(next(&mut queue, &mut deferred), "packages/b");
+        queue.push("packages/b/node_modules/mkdirp".into());
+        assert_eq!(next(&mut queue, &mut deferred), "packages/a");
+        queue.push("packages/a/node_modules/mkdirp".into());
+        assert_eq!(
+            next(&mut queue, &mut deferred),
+            "packages/a/node_modules/mkdirp"
+        );
+        assert_eq!(
+            next(&mut queue, &mut deferred),
+            "packages/b/node_modules/mkdirp"
+        );
     }
 }

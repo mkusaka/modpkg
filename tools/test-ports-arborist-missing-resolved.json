@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 165, "weirdly broken lockfile without resolved value", "tests/reify_sparse.rs::broken_lockfile_without_resolved"]
+]

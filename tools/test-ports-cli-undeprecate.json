@@ -1,0 +1,23 @@
+[
+  [
+    "cli",
+    "test/lib/commands/undeprecate.js",
+    10,
+    "no args",
+    "tests/registry_accounts.rs::deprecate_usage"
+  ],
+  [
+    "cli",
+    "test/lib/commands/undeprecate.js",
+    19,
+    "undeprecate",
+    "tests/registry_accounts.rs::deprecation_ranges_and_dry_run"
+  ],
+  [
+    "cli",
+    "test/lib/commands/undeprecate.js",
+    49,
+    "dry-run",
+    "tests/registry_accounts.rs::deprecation_ranges_and_dry_run"
+  ]
+]

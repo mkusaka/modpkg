@@ -729,3 +729,41 @@ fn standalone_pacote_registry_download_respects_caller_pin() {
         f.server.join().unwrap();
     }
 }
+
+// Intentional divergence from pacote/test/registry.js:487. Identity is
+// mandatory even when no signature verification keys were supplied.
+#[test]
+fn identity_is_required_without_signature_verification() {
+    let f = fixture("victim", "1.0.0", ABBREV, false, &[], |pack| {
+        pack["versions"]["1.0.0"] = signed_manifest();
+    });
+    let mut source = RegistryFetcher::new(&f.config, "victim", "1.0.0", None).unwrap();
+    assert_eq!(source.manifest().unwrap_err(), "EMANIFESTMISMATCH: victim");
+    let mismatch = source.manifest_mismatch().unwrap();
+    assert_eq!(mismatch.expected, "victim");
+    assert_eq!(mismatch.found, "@isaacs/namespace-test@1.0.0");
+    f.server.join().unwrap();
+}
+
+// pacote/test/registry.js:1525 shares the packument across instances.
+// Missing registry digests still prevent extraction, even on a cache hit.
+#[test]
+fn missing_digest_is_rejected_before_unpacking_cached_metadata() {
+    let name = "no-integrity";
+    let f = fixture(name, "1.2.3", ABBREV, false, &[], |pack| {
+        let dist = &mut pack["versions"]["1.2.3"]["dist"];
+        dist.as_object_mut().unwrap().shift_remove("integrity");
+    });
+    let cache = modpkg_pacote::registry::PackumentCache::new(&f.config);
+    let mut first = cache.fetcher(name, "*", None).unwrap();
+    let mut second = cache.fetcher(name, "*", None).unwrap();
+    let expected = "EINTEGRITY: missing package digest";
+    assert_eq!(first.manifest().unwrap_err(), expected);
+    f.server.join().unwrap();
+    let a = first.packument().unwrap();
+    let b = second.packument().unwrap();
+    assert!(std::ptr::eq(a, b));
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(second.extract(dir.path()).unwrap_err(), expected);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}

@@ -332,7 +332,21 @@ fn deprecation_ranges_and_dry_run() {
     let full = invoke(&["deprecate", "foo", "test"], vec![get, all]);
     assert!(full.status.success(), "{full:?}");
     assert!(full.stdout.is_empty());
-    assert_eq!(success(&["undeprecate", "foo"], vec![get, clear]), "");
+    // npm/cli test/lib/commands/undeprecate.js:19 and :49
+    let reset = invoke(&["undeprecate", "foo"], vec![get, clear]);
+    let dry_reset = invoke(&["undeprecate", "foo", "--dry-run"], vec![get]);
+    for output in [reset, dry_reset] {
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let logs = String::from_utf8(output.stderr).unwrap();
+        let notices = logs
+            .lines()
+            .filter(|line| line.contains("undeprecating"))
+            .collect::<Vec<_>>();
+        let expected = ["1.0.0", "1.0.1", "1.0.1-pre"]
+            .map(|version| format!("mod notice undeprecating foo@{version}"));
+        assert_eq!(notices, expected);
+    }
     assert_eq!(success(&["deprecate", "foo", ""], vec![get, clear]), "");
     let preview = invoke(&["deprecate", "foo", "test", "--dry-run"], vec![get]);
     assert!(preview.status.success());
@@ -353,7 +367,7 @@ fn deprecation_ranges_and_dry_run() {
 
 #[test]
 fn deprecate_usage() {
-    for args in [&["deprecate"][..], &["deprecate", "foo"]] {
+    for args in [&["deprecate"][..], &["deprecate", "foo"], &["undeprecate"]] {
         let out = invoke(args, vec![]);
         assert_eq!(out.status.code(), Some(1));
         assert!(out.stdout.is_empty());

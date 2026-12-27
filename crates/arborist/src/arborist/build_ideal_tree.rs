@@ -316,7 +316,7 @@ impl Arborist {
         let mut requests = crate::place_dep::Requests::default();
         let mut pending = super::deps_queue::DepsQueue::default();
         pending.push(String::new());
-        // A filtered install resolves the requested workspace closure first.
+        // A filtered install resolves requested workspace manifests first.
         // Other members still populate the public lock, but must not take
         // a hoisted slot merely because their path sorts first.
         let mut deferred_members = super::deps_queue::DepsQueue::default();
@@ -331,8 +331,11 @@ impl Arborist {
         while let Some((from, peer_only)) = peer_queue
             .pop_front()
             .map(|loc| (loc, true))
-            .or_else(|| pending.pop().map(|loc| (loc, false)))
-            .or_else(|| deferred_members.pop().map(|loc| (loc, false)))
+            .or_else(|| {
+                pending
+                    .pop_with_deferred(&mut deferred_members)
+                    .map(|loc| (loc, false))
+            })
         {
             let Some(source) = tree.inventory.get(&from) else {
                 continue;

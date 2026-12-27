@@ -28,11 +28,25 @@ pub fn matches_origin(spec: &PackageSpec, resolved: &str) -> bool {
 /// Resolve the first download from an explicit root URL. Compute the lock SRI
 /// from the actual archive, ignoring any integrity declared inside it.
 pub fn manifest(config: &Config, spec: &PackageSpec) -> Result<Value, String> {
+    manifest_with_pin(config, spec, None)
+}
+
+fn manifest_with_pin(
+    config: &Config,
+    spec: &PackageSpec,
+    pin: Option<&str>,
+) -> Result<Value, String> {
     let resolved = spec
         .fetch_spec
         .as_deref()
         .filter(|_| spec.kind == Kind::Remote)
         .ok_or("EINVALIDSPEC: expected a tarball URL")?;
+    if let Some(pin) = pin {
+        // The same source policy applies before a cache hit or a network
+        // request. Read the manifest only from verified archive bytes.
+        let data = tarball(config, resolved, pin).map_err(|e| e.to_string())?;
+        return super::file::manifest_from_bytes(Path::new("."), &data, resolved);
+    }
     allowed(config, resolved).map_err(|e| e.to_string())?;
     let data = get_remote(resolved, config).map_err(|e| e.to_string())?;
     let pkg = super::file::manifest_from_bytes(Path::new("."), &data, resolved)?;
@@ -52,6 +66,7 @@ pub struct RemoteFetcher<'a> {
     config: &'a Config,
     spec: &'a PackageSpec,
     metadata: Option<Value>,
+    pin: Option<String>,
 }
 
 impl<'a> RemoteFetcher<'a> {
@@ -60,12 +75,21 @@ impl<'a> RemoteFetcher<'a> {
             config,
             spec,
             metadata: None,
+            pin: None,
         }
+    }
+
+    /// Reuse the content-addressed archive across fetchers when the caller
+    /// has an independent digest, e.g. a package-lock entry.
+    pub fn with_integrity(mut self, pin: &str) -> Self {
+        self.metadata = None;
+        self.pin = Some(pin.to_owned());
+        self
     }
 
     pub fn manifest(&mut self) -> Result<&Value, String> {
         if self.metadata.is_none() {
-            let mut doc = manifest(self.config, self.spec)?;
+            let mut doc = manifest_with_pin(self.config, self.spec, self.pin.as_deref())?;
             doc["_id"] = format!(
                 "{}@{}",
                 doc["name"].as_str().unwrap(),

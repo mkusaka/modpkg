@@ -307,3 +307,32 @@ fn packument_is_built_from_one_anonymous_archive() {
             .contains("EALLOWREMOTE")
     );
 }
+
+// pacote/test/remote.js:53. Reuse the first archive across instances only
+// through an explicit pin, never through an unverified persistent URL key.
+#[test]
+fn pinned_packument_is_reused_across_remote_fetchers() {
+    use modpkg_pacote::remote::RemoteFetcher;
+    let dir = tempfile::tempdir().unwrap();
+    let (url, server) = serve(ABBREV.to_vec(), "200 OK");
+    let cfg = config(dir.path(), &url, "root", false);
+    let anonymous = resolve(None, &url, dir.path()).unwrap();
+    let mut first = RemoteFetcher::new(&cfg, &anonymous);
+    let pack = first.packument("latest").unwrap();
+    server.join().unwrap();
+    let pin = pack["versions"]["1.1.1"]["dist"]["integrity"]
+        .as_str()
+        .unwrap();
+    let named = resolve(Some("abbrev"), &url, dir.path()).unwrap();
+    let offline = config(dir.path(), &url, "root", true);
+    let mut second = RemoteFetcher::new(&offline, &named).with_integrity(pin);
+    assert_eq!(second.packument("latest").unwrap(), pack);
+
+    // Changing a pin must invalidate even the fetcher's own metadata.
+    let other = modpkg_ssri::from_data(b"different", "sha512").unwrap();
+    let mut changed = second.with_integrity(&other.to_string());
+    assert!(changed.manifest().unwrap_err().contains("ENOTCACHED"));
+    let denied = config(dir.path(), &url, "none", true);
+    let mut blocked = RemoteFetcher::new(&denied, &named).with_integrity(pin);
+    assert!(blocked.manifest().unwrap_err().contains("EALLOWREMOTE"));
+}

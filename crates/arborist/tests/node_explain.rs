@@ -118,7 +118,11 @@ fn virtual_source() {
     let group = Explainer::new(&virtual_tree, Path::new("/virtual-root"))
         .with_source(&actual, "node_modules/b")
         .unwrap();
-    let edge = &virtual_tree.inventory.get("node_modules/c").unwrap().edges_out["d"];
+    let edge = &virtual_tree
+        .inventory
+        .get("node_modules/c")
+        .unwrap()
+        .edges_out["d"];
     let result = group.explain_via("node_modules/d", &group, edge).unwrap();
     let installing = json!({"name":"b","version":"1.2.3","path":base.join("node_modules/b")});
     let root = json!({"location":base});
