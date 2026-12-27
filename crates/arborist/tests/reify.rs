@@ -1796,7 +1796,8 @@ fn scoped_registries() {
     let root = tempfile::tempdir().unwrap();
     let name = "@ruyadorno/theoretically-private-pkg";
     let location = format!("node_modules/{name}");
-    let resolved = format!("https://npm.pkg.github.com/{name}/-/theoretically-private-pkg-1.2.3.tgz");
+    let resolved =
+        format!("https://npm.pkg.github.com/{name}/-/theoretically-private-pkg-1.2.3.tgz");
     let host = json!({"dependencies":{(name):"1.2.3"}});
     let package = json!({"name":name,"version":"1.2.3"});
     let lock = json!({"lockfileVersion":3,"packages":{

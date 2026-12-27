@@ -526,7 +526,11 @@ fn private_plugin(tree: &Tree, old: &Node, new: &Node) -> Option<indexmap::Index
     if plugins.next().is_some() {
         return None;
     }
-    let children = old.edges_out.values().filter_map(|e| e.to.clone()).collect();
+    let children = old
+        .edges_out
+        .values()
+        .filter_map(|e| e.to.clone())
+        .collect();
     let private = tree.gather_dep_set(children, |e| {
         e.from != old.location && e.to.as_deref() != Some(old.location.as_str())
     });
@@ -629,7 +633,10 @@ impl PeerSet {
                 return Ok(false);
             }
             for (from, name) in &old.edges_in {
-                if retire.as_ref().is_some_and(|private| private.contains(from)) {
+                if retire
+                    .as_ref()
+                    .is_some_and(|private| private.contains(from))
+                {
                     continue;
                 }
                 let request = &tree.inventory.nodes[from].edges_out[name];

@@ -29,3 +29,22 @@ pub fn reported_scripts<'a, 'p>(
         )
     })
 }
+
+/// Projected post-install options from npm/cli's check-allow-scripts.js.
+/// Strict mode can reject a build before this stage. It must not change the
+/// set of scripts reported after an installation that did finish.
+pub fn reported_scripts_for_config<'a, 'p>(
+    inventory: &'a [Value],
+    policy: &Value,
+    config: &modpkg_config::Config,
+    package_path: impl Fn(&Value) -> Option<&'p Path>,
+) -> Vec<Pending<'a>> {
+    let options = Options {
+        ignore_scripts: config.get("ignore-scripts") == Some("true"),
+        allow_all_scripts: config.source("dangerously-allow-all-scripts")
+            == Some(modpkg_config::Source::Cli)
+            && config.get("dangerously-allow-all-scripts") == Some("true"),
+        ..Default::default()
+    };
+    reported_scripts(inventory, policy, options, package_path)
+}

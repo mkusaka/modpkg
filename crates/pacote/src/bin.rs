@@ -161,6 +161,8 @@ pub fn fetch(
                 "_" | "cache"
                     | "long"
                     | "json"
+                    | "allowFile"
+                    | "allowRegistry"
                     | "defaultTag"
                     | "fullReadJson"
                     | "integrity"
@@ -182,6 +184,8 @@ pub fn fetch(
     };
     cli.insert("cache".to_owned(), root.join(base).display().to_string());
     for (key, name) in [
+        ("allowFile", "allow-file"),
+        ("allowRegistry", "allow-registry"),
         ("registry", "registry"),
         ("offline", "offline"),
         ("preferOffline", "prefer-offline"),
@@ -216,11 +220,8 @@ pub fn fetch(
             stdout.write_all(bytes).map_err(|e| e.to_string())
         }
     };
-    let value = match Fetcher::get(&input) {
+    let value = match Fetcher::get_with_policy(&input, &config, Some(true))? {
         Fetcher::File(package) => {
-            if config.get("allow-file") == Some("none") {
-                return Err("EALLOWFILE".into());
-            }
             let source = FileFetcher::open_with_options(
                 root,
                 &package.raw_spec,

@@ -5,6 +5,9 @@ mod run_script_pkg;
 mod set_path;
 #[cfg(unix)]
 mod signal_manager;
+mod validate_options;
+
+pub use validate_options::{TypeError, validate_options};
 
 pub use make_spawn_args::make_spawn_args;
 #[cfg(windows)]

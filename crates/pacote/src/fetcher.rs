@@ -14,6 +14,28 @@ pub enum Fetcher<'a> {
     Remote(&'a PackageSpec),
 }
 impl<'a> Fetcher<'a> {
+    /// Apply source permissions before opening the selected fetcher. The
+    /// caller identifies trusted root requests. Omission means transitive.
+    pub fn get_with_policy(
+        spec: &'a PackageSpec,
+        config: &modpkg_config::Config,
+        is_root: Option<bool>,
+    ) -> Result<Self, &'static str> {
+        let fetcher = Self::get(spec);
+        let (key, denied) = match &fetcher {
+            Self::Git(_) => ("allow-git", "EALLOWGIT"),
+            Self::Remote(_) => ("allow-remote", "EALLOWREMOTE"),
+            Self::File(_) => ("allow-file", "EALLOWFILE"),
+            Self::Directory(_) => ("allow-directory", "EALLOWDIRECTORY"),
+            Self::Registry(_) => ("allow-registry", "EALLOWREGISTRY"),
+        };
+        match config.get(key) {
+            None | Some("all") => Ok(fetcher),
+            Some("root") if is_root == Some(true) => Ok(fetcher),
+            _ => Err(denied),
+        }
+    }
+
     pub fn get(spec: &'a PackageSpec) -> Self {
         match spec.kind {
             Kind::Git => Self::Git(spec),

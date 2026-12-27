@@ -200,4 +200,32 @@ mod tests {
             }
         }
     }
+
+    // npm/cli tap-snapshots/test/lib/npm.js.test.cjs (Artistic-2.0), including the
+    // entire page around the command index and the configured paths.
+    #[test]
+    fn reference_widths() {
+        let source = include_str!("../../../tests/fixtures/npm-usage-widths.json");
+        let snapshots: std::collections::BTreeMap<usize, String> =
+            serde_json::from_str(source).unwrap();
+        let mut names: Vec<_> = COMMANDS.iter().map(|item| item.0).collect();
+        names.sort_unstable();
+        for width in [0, 1, 10, 24, 40, 41, 75, 76, 90, 100] {
+            let page = reference(
+                &names,
+                "man",
+                width,
+                "/some/config/file/.npmrc",
+                "12.2.3",
+                "/npm/root",
+            );
+            assert_eq!(
+                page.replace("/some/config/file/.npmrc", "{USERCONFIG}")
+                    .replace("/npm/root", "{NPMROOT}")
+                    .replace("12.2.3", "{VERSION}"),
+                snapshots[&width],
+                "column width {width}"
+            );
+        }
+    }
 }

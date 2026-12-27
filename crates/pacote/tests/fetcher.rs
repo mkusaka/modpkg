@@ -90,3 +90,101 @@ fn installation_arguments() {
     assert_eq!(custom.npm_install_cmd, ["install", "blerg"]);
     assert_eq!(custom.npm_cli_config, ["--some", "--yarn", "--stuff"]);
 }
+
+// test/fetcher.js:551. Selection alone does not initiate a fetch.
+#[test]
+fn allow_sources() {
+    use modpkg_config::Config;
+    use std::collections::BTreeMap;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let env = BTreeMap::from([
+        ("HOME".into(), root.display().to_string()),
+        ("PREFIX".into(), root.display().to_string()),
+    ]);
+    for (key, spec, code) in [
+        ("allow-git", "npm/foo", "EALLOWGIT"),
+        ("allow-remote", "http://npmjs.org/package", "EALLOWREMOTE"),
+        ("allow-file", "./local.tgz", "EALLOWFILE"),
+        ("allow-directory", "./local/dir", "EALLOWDIRECTORY"),
+        ("allow-registry", "@npmcli/test", "EALLOWREGISTRY"),
+        ("allow-registry", "@npmcli/test@1.0.0", "EALLOWREGISTRY"),
+        ("allow-registry", "@npmcli/test@latest", "EALLOWREGISTRY"),
+        (
+            "allow-registry",
+            "myalias@npm:@npmcli/test@1.2.3",
+            "EALLOWREGISTRY",
+        ),
+    ] {
+        let input = npa(spec, root).unwrap();
+        for (policy, is_root, expected) in [
+            (None, None, None),
+            (Some("all"), None, None),
+            (Some("root"), Some(true), None),
+            (Some("none"), None, Some(code)),
+            (Some("none"), Some(true), Some(code)),
+            (Some("root"), None, Some(code)),
+            (Some("root"), Some(false), Some(code)),
+        ] {
+            let mut cli = BTreeMap::new();
+            if let Some(value) = policy {
+                cli.insert(key.to_owned(), value.to_owned());
+            }
+            let cfg = Config::load_from(root, &env, &cli, None).unwrap();
+            let result = Fetcher::get_with_policy(&input, &cfg, is_root);
+            assert_eq!(result.err(), expected, "{spec} {policy:?} {is_root:?}");
+        }
+    }
+}
+
+// Only the three nested check() registrations at line 180. The outer
+// stream-specific warning and retry tests are separate upstream checks.
+#[test]
+fn extract_file_cache_states() {
+    use modpkg_pacote::file::{FileFetcher, FileOptions};
+    use modpkg_ssri::Integrity;
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("abbrev-1.1.1.tgz");
+    let bytes = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+    fs::write(&file, bytes).unwrap();
+    let resolved = file.canonicalize().unwrap();
+    let cache = root.join("cache");
+    let sri = "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==";
+    let digest = Integrity::parse(sri).unwrap();
+    for state in ["uncached", "cached", "badcache"] {
+        if state == "cached" {
+            // A cache hit must not read from the source file again.
+            fs::write(&file, "unexpected source read").unwrap();
+        } else if state == "badcache" {
+            fs::write(&file, bytes).unwrap();
+            let hex = digest.preferred().hex_digest();
+            let path = cache
+                .join("content-v2/sha512")
+                .join(&hex[..2])
+                .join(&hex[2..4])
+                .join(&hex[4..]);
+            let mut corrupt = bytes.to_vec();
+            corrupt.extend_from_slice(b"wrong content, not a tarball");
+            fs::write(path, corrupt).unwrap();
+        }
+        let options = FileOptions {
+            integrity: (state != "uncached").then_some(sri),
+            ..Default::default()
+        };
+        let source =
+            FileFetcher::open_with_options(root, "file:abbrev-1.1.1.tgz", &cache, &options)
+                .unwrap();
+        let target = root.join(state);
+        fs::create_dir(&target).unwrap();
+        let result = source.extract(&target).unwrap();
+        assert_eq!(result["resolved"], resolved.to_str().unwrap());
+        assert_eq!(result["integrity"], sri);
+        let package: serde_json::Value =
+            serde_json::from_slice(&fs::read(target.join("package.json")).unwrap()).unwrap();
+        assert_eq!(package["name"], "abbrev");
+        assert_eq!(package["version"], "1.1.1");
+        assert_eq!(modpkg_cacache::read(&cache, &digest).unwrap().as_slice(), bytes);
+    }
+}

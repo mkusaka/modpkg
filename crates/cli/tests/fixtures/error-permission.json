@@ -1,0 +1,463 @@
+[
+  {
+    "shape": {
+      "windows": false,
+      "loaded": false,
+      "cachePath": false,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/not/cache/dir/dest",
+            "path": "/not/cache/dir/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt is likely you do not have the permissions to access this file as the current user\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": false,
+      "loaded": false,
+      "cachePath": false,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/project/cache/dest",
+            "path": "/not/cache/dir/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt is likely you do not have the permissions to access this file as the current user\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": false,
+      "loaded": false,
+      "cachePath": true,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/not/cache/dir/dest",
+            "path": "/project/cache/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt is likely you do not have the permissions to access this file as the current user\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": false,
+      "loaded": false,
+      "cachePath": true,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/project/cache/dest",
+            "path": "/project/cache/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt is likely you do not have the permissions to access this file as the current user\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": false,
+      "loaded": true,
+      "cachePath": false,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/not/cache/dir/dest",
+            "path": "/not/cache/dir/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt is likely you do not have the permissions to access this file as the current user\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log"
+    ]
+  },
+  {
+    "shape": {
+      "windows": false,
+      "loaded": true,
+      "cachePath": false,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          "\nYour cache folder contains root-owned files, due to a bug in previous versions of npm which has since been addressed.\n\nTo permanently fix this problem, please run:\n  sudo chown -R 867:5309 \"/project/cache\""
+        ]
+      ],
+      "detail": []
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log",
+      "dummy stack trace"
+    ]
+  },
+  {
+    "shape": {
+      "windows": false,
+      "loaded": true,
+      "cachePath": true,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          "\nYour cache folder contains root-owned files, due to a bug in previous versions of npm which has since been addressed.\n\nTo permanently fix this problem, please run:\n  sudo chown -R 867:5309 \"/project/cache\""
+        ]
+      ],
+      "detail": []
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log",
+      "dummy stack trace"
+    ]
+  },
+  {
+    "shape": {
+      "windows": false,
+      "loaded": true,
+      "cachePath": true,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          "\nYour cache folder contains root-owned files, due to a bug in previous versions of npm which has since been addressed.\n\nTo permanently fix this problem, please run:\n  sudo chown -R 867:5309 \"/project/cache\""
+        ]
+      ],
+      "detail": []
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log",
+      "dummy stack trace"
+    ]
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": false,
+      "cachePath": false,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/not/cache/dir/dest",
+            "path": "/not/cache/dir/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": false,
+      "cachePath": false,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/project/cache/dest",
+            "path": "/not/cache/dir/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": false,
+      "cachePath": true,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/not/cache/dir/dest",
+            "path": "/project/cache/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": false,
+      "cachePath": true,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/project/cache/dest",
+            "path": "/project/cache/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": []
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": true,
+      "cachePath": false,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/not/cache/dir/dest",
+            "path": "/not/cache/dir/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log"
+    ]
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": true,
+      "cachePath": false,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/project/cache/dest",
+            "path": "/not/cache/dir/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log"
+    ]
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": true,
+      "cachePath": true,
+      "cacheDest": false
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/not/cache/dir/dest",
+            "path": "/project/cache/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log"
+    ]
+  },
+  {
+    "shape": {
+      "windows": true,
+      "loaded": true,
+      "cachePath": true,
+      "cacheDest": true
+    },
+    "expected": {
+      "summary": [
+        [
+          "",
+          {
+            "message": "whoopsie",
+            "code": "EACCES",
+            "dest": "/project/cache/dest",
+            "path": "/project/cache/path"
+          }
+        ]
+      ],
+      "detail": [
+        [
+          "",
+          "\nThe operation was rejected by your operating system.\nIt's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it.\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        ]
+      ]
+    },
+    "verbose": [
+      "title npm",
+      "argv /\"--fetch-retries/\" /\"0/\" /\"--cache/\" /\"/project/cache/\" /\"--loglevel/\" /\"silly/\" /\"--color/\" /\"false/\"",
+      "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-",
+      "logfile /project/cache/_logs/{DATE}-debug-0.log"
+    ]
+  }
+]

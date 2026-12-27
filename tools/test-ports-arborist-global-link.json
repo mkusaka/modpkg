@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/load-actual.js", 210, "load a global space symlink", "tests/actual_snapshots.rs::global_space_symlink"]
+]

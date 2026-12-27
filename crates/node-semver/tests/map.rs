@@ -19,7 +19,10 @@ fn tests_cover_published_files() {
         assert!(fields.next().is_none());
         assert!(sources.insert(source), "duplicate source {source}");
         assert!(tests.insert(test), "duplicate test {test}");
-        assert!(root.join(native).is_file(), "missing Rust file for {source}");
+        assert!(
+            root.join(native).is_file(),
+            "missing Rust file for {source}"
+        );
         assert_eq!(map(&format!("test/{test}")), source);
     }
     assert_eq!(tests, sources);

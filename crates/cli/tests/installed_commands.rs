@@ -190,10 +190,25 @@ fn canvas(root: &Path, allowed: bool, integrity: bool) {
 }
 #[test]
 fn blocked_and_allowed() {
-    for (allowed, integrity) in [(false, true), (true, false), (true, true)] {
+    // The pinned upstream fixture authorizes an exact direct registry
+    // dependency without integrity. A range in the lock is not an exact pin.
+    for (approved, integrity, exact) in [
+        (false, true, true),
+        (false, false, true),
+        (true, false, false),
+        (true, false, true),
+        (true, true, true),
+    ] {
         let d = fixture();
-        canvas(d.path(), allowed, integrity);
-        let allowed = allowed && integrity;
+        canvas(d.path(), approved, integrity);
+        if !exact {
+            let file = d.path().join("package-lock.json");
+            let mut lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            lock["packages"][""]["dependencies"]["canvas"] = "^1.0.0".into();
+            fs::write(file, lock.to_string()).unwrap();
+        }
+        let allowed = approved && (integrity || exact);
         for args in [vec!["rebuild"], vec!["rebuild", "canvas"]] {
             let path = d.path().join("node_modules/canvas/ran");
             let o = invoke(d.path(), &args, true);

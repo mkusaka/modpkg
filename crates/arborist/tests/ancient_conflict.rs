@@ -101,7 +101,10 @@ fn valid_alternatives_take_the_complete_local_document() {
     let (tree, _) = arb.load_install_snapshot(valid.as_bytes()).unwrap();
     let package = &tree.inventory.get("node_modules/abbrev").unwrap().package;
     assert_eq!(package["version"], "1.1.1");
-    assert!(package["integrity"].as_str().unwrap().starts_with("sha512-"));
+    assert!(package["integrity"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha512-"));
 }
 
 #[test]

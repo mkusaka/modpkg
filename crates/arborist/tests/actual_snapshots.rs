@@ -115,3 +115,52 @@ fn global_filtered() {
     assert!(root.edges_out.is_empty());
     assert!(root.edges_in.is_empty());
 }
+
+fn link_root(real: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(real, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(real, link).unwrap();
+}
+
+#[test]
+fn global_space_symlink() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("lib");
+    let alias = tmp.path().join("lib-link");
+    install(&root, GLOBAL);
+    link_root(&root, &alias);
+    let tree = Arborist::new(alias).load_global_actual(|_| true).unwrap();
+    compare(&tree, GLOBAL);
+}
+
+// npm/cli workspaces/arborist/test/diff.js:201
+#[test]
+fn diff_follows_root_target() {
+    for global in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("real");
+        let alias = tmp.path().join("linked");
+        let child = root.join("node_modules/child");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        link_root(&root, &alias);
+        let ideal = Arborist::new(&root).load_actual().unwrap();
+        fs::write(
+            child.join("package.json"),
+            r#"{"name":"child","version":"1.2.3"}"#,
+        )
+        .unwrap();
+        let arb = Arborist::new(&alias);
+        let actual = if global {
+            arb.load_global_actual(|_| true).unwrap()
+        } else {
+            arb.load_actual().unwrap()
+        };
+        let diff = modpkg_arborist::FilteredDiff::calculate(&actual, &ideal, &[], &root).unwrap();
+        assert_eq!(diff.removed, ["node_modules/child"], "global={global}");
+        assert!(diff.added.is_empty());
+        assert!(diff.changed.is_empty());
+        assert!(diff.unchanged.is_empty());
+    }
+}

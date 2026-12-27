@@ -1,6 +1,8 @@
 //! Structured npm/cli lib/utils/error-message.js reports for library callers.
 //! The command-line adapter uses its own branding and narrower diagnostic
 //! output. A structured report must never be written wholesale to a debug log.
+#[path = "error_report/explain_eresolve.rs"]
+pub mod explain_eresolve;
 use crate::error_message::{describe, redact};
 use serde_json::{Value, json};
 
@@ -48,6 +50,92 @@ fn command_error(error: &Value, message: &str) -> Value {
     json!({"summary":[["",message]],"detail":detail})
 }
 
+/// Host context for permission errors. A missing cache means configuration
+/// has not loaded. A host may opt in to a known public stack label supplied
+/// separately from the untrusted error, never a raw backtrace.
+pub struct Permissions<'a> {
+    pub windows: bool,
+    pub cache: Option<&'a str>,
+    pub uid: u32,
+    pub gid: u32,
+    pub public_stack: Option<&'static str>,
+}
+
+impl Permissions<'_> {
+    pub fn report(&self, error: &Value, mut verbose: impl FnMut(&str)) -> Value {
+        let cache = self.cache.filter(|cache| {
+            !self.windows
+                && cache.starts_with('/')
+                && cache.trim_matches('/').len() > 1
+                && !cache.split('/').any(|s| matches!(s, "." | ".."))
+                && cache
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._/ ".contains(&b))
+                && ["path", "dest"].iter().any(|field| {
+                    error[*field]
+                        .as_str()
+                        .is_some_and(|p| std::path::Path::new(p).starts_with(*cache))
+                })
+        });
+        if let Some(cache) = cache {
+            if let Some(label) = self.public_stack
+                && error["stack"] == label
+            {
+                verbose(label);
+            }
+            let message = format!(
+                "\nYour cache folder contains root-owned files, due to a bug in previous versions of npm which has since been addressed.\n\nTo permanently fix this problem, please run:\n  sudo chown -R {}:{} \"{cache}\"",
+                self.uid, self.gid
+            );
+            return pair("", &message, "");
+        }
+        let reason = if self.windows {
+            "It's possible that the file was already in use (by a text editor or antivirus), or that you lack permissions to access it."
+        } else {
+            "It is likely you do not have the permissions to access this file as the current user"
+        };
+        let message = format!(
+            "\nThe operation was rejected by your operating system.\n{reason}\n\nIf you believe this might be a permissions issue, please double-check the permissions of the file and its containing directories, or try running the command again as root/Administrator."
+        );
+        let mut summary = json!({});
+        for field in ["message", "code", "dest", "path"] {
+            if error[field].is_string() {
+                summary[field] = text(&error[field]).into();
+            }
+        }
+        json!({"summary":[["",summary]],"detail":[["",message]]})
+    }
+}
+
+fn challenge(error: &Value, message: &str) -> Value {
+    let schemes = error["headers"]["www-authenticate"][0]
+        .as_str()
+        .unwrap_or_default()
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .collect::<Vec<_>>();
+    let login = "To correct this please try logging in again with:\n  npm login";
+    if schemes.contains(&"Bearer") {
+        pair(
+            "",
+            "Unable to authenticate, your authentication token seems to be invalid.",
+            login,
+        )
+    } else if schemes.contains(&"Basic") {
+        let detail = [
+            "If you were trying to login, change your password, create an authentication token or enable two-factor authentication then that means you likely typed your password in incorrectly.",
+            "Please try again, or recover your password at:",
+            "  https://www.npmjs.com/forgot",
+            "",
+            "If you were doing some other operation then your saved credentials are probably out of date.",
+            login,
+        ]
+        .join("\n");
+        pair("", "Incorrect or missing password.", &detail)
+    } else {
+        pair("", message, "")
+    }
+}
+
 impl Context<'_> {
     /// The resolver receives the original diagnostic and separate color
     /// preferences for terminal and file output. No files are written here.
@@ -65,6 +153,14 @@ impl Context<'_> {
         let msg = message.as_str();
         let detail = || describe(&format!("{code}: {msg}")).1;
         match code {
+            "EACCES" | "EPERM" => Permissions {
+                windows: cfg!(windows),
+                cache: None,
+                uid: 0,
+                gid: 0,
+                public_stack: None,
+            }
+            .report(error, |_| {}),
             "ERESOLVE" => {
                 let (explanation, file) = explain(error, self.color, false);
                 json!({
@@ -101,6 +197,7 @@ impl Context<'_> {
                     "json":{"authUrl":auth,"doneUrl":done}
                 })
             }
+            "E401" => challenge(error, msg),
             "ENOAUDIT" => pair("audit", msg, ""),
             "ENOLOCK" => {
                 let title = self.command.unwrap_or_default();

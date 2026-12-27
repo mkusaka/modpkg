@@ -40,7 +40,9 @@ pub(super) fn version_conflicts(arb: &Arborist, bytes: &[u8]) -> Option<Shrinkwr
             // The upstream v2 fixture has a dangling comma in each
             // alternative of the legacy table. The documents below are
             // used for matching only. Never install their package data.
-            if lines.peek().is_some_and(|s| s.trim_start().starts_with('}'))
+            if lines
+                .peek()
+                .is_some_and(|s| s.trim_start().starts_with('}'))
                 && ours.trim_end().ends_with(',')
                 && theirs.trim_end().ends_with(',')
             {

@@ -300,8 +300,8 @@ mod tests {
         .arguments(&[label]);
         command.current_dir(dir.path()).args(args);
         let mut logs = Vec::new();
-        let err = run_git_with(command, &options, |event| logs.push(event.log_entry(label)))
-            .unwrap_err();
+        let err =
+            run_git_with(command, &options, |event| logs.push(event.log_entry(label))).unwrap_err();
         let failure = err.get_ref().unwrap().downcast_ref::<GitFailure>().unwrap();
         assert_eq!(failure.kind, GitError::Connection);
         assert_eq!(failure.command, "node");

@@ -53,51 +53,78 @@ fn invalid_name() {
     );
 }
 
+// Upstream uses explicit undefined in addition to null. None models that
+// input before serialization. At the JSON boundary both become null, which
+// preserves each invalid type check and keeps the property present.
+fn core_values() -> [(&'static str, Option<serde_json::Value>); 5] {
+    [
+        ("1", Some(json!(1))),
+        ("true", Some(json!(true))),
+        ("false", Some(json!(false))),
+        ("null", Some(json!(null))),
+        ("undefined", None),
+    ]
+}
+
+// test/check-dev-engines.js:47 and :59.
 #[test]
 fn invalid_objects() {
     let current = json!({"runtime":{"name":"nondescript","version":"14"}});
-    for value in [
-        json!(1),
-        json!(true),
-        json!(false),
-        json!(null),
-        json!([[]]),
-        json!([1]),
-        json!([true]),
-        json!([false]),
-        json!([null]),
-    ] {
+    let core = core_values();
+    let values = core
+        .iter()
+        .map(|(name, value)| (name.to_string(), json!(value)))
+        .chain([("[[]]".into(), json!([[]]))])
+        .chain(core.iter().map(|(name, value)| (format!("[{name}]"), json!([value]))));
+    for (name, value) in values {
         assert_eq!(
             check_dev_engines(&value, &current, Default::default()).unwrap_err(),
-            "Invalid non-object value for \"devEngines\""
+            "Invalid non-object value for \"devEngines\"",
+            "{name}"
         );
         assert_eq!(
             check_dev_engines(&json!({"runtime":value}), &current, Default::default()).unwrap_err(),
-            "Invalid non-object value for \"runtime\""
+            "Invalid non-object value for \"runtime\"",
+            "{name}"
         );
     }
 }
 
+// test/check-dev-engines.js:77, :93 and :109.
 #[test]
 fn invalid_strings() {
     let current = json!({"runtime":{"name":"nondescript","version":"14"}});
-    for value in [
-        json!(1),
-        json!(true),
-        json!(false),
-        json!(null),
-        json!({}),
-        json!([]),
-    ] {
+    let values = core_values()
+        .into_iter()
+        .chain([("{}", Some(json!({}))), ("[]", Some(json!([])))]);
+    for (name, value) in values {
         for key in ["name", "version", "onFail"] {
             let mut wanted = current.clone();
-            wanted["runtime"][key] = value.clone();
+            wanted["runtime"][key] = json!(value);
             assert_eq!(
                 check_dev_engines(&wanted, &current, Default::default()).unwrap_err(),
-                format!("Invalid non-string value for \"{key}\" within \"runtime\"")
+                format!("Invalid non-string value for \"{key}\" within \"runtime\""),
+                "{key} = {name}"
             );
         }
     }
+}
+
+#[test]
+fn omitted_properties_are_not_explicit_invalid_values() {
+    let current = json!({"runtime":{"name":"nondescript","version":"14"}});
+    let missing_name = json!({"runtime":{"version":"14"}});
+    assert_eq!(
+        check_dev_engines(&missing_name, &current, Default::default()).unwrap_err(),
+        "Missing \"name\" property for \"runtime\""
+    );
+    // Both version and onFail are optional.
+    let name_only = json!({"runtime":{"name":"nondescript"}});
+    assert!(
+        check_dev_engines(&name_only, &current, Default::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

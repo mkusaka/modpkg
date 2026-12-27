@@ -6273,5 +6273,709 @@
         "rust": "tests/patch_commands.rs::patch_policy_reviews_without_building"
       }
     ]
+  },
+  {
+    "crate": "run-script",
+    "file": "test/validate-options.js",
+    "line": 21,
+    "expression": "name",
+    "revision": "357e4d6445c6a2fd52de41626b3f66845bb20a27",
+    "cases": [
+      {
+        "name": "no options",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "not an object",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "no event",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid event",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "no path",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid path",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid scriptShell",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid env",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid stdio",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid args",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid single arg",
+        "rust": "tests/validate_options.rs::invalid_options"
+      },
+      {
+        "name": "invalid cmd",
+        "rust": "tests/validate_options.rs::invalid_options"
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/fetcher.js",
+    "line": 180,
+    "expression": "sub",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "cases": [
+      {
+        "name": "uncached",
+        "rust": "tests/fetcher.rs::extract_file_cache_states"
+      },
+      {
+        "name": "cached",
+        "rust": "tests/fetcher.rs::extract_file_cache_states"
+      },
+      {
+        "name": "badcache",
+        "rust": "tests/fetcher.rs::extract_file_cache_states"
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/fetcher.js",
+    "line": 551,
+    "expression": "`${allowType}: ${spec}`",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "cases": [
+      {
+        "name": "allowGit: npm/foo",
+        "rust": "tests/fetcher.rs::allow_sources"
+      },
+      {
+        "name": "allowRemote: http://npmjs.org/package",
+        "rust": "tests/fetcher.rs::allow_sources"
+      },
+      {
+        "name": "allowFile: ./local.tgz",
+        "rust": "tests/fetcher.rs::allow_sources"
+      },
+      {
+        "name": "allowDirectory: ./local/dir",
+        "rust": "tests/fetcher.rs::allow_sources"
+      },
+      {
+        "name": "allowRegistry: @npmcli/test",
+        "rust": "tests/fetcher.rs::allow_sources"
+      },
+      {
+        "name": "allowRegistry: @npmcli/test@1.0.0",
+        "rust": "tests/fetcher.rs::allow_sources"
+      },
+      {
+        "name": "allowRegistry: @npmcli/test@latest",
+        "rust": "tests/fetcher.rs::allow_sources"
+      },
+      {
+        "name": "allowRegistry: myalias@npm:@npmcli/test@1.2.3",
+        "rust": "tests/fetcher.rs::allow_sources"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/error-message.js",
+    "line": 202,
+    "expression": "m",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "{\"windows\":true,\"loaded\":true,\"cachePath\":true,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":true,\"loaded\":true,\"cachePath\":true,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":true,\"loaded\":true,\"cachePath\":false,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":true,\"loaded\":true,\"cachePath\":false,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":true,\"loaded\":false,\"cachePath\":true,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":true,\"loaded\":false,\"cachePath\":true,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":true,\"loaded\":false,\"cachePath\":false,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":true,\"loaded\":false,\"cachePath\":false,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":true,\"cachePath\":true,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":true,\"cachePath\":true,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":true,\"cachePath\":false,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":true,\"cachePath\":false,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":false,\"cachePath\":true,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":false,\"cachePath\":true,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":false,\"cachePath\":false,\"cacheDest\":true}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      },
+      {
+        "name": "{\"windows\":false,\"loaded\":false,\"cachePath\":false,\"cacheDest\":false}",
+        "rust": "tests/error_report.rs::permission_matrix"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/error-message.js",
+    "line": 304,
+    "expression": "auth",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "Bearer realm=do, charset=\"UTF-8\", challenge=\"yourself\"",
+        "rust": "tests/error_report.rs::authentication_challenges"
+      },
+      {
+        "name": "Basic realm=by, charset=\"UTF-8\", challenge=\"your friends\"",
+        "rust": "tests/error_report.rs::authentication_challenges"
+      },
+      {
+        "name": "PickACardAnyCard realm=friday, charset=\"UTF-8\"",
+        "rust": "tests/error_report.rs::authentication_challenges"
+      },
+      {
+        "name": "WashYourHands, charset=\"UTF-8\"",
+        "rust": "tests/error_report.rs::authentication_challenges"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/reify-finish.js",
+    "line": 60,
+    "expression": "`strict=${strict}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "strict=false",
+        "rust": "tests/reify_finish_inventory.rs::only_disconnected_orphans_are_hidden"
+      },
+      {
+        "name": "strict=true",
+        "rust": "tests/reify_finish_inventory.rs::only_disconnected_orphans_are_hidden"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/explain-eresolve.js",
+    "line": 16,
+    "expression": "name",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "cycleNested",
+        "rust": "tests/explain_eresolve.rs::resolution_snapshots"
+      },
+      {
+        "name": "withShrinkwrap",
+        "rust": "tests/explain_eresolve.rs::resolution_snapshots"
+      },
+      {
+        "name": "chain-conflict",
+        "rust": "tests/explain_eresolve.rs::resolution_snapshots"
+      },
+      {
+        "name": "gatsby",
+        "rust": "tests/explain_eresolve.rs::resolution_snapshots"
+      },
+      {
+        "name": "no current node, but has current edge",
+        "rust": "tests/explain_eresolve.rs::resolution_snapshots"
+      },
+      {
+        "name": "no current node, no current edge, idk",
+        "rust": "tests/explain_eresolve.rs::resolution_snapshots"
+      },
+      {
+        "name": "eslint-plugin case",
+        "rust": "tests/explain_eresolve.rs::resolution_snapshots"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 47,
+    "expression": "invalid devEngines",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "1"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "true"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "false"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "null"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "undefined"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "[[]]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "[1]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "[true]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "[false]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "[null]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid devEngines",
+        "inputs": [
+          "[undefined]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 59,
+    "expression": "invalid engine property",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "1"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "true"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "false"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "null"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "undefined"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "[[]]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "[1]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "[true]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "[false]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "[null]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      },
+      {
+        "name": "invalid engine property",
+        "inputs": [
+          "[undefined]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_objects"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 77,
+    "expression": "invalid name value",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "invalid name value",
+        "inputs": [
+          "1"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid name value",
+        "inputs": [
+          "true"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid name value",
+        "inputs": [
+          "false"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid name value",
+        "inputs": [
+          "null"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid name value",
+        "inputs": [
+          "undefined"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid name value",
+        "inputs": [
+          "{}"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid name value",
+        "inputs": [
+          "[]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 93,
+    "expression": "invalid version value",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "invalid version value",
+        "inputs": [
+          "1"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid version value",
+        "inputs": [
+          "true"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid version value",
+        "inputs": [
+          "false"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid version value",
+        "inputs": [
+          "null"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid version value",
+        "inputs": [
+          "undefined"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid version value",
+        "inputs": [
+          "{}"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid version value",
+        "inputs": [
+          "[]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 109,
+    "expression": "invalid onFail value",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "invalid onFail value",
+        "inputs": [
+          "1"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid onFail value",
+        "inputs": [
+          "true"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid onFail value",
+        "inputs": [
+          "false"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid onFail value",
+        "inputs": [
+          "null"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid onFail value",
+        "inputs": [
+          "undefined"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid onFail value",
+        "inputs": [
+          "{}"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      },
+      {
+        "name": "invalid onFail value",
+        "inputs": [
+          "[]"
+        ],
+        "rust": "tests/check_dev_engines.rs::invalid_strings"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/npm.js",
+    "line": 354,
+    "expression": "`timing display: ${msg}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "timing display: {\"loglevel\":\"silly\"}, display:true, timing:false",
+        "rust": "tests/npm_session.rs::timing_display"
+      },
+      {
+        "name": "timing display: {\"loglevel\":\"silly\",\"timing\":true}, display:true, timing:true",
+        "rust": "tests/npm_session.rs::timing_display"
+      },
+      {
+        "name": "timing display: {\"loglevel\":\"silent\",\"timing\":true}, display:false, timing:false",
+        "rust": "tests/npm_session.rs::timing_display"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/npm.js",
+    "line": 734,
+    "expression": "`column width ${width}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "column width 0",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 1",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 10",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 24",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 40",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 41",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 75",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 76",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 90",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      },
+      {
+        "name": "column width 100",
+        "rust": "src/commands/help/usage.rs::reference_widths"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/diff.js",
+    "line": 201,
+    "expression": "`global=${global}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "global=true",
+        "rust": "tests/actual_snapshots.rs::diff_follows_root_target"
+      },
+      {
+        "name": "global=false",
+        "rust": "tests/actual_snapshots.rs::diff_follows_root_target"
+      }
+    ]
   }
 ]

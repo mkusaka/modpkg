@@ -30,9 +30,16 @@ fn invoke(
         })
         .collect();
     let server = registry::serve(listener, replies);
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(dir)
-        .env_clear()
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    cmd.current_dir(dir).env_clear();
+    // Keep Winsock's platform directories available in the isolated child.
+    #[cfg(windows)]
+    for key in ["SystemRoot", "WINDIR", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let out = cmd
         .env("npm_config_userconfig", dir.join("user.npmrc"))
         .env("npm_config_globalconfig", dir.join("global.npmrc"))
         .env("HOME", dir)

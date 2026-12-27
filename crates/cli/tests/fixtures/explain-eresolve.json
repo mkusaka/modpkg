@@ -1,0 +1,624 @@
+{
+  "cycleNested": {
+    "input": {
+      "code": "ERESOLVE",
+      "edge": {
+        "type": "peer",
+        "name": "@isaacs/peer-dep-cycle-b",
+        "spec": "1",
+        "from": {
+          "name": "@isaacs/peer-dep-cycle-a",
+          "version": "1.0.0",
+          "location": "node_modules/@isaacs/peer-dep-cycle-a",
+          "dependents": [
+            {
+              "type": "prod",
+              "name": "@isaacs/peer-dep-cycle-a",
+              "spec": "1.x",
+              "from": {
+                "location": "/some/project"
+              }
+            }
+          ]
+        }
+      },
+      "current": {
+        "name": "@isaacs/peer-dep-cycle-c",
+        "version": "2.0.0",
+        "location": "node_modules/@isaacs/peer-dep-cycle-c",
+        "dependents": [
+          {
+            "type": "prod",
+            "name": "@isaacs/peer-dep-cycle-c",
+            "spec": "2.x",
+            "from": {
+              "location": "/some/project"
+            }
+          }
+        ]
+      },
+      "peerConflict": {
+        "peer": {
+          "name": "@isaacs/peer-dep-cycle-c",
+          "version": "1.0.0",
+          "whileInstalling": {
+            "name": "@isaacs/peer-dep-cycle-a",
+            "version": "1.0.0"
+          },
+          "location": "node_modules/@isaacs/peer-dep-cycle-c",
+          "dependents": [
+            {
+              "type": "peer",
+              "name": "@isaacs/peer-dep-cycle-c",
+              "spec": "1",
+              "from": {
+                "name": "@isaacs/peer-dep-cycle-b",
+                "version": "1.0.0",
+                "whileInstalling": {
+                  "name": "@isaacs/peer-dep-cycle-a",
+                  "version": "1.0.0"
+                },
+                "location": "node_modules/@isaacs/peer-dep-cycle-b",
+                "dependents": [
+                  {
+                    "type": "peer",
+                    "name": "@isaacs/peer-dep-cycle-b",
+                    "spec": "1",
+                    "from": {
+                      "name": "@isaacs/peer-dep-cycle-a",
+                      "version": "1.0.0",
+                      "location": "node_modules/@isaacs/peer-dep-cycle-a",
+                      "dependents": [
+                        {
+                          "type": "prod",
+                          "name": "@isaacs/peer-dep-cycle-a",
+                          "spec": "1.x",
+                          "from": {
+                            "location": "/some/project"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "strictPeerDeps": true
+    },
+    "explain with color, depth of 2": "Found: @isaacs/peer-dep-cycle-c@2.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-c\u001b[22m\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-a\u001b[22m\n  @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nConflicting peer dependency: @isaacs/peer-dep-cycle-c@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-c\u001b[22m\n  \u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/@isaacs/peer-dep-cycle-b\u001b[22m\n    \u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\u001b[2m\u001b[22m\n    \u001b[2mnode_modules/@isaacs/peer-dep-cycle-a\u001b[22m",
+    "explain with no color, depth of 6": "Found: @isaacs/peer-dep-cycle-c@2.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-a\n  @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nConflicting peer dependency: @isaacs/peer-dep-cycle-c@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  peer @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\n  node_modules/@isaacs/peer-dep-cycle-b\n    peer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\n    node_modules/@isaacs/peer-dep-cycle-a\n      @isaacs/peer-dep-cycle-a@\"1.x\" from the root project",
+    "report from color": "# npm resolution error report\n\nFound: @isaacs/peer-dep-cycle-c@2.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-a\n  @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nConflicting peer dependency: @isaacs/peer-dep-cycle-c@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  peer @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\n  node_modules/@isaacs/peer-dep-cycle-b\n    peer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\n    node_modules/@isaacs/peer-dep-cycle-a\n      @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with color": "Found: @isaacs/peer-dep-cycle-c@2.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-c\u001b[22m\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-a\u001b[22m\n  @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nConflicting peer dependency: @isaacs/peer-dep-cycle-c@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-c\u001b[22m\n  \u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/@isaacs/peer-dep-cycle-b\u001b[22m\n    \u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\u001b[2m\u001b[22m\n    \u001b[2mnode_modules/@isaacs/peer-dep-cycle-a\u001b[22m\n      @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with no color": "Found: @isaacs/peer-dep-cycle-c@2.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-a\n  @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nConflicting peer dependency: @isaacs/peer-dep-cycle-c@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  peer @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\n  node_modules/@isaacs/peer-dep-cycle-b\n    peer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\n    node_modules/@isaacs/peer-dep-cycle-a\n      @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution."
+  },
+  "withShrinkwrap": {
+    "input": {
+      "code": "ERESOLVE",
+      "edge": {
+        "type": "peer",
+        "name": "@isaacs/peer-dep-cycle-c",
+        "spec": "1",
+        "error": "INVALID",
+        "from": {
+          "name": "@isaacs/peer-dep-cycle-b",
+          "version": "1.0.0",
+          "location": "node_modules/@isaacs/peer-dep-cycle-b",
+          "whileInstalling": {
+            "name": "@isaacs/peer-dep-cycle-b",
+            "version": "1.0.0"
+          },
+          "dependents": [
+            {
+              "type": "peer",
+              "name": "@isaacs/peer-dep-cycle-b",
+              "spec": "1",
+              "from": {
+                "name": "@isaacs/peer-dep-cycle-a",
+                "version": "1.0.0",
+                "location": "node_modules/@isaacs/peer-dep-cycle-a",
+                "dependents": [
+                  {
+                    "type": "prod",
+                    "name": "@isaacs/peer-dep-cycle-a",
+                    "spec": "1.x",
+                    "from": {
+                      "location": "/some/project"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "current": {
+        "name": "@isaacs/peer-dep-cycle-c",
+        "version": "2.0.0",
+        "location": "node_modules/@isaacs/peer-dep-cycle-c",
+        "dependents": [
+          {
+            "type": "prod",
+            "name": "@isaacs/peer-dep-cycle-c",
+            "spec": "2.x",
+            "from": {
+              "location": "/some/project"
+            }
+          }
+        ]
+      },
+      "strictPeerDeps": true
+    },
+    "explain with color, depth of 2": "While resolving: @isaacs/peer-dep-cycle-b@1.0.0\nFound: @isaacs/peer-dep-cycle-c@2.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-c\u001b[22m\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-b\u001b[22m\n  \u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/@isaacs/peer-dep-cycle-a\u001b[22m",
+    "explain with no color, depth of 6": "While resolving: @isaacs/peer-dep-cycle-b@1.0.0\nFound: @isaacs/peer-dep-cycle-c@2.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-b\n  peer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\n  node_modules/@isaacs/peer-dep-cycle-a\n    @isaacs/peer-dep-cycle-a@\"1.x\" from the root project",
+    "report from color": "# npm resolution error report\n\nWhile resolving: @isaacs/peer-dep-cycle-b@1.0.0\nFound: @isaacs/peer-dep-cycle-c@2.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-b\n  peer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\n  node_modules/@isaacs/peer-dep-cycle-a\n    @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with color": "While resolving: @isaacs/peer-dep-cycle-b@1.0.0\nFound: @isaacs/peer-dep-cycle-c@2.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-c\u001b[22m\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/peer-dep-cycle-b\u001b[22m\n  \u001b[95mpeer\u001b[39m @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/@isaacs/peer-dep-cycle-a\u001b[22m\n    @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with no color": "While resolving: @isaacs/peer-dep-cycle-b@1.0.0\nFound: @isaacs/peer-dep-cycle-c@2.0.0\nnode_modules/@isaacs/peer-dep-cycle-c\n  @isaacs/peer-dep-cycle-c@\"2.x\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/peer-dep-cycle-c@\"1\" from @isaacs/peer-dep-cycle-b@1.0.0\nnode_modules/@isaacs/peer-dep-cycle-b\n  peer @isaacs/peer-dep-cycle-b@\"1\" from @isaacs/peer-dep-cycle-a@1.0.0\n  node_modules/@isaacs/peer-dep-cycle-a\n    @isaacs/peer-dep-cycle-a@\"1.x\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution."
+  },
+  "chain-conflict": {
+    "input": {
+      "code": "ERESOLVE",
+      "current": {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-d",
+        "version": "2.0.0",
+        "whileInstalling": {
+          "name": "project",
+          "version": "1.2.3",
+          "path": "/some/project"
+        },
+        "location": "node_modules/@isaacs/testing-peer-dep-conflict-chain-d",
+        "dependents": [
+          {
+            "type": "prod",
+            "name": "@isaacs/testing-peer-dep-conflict-chain-d",
+            "spec": "2",
+            "from": {
+              "location": "/some/project"
+            }
+          }
+        ]
+      },
+      "edge": {
+        "type": "peer",
+        "name": "@isaacs/testing-peer-dep-conflict-chain-d",
+        "spec": "1",
+        "error": "INVALID",
+        "from": {
+          "name": "@isaacs/testing-peer-dep-conflict-chain-c",
+          "version": "1.0.0",
+          "whileInstalling": {
+            "name": "project",
+            "version": "1.2.3",
+            "path": "/some/project"
+          },
+          "location": "node_modules/@isaacs/testing-peer-dep-conflict-chain-c",
+          "dependents": [
+            {
+              "type": "prod",
+              "name": "@isaacs/testing-peer-dep-conflict-chain-c",
+              "spec": "1",
+              "from": {
+                "location": "/some/project"
+              }
+            }
+          ]
+        }
+      },
+      "peerConflict": null,
+      "strictPeerDeps": false
+    },
+    "explain with color, depth of 2": "While resolving: project@1.2.3\nFound: @isaacs/testing-peer-dep-conflict-chain-d@2.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/testing-peer-dep-conflict-chain-d\u001b[22m\n  @isaacs/testing-peer-dep-conflict-chain-d@\"2\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m @isaacs/testing-peer-dep-conflict-chain-d@\"1\" from @isaacs/testing-peer-dep-conflict-chain-c@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/testing-peer-dep-conflict-chain-c\u001b[22m\n  @isaacs/testing-peer-dep-conflict-chain-c@\"1\" from the root project",
+    "explain with no color, depth of 6": "While resolving: project@1.2.3\nFound: @isaacs/testing-peer-dep-conflict-chain-d@2.0.0\nnode_modules/@isaacs/testing-peer-dep-conflict-chain-d\n  @isaacs/testing-peer-dep-conflict-chain-d@\"2\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/testing-peer-dep-conflict-chain-d@\"1\" from @isaacs/testing-peer-dep-conflict-chain-c@1.0.0\nnode_modules/@isaacs/testing-peer-dep-conflict-chain-c\n  @isaacs/testing-peer-dep-conflict-chain-c@\"1\" from the root project",
+    "report from color": "# npm resolution error report\n\nWhile resolving: project@1.2.3\nFound: @isaacs/testing-peer-dep-conflict-chain-d@2.0.0\nnode_modules/@isaacs/testing-peer-dep-conflict-chain-d\n  @isaacs/testing-peer-dep-conflict-chain-d@\"2\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/testing-peer-dep-conflict-chain-d@\"1\" from @isaacs/testing-peer-dep-conflict-chain-c@1.0.0\nnode_modules/@isaacs/testing-peer-dep-conflict-chain-c\n  @isaacs/testing-peer-dep-conflict-chain-c@\"1\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with color": "While resolving: project@1.2.3\nFound: @isaacs/testing-peer-dep-conflict-chain-d@2.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/testing-peer-dep-conflict-chain-d\u001b[22m\n  @isaacs/testing-peer-dep-conflict-chain-d@\"2\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m @isaacs/testing-peer-dep-conflict-chain-d@\"1\" from @isaacs/testing-peer-dep-conflict-chain-c@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/@isaacs/testing-peer-dep-conflict-chain-c\u001b[22m\n  @isaacs/testing-peer-dep-conflict-chain-c@\"1\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with no color": "While resolving: project@1.2.3\nFound: @isaacs/testing-peer-dep-conflict-chain-d@2.0.0\nnode_modules/@isaacs/testing-peer-dep-conflict-chain-d\n  @isaacs/testing-peer-dep-conflict-chain-d@\"2\" from the root project\n\nCould not resolve dependency:\npeer @isaacs/testing-peer-dep-conflict-chain-d@\"1\" from @isaacs/testing-peer-dep-conflict-chain-c@1.0.0\nnode_modules/@isaacs/testing-peer-dep-conflict-chain-c\n  @isaacs/testing-peer-dep-conflict-chain-c@\"1\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution."
+  },
+  "gatsby": {
+    "input": {
+      "code": "ERESOLVE",
+      "current": {
+        "name": "ink",
+        "version": "3.0.0-7",
+        "whileInstalling": {
+          "name": "gatsby-recipes",
+          "version": "0.2.31",
+          "path": "/some/project/node_modules/gatsby-recipes"
+        },
+        "location": "node_modules/ink",
+        "dependents": [
+          {
+            "type": "dev",
+            "name": "ink",
+            "spec": "next",
+            "from": {
+              "name": "gatsby-recipes",
+              "version": "0.2.31",
+              "location": "node_modules/gatsby-recipes",
+              "dependents": [
+                {
+                  "type": "prod",
+                  "name": "gatsby-recipes",
+                  "spec": "^0.2.31",
+                  "from": {
+                    "name": "gatsby-cli",
+                    "version": "2.12.107",
+                    "location": "node_modules/gatsby-cli",
+                    "dependents": [
+                      {
+                        "type": "prod",
+                        "name": "gatsby-cli",
+                        "spec": "^2.12.107",
+                        "from": {
+                          "name": "gatsby",
+                          "version": "2.24.74",
+                          "location": "node_modules/gatsby",
+                          "dependents": [
+                            {
+                              "type": "prod",
+                              "name": "gatsby",
+                              "spec": "",
+                              "from": {
+                                "location": "/some/project/gatsby-user"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "edge": {
+        "type": "peer",
+        "name": "ink",
+        "spec": ">=2.0.0",
+        "error": "INVALID",
+        "from": {
+          "name": "ink-box",
+          "version": "1.0.0",
+          "whileInstalling": {
+            "name": "gatsby-recipes",
+            "version": "0.2.31",
+            "path": "/some/project/gatsby-user/node_modules/gatsby-recipes"
+          },
+          "location": "node_modules/ink-box",
+          "dependents": [
+            {
+              "type": "prod",
+              "name": "ink-box",
+              "spec": "^1.0.0",
+              "from": {
+                "name": "gatsby-recipes",
+                "version": "0.2.31",
+                "location": "node_modules/gatsby-recipes",
+                "dependents": [
+                  {
+                    "type": "prod",
+                    "name": "gatsby-recipes",
+                    "spec": "^0.2.31",
+                    "from": {
+                      "name": "gatsby-cli",
+                      "version": "2.12.107",
+                      "location": "node_modules/gatsby-cli",
+                      "dependents": [
+                        {
+                          "type": "prod",
+                          "name": "gatsby-cli",
+                          "spec": "^2.12.107",
+                          "from": {
+                            "name": "gatsby",
+                            "version": "2.24.74",
+                            "location": "node_modules/gatsby",
+                            "dependents": [
+                              {
+                                "type": "prod",
+                                "name": "gatsby",
+                                "spec": "",
+                                "from": {
+                                  "location": "/some/project/gatsby-user"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "peerConflict": null,
+      "strictPeerDeps": true
+    },
+    "explain with color, depth of 2": "While resolving: gatsby-recipes@0.2.31\nFound: ink@3.0.0-7\u001b[2m\u001b[22m\n\u001b[2mnode_modules/ink\u001b[22m\n  \u001b[34mdev\u001b[39m ink@\"next\" from gatsby-recipes@0.2.31\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/gatsby-recipes\u001b[22m\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\u001b[2m\u001b[22m\n    \u001b[2mnode_modules/gatsby-cli\u001b[22m\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m ink@\">=2.0.0\" from ink-box@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/ink-box\u001b[22m\n  ink-box@\"^1.0.0\" from gatsby-recipes@0.2.31\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/gatsby-recipes\u001b[22m",
+    "explain with no color, depth of 6": "While resolving: gatsby-recipes@0.2.31\nFound: ink@3.0.0-7\nnode_modules/ink\n  dev ink@\"next\" from gatsby-recipes@0.2.31\n  node_modules/gatsby-recipes\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\n    node_modules/gatsby-cli\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\n      node_modules/gatsby\n        gatsby@\"\" from the root project\n\nCould not resolve dependency:\npeer ink@\">=2.0.0\" from ink-box@1.0.0\nnode_modules/ink-box\n  ink-box@\"^1.0.0\" from gatsby-recipes@0.2.31\n  node_modules/gatsby-recipes\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\n    node_modules/gatsby-cli\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\n      node_modules/gatsby\n        gatsby@\"\" from the root project",
+    "report from color": "# npm resolution error report\n\nWhile resolving: gatsby-recipes@0.2.31\nFound: ink@3.0.0-7\nnode_modules/ink\n  dev ink@\"next\" from gatsby-recipes@0.2.31\n  node_modules/gatsby-recipes\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\n    node_modules/gatsby-cli\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\n      node_modules/gatsby\n        gatsby@\"\" from the root project\n\nCould not resolve dependency:\npeer ink@\">=2.0.0\" from ink-box@1.0.0\nnode_modules/ink-box\n  ink-box@\"^1.0.0\" from gatsby-recipes@0.2.31\n  node_modules/gatsby-recipes\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\n    node_modules/gatsby-cli\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\n      node_modules/gatsby\n        gatsby@\"\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with color": "While resolving: gatsby-recipes@0.2.31\nFound: ink@3.0.0-7\u001b[2m\u001b[22m\n\u001b[2mnode_modules/ink\u001b[22m\n  \u001b[34mdev\u001b[39m ink@\"next\" from gatsby-recipes@0.2.31\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/gatsby-recipes\u001b[22m\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\u001b[2m\u001b[22m\n    \u001b[2mnode_modules/gatsby-cli\u001b[22m\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\u001b[2m\u001b[22m\n      \u001b[2mnode_modules/gatsby\u001b[22m\n        gatsby@\"\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m ink@\">=2.0.0\" from ink-box@1.0.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/ink-box\u001b[22m\n  ink-box@\"^1.0.0\" from gatsby-recipes@0.2.31\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/gatsby-recipes\u001b[22m\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\u001b[2m\u001b[22m\n    \u001b[2mnode_modules/gatsby-cli\u001b[22m\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\u001b[2m\u001b[22m\n      \u001b[2mnode_modules/gatsby\u001b[22m\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with no color": "While resolving: gatsby-recipes@0.2.31\nFound: ink@3.0.0-7\nnode_modules/ink\n  dev ink@\"next\" from gatsby-recipes@0.2.31\n  node_modules/gatsby-recipes\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\n    node_modules/gatsby-cli\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\n      node_modules/gatsby\n        gatsby@\"\" from the root project\n\nCould not resolve dependency:\npeer ink@\">=2.0.0\" from ink-box@1.0.0\nnode_modules/ink-box\n  ink-box@\"^1.0.0\" from gatsby-recipes@0.2.31\n  node_modules/gatsby-recipes\n    gatsby-recipes@\"^0.2.31\" from gatsby-cli@2.12.107\n    node_modules/gatsby-cli\n      gatsby-cli@\"^2.12.107\" from gatsby@2.24.74\n      node_modules/gatsby\n\nFix the upstream dependency conflict, or retry this command with --no-strict-peer-deps, --force, or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution."
+  },
+  "no current node, but has current edge": {
+    "input": {
+      "code": "ERESOLVE",
+      "current": null,
+      "currentEdge": {
+        "type": "dev",
+        "name": "eslint",
+        "spec": "file:.",
+        "error": "MISSING",
+        "from": {
+          "location": "/some/projects/eslint"
+        }
+      },
+      "edge": {
+        "type": "peer",
+        "name": "eslint",
+        "spec": "^6.0.0",
+        "error": "MISSING",
+        "from": {
+          "name": "eslint-plugin-jsdoc",
+          "version": "22.2.0",
+          "whileInstalling": {
+            "name": "eslint",
+            "version": "7.22.0",
+            "path": "/Users/isaacs/dev/npm/cli/eslint"
+          },
+          "location": "node_modules/eslint-plugin-jsdoc",
+          "dependents": [
+            {
+              "type": "dev",
+              "name": "eslint-plugin-jsdoc",
+              "spec": "^22.1.0",
+              "from": {
+                "location": "/some/projects/eslint"
+              }
+            }
+          ]
+        }
+      },
+      "peerConflict": null,
+      "strictPeerDeps": false,
+      "force": false
+    },
+    "explain with color, depth of 2": "While resolving: eslint@7.22.0\nFound: \u001b[34mdev\u001b[39m eslint@\"file:.\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint-plugin-jsdoc\u001b[22m\n  \u001b[34mdev\u001b[39m eslint-plugin-jsdoc@\"^22.1.0\" from the root project",
+    "explain with no color, depth of 6": "While resolving: eslint@7.22.0\nFound: dev eslint@\"file:.\" from the root project\n\nCould not resolve dependency:\npeer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project",
+    "report from color": "# npm resolution error report\n\nWhile resolving: eslint@7.22.0\nFound: dev eslint@\"file:.\" from the root project\n\nCould not resolve dependency:\npeer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with color": "While resolving: eslint@7.22.0\nFound: \u001b[34mdev\u001b[39m eslint@\"file:.\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint-plugin-jsdoc\u001b[22m\n  \u001b[34mdev\u001b[39m eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with no color": "While resolving: eslint@7.22.0\nFound: dev eslint@\"file:.\" from the root project\n\nCould not resolve dependency:\npeer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution."
+  },
+  "no current node, no current edge, idk": {
+    "input": {
+      "code": "ERESOLVE",
+      "current": null,
+      "edge": {
+        "type": "peer",
+        "name": "eslint",
+        "spec": "^6.0.0",
+        "error": "MISSING",
+        "from": {
+          "name": "eslint-plugin-jsdoc",
+          "version": "22.2.0",
+          "whileInstalling": {
+            "name": "eslint",
+            "version": "7.22.0",
+            "path": "/Users/isaacs/dev/npm/cli/eslint"
+          },
+          "location": "node_modules/eslint-plugin-jsdoc",
+          "dependents": [
+            {
+              "type": "dev",
+              "name": "eslint-plugin-jsdoc",
+              "spec": "^22.1.0",
+              "from": {
+                "location": "/some/projects/eslint"
+              }
+            }
+          ]
+        }
+      },
+      "peerConflict": null,
+      "strictPeerDeps": false,
+      "force": false
+    },
+    "explain with color, depth of 2": "While resolving: eslint@7.22.0\nFound: \u001b[95mpeer\u001b[39m eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint-plugin-jsdoc\u001b[22m\n  \u001b[34mdev\u001b[39m eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint-plugin-jsdoc\u001b[22m\n  \u001b[34mdev\u001b[39m eslint-plugin-jsdoc@\"^22.1.0\" from the root project",
+    "explain with no color, depth of 6": "While resolving: eslint@7.22.0\nFound: peer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nCould not resolve dependency:\npeer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project",
+    "report from color": "# npm resolution error report\n\nWhile resolving: eslint@7.22.0\nFound: peer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nCould not resolve dependency:\npeer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with color": "While resolving: eslint@7.22.0\nFound: \u001b[95mpeer\u001b[39m eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint-plugin-jsdoc\u001b[22m\n  \u001b[34mdev\u001b[39m eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nCould not resolve dependency:\n\u001b[95mpeer\u001b[39m eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint-plugin-jsdoc\u001b[22m\n  \u001b[34mdev\u001b[39m eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with no color": "While resolving: eslint@7.22.0\nFound: peer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nCould not resolve dependency:\npeer eslint@\"^6.0.0\" from eslint-plugin-jsdoc@22.2.0\nnode_modules/eslint-plugin-jsdoc\n  dev eslint-plugin-jsdoc@\"^22.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution."
+  },
+  "eslint-plugin case": {
+    "input": {
+      "code": "ERESOLVE",
+      "edge": {
+        "type": "dev",
+        "name": "eslint-plugin-eslint-plugin",
+        "spec": "^3.1.0",
+        "error": "MISSING",
+        "from": {
+          "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+        }
+      },
+      "dep": {
+        "name": "eslint-plugin-eslint-plugin",
+        "version": "3.5.1",
+        "whileInstalling": {
+          "name": "eslint-plugin-react",
+          "version": "7.24.0",
+          "path": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+        },
+        "location": "node_modules/eslint-plugin-eslint-plugin",
+        "isWorkspace": false,
+        "dependents": [
+          {
+            "type": "dev",
+            "name": "eslint-plugin-eslint-plugin",
+            "spec": "^3.1.0",
+            "error": "MISSING",
+            "from": {
+              "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+            }
+          }
+        ]
+      },
+      "current": null,
+      "peerConflict": {
+        "current": {
+          "name": "eslint",
+          "version": "6.8.0",
+          "location": "node_modules/eslint",
+          "isWorkspace": false,
+          "dependents": [
+            {
+              "type": "dev",
+              "name": "eslint",
+              "spec": "^3 || ^4 || ^5 || ^6 || ^7",
+              "from": {
+                "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+              }
+            },
+            {
+              "type": "peer",
+              "name": "eslint",
+              "spec": "^5.0.0 || ^6.0.0",
+              "from": {
+                "name": "@typescript-eslint/parser",
+                "version": "2.34.0",
+                "location": "node_modules/@typescript-eslint/parser",
+                "isWorkspace": false,
+                "dependents": [
+                  {
+                    "type": "dev",
+                    "name": "@typescript-eslint/parser",
+                    "spec": "^2.34.0",
+                    "from": {
+                      "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "peer",
+              "name": "eslint",
+              "spec": "^5.16.0 || ^6.8.0 || ^7.2.0",
+              "from": {
+                "name": "eslint-config-airbnb-base",
+                "version": "14.2.1",
+                "location": "node_modules/eslint-config-airbnb-base",
+                "isWorkspace": false,
+                "dependents": [
+                  {
+                    "type": "dev",
+                    "name": "eslint-config-airbnb-base",
+                    "spec": "^14.2.1",
+                    "from": {
+                      "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "peer",
+              "name": "eslint",
+              "spec": "^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0",
+              "from": {
+                "name": "eslint-plugin-import",
+                "version": "2.23.4",
+                "location": "node_modules/eslint-plugin-import",
+                "isWorkspace": false,
+                "dependents": [
+                  {
+                    "type": "dev",
+                    "name": "eslint-plugin-import",
+                    "spec": "^2.23.4",
+                    "from": {
+                      "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+                    }
+                  },
+                  {
+                    "type": "peer",
+                    "name": "eslint-plugin-import",
+                    "spec": "^2.22.1",
+                    "from": {
+                      "name": "eslint-config-airbnb-base",
+                      "version": "14.2.1",
+                      "location": "node_modules/eslint-config-airbnb-base",
+                      "isWorkspace": false,
+                      "dependents": [
+                        {
+                          "type": "dev",
+                          "name": "eslint-config-airbnb-base",
+                          "spec": "^14.2.1",
+                          "from": {
+                            "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "peer": {
+          "name": "eslint",
+          "version": "7.31.0",
+          "whileInstalling": {
+            "name": "eslint-plugin-react",
+            "version": "7.24.0",
+            "path": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+          },
+          "location": "node_modules/eslint",
+          "isWorkspace": false,
+          "dependents": [
+            {
+              "type": "peer",
+              "name": "eslint",
+              "spec": "^7.0.0",
+              "from": {
+                "name": "eslint-plugin-eslint-plugin",
+                "version": "3.5.1",
+                "whileInstalling": {
+                  "name": "eslint-plugin-react",
+                  "version": "7.24.0",
+                  "path": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+                },
+                "location": "node_modules/eslint-plugin-eslint-plugin",
+                "isWorkspace": false,
+                "dependents": [
+                  {
+                    "type": "dev",
+                    "name": "eslint-plugin-eslint-plugin",
+                    "spec": "^3.1.0",
+                    "error": "MISSING",
+                    "from": {
+                      "location": "/Users/isaacs/dev/npm/arborist/fixtures/eslint-plugin-react"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "strictPeerDeps": false,
+      "force": false,
+      "isMine": true
+    },
+    "explain with color, depth of 2": "While resolving: eslint-plugin-react@7.24.0\nFound: eslint@6.8.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint\u001b[22m\n  \u001b[34mdev\u001b[39m eslint@\"^3 || ^4 || ^5 || ^6 || ^7\" from the root project\n  3 more (@typescript-eslint/parser, ...)\n\nCould not resolve dependency:\n\u001b[34mdev\u001b[39m eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nConflicting peer dependency: eslint@7.31.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint\u001b[22m\n  \u001b[95mpeer\u001b[39m eslint@\"^7.0.0\" from eslint-plugin-eslint-plugin@3.5.1\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/eslint-plugin-eslint-plugin\u001b[22m\n    \u001b[34mdev\u001b[39m eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project",
+    "explain with no color, depth of 6": "While resolving: eslint-plugin-react@7.24.0\nFound: eslint@6.8.0\nnode_modules/eslint\n  dev eslint@\"^3 || ^4 || ^5 || ^6 || ^7\" from the root project\n  peer eslint@\"^5.0.0 || ^6.0.0\" from @typescript-eslint/parser@2.34.0\n  node_modules/@typescript-eslint/parser\n    dev @typescript-eslint/parser@\"^2.34.0\" from the root project\n  peer eslint@\"^5.16.0 || ^6.8.0 || ^7.2.0\" from eslint-config-airbnb-base@14.2.1\n  node_modules/eslint-config-airbnb-base\n    dev eslint-config-airbnb-base@\"^14.2.1\" from the root project\n  1 more (eslint-plugin-import)\n\nCould not resolve dependency:\ndev eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nConflicting peer dependency: eslint@7.31.0\nnode_modules/eslint\n  peer eslint@\"^7.0.0\" from eslint-plugin-eslint-plugin@3.5.1\n  node_modules/eslint-plugin-eslint-plugin\n    dev eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project",
+    "report from color": "# npm resolution error report\n\nWhile resolving: eslint-plugin-react@7.24.0\nFound: eslint@6.8.0\nnode_modules/eslint\n  dev eslint@\"^3 || ^4 || ^5 || ^6 || ^7\" from the root project\n  peer eslint@\"^5.0.0 || ^6.0.0\" from @typescript-eslint/parser@2.34.0\n  node_modules/@typescript-eslint/parser\n    dev @typescript-eslint/parser@\"^2.34.0\" from the root project\n  peer eslint@\"^5.16.0 || ^6.8.0 || ^7.2.0\" from eslint-config-airbnb-base@14.2.1\n  node_modules/eslint-config-airbnb-base\n    dev eslint-config-airbnb-base@\"^14.2.1\" from the root project\n  peer eslint@\"^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0\" from eslint-plugin-import@2.23.4\n  node_modules/eslint-plugin-import\n    dev eslint-plugin-import@\"^2.23.4\" from the root project\n    peer eslint-plugin-import@\"^2.22.1\" from eslint-config-airbnb-base@14.2.1\n    node_modules/eslint-config-airbnb-base\n      dev eslint-config-airbnb-base@\"^14.2.1\" from the root project\n\nCould not resolve dependency:\ndev eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nConflicting peer dependency: eslint@7.31.0\nnode_modules/eslint\n  peer eslint@\"^7.0.0\" from eslint-plugin-eslint-plugin@3.5.1\n  node_modules/eslint-plugin-eslint-plugin\n    dev eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with color": "While resolving: eslint-plugin-react@7.24.0\nFound: eslint@6.8.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint\u001b[22m\n  \u001b[34mdev\u001b[39m eslint@\"^3 || ^4 || ^5 || ^6 || ^7\" from the root project\n  \u001b[95mpeer\u001b[39m eslint@\"^5.0.0 || ^6.0.0\" from @typescript-eslint/parser@2.34.0\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/@typescript-eslint/parser\u001b[22m\n    \u001b[34mdev\u001b[39m @typescript-eslint/parser@\"^2.34.0\" from the root project\n  2 more (eslint-config-airbnb-base, eslint-plugin-import)\n\nCould not resolve dependency:\n\u001b[34mdev\u001b[39m eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nConflicting peer dependency: eslint@7.31.0\u001b[2m\u001b[22m\n\u001b[2mnode_modules/eslint\u001b[22m\n  \u001b[95mpeer\u001b[39m eslint@\"^7.0.0\" from eslint-plugin-eslint-plugin@3.5.1\u001b[2m\u001b[22m\n  \u001b[2mnode_modules/eslint-plugin-eslint-plugin\u001b[22m\n    \u001b[34mdev\u001b[39m eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.",
+    "report with no color": "While resolving: eslint-plugin-react@7.24.0\nFound: eslint@6.8.0\nnode_modules/eslint\n  dev eslint@\"^3 || ^4 || ^5 || ^6 || ^7\" from the root project\n  peer eslint@\"^5.0.0 || ^6.0.0\" from @typescript-eslint/parser@2.34.0\n  node_modules/@typescript-eslint/parser\n    dev @typescript-eslint/parser@\"^2.34.0\" from the root project\n  2 more (eslint-config-airbnb-base, eslint-plugin-import)\n\nCould not resolve dependency:\ndev eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nConflicting peer dependency: eslint@7.31.0\nnode_modules/eslint\n  peer eslint@\"^7.0.0\" from eslint-plugin-eslint-plugin@3.5.1\n  node_modules/eslint-plugin-eslint-plugin\n    dev eslint-plugin-eslint-plugin@\"^3.1.0\" from the root project\n\nFix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution."
+  }
+}

@@ -135,3 +135,28 @@ fn default_arguments() {
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("ran test script"));
 }
+
+// npm/cli test/lib/npm.js:354. Timing visibility is independent of the
+// regular diagnostics threshold, except that silent suppresses both.
+#[test]
+fn timing_display() {
+    for (level, timing, display, timed) in [
+        ("silly", false, true, false),
+        ("silly", true, true, true),
+        ("silent", true, false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut npm = session(tmp.path());
+        let mut config = BTreeMap::from([("loglevel".into(), level.into())]);
+        if timing {
+            config.insert("timing".into(), "true".into());
+        }
+        let mut messages = Vec::new();
+        npm.load(&config, |level, text| {
+            messages.push((level.to_owned(), text.to_owned()));
+        })
+        .unwrap();
+        assert_eq!(!messages.is_empty(), display);
+        assert_eq!(messages.iter().any(|(key, _)| key == "timing"), timed);
+    }
+}

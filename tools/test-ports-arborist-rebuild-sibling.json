@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 1783, "do not run lifecycle scripts of linked deps twice", "tests/rebuild_sibling.rs::linked_dep_postinstall_runs_once"],
+  ["arborist", "test/arborist/rebuild.js", 2136, "do not run lifecycle scripts of linked deps twice", "tests/rebuild_sibling.rs::linked_dep_ignore_scripts_runs_nothing"]
+]

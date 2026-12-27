@@ -100,9 +100,21 @@ impl Npm {
     ) -> io::Result<()> {
         self.timers.start("npm:load");
         let result = load(&mut self.config);
-        self.timers.end("npm:load", &mut log);
+        // Record elapsed time even when the display is silent. Emit the
+        // completion event only when timing output was explicitly enabled.
+        let level = self.config.get("loglevel").ok().flatten();
+        let silent = level == Some("silent");
+        let timing = self.config.get("timing").ok().flatten() == Some("true");
+        if matches!(level, Some("info" | "verbose" | "silly")) {
+            log("info", &format!("using npm@{}", self.version));
+        }
+        self.timers.end("npm:load", |level, message| {
+            if timing && !silent {
+                log(level, message);
+            }
+        });
         result?;
-        if self.force()? {
+        if !silent && self.force()? {
             log("warn", "using --force Recommended protections disabled.");
         }
         Ok(())

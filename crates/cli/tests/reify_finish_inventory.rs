@@ -1,5 +1,5 @@
 //! npm/cli test/lib/utils/reify-finish.js
-use modpkg_cli::reify_finish::reported_scripts;
+use modpkg_cli::reify_finish::{reported_scripts, reported_scripts_for_config};
 use serde_json::json;
 
 #[test]
@@ -29,8 +29,24 @@ fn only_disconnected_orphans_are_hidden() {
     });
     inventory[1]["parent"] = json!({});
     inventory[2]["linksIn"] = json!([{}]);
-    let result = reported_scripts(&inventory, &json!({}), Default::default(), |_| None);
-    assert_eq!(result.len(), 2);
-    assert_eq!(result[0].node, &inventory[1]);
-    assert_eq!(result[1].node, &inventory[2]);
+    let root = tempfile::tempdir().unwrap();
+    let env = [
+        ("HOME".into(), root.path().display().to_string()),
+        ("PREFIX".into(), root.path().display().to_string()),
+    ]
+    .into();
+    for strict in [false, true] {
+        let cli = [("strict-allow-scripts".into(), strict.to_string())].into();
+        let cfg = modpkg_config::Config::load_from(root.path(), &env, &cli, None).unwrap();
+        let result = reported_scripts_for_config(&inventory, &json!({}), &cfg, |_| None);
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].node, &inventory[1]);
+        assert_eq!(result[1].node, &inventory[2]);
+    }
+    for key in ["ignore-scripts", "dangerously-allow-all-scripts"] {
+        let cli = [(key.into(), "true".into())].into();
+        let cfg = modpkg_config::Config::load_from(root.path(), &env, &cli, None).unwrap();
+        let result = reported_scripts_for_config(&inventory, &json!({}), &cfg, |_| None);
+        assert!(result.is_empty());
+    }
 }

@@ -136,3 +136,99 @@ fn resolution_report() {
         })
     );
 }
+
+#[test]
+fn authentication_challenges() {
+    let bearer = "Unable to authenticate, your authentication token seems to be invalid.";
+    let basic = "Incorrect or missing password.";
+    let login = "To correct this please try logging in again with:\n  npm login";
+    let recovery = "If you were trying to login, change your password, create an authentication token or enable two-factor authentication then that means you likely typed your password in incorrectly.\nPlease try again, or recover your password at:\n  https://www.npmjs.com/forgot\n\nIf you were doing some other operation then your saved credentials are probably out of date.\nTo correct this please try logging in again with:\n  npm login";
+    for (header, summary, detail) in [
+        (
+            r#"Bearer realm=do, charset="UTF-8", challenge="yourself""#,
+            bearer,
+            Some(login),
+        ),
+        (
+            r#"Basic realm=by, charset="UTF-8", challenge="your friends""#,
+            basic,
+            Some(recovery),
+        ),
+        (
+            r#"PickACardAnyCard realm=friday, charset="UTF-8""#,
+            "challenge!",
+            None,
+        ),
+        (r#"WashYourHands, charset="UTF-8""#, "challenge!", None),
+    ] {
+        let actual = report(json!({
+            "headers":{"www-authenticate":[header],"authorization":"private"},
+            "code":"E401","message":"challenge!"
+        }));
+        let lines = detail.map_or_else(|| json!([]), |s| json!([["",s]]));
+        assert_eq!(actual, json!({"summary":[["",summary]],"detail":lines}));
+    }
+}
+
+// npm's test harness preloads verbose lines before calling errorMessage.
+// They must survive unmodified. Only a public stack label may be appended.
+#[test]
+fn permission_matrix() {
+    use modpkg_cli::error_report::Permissions;
+    let fixtures: Value =
+        serde_json::from_str(include_str!("fixtures/error-permission.json")).unwrap();
+    let cases = fixtures.as_array().unwrap();
+    assert_eq!(cases.len(), 16);
+    for case in cases {
+        let shape = &case["shape"];
+        let loaded = shape["loaded"] == true;
+        let ctx = Permissions {
+            windows: shape["windows"] == true,
+            cache: loaded.then_some("/project/cache"),
+            uid: 867,
+            gid: 5309,
+            public_stack: Some("dummy stack trace"),
+        };
+        let mut verbose = Vec::new();
+        if loaded {
+            verbose.extend([
+                "title npm".to_owned(),
+                r#"argv /"--fetch-retries/" /"0/" /"--cache/" /"/project/cache/" /"--loglevel/" /"silly/" /"--color/" /"false/""#.to_owned(),
+                "logfile logs-max:10 dir:/project/cache/_logs/{DATE}-".to_owned(),
+                "logfile /project/cache/_logs/{DATE}-debug-0.log".to_owned(),
+            ]);
+        }
+        let base = |key: &str| {
+            if shape[key] == true {
+                "/project/cache"
+            } else {
+                "/not/cache/dir"
+            }
+        };
+        let error = json!({
+            "code":"EACCES","message":"whoopsie","stack":"dummy stack trace",
+            "path":format!("{}/path",base("cachePath")),
+            "dest":format!("{}/dest",base("cacheDest"))
+        });
+        let output = ctx.report(&error, |line| verbose.push(line.to_owned()));
+        assert_eq!(output, case["expected"], "{shape}");
+        assert_eq!(json!(verbose), case["verbose"], "{shape}");
+    }
+}
+
+#[test]
+fn permission_reports_do_not_echo_arbitrary_stacks_or_shell_expressions() {
+    let error = json!({
+        "code":"EPERM","path":"/tmp/$HOME/cache/sub","stack":"private stack"
+    });
+    let report = modpkg_cli::error_report::Permissions {
+        windows: false,
+        cache: Some("/tmp/$HOME/cache"),
+        uid: 1,
+        gid: 1,
+        public_stack: None,
+    }
+    .report(&error, |_| panic!("private stack"));
+    assert!(!report.to_string().contains("sudo"));
+    assert!(!report.to_string().contains("private"));
+}

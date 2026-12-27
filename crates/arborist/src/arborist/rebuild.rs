@@ -1,5 +1,6 @@
 //! The preinstall, bins, install and postinstall queues of lib/arborist/rebuild.js.
 mod global_bins;
+mod sibling;
 use crate::{
     script_allowed::is_script_allowed, Arborist, Error, Flags, ReifyOptions, Shrinkwrap, Tree,
 };
@@ -803,7 +804,19 @@ impl Arborist {
             .global_force
             .map(|force| GlobalBins::new(&self.path, &root, force))
             .transpose()?;
-        let tree = self.load_actual()?;
+        let (tree, siblings) = match self.load_actual() {
+            Ok(tree) => (tree, Default::default()),
+            Err(error)
+                if error.code == "EINVALIDLOCATION"
+                    && global.is_none()
+                    && selection.workspaces.is_none()
+                    && !selection.handle_optional
+                    && (self.allow_all_scripts || options.ignore_scripts) =>
+            {
+                sibling::scan(self, &root).ok_or(error)?
+            }
+            Err(error) => return Err(error),
+        };
         let project = tree
             .root()
             .ok_or_else(|| Error::new("ENOENT", "Missing root"))?;
@@ -913,6 +926,20 @@ impl Arborist {
                     continue;
                 }
                 return Err(error.clone());
+            }
+            if let Some(sibling) = siblings.get(location) {
+                // External links cannot inherit identity or script approval
+                // from a public or hidden lock. Only the explicit bypass or
+                // ignore-scripts path above permits this task.
+                tasks.push(Task {
+                    location: location.into(),
+                    path: sibling.clone(),
+                    manifest: node.package.clone(),
+                    metadata: Value::Null,
+                    flags: flags[location],
+                    link: true,
+                });
+                continue;
             }
             let mut metadata = Value::Null;
             if let Some(target) = &node.target {

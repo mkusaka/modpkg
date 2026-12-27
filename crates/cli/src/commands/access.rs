@@ -49,7 +49,10 @@ pub(super) fn endpoint(cfg: &Config, path: &str) -> Result<Url, String> {
     Ok(url)
 }
 pub(super) fn read(cfg: &Config, url: &Url) -> Result<Value, String> {
-    decode(modpkg_npm_registry_fetch::get_with_config(url.as_str(), cfg))
+    decode(modpkg_npm_registry_fetch::get_with_config(
+        url.as_str(),
+        cfg,
+    ))
 }
 
 fn decode(response: std::io::Result<Vec<u8>>) -> Result<Value, String> {
@@ -215,7 +218,11 @@ fn output(
     } else {
         for (item, val) in outputs {
             if filter.is_none_or(|limit| item == limit) {
-                emit(format!("{}: {}", item.escape_default(), val.escape_default()));
+                emit(format!(
+                    "{}: {}",
+                    item.escape_default(),
+                    val.escape_default()
+                ));
             }
         }
     }
