@@ -104,6 +104,30 @@ def dynamic_mappings():
             else:
                 raise ValueError(f"Unexpected comparator site: {key}")
             cases = [{"name": "", "inputs": list(row), "rust": group["rust"]} for row in rows]
+        elif group.get("matrix") in ("valid-versions", "increments"):
+            name = group["matrix"]
+            line, count = (13, 22) if name == "valid-versions" else (109, 133)
+            if key[:3] != ("node-semver", "test/classes/semver.js", line) or "cases" in group:
+                raise ValueError(f"Invalid SemVer class registration: {key}")
+            fixture = root / "crates/node-semver/tests/fixtures" / f"{name}.in"
+            source = fixture.read_text().split("\n", 1)[1].replace("Some(", "(")
+            source = source.replace("true", "True").replace("false", "False")
+            rows = ast.literal_eval(source)
+            if len(rows) != count:
+                raise ValueError(f"Unexpected fixture length: {name}")
+            cases = []
+            for index, row in enumerate(rows):
+                if line == 13:
+                    title, inputs = row[0], [row[0]]
+                else:
+                    version, kind, _, loose, identifier, base = row
+                    if (version, kind, identifier) in (
+                        ("1.0.0-1", "major", "dev"), ("1.0.0-rc.1+build.4", "prerelease", "rc")
+                    ):
+                        loose, identifier, base = True, "", False
+                    title = f"{version} {kind} {identifier}".strip()
+                    inputs = [index, version, kind, loose, identifier, base]
+                cases.append({"name": title, "inputs": inputs, "rust": group["rust"]})
         elif "matrix" in group:
             if "cases" in group or group["crate"] != "node-semver":
                 raise ValueError(f"Invalid matrix registration: {key}")

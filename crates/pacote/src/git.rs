@@ -96,19 +96,24 @@ struct Preparation<'a> {
     list: &'a super::dir::Packlist<'a>,
 }
 
+enum Packing<'a> {
+    Raw,
+    Prepared(Preparation<'a>),
+    Filtered(fn(&Path) -> io::Result<Vec<u8>>),
+}
+
 fn fetch(
     c: &Config,
     resolved: &str,
     subdir: Option<&str>,
-    preparation: Option<Preparation<'_>>,
+    packing: Packing<'_>,
 ) -> io::Result<(Vec<u8>, Value)> {
     let (repo, sha) = pinned(resolved)?;
     let data = archive_tree(&repo, sha, c.offline(), subdir)?;
-    let mut writer = GzEncoder::new(Vec::new(), Compression::default());
-    writer.write_all(&data)?;
-    let mut bytes = writer.finish()?;
     let dir = tempfile::tempdir()?;
-    super::extract(&bytes, dir.path())?;
+    // A checkout retains both ignore files. Package extraction applies the
+    // .gitignore rename only after npm-packlist has selected the files.
+    super::visit_archive(&data[..], dir.path(), super::ArchiveMode::Checkout)?;
     let mut pkg: Value = serde_json::from_slice(&fs::read(dir.path().join("package.json"))?)?;
     let invalid = || Error::other("EINVALIDPACKAGEDATA: git dependency requires name and version");
     let name = pkg["name"].as_str().ok_or_else(invalid)?;
@@ -135,29 +140,42 @@ fn fetch(
         })
         || dir.path().join("binding.gyp").exists();
     if requires_prepare && c.get("ignore-scripts") != Some("true") {
-        let approved = preparation.ok_or_else(|| {
-            Error::other("ENOTSUP: git source requires unsupported package preparation")
-        })?;
+        let Packing::Prepared(approved) = &packing else {
+            return Err(Error::other(
+                "ENOTSUP: git source requires unsupported package preparation",
+            ));
+        };
         (approved.run)(dir.path(), &pkg)?;
-        bytes = super::dir::DirFetcher::open(
-            dir.path(),
-            resolved,
-            super::dir::Options {
-                packlist: Some(approved.list),
-                ignore_scripts: true,
-                ..Default::default()
-            },
-        )?
-        .tarball()?;
-        let checked = tempfile::tempdir()?;
-        super::extract(&bytes, checked.path())?;
-        let manifest = fs::read(checked.path().join("package.json"))?;
-        let prepared: Value = serde_json::from_slice(&manifest)?;
-        if prepared["name"] != name || prepared["version"] != version {
-            return Err(invalid());
-        }
-        pkg = prepared;
     }
+    let bytes = match packing {
+        Packing::Raw => {
+            let mut writer = GzEncoder::new(Vec::new(), Compression::default());
+            writer.write_all(&data)?;
+            writer.finish()?
+        }
+        Packing::Filtered(pack) => pack(dir.path())?,
+        Packing::Prepared(approved) => {
+            let bytes = super::dir::DirFetcher::open(
+                dir.path(),
+                resolved,
+                super::dir::Options {
+                    packlist: Some(approved.list),
+                    ignore_scripts: true,
+                    ..Default::default()
+                },
+            )?
+            .tarball()?;
+            let checked = tempfile::tempdir()?;
+            super::extract(&bytes, checked.path())?;
+            let manifest = fs::read(checked.path().join("package.json"))?;
+            let prepared: Value = serde_json::from_slice(&manifest)?;
+            if prepared["name"] != name || prepared["version"] != version {
+                return Err(invalid());
+            }
+            pkg = prepared;
+            bytes
+        }
+    };
     let map = pkg.as_object_mut().ok_or_else(invalid)?;
     for k in [
         "link",
@@ -179,13 +197,23 @@ fn fetch(
 /// Callers must gate local URLs on an explicit root dependency before fetching.
 pub fn manifest(c: &Config, spec: &PackageSpec) -> Result<Value, String> {
     let resolved = resolve(c, spec)?;
-    fetch(c, &resolved, None, None)
+    fetch(c, &resolved, None, Packing::Raw)
         .map(|(_, pkg)| pkg)
         .map_err(|e| e.to_string())
 }
 /// The caller must check the lock origin against the requested package.
 pub fn tarball(c: &Config, resolved: &str) -> io::Result<Vec<u8>> {
-    fetch(c, resolved, None, None).map(|(bytes, _)| bytes)
+    fetch(c, resolved, None, Packing::Raw).map(|(bytes, _)| bytes)
+}
+
+/// Pack a verified checkout using the caller's native, script-free packer.
+/// As with tarball, the caller must have checked the requested lock origin.
+pub fn tarball_with_pack(
+    c: &Config,
+    resolved: &str,
+    pack: fn(&Path) -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<u8>> {
+    fetch(c, resolved, None, Packing::Filtered(pack)).map(|(bytes, _)| bytes)
 }
 
 /// Format a hosted URL as pacote does when recording a Git reference. This is
@@ -334,7 +362,7 @@ impl<'a> GitFetcher<'a> {
                 self.config,
                 &resolved,
                 self.subdir.as_deref(),
-                self.preparation,
+                self.preparation.map_or(Packing::Raw, Packing::Prepared),
             )
             .map_err(|e| e.to_string())?;
             pkg["_id"] = format!(

@@ -41,7 +41,7 @@ pub fn archive_tree(
     let dir = tempfile::tempdir()?;
     fetch(dir.path(), &url, sha, true)?;
     // A tree object avoids the commit-specific global PAX header.
-    let mut child = git(dir.path(), &url)
+    let mut child = git(dir.path(), &url)?
         .args(["archive", "--format=tar", "--prefix=package/", &tree])
         .stdout(Stdio::piped())
         .spawn()?;
@@ -73,7 +73,7 @@ fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool) -> Result
         ));
     }
     let run = |args: &[&str]| -> Result<Vec<u8>> {
-        let out = git(dir, url).args(args).output()?;
+        let out = git(dir, url)?.args(args).output()?;
         if !out.status.success() {
             return Err(Error::other(format!(
                 "EGITCHECKOUT: git {} failed",
@@ -140,7 +140,7 @@ pub fn checkout(
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir_in(std::path::absolute(parent)?)?;
     fetch(dir.path(), &url, sha, false)?;
-    let status = git(dir.path(), &url)
+    let status = git(dir.path(), &url)?
         .args([
             "checkout",
             "--quiet",

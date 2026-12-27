@@ -92,7 +92,21 @@ fn no_pin_and_prune_dry_run() {
         json!([{"key":"no-script","reason":"no-scripts","value":true}])
     );
     assert_eq!(policy(root)["no-script"], true);
-    run(root, &["install-scripts", "prune"]);
+    let file = root.join("package.json");
+    let bytes = fs::read(&file).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("npm_config_dry_run", "true")
+        .args(["install-scripts", "prune", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), dry);
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    fs::write(root.join(".npmrc"), "dry-run=true\n").unwrap();
+    assert_eq!(run(root, &["install-scripts", "prune"]), dry);
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    run(root, &["install-scripts", "prune", "--no-dry-run"]);
     assert_eq!(policy(root), json!({"canvas":true}));
 }
 

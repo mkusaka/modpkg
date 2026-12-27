@@ -267,6 +267,13 @@ impl FileFetcher {
         })
     }
 
+    /// Canonical local path validated when the archive was opened.
+    pub fn resolve(&self) -> &str {
+        self.package["_resolved"]
+            .as_str()
+            .expect("validated tarball path")
+    }
+
     pub fn integrity(&self) -> &Integrity {
         &self.integrity
     }
@@ -308,6 +315,12 @@ impl FileFetcher {
         Ok(())
     }
 
+    /// Return pacote's source metadata only after the copy has been published.
+    pub fn tarball_file_with_info(&self, target: &Path) -> io::Result<Value> {
+        self.tarball_file(target)?;
+        Ok(self.info())
+    }
+
     pub fn write_tarball(&self, mut output: impl io::Write) -> io::Result<()> {
         output.write_all(&self.data)?;
         output.flush()
@@ -323,11 +336,15 @@ impl FileFetcher {
 
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
         extract(&self.data, dest)?;
-        Ok(serde_json::json!({
+        Ok(self.info())
+    }
+
+    fn info(&self) -> Value {
+        serde_json::json!({
             "integrity":self.package["_integrity"],
             "from":self.package["_from"],
             "resolved":self.package["_resolved"]
-        }))
+        })
     }
 }
 

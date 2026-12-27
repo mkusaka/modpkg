@@ -153,9 +153,10 @@ pub fn matches_verified(content: modpkg_cacache::VerifiedContent, dest: &Path) -
     let prefix = reader.fill_buf()?;
     let mut files = if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar")
     {
-        super::visit_archive(reader, dest, true)?
+        super::visit_archive(reader, dest, super::ArchiveMode::Compare)?
     } else {
-        super::visit_archive(flate2::bufread::GzDecoder::new(reader), dest, true)?
+        let reader = flate2::bufread::GzDecoder::new(reader);
+        super::visit_archive(reader, dest, super::ArchiveMode::Compare)?
     };
     let mut dirs = HashSet::new();
     for file in &files {

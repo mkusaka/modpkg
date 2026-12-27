@@ -92,7 +92,7 @@ fn matches(node: &InstallScripts, arg: &str) -> bool {
 
 pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), String> {
     let mut all = false;
-    let mut dry = false;
+    let mut cli_dry = None;
     let mut pin = true;
     let mut pending = false;
     let mut positional = Vec::new();
@@ -102,7 +102,8 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
                 return Err("EGLOBAL: install-scripts requires a local project".into());
             }
             "--all" => all = true,
-            "--dry-run" => dry = true,
+            "--dry-run" | "--dry-run=true" => cli_dry = Some(true),
+            "--no-dry-run" | "--dry-run=false" => cli_dry = Some(false),
             "--allow-scripts-pin" | "--allow-scripts-pin=true" => pin = true,
             "--no-allow-scripts-pin" | "--allow-scripts-pin=false" => pin = false,
             "--allow-scripts-pending" => pending = true,
@@ -125,6 +126,8 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
         _ => return Err("EUSAGE: invalid install-scripts arguments".into()),
     }
     let root = project()?;
+    let cfg = modpkg_config::Config::load(&root).map_err(|e| e.to_string())?;
+    let dry = cli_dry.unwrap_or_else(|| cfg.get("dry-run") == Some("true"));
     let mut pkg = PackageJson::load(&root)?;
     let mut policy = pkg
         .content
@@ -168,7 +171,6 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
         json!({"removed":removed,"dryRun":dry})
     } else {
         use crate::utils::resolve_allow_scripts::{self, Mode};
-        let cfg = modpkg_config::Config::load(&root).map_err(|e| e.to_string())?;
         let resolved = resolve_allow_scripts::policy(&cfg, &root, Mode::Project)?;
         let mut groups: BTreeMap<&str, Vec<&InstallScripts>> = BTreeMap::new();
         if !listing && !all {

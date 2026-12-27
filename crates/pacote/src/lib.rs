@@ -11,6 +11,14 @@ pub mod registry;
 pub mod remote;
 mod replace;
 pub mod signatures;
+
+pub use dir::DirFetcher;
+pub use fetcher::Fetcher;
+pub use file::FileFetcher;
+pub use git::GitFetcher;
+pub use registry::RegistryFetcher;
+pub use remote::RemoteFetcher;
+
 // &[u8] already implements BufRead. Decode verified tarballs directly
 // without allocating another input buffer and copying the compressed bytes.
 use flate2::bufread::GzDecoder;
@@ -21,6 +29,17 @@ use std::{
     io::{self, Error, ErrorKind},
     path::{Component, Path, PathBuf},
 };
+
+/// Open an in-project tarball by npm spec. Resolution, metadata and output
+/// methods on the returned fetcher all refer to the same validated bytes.
+/// Remote and directory requests require their own explicit source policy.
+pub fn open_file(root: &Path, spec: &str, cache: &Path) -> Result<FileFetcher, String> {
+    let parsed = modpkg_npm_package_arg::npa(spec, root).map_err(|e| e.to_string())?;
+    let Fetcher::File(file) = Fetcher::get(&parsed) else {
+        return Err("ENOTSUP: expected a local tarball".into());
+    };
+    FileFetcher::open(root, &file.raw_spec, cache, false)
+}
 
 pub fn tarball(url: &str, sri: &str, cache: &Path, offline: bool) -> io::Result<Vec<u8>> {
     cached_tarball(sri, cache, offline, || modpkg_npm_registry_fetch::get(url))
@@ -124,7 +143,13 @@ fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
 }
 
 fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<HashSet<PathBuf>> {
-    visit_archive(reader, dest, false)
+    visit_archive(reader, dest, ArchiveMode::Extract)
+}
+
+enum ArchiveMode {
+    Extract,
+    Compare,
+    Checkout,
 }
 
 // Comparison uses the same name normalization, entry policy and decode limits
@@ -132,7 +157,7 @@ fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<HashSet<PathBuf>> {
 fn visit_archive(
     reader: impl io::Read,
     dest: &Path,
-    compare: bool,
+    mode: ArchiveMode,
 ) -> io::Result<HashSet<PathBuf>> {
     let mut archive = tar::Archive::new(reader);
     let mut remaining = 1024_u64 * 1024 * 1024;
@@ -168,13 +193,15 @@ fn visit_archive(
             .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
         if rel.file_name().is_some_and(|n| n == ".npmignore") {
             ignores.insert(rel.clone());
-        } else if rel.file_name().is_some_and(|n| n == ".gitignore") {
+        } else if !matches!(mode, ArchiveMode::Checkout)
+            && rel.file_name().is_some_and(|n| n == ".gitignore")
+        {
             rel.set_file_name(".npmignore");
             if ignores.contains(&rel) {
                 continue;
             }
         }
-        if compare {
+        if matches!(mode, ArchiveMode::Compare) {
             extracted::compare_file(dest, &rel, &mut entry)?;
             if !files.insert(rel) {
                 return Err(Error::other("duplicate archive entry"));

@@ -1,4 +1,7 @@
-//! No-change branch of lib/diff.js. All ambiguous cases use staged reification.
+//! Filtered package actions and the no-change branch of lib/diff.js.
+mod filtered;
+pub use filtered::FilteredDiff;
+
 use crate::{Arborist, Flags, ReifyOptions, Tree};
 use indexmap::{IndexMap, IndexSet};
 use modpkg_bin_links::{bin_target, bins};

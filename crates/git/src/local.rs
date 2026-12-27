@@ -35,7 +35,7 @@ pub fn is_clean(cwd: Option<&Path>) -> io::Result<bool> {
     let home = tempfile::tempdir()?;
     let url =
         url::Url::from_directory_path(&path).map_err(|_| io::Error::other("EGIT: invalid path"))?;
-    let output = crate::revs::git(home.path(), &url)
+    let output = crate::revs::git(home.path(), &url)?
         .current_dir(&path)
         .env_remove("GIT_CEILING_DIRECTORIES")
         .env("GIT_OPTIONAL_LOCKS", "0")

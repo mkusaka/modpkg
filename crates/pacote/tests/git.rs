@@ -504,3 +504,39 @@ fn git_sha_shaped_branch_is_not_a_pin() {
     assert_eq!(source.resolved_sha(), Some(sha.as_str()));
     assert!(source.tarball().unwrap_err().contains("EGITCHECKOUT"));
 }
+
+#[test]
+fn git_preparation_sees_original_ignore_files() {
+    use modpkg_npm_packlist::packlist_with_global;
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let url = local(root);
+    fs::write(root.join(".gitignore"), "keep.js\n").unwrap();
+    fs::write(root.join(".npmignore"), "drop.js\n").unwrap();
+    fs::write(root.join("keep.js"), "keep").unwrap();
+    fs::write(root.join("drop.js"), "drop").unwrap();
+    git(root, &["add", "-f", "."]);
+    let sha = commit(
+        root,
+        r#"{"name":"fixture","version":"1.0.0","scripts":{"prepare":"unused"}}"#,
+    );
+    let request = spec(&format!("{url}#{sha}"));
+    let config = Config::default();
+    let out = tempfile::tempdir().unwrap();
+    let run = |dir: &Path, _: &serde_json::Value| {
+        assert!(dir.join(".gitignore").is_file());
+        assert!(dir.join(".npmignore").is_file());
+        fs::write(dir.join("generated"), "prepared")
+    };
+    GitFetcher::new(&config, &request)
+        .unwrap()
+        .with_preparer(&run, &packlist_with_global)
+        .extract(out.path())
+        .unwrap();
+    assert!(out.path().join("generated").is_file());
+    assert!(out.path().join("keep.js").is_file());
+    for excluded in ["drop.js", ".gitignore", ".npmignore"] {
+        assert!(!out.path().join(excluded).exists());
+    }
+}

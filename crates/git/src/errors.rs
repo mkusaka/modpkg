@@ -6,6 +6,14 @@ pub enum GitError {
     Unknown,
 }
 impl GitError {
+    pub fn class_name(self) -> &'static str {
+        match self {
+            Self::Connection => "GitConnectionError",
+            Self::Pathspec => "GitPathspecError",
+            Self::Unknown => "GitUnknownError",
+        }
+    }
+
     pub fn classify(stderr: &str) -> Self {
         const TRANSIENT: &[&str] = &[
             "remote error: Internal Server Error",

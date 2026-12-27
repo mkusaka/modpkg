@@ -49,10 +49,12 @@ pub(crate) fn remote_url(remote: &str, offline: bool) -> Result<Url> {
     }
     Ok(url)
 }
-pub(crate) fn git(path: &std::path::Path, url: &Url) -> Command {
+pub(crate) fn git(path: &std::path::Path, url: &Url) -> Result<Command> {
     // Run outside the caller's repository and disallow URL rewrites, prompts,
     // redirects and arbitrary transport helpers from ambient configuration.
-    let mut command = Command::new("git");
+    let exe = crate::which(crate::GitBinary::Auto)
+        .map_err(|err| Error::new(ErrorKind::NotFound, format!("ENOGIT: {err}")))?;
+    let mut command = Command::new(exe);
     command.current_dir(path).env_clear();
     for key in ["PATH", "SystemRoot", "WINDIR", "TMP", "TEMP", "TMPDIR"] {
         if let Some(value) = std::env::var_os(key) {
@@ -96,16 +98,32 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Command {
         ])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    command
+    Ok(command)
 }
+
+/// Run trusted, application-supplied Git arguments in a disposable directory.
+/// Never pass package data as command options. Remote operations use revs and checkout.
+pub fn spawn(args: &[&str]) -> Result<Vec<u8>> {
+    let dir = tempfile::tempdir()?;
+    let url = Url::from_directory_path(dir.path()).map_err(|_| Error::other("EGIT: invalid path"))?;
+    let mut command = git(dir.path(), &url)?;
+    let rest = args.strip_prefix(&["--no-replace-objects"]).unwrap_or(args);
+    command.env("GIT_ALLOW_PROTOCOL", "").args(rest);
+    run_git(command)
+}
+
 pub fn revs(remote: &str, offline: bool) -> Result<Revs> {
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir()?;
-    let mut command = git(dir.path(), &url);
-    command
-        .args(["ls-remote", "--", url.as_str()])
-        .stderr(Stdio::piped());
-    let stdout = retry(
+    let mut command = git(dir.path(), &url)?;
+    command.args(["ls-remote", "--", url.as_str()]);
+    let stdout = run_git(command)?;
+    Ok(lines_to_revs(&String::from_utf8_lossy(&stdout)))
+}
+
+fn run_git(mut command: Command) -> Result<Vec<u8>> {
+    command.stderr(Stdio::piped());
+    retry(
         || {
             let output = command.output()?;
             Ok(if output.status.success() {
@@ -115,8 +133,7 @@ pub fn revs(remote: &str, offline: bool) -> Result<Revs> {
             })
         },
         std::thread::sleep,
-    )?;
-    Ok(lines_to_revs(&String::from_utf8_lossy(&stdout)))
+    )
 }
 
 fn retry<T>(

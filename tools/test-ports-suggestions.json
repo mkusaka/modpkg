@@ -1,0 +1,8 @@
+[
+  ["cli", "test/lib/utils/did-you-mean.js", 15, "nistall", "src/commands/run_script/did_you_mean.rs::with_package"],
+  ["cli", "test/lib/utils/did-you-mean.js", 19, "sttest", "src/commands/run_script/did_you_mean.rs::with_package"],
+  ["cli", "test/lib/utils/did-you-mean.js", 24, "npz", "src/commands/run_script/did_you_mean.rs::with_package"],
+  ["cli", "test/lib/utils/did-you-mean.js", 28, "qwuijbo", "src/commands/run_script/did_you_mean.rs::with_package"],
+  ["cli", "test/lib/utils/did-you-mean.js", 34, "nistall", "src/commands/run_script/did_you_mean.rs::without_package"],
+  ["cli", "test/lib/utils/did-you-mean.js", 40, "missing bin and script properties", "src/commands/run_script/did_you_mean.rs::missing_fields"]
+]

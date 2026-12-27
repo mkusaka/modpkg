@@ -296,11 +296,11 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,907 of 4,730, leaving 823 unmapped.
-169 dynamic sites have 1,972 reviewed cases tracked separately. The
+literal count is 3,915 of 4,730, leaving 815 unmapped.
+171 dynamic sites have 2,127 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
-require separate accounting. Of the 32 files, 23 exercise direct assertions,
-4 are helpers and 5 await review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
+require separate accounting. Of the 32 files, 26 exercise direct assertions,
+4 are helpers and 2 await review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
 
@@ -352,3 +352,12 @@ Pruning an ordinary registry tree can recover an absent public lock before
 omitting development dependencies. A fully pruned installation gets an empty
 hidden lock. Partial trees still need hidden lock regeneration. Windows bin
 cleanup preserves unrelated files, including foreign plain .cmd files.
+
+Git executable discovery uses absolute PATH entries and looks for git.exe
+on Windows. Relative search paths and script shims are outside this subset.
+The generic Git runner takes trusted application arguments only.
+
+FilteredDiff exposes package actions across actual and ideal selections.
+The nested diff hierarchy and reify integration are still pending.
+Git dependencies installed from pinned checkouts use the native packlist
+even when scripts are disabled. CLI Git preparation remains separate.

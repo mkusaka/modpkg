@@ -3904,5 +3904,23 @@
         "rust": "tests/integration.rs::loose_alternatives"
       }
     ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/classes/semver.js",
+    "line": 13,
+    "expression": "v",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "valid-versions",
+    "rust": "tests/raw_semver.rs::valid_versions"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/classes/semver.js",
+    "line": 109,
+    "expression": "`${version} ${inc} ${id || ''}`.trim()",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "increments",
+    "rust": "tests/raw_semver.rs::incrementing"
   }
 ]

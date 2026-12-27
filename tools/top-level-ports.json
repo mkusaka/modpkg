@@ -213,5 +213,29 @@
     "rust": [
       "tests/exports.rs::exports"
     ]
+  },
+  {
+    "crate": "git",
+    "file": "test/index.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/index.rs::public_api"
+    ]
+  },
+  {
+    "crate": "git",
+    "file": "test/which.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/index.rs::which_git"
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/index.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/index.rs::public_api"
+    ]
   }
 ]

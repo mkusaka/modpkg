@@ -1,9 +1,12 @@
 //! Native port of @npmcli/git reference discovery. See LICENSE.
 mod lines_to_revs;
 mod revs;
+mod which;
 pub use lines_to_revs::{RevDoc, Revs, lines_to_revs, valid_sha};
-pub use revs::{revs, validate_remote};
+pub use revs::{revs, spawn, validate_remote};
+pub use which::{GitBinary, NoGit, which, which_in};
 mod archive;
+pub use archive::checkout as clone;
 pub use archive::{archive, archive_tree, checkout};
 mod errors;
 mod local;

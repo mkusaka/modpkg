@@ -143,7 +143,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
             "--no-bin-links" => bins = false,
-            "--dry-run" => dry = true,
+            "--dry-run" | "--dry-run=true" => dry = true,
+            "--no-dry-run" | "--dry-run=false" => dry = false,
             "--ignore-scripts" | "--offline" => {}
             "--global" | "-g" | "--global=true" => is_global = true,
             "--local" | "--no-global" | "--global=false" => is_global = false,

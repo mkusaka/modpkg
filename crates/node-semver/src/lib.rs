@@ -16,13 +16,15 @@ mod internal {
 pub mod classes {
     pub mod comparator;
     pub mod range;
+    pub mod raw_semver;
     pub mod semver;
 
     pub use comparator::Comparator;
     pub use range::Range;
+    pub use raw_semver::RawSemVer;
     pub use semver::SemVer;
 }
-pub use classes::{Comparator, Range, SemVer, range::RangeInput};
+pub use classes::{Comparator, Range, RawSemVer, SemVer, range::RangeInput};
 pub mod functions;
 pub mod ranges;
 pub use functions::*;

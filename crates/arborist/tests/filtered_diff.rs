@@ -1,0 +1,143 @@
+//! Translations of npm/cli workspaces/arborist/test/diff.js:234 and :359.
+use modpkg_arborist::{Arborist, FilteredDiff, Node, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+use std::path::Path;
+
+fn tree(packages: Value) -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn filtered_diff() {
+    let root = json!({"name":"root","dependencies":{"a":"file:a","c":""}});
+    let link = json!({"link":true,"resolved":"a"});
+    let pkg = json!({"version":"1.2.3"});
+    let ideal = tree(json!({
+        "":root, "node_modules/a":link, "a":{"name":"a","dependencies":{"b":""}},
+        "node_modules/b":pkg, "node_modules/c":pkg
+    }));
+    let a = ideal.inventory.get("a").unwrap();
+    let compare = |actual: &Tree, filter: &Node| {
+        FilteredDiff::calculate(actual, &ideal, &[filter], Path::new("."))
+    };
+    let empty = tree(json!({"":root}));
+    assert_eq!(
+        compare(&empty, a).unwrap(),
+        FilteredDiff {
+            added: vec!["node_modules/a".into(), "node_modules/b".into()],
+            ..Default::default()
+        }
+    );
+    let mut actual = tree(json!({
+        "":root, "node_modules/a":link, "a":{"name":"a","dependencies":{"b":"","d":""}},
+        "node_modules/b":pkg, "node_modules/d":pkg
+    }));
+    assert_eq!(
+        compare(&actual, a).unwrap(),
+        FilteredDiff {
+            removed: vec!["node_modules/d".into()],
+            unchanged: vec!["node_modules/a".into(), "node_modules/b".into()],
+            ..Default::default()
+        }
+    );
+    let extra = Node::new("node_modules/e", pkg).unwrap();
+    actual.inventory.add(extra);
+    for declared in [true, false] {
+        let mut manifest = root.clone();
+        if declared {
+            manifest["dependencies"]["e"] = json!("*");
+        }
+        actual.inventory.add(Node::new("", manifest).unwrap());
+        actual.reload_edges().unwrap();
+        let e = actual.inventory.get("node_modules/e").unwrap();
+        assert_eq!(
+            compare(&actual, e).unwrap(),
+            FilteredDiff {
+                removed: vec!["node_modules/e".into()],
+                ..Default::default()
+            }
+        );
+    }
+    let outside = Node::new("node_modules/x", json!({"name":"x"})).unwrap();
+    assert_eq!(
+        compare(&actual, &outside).unwrap_err().message,
+        "invalid filterNode: outside idealTree/actualTree"
+    );
+    // Even a byte-identical copy is a detached node.
+    let copy = (*a).clone();
+    assert!(compare(&actual, &copy).is_err());
+}
+
+#[test]
+fn extraneous_pruning_in_workspaces() {
+    let mut packages = json!({
+        "node_modules/a":{"resolved":"packages/a","link":true},
+        "node_modules/b":{"resolved":"packages/b","link":true},
+        "node_modules/wrappy":{"version":"1.0.2","extraneous":true},
+        "packages/a":{"version":"1.2.3"},
+        "packages/a/node_modules/once":{
+            "version":"1.4.0","extraneous":true,"dependencies":{"wrappy":"1"}
+        },
+        "packages/b":{"version":"1.2.3","dependencies":{"once":"*"}},
+        "packages/b/node_modules/abbrev":{"version":"1.1.1","extraneous":true},
+        "packages/b/node_modules/once":{"version":"1.4.0","dependencies":{"wrappy":"1"}},
+        "packages/b/node_modules/wrappy":{"version":"1.0.2"}
+    });
+    // npm maps physical workspaces. The fixture has a lock but no member
+    // manifests on disk, so its root has no outgoing workspace edges.
+    let load = |packages| {
+        let mut graph = tree(packages);
+        let root = Node::new("", json!({"workspaces":["packages/*"]})).unwrap();
+        graph.inventory.add(root);
+        graph.reload_edges().unwrap();
+        graph
+    };
+    let actual = load(packages.clone());
+    packages
+        .as_object_mut()
+        .unwrap()
+        .retain(|_, meta| meta["extraneous"] != true);
+    let ideal = load(packages);
+    let prune = |member: &str| {
+        let filters = [
+            ideal.inventory.get(member).unwrap(),
+            actual.inventory.get(member).unwrap(),
+        ];
+        FilteredDiff::calculate(&actual, &ideal, &filters, Path::new(".")).unwrap()
+    };
+    assert_eq!(
+        prune("packages/a"),
+        FilteredDiff {
+            removed: vec!["packages/a/node_modules/once".into()],
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        prune("packages/b"),
+        FilteredDiff {
+            removed: vec!["packages/b/node_modules/abbrev".into()],
+            unchanged: vec![
+                "packages/b/node_modules/once".into(),
+                "packages/b/node_modules/wrappy".into(),
+            ],
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn cycles_and_missing_bins() {
+    let dir = tempfile::tempdir().unwrap();
+    let packages = json!({
+        "":{"dependencies":{"a":"*"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"b":"*"}},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"a":"*"},"bin":{"b":"cli.js"}}
+    });
+    let actual = tree(packages.clone());
+    let ideal = tree(packages);
+    let a = actual.inventory.get("node_modules/a").unwrap();
+    let diff = FilteredDiff::calculate(&actual, &ideal, &[a], dir.path()).unwrap();
+    assert_eq!(diff.unchanged, ["node_modules/a"]);
+    assert_eq!(diff.changed, ["node_modules/b"]);
+}

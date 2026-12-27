@@ -221,6 +221,21 @@ pub(super) fn extract_node(
     extract_with_cache(cfg, root, node, dest, None)
 }
 
+// Git tracks files that npm excludes. Apply the same native packlist and
+// portable tar writer as pack, without authorizing any lifecycle hooks.
+fn pack_git_checkout(dir: &Path) -> std::io::Result<Vec<u8>> {
+    let options = modpkg_libnpmpack::Options {
+        destination: dir.into(),
+        dry_run: true,
+        ignore_scripts: true,
+        foreground: false,
+        workspace_prefix: None,
+        global_ignore_file: None,
+    };
+    let archive = modpkg_libnpmpack::Package::load(dir)?.archive(&options, &[])?;
+    Ok(archive.data)
+}
+
 fn extract_with_cache(
     cfg: &modpkg_config::Config,
     root: &serde_json::Value,
@@ -311,7 +326,7 @@ fn extract_with_cache(
                 "Only directly declared Git sources are supported",
             ));
         }
-        let data = modpkg_pacote::git::tarball(cfg, url)
+        let data = modpkg_pacote::git::tarball_with_pack(cfg, url, pack_git_checkout)
             .map_err(|e| Error::new("EGITCHECKOUT", e.to_string()))?;
         return modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()));
     }

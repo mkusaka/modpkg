@@ -21,6 +21,7 @@ pub mod shrinkwrap;
 pub mod spec_from_lock;
 
 pub use arborist::{Arborist, InstallStrategy, RebuildReport, ReifyOptions, Tree};
+pub use diff::FilteredDiff;
 pub use edge::{Edge, EdgeType};
 pub use inventory::Inventory;
 pub use link::Link;

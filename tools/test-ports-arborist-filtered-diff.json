@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/diff.js", 234, "filtered diff", "tests/filtered_diff.rs::filtered_diff"],
+  ["arborist", "test/diff.js", 359, "extraneous pruning in workspaces", "tests/filtered_diff.rs::extraneous_pruning_in_workspaces"]
+]
