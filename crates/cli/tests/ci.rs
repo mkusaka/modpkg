@@ -254,7 +254,7 @@ fn issue_8726_optional_peer_respects_locked_version() {
     assert_eq!(read(root, "package-lock.json"), lock);
 }
 
-fn dirty_workspaces(nested: bool) {
+fn dirty_workspaces(nested: bool, filtered: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let pkg = json!({"name":"project","workspaces":["workspace-a","workspace-b"]});
@@ -289,6 +289,27 @@ fn dirty_workspaces(nested: bool) {
     }
     let bytes = lock.to_string();
     fs::write(root.join("package-lock.json"), &bytes).unwrap();
+    if filtered {
+        for selector in ["--workspace=workspace-b", "-w=workspace-b"] {
+            invoke(root, &["ci", "--no-audit", selector]);
+            let hidden = read(root, "node_modules/.package-lock.json");
+            assert!(!root.join(&paths[0].0).exists());
+            assert!(!root.join("node_modules/workspace-a").exists());
+            assert!(hidden["packages"].get(&paths[0].0).is_none());
+            assert!(hidden["packages"].get("workspace-a").is_none());
+            assert_eq!(hidden["packages"][&paths[1].0]["version"], "1.1.1");
+            assert_eq!(
+                read(&root.join(&paths[1].0), "package.json")["version"],
+                "1.1.1"
+            );
+            assert!(!root.join(&paths[1].0).join("dirty").exists());
+            assert_eq!(
+                fs::read_to_string(root.join("package-lock.json")).unwrap(),
+                bytes
+            );
+        }
+        return;
+    }
     for args in [
         vec!["ci", "--no-audit"],
         vec!["ci", "--no-audit"],
@@ -322,12 +343,12 @@ fn dirty_workspaces(nested: bool) {
 
 #[test]
 fn ci_removes_dirty_unhoisted_workspace_modules() {
-    dirty_workspaces(true);
+    dirty_workspaces(true, false);
 }
 
 #[test]
 fn ci_removes_dirty_hoisted_workspace_modules() {
-    dirty_workspaces(false);
+    dirty_workspaces(false, false);
 }
 
 // A version-only lock resolves through a packument, then through the HTTP
@@ -517,4 +538,173 @@ fn install_normalizes_workspace_bin_maps_in_both_locks() {
     }
     let hidden = read(root, "node_modules/.package-lock.json");
     assert_eq!(hidden["packages"]["packages/tool"]["bin"], expected);
+}
+
+#[test]
+fn remote_policy_rejects_sibling_before_integrity_validation() {
+    let temp = fixture();
+    let root = temp.path();
+    let pkg = json!({"name":"test-package","version":"1.0.0","dependencies":{"abbrev":"^1.0.0"}});
+    let meta =
+        json!({"version":"1.0.0","resolved":"https://registry.example.com/evil/abbrev-1.0.0.tgz"});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("package-lock.json"),
+        json!({
+            "name":"test-package","version":"1.0.0","lockfileVersion":2,"requires":true,
+            "packages":{"":pkg,"node_modules/abbrev":meta},"dependencies":{"abbrev":meta}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "//registry.example.com/npm/:_authToken=test-path-token\n",
+    )
+    .unwrap();
+    failure(
+        root,
+        &[
+            "--allow-remote=none",
+            "--registry=https://registry.example.com/npm/",
+        ],
+        "EALLOWREMOTE",
+    );
+    assert!(!root.join("node_modules/abbrev").exists());
+}
+
+#[test]
+fn ci_with_workspace_filter_cleans_unselected_packages() {
+    dirty_workspaces(false, true);
+    dirty_workspaces(true, true);
+}
+
+fn audit_fixture() -> tempfile::TempDir {
+    let tmp = fixture();
+    let root = tmp.path();
+    let mut pkg = read(root, "package.json");
+    pkg["scripts"] = json!({"install":"echo SHOULD_NOT_RUN && exit 1"});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let dep = cached_package(root, "abbrev", json!({"version":"1.0.0"}));
+    fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/abbrev":dep}}).to_string(),
+    )
+    .unwrap();
+    tmp
+}
+
+#[test]
+fn no_audit_and_ignore_scripts() {
+    let tmp = audit_fixture();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .args([
+            "ci",
+            "--no-audit",
+            "--offline",
+            "--ignore-scripts",
+            "--cache",
+            "cache",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("added 1 package in"));
+    assert!(!tmp.path().join("node_modules/test-file").exists());
+}
+
+fn audited_ci(runs: usize) {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        time::Duration,
+    };
+    let tmp = audit_fixture();
+    let root = tmp.path();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let registry = format!("http://{}/", server.local_addr().unwrap());
+    server.set_nonblocking(true).unwrap();
+    for _ in 0..runs {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .current_dir(root)
+            .args([
+                "ci",
+                "--audit",
+                "--ignore-scripts",
+                "--cache",
+                "cache",
+                "--registry",
+                &registry,
+            ])
+            .env("npm_config_offline", "false");
+        let child = std::thread::spawn(move || command.output().unwrap());
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let stream = loop {
+            match server.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline
+                        && !child.is_finished() =>
+                {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                _ => panic!("expected audit request"),
+            }
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(
+            line.starts_with("POST /-/npm/v1/security/advisories/bulk "),
+            "{line}"
+        );
+        let mut size = None;
+        loop {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(len) = line.to_lowercase().strip_prefix("content-length: ") {
+                size = Some(len.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut body = vec![0; size.unwrap()];
+        reader.read_exact(&mut body).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({"abbrev":["1.0.0"]})
+        );
+        reader
+            .get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            .unwrap();
+        drop(reader);
+        let result = child.join().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout)
+                .contains("added 1 package, and audited 2 packages in"),
+            "{result:?}"
+        );
+        assert!(!root.join("node_modules/test-file").exists());
+        assert!(root.join("node_modules/abbrev/test").is_file());
+        fs::write(root.join("node_modules/test-file"), "stale").unwrap();
+    }
+}
+
+#[test]
+fn reifies_audits_and_cleans() {
+    audited_ci(1);
+}
+
+#[test]
+fn repeat_reifies_audits_and_cleans() {
+    audited_ci(2);
 }

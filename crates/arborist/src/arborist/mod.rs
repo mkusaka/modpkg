@@ -55,10 +55,26 @@ pub struct Arborist {
     pub path: PathBuf,
     pub(crate) removals: std::collections::HashSet<String>,
     legacy_peer_deps: bool,
+    frozen_locations: Option<std::collections::HashSet<String>>,
     overlays: Overlays,
 }
 
 impl Arborist {
+    /// Restrict extraction to an already resolved workspace closure. Keep
+    /// the complete lock for validation, dependency flags and cleanup.
+    pub fn with_frozen_locations(mut self, selected: std::collections::HashSet<String>) -> Self {
+        self.frozen_locations = Some(selected);
+        self
+    }
+
+    pub fn outside_selection(&self, location: &str) -> bool {
+        !location.is_empty()
+            && self
+                .frozen_locations
+                .as_ref()
+                .is_some_and(|paths| !paths.contains(location))
+    }
+
     /// npm passes command-level lifecycle settings to the rebuild queues.
     /// Per-package environment values take precedence at spawn time.
     pub fn with_script_options(
@@ -101,6 +117,7 @@ impl Arborist {
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
             removals: Default::default(),
+            frozen_locations: None,
             legacy_peer_deps: false,
             overlays: Overlays::new(),
         }

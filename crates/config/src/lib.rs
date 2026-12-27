@@ -1,4 +1,5 @@
 //! Rust port of @npmcli/config. The caller provides a resolved project root.
+mod auth_repair;
 mod definitions;
 mod diagnostics;
 pub use diagnostics::{Diagnostics, Origin, Unknown};
@@ -8,9 +9,11 @@ mod env_replace;
 mod save;
 mod set_envs;
 mod sources;
+mod user_agent;
 mod workspace;
 pub use save::valid_option;
 pub use set_envs::Executables;
+pub use user_agent::Runtime;
 mod nerf_dart;
 mod parse_field;
 pub use env_replace::env_replace;

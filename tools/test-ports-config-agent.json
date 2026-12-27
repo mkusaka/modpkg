@@ -1,0 +1,6 @@
+[
+  ["config", "test/definitions/definitions.js", 812, "user-agent", "tests/user_agent.rs::template"],
+  ["config", "test/definitions/definitions.js", 939, "non github-actions ci is unchanged", "tests/user_agent.rs::ci_variants"],
+  ["config", "test/definitions/definitions.js", 1050, "workspaces", "tests/user_agent.rs::template"],
+  ["config", "test/definitions/definitions.js", 1061, "workspace", "tests/user_agent.rs::template"]
+]

@@ -42,6 +42,13 @@ cargo test --workspace --locked --doc
   Use `--lockfile-version=1`, `2` or `3` for ordinary registry installs.
   Text patches use v4. With `--omit-lockfile-registry-resolved`, registry
   tarball URLs are omitted while the lock's integrity digest is retained.
+- Use `mod ci --workspace <name>` for a workspace and its transitive
+  dependencies. Add `--include-workspace-root` to include root dependencies.
+  Use `--workspaces` for all members or `--no-workspaces` for the root.
+  Run these commands at the project root.
+- Use `mod ci --audit` to send the installed dependency names and versions
+  to the configured registry's bulk advisory endpoint. Unlike npm, this
+  requires an explicit audit setting. Offline runs skip the request.
 - Inspect dependency trees with `mod ls`, `mod explain` and a subset of
   `mod query` selectors. Registry lookup and local packing are partial.
 - Use `mod run <script> -- <args>` to run project scripts.
@@ -141,8 +148,10 @@ The default selection is Axios, jQuery and npm CLI. The full set contains
 full set on manual dispatch. The **Full installation comparison** workflow
 also runs the full set in four shards when the list, comparator or that
 workflow changes. Each shard runs `ci`, `install` and `ci --omit=dev` on
-separate fresh copies of each pinned archive. The summary records the hidden lock digest and entry count
-per project in its job summary.
+separate fresh copies of each pinned archive. Each result includes the
+command, omission policy, hidden lock digest and entry count. A lock mismatch
+reports changed package keys or the first differing byte when the package
+tables compare equal.
 
 ```sh
 python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2

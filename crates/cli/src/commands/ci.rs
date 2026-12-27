@@ -8,7 +8,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
         let (key, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
-        if matches!(arg.as_str(), "--no-audit" | "--no-update-notifier") {
+        if arg == "--no-update-notifier" {
             continue;
         }
         if arg == "-f" {
@@ -50,6 +50,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "production"
                     | "optional"
                     | "fund"
+                    | "audit"
             ) {
                 let value = match value {
                     None | Some("true") => true,
@@ -153,8 +154,10 @@ pub fn ci(args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    let cfg = config(args)?;
-    reify(&cfg, None, true, "ci")
+    let selection = super::workspaces::select(args)?;
+    let scope = selection.scope(args);
+    let cfg = config(&selection.args)?;
+    reify_selected(&cfg, None, true, false, "ci", Some(scope))
 }
 pub fn reify(
     cfg: &modpkg_config::Config,
@@ -345,6 +348,17 @@ pub fn reify_quiet(
     quiet: bool,
     command: &str,
 ) -> Result<(), String> {
+    reify_selected(cfg, ideal, run_root_scripts, quiet, command, None)
+}
+
+fn reify_selected(
+    cfg: &modpkg_config::Config,
+    ideal: Option<modpkg_arborist::Tree>,
+    run_root_scripts: bool,
+    quiet: bool,
+    command: &str,
+    scope: Option<super::workspaces::Scope>,
+) -> Result<(), String> {
     let started = std::time::Instant::now();
     let options = options(cfg, run_root_scripts);
     let root = if let Some(tree) = &ideal {
@@ -365,6 +379,24 @@ pub fn reify_quiet(
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     if ideal.is_some() && cfg.get("allow-directory") == Some("none") {
         arb = arb.with_locked_directories(ideal.as_ref());
+    }
+    if let Some(scope) = scope.filter(|scope| scope.filtered()) {
+        let tree = arb.load_virtual_for_install().map_err(|e| e.to_string())?;
+        if let Some(paths) = scope.dependencies(&tree) {
+            let selected = tree
+                .inventory
+                .iter()
+                .filter(|(loc, node)| {
+                    paths.contains(*loc)
+                        || node
+                            .target
+                            .as_deref()
+                            .is_some_and(|target| paths.contains(target))
+                })
+                .map(|(loc, _)| loc.to_owned())
+                .collect();
+            arb = arb.with_frozen_locations(selected);
+        }
     }
     let dry = cfg.get("dry-run") == Some("true");
     let actual = if dry && command == "ci" {
@@ -390,6 +422,9 @@ pub fn reify_quiet(
     }
     .map_err(|e| {
         if command == "ci" {
+            if e.code == "ENOTSUP" && remote_denied(cfg, &arb) {
+                return "EALLOWREMOTE: tarball outside selected registry".into();
+            }
             if e.code == "ENOTSUP"
                 && let Err(detail) = crate::utils::validate_lockfile::extension_state(&root, true)
             {
@@ -422,9 +457,10 @@ pub fn reify_quiet(
             .transpose()
             .map_err(|e| e.to_string())?;
         let omitted = |loc: &str| {
-            inert
-                .as_ref()
-                .is_some_and(|locations| locations.contains(loc))
+            arb.outside_selection(loc)
+                || inert
+                    .as_ref()
+                    .is_some_and(|locations| locations.contains(loc))
         };
         for (loc, n) in tree
             .inventory
@@ -467,6 +503,16 @@ pub fn reify_quiet(
             }
         }
     }
+    let audit = if !dry && command == "ci" {
+        super::audit::installation(cfg, &tree)
+    } else {
+        None
+    };
+    let audited = if audit.is_some() {
+        tree.inventory.iter().len()
+    } else {
+        0
+    };
     if json {
         let funding = if cfg.get("fund") == Some("false") {
             0
@@ -478,10 +524,11 @@ pub fn reify_quiet(
         add.reverse();
         change.reverse();
         remove.reverse();
-        println!(
-            "{}",
-            serde_json::json!({"add":add,"added":added,"audited":0,"change":change,"changed":changed,"funding":funding,"remove":remove,"removed":removed})
-        );
+        let mut result = serde_json::json!({"add":add,"added":added,"audited":audited,"change":change,"changed":changed,"funding":funding,"remove":remove,"removed":removed});
+        if let Some(metadata) = audit {
+            result["audit"] = metadata;
+        }
+        println!("{result}");
     } else {
         let parts: Vec<_> = [("added", added), ("removed", removed), ("changed", changed)]
             .into_iter()
@@ -493,7 +540,21 @@ pub fn reify_quiet(
             Some((last, [])) => last.clone(),
             Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
         };
-        println!("{summary} in {}ms", started.elapsed().as_millis());
+        if let Some(metadata) = audit {
+            let plural = if audited == 1 { "" } else { "s" };
+            println!(
+                "{summary}, and audited {audited} package{plural} in {}ms",
+                started.elapsed().as_millis()
+            );
+            if let Some(count) = metadata["vulnerabilities"]["total"].as_u64() {
+                println!(
+                    "found {count} vulnerabilit{}",
+                    if count == 1 { "y" } else { "ies" }
+                );
+            }
+        } else {
+            println!("{summary} in {}ms", started.elapsed().as_millis());
+        }
     }
     Ok(())
 }
@@ -533,4 +594,37 @@ pub fn options(
         run_root_scripts,
         no_bin_links: cfg.get("bin-links") == Some("false"),
     }
+}
+
+fn remote_denied(cfg: &modpkg_config::Config, arb: &Arborist) -> bool {
+    // A disallowed source takes precedence over a missing integrity in old locks.
+    if cfg.get("allow-remote") == Some("none")
+        && let Ok(tree) = arb.load_virtual_for_install()
+    {
+        for (_, node) in tree.inventory.iter() {
+            let Some(url) = node.package["resolved"]
+                .as_str()
+                .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+            else {
+                continue;
+            };
+            if node.edges_in.is_empty() {
+                continue;
+            }
+            let names = tree.registry_package_names(node);
+            if names.is_empty()
+                || names.iter().any(|name| {
+                    let registry = cfg.registry_for(name);
+                    let replace = cfg.get("replace-registry-host").unwrap_or("npmjs");
+                    !modpkg_arborist::registry_resolved::registry_resolved(url, registry, replace)
+                        .is_some_and(|target| {
+                            modpkg_npm_registry_fetch::in_registry(registry, &target)
+                        })
+                })
+            {
+                return true;
+            }
+        }
+    }
+    false
 }

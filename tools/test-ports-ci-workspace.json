@@ -1,0 +1,1 @@
+[["cli","test/lib/commands/ci.js",607,"should use --workspace flag","tests/ci.rs::ci_with_workspace_filter_cleans_unselected_packages"]]

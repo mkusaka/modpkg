@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/reify.js", 2396, "do not delete linked targets when link omitted", "tests/reify_links.rs::do_not_delete_linked_targets_when_link_omitted"],
+  ["arborist", "test/arborist/reify.js", 2639, "update a dep when the lockfile is lying about it", "tests/reify_links.rs::stale_installed_version_cannot_inherit_the_lock_version"],
+  ["arborist", "test/arborist/reify.js", 2690, "move aside symlink clutter", "tests/reify_links.rs::move_aside_symlink_clutter"],
+  ["arborist", "test/arborist/reify.js", 2844, "adding an unresolvable optional dep is OK", "tests/reify_links.rs::adding_an_unresolvable_optional_dep_is_ok"]
+]

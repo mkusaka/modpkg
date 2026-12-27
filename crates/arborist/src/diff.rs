@@ -1,5 +1,6 @@
 //! No-change branch of lib/diff.js. All ambiguous cases use staged reification.
-use crate::{Arborist, ReifyOptions, Tree};
+use crate::{Arborist, Flags, ReifyOptions, Tree};
+use indexmap::{IndexMap, IndexSet};
 use modpkg_bin_links::{bin_target, bins};
 use serde_json::Value;
 use std::{collections::HashSet, fs, path::Path};
@@ -14,11 +15,23 @@ pub(crate) fn same_declarations(a: &Value, b: &Value) -> bool {
 }
 
 impl Arborist {
-    pub(crate) fn unchanged(&self, ideal: &Tree, options: ReifyOptions) -> bool {
-        self.is_current(ideal, options) == Some(true)
+    pub(crate) fn unchanged(
+        &self,
+        ideal: &Tree,
+        options: ReifyOptions,
+        flags: &IndexMap<&str, Flags>,
+        inert: &IndexSet<String>,
+    ) -> bool {
+        self.is_current(ideal, options, flags, inert) == Some(true)
     }
 
-    fn is_current(&self, ideal: &Tree, options: ReifyOptions) -> Option<bool> {
+    fn is_current(
+        &self,
+        ideal: &Tree,
+        options: ReifyOptions,
+        flags: &IndexMap<&str, Flags>,
+        inert: &IndexSet<String>,
+    ) -> Option<bool> {
         let root = self.path.canonicalize().ok()?;
         let modules = root.join("node_modules");
         if !modules.symlink_metadata().ok()?.is_dir() {
@@ -48,19 +61,28 @@ impl Arborist {
         let cached: Value = serde_json::from_slice(&fs::read(hidden).ok()?).ok()?;
         // Resolved URLs, integrity and flags must agree independently of what
         // installed package.json files claim about their provenance.
-        if cached["packages"] != ideal.hidden_lockfile().ok()?["packages"]
+        if cached["packages"] != ideal.hidden_lockfile_for(flags, inert).ok()?["packages"]
             || cached["lockfileVersion"] != 3
         {
             return None;
         }
-        let actual = self.load_actual().ok()?;
-        if actual.inventory.iter().len() != ideal.inventory.iter().len() {
+        let actual = if inert.is_empty() {
+            self.load_actual()
+        } else {
+            // A file at an omitted package path still needs to be removed.
+            self.load_actual_for_diff()
+        }
+        .ok()?;
+        // Diff.calculate treats inert nodes as absent. Do not recompute
+        // flags on a pruned ideal tree: shared dev/optional paths still
+        // contribute to the metadata in the hidden lock.
+        if actual.inventory.iter().len() != ideal.inventory.iter().len().checked_sub(inert.len())? {
             return None;
         }
         let mut expected = HashSet::new();
         let mut bin_dirs = HashSet::from([modules.join(".bin")]);
         for (loc, node) in ideal.inventory.iter() {
-            if loc.is_empty() {
+            if loc.is_empty() || inert.contains(loc) {
                 continue;
             }
             let installed = actual.inventory.get(loc)?;

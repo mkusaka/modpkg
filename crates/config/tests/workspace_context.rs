@@ -38,7 +38,7 @@ fn load(root: &Path, cwd: &Path, args: &[(&str, &str)], exclude: Option<&Path>) 
 fn implicit_workspace() {
     let dir = fixture();
     let root = dir.path();
-    let member = root.join("workspaces/one");
+    let member = root.join("workspaces").join("one");
     for cwd in [&member, &member.join("src")] {
         let cfg = load(root, cwd, &[], None);
         assert_eq!(cfg.prefix(), Some(root));
@@ -53,7 +53,7 @@ fn implicit_workspace() {
 fn explicit_sibling() {
     let dir = fixture();
     let root = dir.path();
-    let member = root.join("workspaces/one");
+    let member = root.join("workspaces").join("one");
     let cfg = load(root, &member, &[("workspace", "../two")], None);
     assert_eq!(cfg.prefix(), Some(root));
     assert_eq!(cfg.get_all("workspace"), ["../two"]);
@@ -65,7 +65,7 @@ fn explicit_sibling() {
 fn ignored_workspace_config() {
     let dir = fixture();
     let root = dir.path();
-    let member = root.join("workspaces/three");
+    let member = root.join("workspaces").join("three");
     let cfg = load(root, &member, &[], None);
     assert_eq!(cfg.prefix(), Some(root));
     assert_eq!(cfg.get("tag"), Some("from-root"));
@@ -79,7 +79,7 @@ fn ignored_workspace_config() {
 fn skip_auto_detection() {
     let dir = fixture();
     let root = dir.path();
-    let member = root.join("workspaces/one");
+    let member = root.join("workspaces").join("one");
     for (args, exclude) in [
         (vec![("prefix", "./")], None),
         (vec![("workspaces", "false")], None),
@@ -100,7 +100,7 @@ fn skip_auto_detection() {
 fn invalid_intermediate_manifest() {
     let dir = fixture();
     let root = dir.path();
-    let member = root.join("workspaces/one");
+    let member = root.join("workspaces").join("one");
     fs::write(root.join("workspaces/package.json"), "not-json").unwrap();
     let cfg = load(root, &member, &[], None);
     assert_eq!(cfg.prefix(), Some(root));

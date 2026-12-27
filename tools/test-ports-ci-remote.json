@@ -1,0 +1,1 @@
+[["cli", "test/lib/commands/ci.js", 190, "allow-remote=none blocks same-host tarball outside registry path", "tests/ci.rs::remote_policy_rejects_sibling_before_integrity_validation"]]

@@ -1,0 +1,212 @@
+//! npm/cli workspaces/arborist/test/arborist/reify.js, links and stale installs.
+use modpkg_arborist::{Arborist, Error, Flags, Node, ReifyOptions};
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+fn write(path: &Path, pkg: Value) {
+    fs::create_dir_all(path).unwrap();
+    fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+}
+
+fn unpack(node: &Node, dest: &Path) -> Result<(), Error> {
+    write(dest, node.package.clone());
+    Ok(())
+}
+
+#[test]
+fn do_not_delete_linked_targets_when_link_omitted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let arb = Arborist::new(path);
+    let root = json!({"devDependencies":{"foo":"file:foo"},"dependencies":{"abbrev":""}});
+    write(path, root.clone());
+    write(
+        &path.join("foo"),
+        json!({"name":"foo","version":"1.2.3","dependencies":{"bar":"1.2.3"}}),
+    );
+    write(
+        &path.join("foo/node_modules/bar"),
+        json!({"name":"bar","version":"1.2.3"}),
+    );
+    write(
+        &path.join("node_modules/abbrev"),
+        json!({"name":"abbrev","version":"1.2.3"}),
+    );
+    fs::write(path.join("foo/index.js"), "original").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../foo", path.join("node_modules/foo")).unwrap();
+    let ideal=arb.build_ideal_tree_at(root,None,&[],|edge|{
+        Ok(json!({"name":edge.name,"version":"1.2.3","resolved":"https://example.org/package.tgz","integrity":"sha512-fixture"}))
+    }).unwrap();
+    let options = ReifyOptions {
+        omit: Flags {
+            dev: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let tree = arb.reify_tree(ideal, options, unpack).unwrap();
+    assert!(path.join("foo/node_modules/bar/package.json").is_file());
+    assert_eq!(
+        fs::read_to_string(path.join("foo/index.js")).unwrap(),
+        "original"
+    );
+    assert!(tree.inventory.get("foo").is_some());
+    assert!(tree.inventory.get("node_modules/foo").is_none());
+    assert!(!path.join("node_modules/foo").is_symlink());
+    let hidden: Value =
+        serde_json::from_slice(&fs::read(path.join("node_modules/.package-lock.json")).unwrap())
+            .unwrap();
+    assert_eq!(hidden["packages"]["foo"]["dev"], true);
+    assert!(hidden["packages"].get("node_modules/foo").is_none());
+}
+
+#[test]
+fn omitted_mocha_fixture_keeps_metadata_only_when_modules_exists() {
+    // Reduced from mocha's local @test/esm-only-loader dev dependency.
+    let target = "test/compiler-fixtures/esm-only-loader";
+    for exists in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let root = json!({"name":"mocha","devDependencies":{"@test/esm-only-loader":format!("./{target}")}});
+        write(path, root.clone());
+        write(
+            &path.join(target),
+            json!({"name":"@test/esm-only-loader","type":"module"}),
+        );
+        if exists {
+            fs::create_dir(path.join("node_modules")).unwrap();
+        }
+        let arb = Arborist::new(path);
+        let tree = arb
+            .build_ideal_tree_at(root, None, &[], |_| panic!())
+            .unwrap();
+        fs::write(
+            path.join("package-lock.json"),
+            tree.lockfile_v3().unwrap().to_string(),
+        )
+        .unwrap();
+        let options = ReifyOptions {
+            omit: Flags {
+                dev: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let installed = arb.reify_with_options(options, |_, _| panic!()).unwrap();
+        assert!(installed.inventory.get(target).is_some());
+        let hidden = path.join("node_modules/.package-lock.json");
+        assert_eq!(path.join("node_modules").exists(), exists);
+        assert_eq!(hidden.exists(), exists);
+        if exists {
+            let lock: Value = serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+            assert_eq!(
+                lock["packages"],
+                json!({(target):{"dev":true,"name":"@test/esm-only-loader"}})
+            );
+        }
+    }
+}
+
+fn abbrev() -> Value {
+    json!({"name":"abbrev","version":"1.1.1","resolved":"https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz","integrity":"sha512-fixture"})
+}
+
+#[test]
+fn stale_installed_version_cannot_inherit_the_lock_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let arb = Arborist::new(path);
+    let root = json!({"dependencies":{"abbrev":"1.1.1"}});
+    write(path, root.clone());
+    let mut locked = abbrev();
+    locked["dev"] = true.into();
+    fs::write(
+        path.join("package-lock.json"),
+        json!({
+            "lockfileVersion":2,"requires":true,"packages":{
+                "":{"devDependencies":{"abbrev":"1.1.1"}},
+                "node_modules/abbrev":locked
+            },
+            "dependencies":{"abbrev":locked}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    write(
+        &path.join("node_modules/abbrev"),
+        json!({"name":"abbrev","version":"1.1.0"}),
+    );
+    let lock = arb.load_virtual().unwrap();
+    let ideal = arb
+        .build_ideal_tree_at(root, Some(&lock), &[], |_| Ok(abbrev()))
+        .unwrap();
+    let (tree, reused) = arb
+        .reify_incremental(ideal, Default::default(), unpack)
+        .unwrap();
+    assert!(!reused);
+    assert_eq!(
+        tree.inventory
+            .get("node_modules/abbrev")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.1.1")
+    );
+    let disk: Value =
+        serde_json::from_slice(&fs::read(path.join("node_modules/abbrev/package.json")).unwrap())
+            .unwrap();
+    assert_eq!(disk["version"], "1.1.1");
+}
+
+#[cfg(unix)]
+#[test]
+fn move_aside_symlink_clutter() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let arb = Arborist::new(path);
+    let root = json!({"dependencies":{"abbrev":"latest"}});
+    write(path, root.clone());
+    let original = json!({"name":"ABBREV","version":"1.0.0"});
+    write(&path.join("target"), original.clone());
+    fs::write(path.join("target/file"), "do not delete me please").unwrap();
+    fs::create_dir(path.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("../target", path.join("node_modules/ABBREV")).unwrap();
+    let ideal = arb
+        .build_ideal_tree_at(root, None, &[], |_| Ok(abbrev()))
+        .unwrap();
+    arb.reify_incremental(ideal, Default::default(), unpack)
+        .unwrap();
+    let dest = path.join("node_modules/abbrev");
+    assert!(dest.symlink_metadata().unwrap().is_dir());
+    assert!(!path.join("node_modules/ABBREV").is_symlink());
+    assert_eq!(
+        fs::read_to_string(path.join("target/file")).unwrap(),
+        "do not delete me please"
+    );
+    let before: Value =
+        serde_json::from_slice(&fs::read(path.join("target/package.json")).unwrap()).unwrap();
+    assert_eq!(before, original);
+    let after: Value =
+        serde_json::from_slice(&fs::read(dest.join("package.json")).unwrap()).unwrap();
+    assert_eq!(after["name"], "abbrev");
+    assert_eq!(after["version"], "1.1.1");
+}
+
+#[test]
+fn adding_an_unresolvable_optional_dep_is_ok() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let arb = Arborist::new(path);
+    let root = json!({"optionalDependencies":{"abbrev":"999999"}});
+    write(path, root.clone());
+    let ideal = arb
+        .build_ideal_tree_at(root, None, &["abbrev".into()], |_| {
+            Err(Error::new("ETARGET", "no matching version"))
+        })
+        .unwrap();
+    let tree = arb
+        .reify_tree(ideal, Default::default(), |_, _| panic!())
+        .unwrap();
+    assert_eq!(tree.inventory.iter().count(), 1);
+}

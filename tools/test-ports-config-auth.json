@@ -1,0 +1,8 @@
+[
+  ["config", "test/index.js", 1208, "nerf-darted email still loads", "tests/auth_repair.rs::preserve_scoped_email"],
+  ["config", "test/index.js", 1243, "repair() with no args validates and fixes auth problems", "tests/auth_repair.rs::invalid_auth"],
+  ["config", "test/index.js", 1270, "repair() migrates top-level email to nerfdart form", "tests/auth_repair.rs::move_email"],
+  ["config", "test/index.js", 1301, "repair() migrates certfile+keyfile pair to nerfdart form", "tests/auth_repair.rs::move_pair"],
+  ["config", "test/index.js", 1334, "repair() drops orphan certfile (no matching keyfile)", "tests/auth_repair.rs::drop_orphan"],
+  ["config", "test/index.js", 1361, "repair() preserves existing scoped destination on collision", "tests/auth_repair.rs::scoped_destination_wins"]
+]

@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/reify.js", 241, "malformed package.json should not be overwritten", "tests/reify_fixtures.rs::malformed_manifest_is_not_overwritten"],
+  ["arborist", "test/arborist/reify.js", 407, "omit optional dep", "tests/reify_fixtures.rs::optional_development_dependency_stays_in_public_lock"],
+  ["arborist", "test/arborist/reify.js", 436, "omit reports no diff on second run", "tests/reify_fixtures.rs::omit_reports_no_diff_on_second_run"],
+  ["arborist", "test/arborist/reify.js", 493, "do not install optional deps with mismatched platform specifications", "tests/reify_fixtures.rs::platform_specification"],
+  ["arborist", "test/arborist/reify.js", 515, "fail to install deps with mismatched platform specifications", "tests/reify_fixtures.rs::platform_specification"],
+  ["arborist", "test/arborist/reify.js", 736, "failure to fetch prod dep is failure", "tests/reify_fixtures.rs::prod_dep_tgz_missing"],
+  ["arborist", "test/arborist/reify.js", 1641, "modules bundled by the root should be installed", "tests/reify_fixtures.rs::root_bundler_installs_its_declared_archive"]
+]

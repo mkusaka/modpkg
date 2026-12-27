@@ -186,6 +186,10 @@ impl Selection {
 }
 
 impl Scope {
+    pub fn filtered(&self) -> bool {
+        !self.enabled || !self.names.is_empty()
+    }
+
     pub fn accepts(&self, edge: &modpkg_arborist::Edge) -> bool {
         if !edge.from.is_empty() {
             return true;

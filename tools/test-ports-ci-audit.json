@@ -1,0 +1,5 @@
+[
+  ["cli","test/lib/commands/ci.js",74,"reifies, audits, removes node_modules","tests/ci.rs::reifies_audits_and_cleans"],
+  ["cli","test/lib/commands/ci.js",97,"reifies, audits, removes node_modules on repeat run","tests/ci.rs::repeat_reifies_audits_and_cleans"],
+  ["cli","test/lib/commands/ci.js",162,"--no-audit and --ignore-scripts","tests/ci.rs::no_audit_and_ignore_scripts"]
+]

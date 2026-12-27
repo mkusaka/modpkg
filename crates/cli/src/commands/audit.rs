@@ -125,3 +125,21 @@ fn query(cfg: &modpkg_config::Config, report: &AuditReport<'_>) -> Result<Value,
     };
     Ok(bulk)
 }
+
+// Advisory failures are nonfatal during reification. Report a count only
+// after a registry response was successfully interpreted.
+pub(super) fn installation(
+    cfg: &modpkg_config::Config,
+    tree: &modpkg_arborist::Tree,
+) -> Option<Value> {
+    if cfg.offline()
+        || cfg.get("audit") != Some("true")
+        || cfg.source("audit") == Some(modpkg_config::Source::Default)
+    {
+        return None;
+    }
+    let report = AuditReport::new(tree, cfg.get_all("omit"));
+    let bulk = query(cfg, &report).ok()?;
+    let (data, _) = report.report(&bulk, 0).ok()?;
+    Some(data["metadata"].clone())
+}

@@ -164,12 +164,14 @@ impl Tree {
             // Node.shouldOmit requires the physical top to be the root
             // or a workspace identified by its manifest's package name.
             // map-workspaces can still create links for unnamed directories.
+            // A local directory is a separate filesystem root. Omit its
+            // node_modules link without deleting its target or metadata.
             let omit = flags[location].should_omit(options.omit);
             if omit
                 && (location.starts_with("node_modules/")
                     || location
                         .split_once("/node_modules/")
-                        .is_none_or(|(top, _)| {
+                        .is_some_and(|(top, _)| {
                             self.inventory.get(top).is_some_and(|n| !n.unnamed_local)
                         }))
             {
@@ -730,8 +732,22 @@ impl Arborist {
         );
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = tree.inert_with_flags(options, &flags)?;
+        if !incremental && self.frozen_locations.is_some() {
+            inert.extend(
+                tree.inventory
+                    .iter()
+                    .filter(|(loc, _)| self.outside_selection(loc))
+                    .map(|(loc, _)| loc.to_owned()),
+            );
+        }
         self.root_script(&tree, "preinstall", options)?;
-        if incremental && inert.is_empty() && self.unchanged(&tree, options) {
+        if incremental && self.unchanged(&tree, options, &flags, &inert) {
+            if !inert.is_empty() {
+                for location in &inert {
+                    tree.inventory.delete(location);
+                }
+                tree.resolve_edges();
+            }
             // A manually created empty directory may have no cached tree.
             // Keep unrelated files in place and create only the cache.
             let modules = self.path.join("node_modules");
@@ -980,7 +996,7 @@ impl Arborist {
         // publishing the empty staging directory on a dependency-free CI.
         // A failed optional extraction still created node_modules in npm.
         if !attempted_extraction
-            && tree.inventory.iter().len() == 1
+            && tree.inventory.iter().all(|(_, node)| node.is_top())
             && self
                 .path
                 .join("node_modules")
