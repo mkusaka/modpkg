@@ -52,4 +52,5 @@ pub mod audit_report;
 mod deepest_nesting_target;
 pub mod override_set;
 mod patch;
+pub use patch::apply as apply_patch_to_dir;
 pub mod patched_dependencies;

@@ -276,17 +276,26 @@ fn workspace(
     Ok(failed)
 }
 fn fetch_packument(cfg: &modpkg_config::Config, n: &PackageSpec) -> Result<Value, String> {
-    let (mut manifest, resolved) = match n.kind {
-        Kind::Git => {
-            let doc = modpkg_pacote::git::manifest(cfg, n)?;
-            let resolved = doc["resolved"]
-                .as_str()
-                .ok_or("Invalid Git manifest")?
-                .to_string();
-            (doc, resolved)
+    use modpkg_pacote::{dir::DirFetcher, fetcher::Fetcher, git::GitFetcher};
+    let tag = cfg.get("tag").unwrap_or("latest");
+    match Fetcher::get(n) {
+        Fetcher::Git(spec) => GitFetcher::new(cfg, spec)?.packument(tag),
+        Fetcher::File(spec) => {
+            if cfg.get("allow-file") == Some("none") {
+                return Err(
+                    "EALLOWFILE: Fetching packages of type \"file\" have been disabled".into(),
+                );
+            }
+            modpkg_pacote::file::FileFetcher::open(
+                Path::new("."),
+                &spec.raw_spec,
+                &cfg.cache(),
+                false,
+            )?
+            .packument(tag)
         }
-        Kind::Directory => {
-            let dir = Path::new(n.fetch_spec.as_deref().ok_or("Missing directory")?);
+        Fetcher::Directory(spec) => {
+            let dir = Path::new(spec.fetch_spec.as_deref().ok_or("Missing directory")?);
             if !dir
                 .join("package.json")
                 .symlink_metadata()
@@ -294,27 +303,28 @@ fn fetch_packument(cfg: &modpkg_config::Config, n: &PackageSpec) -> Result<Value
             {
                 return Err("ENOENT: expected a regular package.json".into());
             }
-            (PackageJson::load(dir)?.content, dir.display().to_string())
+            let from = spec.save_spec.as_deref().unwrap_or(&spec.raw_spec);
+            DirFetcher::open(dir, from, Default::default())
+                .map_err(|e| e.to_string())?
+                .packument(tag)
         }
-        Kind::Version | Kind::Tag | Kind::Range => {
-            let name = n.name.as_deref().ok_or("EUSAGE: expected package name")?;
+        Fetcher::Registry(spec) => {
+            let name = spec
+                .name
+                .as_deref()
+                .ok_or("EUSAGE: expected package name")?;
             let url = super::ping::endpoint(
                 cfg.registry_for(name),
-                n.escaped_name.as_deref().ok_or("invalid registry name")?,
+                spec.escaped_name
+                    .as_deref()
+                    .ok_or("invalid registry name")?,
             )?;
-            return modpkg_pacote::registry::packument(url.as_str(), cfg);
+            modpkg_pacote::registry::packument(url.as_str(), cfg)
         }
-        _ => return Err("ENOTSUP: expected a registry, directory or Git package".into()),
-    };
-    let version = manifest["version"]
-        .as_str()
-        .ok_or("Missing package version")?
-        .to_string();
-    manifest["dist"] = serde_json::json!({"tarball":format!("file:{resolved}")});
-    let tag = cfg.get("tag").unwrap_or("latest");
-    Ok(
-        serde_json::json!({"name":manifest["name"],"dist-tags":{(tag):version},"versions":{(version):manifest}}),
-    )
+        Fetcher::Remote(_) => {
+            Err("ENOTSUP: expected a registry, file, directory or Git package".into())
+        }
+    }
 }
 
 fn render(

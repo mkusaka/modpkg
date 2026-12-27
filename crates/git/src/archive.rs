@@ -7,17 +7,42 @@ use std::io::{Error, ErrorKind, Read, Result};
 use std::process::Stdio;
 
 pub fn archive(remote: &str, sha: &str, offline: bool) -> Result<Vec<u8>> {
+    archive_tree(remote, sha, offline, None)
+}
+
+/// Restrict the archive to a tree inside a verified commit. The directory is
+/// a literal repo-relative path, never a Git pathspec or external filename.
+pub fn archive_tree(
+    remote: &str,
+    sha: &str,
+    offline: bool,
+    subdir: Option<&str>,
+) -> Result<Vec<u8>> {
+    let tree = match subdir {
+        None => format!("{sha}^{{tree}}"),
+        Some(path) => {
+            if path.contains([':', '\\'])
+                || path.chars().any(char::is_control)
+                || path.split('/').any(|part| {
+                    matches!(part, "" | "." | "..")
+                        || part.eq_ignore_ascii_case(".git")
+                        || part.eq_ignore_ascii_case("node_modules")
+                })
+            {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "EINVALIDGIT: invalid git subdirectory",
+                ));
+            }
+            format!("{sha}:{path}")
+        }
+    };
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir()?;
     fetch(dir.path(), &url, sha, true)?;
     // A tree object avoids the commit-specific global PAX header.
     let mut child = git(dir.path(), &url)
-        .args([
-            "archive",
-            "--format=tar",
-            "--prefix=package/",
-            &format!("{sha}^{{tree}}"),
-        ])
+        .args(["archive", "--format=tar", "--prefix=package/", &tree])
         .stdout(Stdio::piped())
         .spawn()?;
     const LIMIT: u64 = 1024 * 1024 * 1024;

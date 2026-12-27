@@ -257,11 +257,20 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     } else {
         Default::default()
     };
-    let scope = (run_root && !members.is_empty()).then(|| selection.scope(args));
+    let scope = (!members.is_empty()).then(|| selection.scope(args));
     let reify = |cfg: &modpkg_config::Config, ideal, run_scripts, command: &str| {
         super::ci::reify_selected(cfg, ideal, run_scripts, false, command, scope)
     };
+    let include_root = selection
+        .targets
+        .iter()
+        .any(|(_, dir)| Some(dir) == selection.workspace_prefix.as_ref());
     let mut arb = Arborist::new(".")
+        .with_allow_unused_patches(
+            cfg.source("allow-unused-patches") == Some(modpkg_config::Source::Cli)
+                && cfg.get("allow-unused-patches") == Some("true"),
+        )
+        .with_workspace_root(include_root)
         .with_save(persist || !run_root)
         .with_install_strategy(super::ci::strategy(&cfg)?)
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
@@ -336,10 +345,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
             if !location.is_empty()
                 && cmd == "install"
-                && matches!(
-                    arg.kind,
-                    Kind::File | Kind::Directory | Kind::Git | Kind::Remote
-                )
+                && matches!(arg.kind, Kind::File | Kind::Git | Kind::Remote)
             {
                 return Err(
                     "ENOTSUP: workspace edits require registry or workspace package names".into(),
@@ -403,7 +409,36 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 let name = manifest["name"]
                     .as_str()
                     .ok_or("Missing name in local package")?;
-                save_dep(&mut root, name, format!("file:{target}").into(), requested);
+                let relative = if location.is_empty() {
+                    target
+                } else {
+                    let member = members
+                        .get(name)
+                        .ok_or("ENOTSUP: directory edits require a workspace target")?;
+                    if member.canonicalize().map_err(|e| e.to_string())? != project.join(&target)
+                        || location == target
+                    {
+                        return Err("EINVALIDLOCATION: expected another declared workspace".into());
+                    }
+                    // Both locations are canonical project-relative paths.
+                    // Write a portable file: request relative to the consumer.
+                    let common = location
+                        .split('/')
+                        .zip(target.split('/'))
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    let parents = location.split('/').skip(common).map(|_| "..");
+                    parents
+                        .chain(target.split('/').skip(common))
+                        .collect::<Vec<_>>()
+                        .join("/")
+                };
+                save_dep(
+                    &mut root,
+                    name,
+                    format!("file:{relative}").into(),
+                    requested,
+                );
                 continue;
             }
             let name = arg.name.ok_or("EUSAGE: expected package name")?;

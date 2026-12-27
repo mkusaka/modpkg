@@ -148,7 +148,7 @@ fn hunks(lines: &[&str], i: &mut usize, source: &str) -> Result<String, Error> {
     Ok(output)
 }
 
-pub(crate) fn apply(root: &Path, diff: &str) -> Result<(), Error> {
+pub fn apply(root: &Path, diff: &str) -> Result<(), Error> {
     if diff.contains('\0') {
         return Err(failed("Binary diff unsupported"));
     }

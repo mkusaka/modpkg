@@ -40,6 +40,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "json"
                     | "strict-allow-scripts"
                     | "package-lock"
+                    | "allow-unused-patches"
                     | "dangerously-allow-all-scripts"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
@@ -172,13 +173,7 @@ pub(super) fn registry_download(
     url: &str,
     sri: &str,
 ) -> std::io::Result<(String, Vec<u8>)> {
-    let registry = cfg.registry_for(name);
-    let replacement = cfg.get("replace-registry-host").unwrap_or("npmjs");
-    let resolved =
-        modpkg_arborist::registry_resolved::registry_resolved(url, registry, replacement)
-            .ok_or_else(|| std::io::Error::other("ERESOLVED: invalid tarball URL"))?;
-    let bytes = modpkg_pacote::remote::registry_tarball(cfg, registry, &resolved, sri)?;
-    Ok((resolved, bytes))
+    modpkg_pacote::remote::registry_download(cfg, cfg.registry_for(name), url, sri)
 }
 pub(super) fn extract_node(
     cfg: &modpkg_config::Config,
@@ -354,6 +349,10 @@ pub(super) fn script_arborist(
     let bypass = cfg.source("dangerously-allow-all-scripts") == Some(modpkg_config::Source::Cli)
         && cfg.get("dangerously-allow-all-scripts") == Some("true");
     Ok(Arborist::new(".")
+        .with_allow_unused_patches(
+            cfg.source("allow-unused-patches") == Some(modpkg_config::Source::Cli)
+                && cfg.get("allow-unused-patches") == Some("true"),
+        )
         .with_allow_all_scripts(bypass)
         .with_script_options(env, shell, cfg.get("foreground-scripts") == Some("true")))
 }
@@ -401,6 +400,16 @@ pub(super) fn reify_selected(
     } else if ideal.is_some() && cfg.get("allow-directory") == Some("root") {
         arb = arb.with_root_directories(ideal.as_ref());
     }
+    let dry = cfg.get("dry-run") == Some("true");
+    let actual = if dry && command == "ci" {
+        arb.load_actual_for_diff()
+            .map(Some)
+            .map_err(|e| e.to_string())?
+    } else if ideal.is_some() {
+        arb.load_actual().ok()
+    } else {
+        None
+    };
     if let Some(scope) = scope.filter(|scope| scope.filtered()) {
         let frozen;
         let tree = if let Some(tree) = &ideal {
@@ -410,7 +419,7 @@ pub(super) fn reify_selected(
             &frozen
         };
         if let Some(paths) = scope.dependencies(tree) {
-            let selected = tree
+            let mut selected: std::collections::HashSet<String> = tree
                 .inventory
                 .iter()
                 .filter(|(loc, node)| {
@@ -422,19 +431,22 @@ pub(super) fn reify_selected(
                 })
                 .map(|(loc, _)| loc.to_owned())
                 .collect();
+            // A removed requirement is no longer reachable in the new
+            // graph. Include the old closure's vanished locations in the
+            // diff, but leave any surviving unselected consumers alone.
+            if ideal.is_some()
+                && let Some(previous) = &actual
+                && let Some(old) = scope.dependencies(previous)
+            {
+                selected.extend(
+                    old.into_iter()
+                        .filter(|loc| tree.inventory.get(loc).is_none())
+                        .map(str::to_owned),
+                );
+            }
             arb = arb.with_frozen_locations(selected);
         }
     }
-    let dry = cfg.get("dry-run") == Some("true");
-    let actual = if dry && command == "ci" {
-        arb.load_actual_for_diff()
-            .map(Some)
-            .map_err(|e| e.to_string())?
-    } else if ideal.is_some() {
-        arb.load_actual().ok()
-    } else {
-        None
-    };
     if run_root_scripts
         && command == "install"
         && cfg.get("package-lock") == Some("false")
@@ -541,7 +553,7 @@ pub(super) fn reify_selected(
             for (loc, node) in old.inventory.iter() {
                 // Unlike ci, a workspace install keeps the existing payload
                 // outside its selection even though it is not reified.
-                if command == "install" && arb.outside_selection(loc) {
+                if command != "ci" && arb.outside_selection(loc) {
                     continue;
                 }
                 if (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))

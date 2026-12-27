@@ -28,8 +28,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "patch",
-        "add <package> | commit <directory> | ls | rm <selector>",
-        "Edit or inspect registry text patches. Commit and removal update the installation.",
+        "add <package> | commit <directory> | update <selector> [--to version] | ls | rm <selector>",
+        "Edit or inspect registry text patches. Update rebases onto a new version without changing node_modules.",
     ),
     ("ll", "[package...]", "Show the detailed dependency tree."),
     (
@@ -168,8 +168,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "publish",
-        "[directory|tarball] (--dry-run | --registry url) [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
-        "Preview a package or upload one local package to an explicit registry. Directory previews run lifecycle scripts unless disabled. Tarballs skip all hooks. Workspace support is limited to dry runs.",
+        "[directory|tarball] [--workspaces | -w name] (--dry-run | --registry url) [--tag name] [--access public|restricted] [--ignore-scripts] [--json]",
+        "Preview a package or upload to an explicit registry. Directory previews run lifecycle scripts unless disabled. Tarballs skip all hooks. Workspace uploads skip private packages and run sequentially. Earlier uploads remain published if a later one fails.",
     ),
     (
         "pack",

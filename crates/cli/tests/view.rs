@@ -475,3 +475,101 @@ fn offline_search_is_bound_to_registry_query_and_cache_policy() {
         assert!(!invoke(d, &["search", "demo", "--offline"]).status.success());
     }
 }
+
+#[test]
+fn local_directory_and_git_subdir_packuments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = root.join("src");
+    let child = source.join("packages/child");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"root","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"fixture-child","version":"2.0.0","description":"from the subdirectory"}"#,
+    )
+    .unwrap();
+    for args in [
+        &["init", "--quiet", "--template="][..],
+        &["add", "."],
+        &["commit", "-qm", "fixture"],
+    ] {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .current_dir(&source)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("empty"))
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let git = format!(
+        "git+{}#HEAD::path:packages/child",
+        url::Url::from_file_path(&source).unwrap()
+    );
+    for (raw, allow, deny) in [
+        (git.as_str(), "--allow-git=root", "--allow-git=none"),
+        (
+            "./src/packages/child",
+            "--allow-directory=all",
+            "--allow-directory=none",
+        ),
+    ] {
+        let out = invoke(root, &["view", raw, "description", "--offline", allow]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            "from the subdirectory"
+        );
+        let denied = invoke(root, &["view", raw, "description", "--offline", deny]);
+        assert!(!denied.status.success(), "{denied:?}");
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains("EALLOW"),
+            "{denied:?}"
+        );
+    }
+}
+
+#[test]
+fn local_file_view_applies_npm_version_projection() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("package.tgz"),
+        include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz"),
+    )
+    .unwrap();
+    // npm 12 view treats raw file specs as the version selector. The
+    // archive is readable, but no version matches "./package.tgz".
+    for (mode, code) in [("root", "E404"), ("all", "E404"), ("none", "EALLOWFILE")] {
+        let out = invoke(
+            tmp.path(),
+            &[
+                "view",
+                "./package.tgz",
+                "name",
+                "--offline",
+                &format!("--allow-file={mode}"),
+            ],
+        );
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(code),
+            "{out:?}"
+        );
+    }
+}

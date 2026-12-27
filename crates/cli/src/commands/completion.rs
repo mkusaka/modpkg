@@ -67,6 +67,14 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let cmd = previous
             .get(1)
             .and_then(|s| crate::utils::cmd_list::deref(s));
+        if cmd == Some("patch") {
+            for word in ["add", "commit", "update", "ls", "rm"] {
+                if word.starts_with(prefix) {
+                    println!("{word}");
+                }
+            }
+            return Ok(());
+        }
         if cmd == Some("audit") {
             candidates.extend(["fix", "signatures"].map(String::from));
         }

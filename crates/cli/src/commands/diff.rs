@@ -75,17 +75,14 @@ pub fn diff(args: &[String]) -> Result<(), String> {
     let (config, _) = super::config::parse_options(&registry_args)?;
     for (_, root) in selection.targets {
         let text = diff_with_registry(&specs, &root, &opts, |name, request| {
-            let manifest = modpkg_pacote::registry::manifest(&config, name, request)?;
-            let url = manifest["resolved"]
-                .as_str()
-                .ok_or("Missing registry tarball URL")?;
-            let sri = manifest["integrity"].as_str().ok_or("Missing integrity")?;
-            let version = manifest["version"]
+            let mut fetcher =
+                modpkg_pacote::registry::RegistryFetcher::new(&config, name, request, None)?
+                    .with_full_metadata();
+            let version = fetcher.manifest()?["version"]
                 .as_str()
                 .ok_or("Missing version")?
                 .to_owned();
-            let (_, bytes) =
-                super::ci::registry_download(&config, name, url, sri).map_err(|e| e.to_string())?;
+            let bytes = fetcher.tarball()?;
             Ok(RegistryTarball { version, bytes })
         })?;
         if !text.is_empty() {

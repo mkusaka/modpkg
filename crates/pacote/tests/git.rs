@@ -165,3 +165,191 @@ fn github_ssh_lock_requires_exact_origin_and_commit() {
         assert!(!matches_origin(&request, &invalid), "{invalid}");
     }
 }
+
+// npm/pacote test/git.js. Use only temporary local repositories instead of
+// running git-daemon. Hosted coordinates below are formatting inputs only.
+use modpkg_pacote::git::GitFetcher;
+#[test]
+fn git_subdir_extraction() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let url = local(d);
+    let sub = d.join("packages/subpkg");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(
+        sub.join("package.json"),
+        r#"{"name":"sub-package","version":"1.0.0","description":"package in subdirectory"}"#,
+    )
+    .unwrap();
+    fs::write(sub.join("index.js"), "console.log('subpkg')").unwrap();
+    git(d, &["add", "packages"]);
+    let sha = commit(d, r#"{"name":"root-package","version":"1.0.0"}"#);
+    let cfg = Config::default();
+    let input = spec(&format!("{url}#HEAD::path:packages/subpkg"));
+    let mut fetcher = GitFetcher::new(&cfg, &input).unwrap();
+    assert_eq!(fetcher.resolved_sha(), None);
+    let out = tempfile::tempdir().unwrap();
+    fetcher.extract(out.path()).unwrap();
+    assert_eq!(fetcher.resolved_sha(), Some(sha.as_str()));
+    let pkg = fetcher.manifest().unwrap();
+    assert_eq!(pkg["name"], "sub-package");
+    assert_eq!(pkg["version"], "1.0.0");
+    assert_eq!(pkg["description"], "package in subdirectory");
+    assert!(out.path().join("index.js").is_file());
+    assert!(out.path().join("package.json").is_file());
+    assert!(!out.path().join("packages").exists());
+    assert!(!matches_origin(&input, &format!("{url}#{sha}")));
+    for path in [
+        "../outside",
+        "/absolute",
+        "packages//subpkg",
+        "./packages",
+        ".git",
+        "node_modules/other",
+        "packages\\subpkg",
+        "packages:subpkg",
+    ] {
+        let pin = spec(&format!("{url}#{sha}::path:{path}"));
+        let result = GitFetcher::new(&cfg, &pin).and_then(|mut f| f.manifest().map(|_| ()));
+        assert!(
+            matches!(&result,Err(error) if error.starts_with("EINVALIDGIT")),
+            "{path}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn explicit_ignore_scripts_skips_git_preparation() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let url = local(d);
+    let opts = std::collections::BTreeMap::from([("ignore-scripts".into(), "true".into())]);
+    let cfg = Config::load_from(d, &Default::default(), &opts, None).unwrap();
+    let script =
+        r#"{"name":"example","version":"1.0.0","scripts":{"install":"echo prepared > foo"}}"#;
+    fs::create_dir(d.join("a")).unwrap();
+    fs::write(
+        d.join("a/package.json"),
+        r#"{"name":"a","version":"1.0.0","scripts":{"prepare":"echo prepared > foo"}}"#,
+    )
+    .unwrap();
+    git(d, &["add", "a"]);
+    for pkg in [
+        script,
+        r#"{"name":"example","version":"1.0.0","workspaces":["a"]}"#,
+    ] {
+        let sha = commit(d, pkg);
+        let input = spec(&format!("{url}#{sha}"));
+        let mut fetcher = GitFetcher::new(&cfg, &input).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        fetcher.extract(out.path()).unwrap();
+        for file in ["foo", "a/foo"] {
+            assert_eq!(
+                out.path().join(file).metadata().unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+        assert!(out.path().join("a/package.json").is_file());
+        assert!(
+            manifest(&Config::default(), &input)
+                .unwrap_err()
+                .starts_with("ENOTSUP")
+        );
+    }
+}
+
+#[test]
+fn integrity_is_not_applied_to_git() {
+    let temp = tempfile::tempdir().unwrap();
+    let url = local(temp.path());
+    let sha = commit(
+        temp.path(),
+        r#"{"name":"repo","version":"1.0.0","_integrity":"untrusted"}"#,
+    );
+    let cfg = Config::default();
+    let resolved = format!("{url}#{sha}");
+    let mut warned = false;
+    let mut fetcher = GitFetcher::new(&cfg, &spec(&resolved))
+        .unwrap()
+        .with_integrity(Some("sha512-beeffeed"), |level, message| {
+            warned = true;
+            assert_eq!(level, "warn");
+            assert!(message.starts_with("skipping integrity check for"));
+        });
+    assert!(warned);
+    let package = fetcher.manifest().unwrap();
+    assert_eq!(package["_id"], "repo@1.0.0");
+    assert!(package.get("_integrity").is_none());
+    assert_eq!(package["_resolved"], resolved);
+}
+
+#[test]
+fn pinned_sha_formats() {
+    let cfg = Config::default();
+    for sha in [
+        "0d7bd85a85fa2571fa532d2fc842ed099b236ad2",
+        "8e3a9b3579ab330238c06b761e7f1b5dc5b4ac6e5a96da4dd2fb3b7411009df8",
+    ] {
+        let input = spec(&format!("git+https://example.invalid/repo#{sha}"));
+        let fetcher = GitFetcher::new(&cfg, &input).unwrap();
+        assert_eq!(fetcher.resolved_sha(), Some(sha));
+    }
+}
+
+#[test]
+fn missing_branch_pathspec_error() {
+    let temp = tempfile::tempdir().unwrap();
+    let url = local(temp.path());
+    commit(temp.path(), r#"{"name":"repo","version":"1.0.0"}"#);
+    let cfg = Config::default();
+    let input = spec(&format!("{url}#this-branch-does-not-exist"));
+    let mut fetcher = GitFetcher::new(&cfg, &input).unwrap();
+    assert!(fetcher.resolve().unwrap_err().starts_with("EGITPATHSPEC"));
+    assert!(fetcher.manifest().unwrap_err().starts_with("EGITPATHSPEC"));
+}
+
+#[test]
+fn repo_url_rendering() {
+    let ssh = "git+ssh://git@github.com/isaacs/abbrev-js";
+    let https = "git+https://github.com/isaacs/abbrev-js";
+    let auth = "git+https://user:pass@github.com/isaacs/abbrev-js";
+    for (raw, want) in [
+        ("github:isaacs/abbrev-js", ssh),
+        (auth, auth),
+        (https, https),
+        (ssh, ssh),
+        ("git://github.com/isaacs/abbrev-js", ssh),
+    ] {
+        let host = modpkg_hosted_git_info::from_url(raw).unwrap();
+        assert_eq!(modpkg_pacote::git::repo_url(&host), format!("{want}.git"));
+    }
+}
+
+#[test]
+fn replace_committish() {
+    let scp = "git+ssh://git@some-host:user/repo";
+    let ssh = "git+ssh://git@some-host/user/repo";
+    let short = "github:user/repo";
+    for (raw, want) in [
+        (scp, scp),
+        (ssh, ssh),
+        (short, short),
+        (
+            "git+https://git@github.com/user/repo",
+            "https://git@github.com/user/repo.git",
+        ),
+        (
+            "git+https://github.com/user/repo",
+            "https://github.com/user/repo.git",
+        ),
+        ("git+ssh://git@github.com/user/repo", short),
+        ("git+ssh://git@github.com:user/repo", short),
+    ] {
+        for suffix in ["", "#othersha", "#othersha#otherothersha"] {
+            assert_eq!(
+                modpkg_pacote::git::add_git_sha(&format!("{raw}{suffix}"), "sha"),
+                format!("{want}#sha")
+            );
+        }
+    }
+}

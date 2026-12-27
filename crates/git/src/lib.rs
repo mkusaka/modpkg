@@ -4,7 +4,7 @@ mod revs;
 pub use lines_to_revs::{RevDoc, Revs, lines_to_revs, valid_sha};
 pub use revs::{revs, validate_remote};
 mod archive;
-pub use archive::{archive, checkout};
+pub use archive::{archive, archive_tree, checkout};
 mod errors;
 mod local;
 pub use errors::{GitError, GitFailure};

@@ -1542,3 +1542,171 @@ fn selected_workspace_never_copies_via_escaping_symlink() {
         "original"
     );
 }
+
+fn editable_members() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    for name in ["a", "b", "c"] {
+        let member = root.join("packages").join(name);
+        fs::create_dir_all(&member).unwrap();
+        fs::write(
+            member.join("package.json"),
+            json!({"name":name,"version":"1.2.3"}).to_string(),
+        )
+        .unwrap();
+    }
+    tmp
+}
+
+#[test]
+fn workspace_directory_argument_is_saved_relative_to_consumer() {
+    let tmp = editable_members();
+    let root = tmp.path();
+    let untouched = fs::read(root.join("packages/b/package.json")).unwrap();
+    invoke(
+        root,
+        &["install", "./packages/a", "--workspace=c", "--no-audit"],
+    );
+    assert_eq!(
+        read(root, "packages/c/package.json")["dependencies"]["a"],
+        "file:../a"
+    );
+    assert_eq!(
+        read(root, "package-lock.json")["packages"]["packages/c"]["dependencies"]["a"],
+        "file:../a"
+    );
+    assert!(root.join("node_modules/a/package.json").is_file());
+    assert!(root.join("node_modules/c/package.json").is_file());
+    assert!(!root.join("node_modules/b").exists());
+    invoke(root, &["remove", "a", "--workspace=c", "--no-audit"]);
+    assert!(
+        read(root, "packages/c/package.json")
+            .get("dependencies")
+            .is_none()
+    );
+    assert_eq!(
+        fs::read(root.join("packages/b/package.json")).unwrap(),
+        untouched
+    );
+    assert!(root.join("node_modules/a/package.json").is_file());
+    assert!(!root.join("node_modules/b").exists());
+}
+
+#[test]
+fn workspace_mutations_preserve_unselected_and_remove_only_orphans() {
+    let tmp = editable_members();
+    let root = tmp.path();
+    let first = cached_package(root, "demo", json!({"version":"1.0.0"}));
+    seed_peer_packument(root, "demo", std::slice::from_ref(&first));
+    let mut original = Vec::new();
+    for file in [
+        "package.json",
+        "packages/b/package.json",
+        "packages/c/package.json",
+    ] {
+        original.push((file, fs::read(root.join(file)).unwrap()));
+    }
+    let other = root.join("node_modules/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(
+        other.join("package.json"),
+        r#"{"name":"other","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(other.join("dirty"), "keep").unwrap();
+    let run = |cmd: &str| {
+        let report = invoke(
+            root,
+            &[
+                cmd,
+                "demo",
+                "--workspace=a",
+                "--registry=https://registry.npmjs.org/",
+                "--no-audit",
+            ],
+        );
+        assert_eq!(fs::read_to_string(other.join("dirty")).unwrap(), "keep");
+        for (file, bytes) in &original {
+            assert_eq!(&fs::read(root.join(file)).unwrap(), bytes);
+        }
+        assert!(!root.join("node_modules/b").exists());
+        assert!(!root.join("node_modules/c").exists());
+        report
+    };
+    run("install");
+    assert_eq!(
+        read(root, "packages/a/package.json")["dependencies"]["demo"],
+        "^1.0.0"
+    );
+    assert_eq!(
+        read(root, "node_modules/demo/package.json")["version"],
+        "1.0.0"
+    );
+    let second = cached_package(root, "demo", json!({"version":"1.1.0"}));
+    seed_peer_packument(root, "demo", &[first, second]);
+    run("update");
+    assert_eq!(
+        read(root, "packages/a/package.json")["dependencies"]["demo"],
+        "^1.0.0"
+    );
+    assert_eq!(
+        read(root, "node_modules/demo/package.json")["version"],
+        "1.1.0"
+    );
+    let report = run("remove");
+    assert_eq!(report["removed"], 1);
+    assert!(!root.join("node_modules/demo").exists());
+    assert!(
+        read(root, "packages/a/package.json")
+            .get("dependencies")
+            .is_none()
+    );
+    assert!(
+        read(root, "package-lock.json")["packages"]
+            .get("node_modules/demo")
+            .is_none()
+    );
+}
+
+#[test]
+fn workspace_remove_keeps_a_shared_provider() {
+    let tmp = editable_members();
+    let root = tmp.path();
+    let pkg = cached_package(root, "demo", json!({"version":"1.0.0"}));
+    seed_peer_packument(root, "demo", &[pkg]);
+    invoke(
+        root,
+        &[
+            "install",
+            "demo",
+            "-w",
+            "a",
+            "-w",
+            "c",
+            "--registry=https://registry.npmjs.org/",
+            "--no-audit",
+        ],
+    );
+    fs::write(root.join("node_modules/demo/dirty"), "shared").unwrap();
+    invoke(root, &["remove", "demo", "--workspace=a", "--no-audit"]);
+    assert_eq!(
+        fs::read_to_string(root.join("node_modules/demo/dirty")).unwrap(),
+        "shared"
+    );
+    assert!(
+        read(root, "packages/a/package.json")
+            .get("dependencies")
+            .is_none()
+    );
+    assert_eq!(
+        read(root, "packages/c/package.json")["dependencies"]["demo"],
+        "^1.0.0"
+    );
+    assert!(root.join("node_modules/c/package.json").is_file());
+    assert!(!root.join("node_modules/b").exists());
+}

@@ -1,0 +1,6 @@
+[
+  ["pacote", "test/fetcher.js", 43, "do not mutate opts object passed in", "tests/file_fetcher.rs::integrity_options_are_immutable"],
+  ["pacote", "test/fetcher.js", 465, "a non-retriable cache error", "tests/file_fetcher.rs::non_retriable_cache_error"],
+  ["pacote", "test/fetcher.js", 516, "fetcher.get", "tests/fetcher.rs::get"],
+  ["pacote", "test/fetcher.js", 584, "set integrity, pick default algo", "tests/file_fetcher.rs::integrity_options_are_immutable"]
+]

@@ -230,8 +230,8 @@ impl Arborist {
                     && (edge.spec.starts_with("file:")
                         || edge.spec.starts_with("./")
                         || edge.spec.starts_with("../"));
-                let selected = if self.overlays.is_empty() {
-                    from.is_empty()
+                let selected = if from.is_empty() {
+                    self.overlays.is_empty() || self.include_workspace_root
                 } else {
                     self.overlays.contains_key(&from)
                 };

@@ -66,6 +66,11 @@ use std::{
 
 impl Arborist {
     /// npm uninstall allows dropping an explicitly removed package's orphaned selectors.
+    pub fn with_allow_unused_patches(mut self, enabled: bool) -> Self {
+        self.allow_unused_patches = enabled;
+        self
+    }
+
     pub fn with_removal(mut self, name: &str) -> Self {
         self.removals.insert(name.to_owned());
         self
@@ -139,7 +144,9 @@ impl Arborist {
                     dropped.push(key.clone());
                     continue;
                 }
-                return Err(Error::new("EPATCHUNUSED", key));
+                if !self.allow_unused_patches {
+                    return Err(Error::new("EPATCHUNUSED", key));
+                }
             }
         }
         Ok(result)

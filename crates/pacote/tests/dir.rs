@@ -1,0 +1,349 @@
+//! npm/pacote test/dir*.js. Inject a deterministic packlist and an isolated
+//! prepare runner. Do not execute scripts from fixture package manifests.
+use modpkg_pacote::dir::{DirFetcher, Options};
+use serde_json::{Value, json};
+use std::{cell::Cell, fs, io, path::Path};
+
+fn package(raw: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), raw).unwrap();
+    tmp
+}
+
+fn files(root: &Path, _: &Value, _: Option<&Path>) -> io::Result<Vec<String>> {
+    let mut paths = root
+        .read_dir()?
+        .map(|p| Ok(p?.file_name().into_string().unwrap()))
+        .collect::<io::Result<Vec<_>>>()?;
+    paths.sort();
+    Ok(paths)
+}
+
+fn opts<'a>() -> Options<'a> {
+    Options {
+        packlist: Some(&files),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn basic_and_integrity() {
+    const RAW: &str = include_str!("fixtures/abbrev-original.json");
+    let tmp = package(RAW);
+    let root = tmp.path();
+    let from = "file:test/fixtures/abbrev";
+    let raw: Value = serde_json::from_str(RAW).unwrap();
+    for integrity in [
+        None,
+        Some("sha512-whatever-this-is-only-checked-if-we-extract-it"),
+    ] {
+        let f = DirFetcher::open(
+            root,
+            from,
+            Options {
+                integrity,
+                ..opts()
+            },
+        )
+        .unwrap();
+        assert_eq!(DirFetcher::TYPES, ["directory"]);
+        let mut expected = raw.clone();
+        expected["_from"] = from.into();
+        expected["_id"] = "abbrev@1.1.1".into();
+        expected["_integrity"] = integrity.into();
+        expected["_resolved"] = json!(root);
+        assert_eq!(f.manifest(), &expected);
+        let mut version = expected.clone();
+        version["dist"] =
+            json!({"integrity":integrity,"tarball":format!("file:{}",root.display())});
+        assert_eq!(
+            f.packument("latest").unwrap(),
+            json!({"name":"abbrev","dist-tags":{"latest":"1.1.1"},"versions":{"1.1.1":version}})
+        );
+        let out = tempfile::tempdir().unwrap();
+        if integrity.is_some() {
+            assert!(
+                f.extract(out.path())
+                    .unwrap_err()
+                    .to_string()
+                    .starts_with("EINTEGRITY")
+            );
+            assert_eq!(out.path().read_dir().unwrap().count(), 0);
+        } else {
+            let digest = modpkg_ssri::from_data(&f.tarball().unwrap(), "sha512")
+                .unwrap()
+                .to_string();
+            let ptr = std::ptr::from_ref(f.manifest());
+            assert_eq!(
+                f.extract(out.path()).unwrap(),
+                json!({"from":from,"resolved":root,"integrity":digest})
+            );
+            assert_eq!(
+                fs::read_to_string(out.path().join("package.json")).unwrap(),
+                RAW
+            );
+            assert_eq!(f.manifest(), &expected);
+            assert_eq!(ptr, std::ptr::from_ref(f.manifest()));
+        }
+    }
+}
+
+#[test]
+fn patched_dependencies() {
+    for (name,original,expected) in [
+        ("plain","{\n  \"name\": \"plain\",\n  \"version\": \"1.0.0\",\n  \"main\": \"index.js\"\n}\n".to_owned(),None),
+        ("patched-pkg",serde_json::to_string_pretty(&json!({"name":"patched-pkg","version":"1.0.0","main":"index.js","patchedDependencies":{"abbrev@2.0.0":"patches/abbrev@2.0.0.patch"},"license":"MIT"})).unwrap()+"\n",Some(serde_json::to_string_pretty(&json!({"name":"patched-pkg","version":"1.0.0","main":"index.js","license":"MIT"})).unwrap()+"\n")),
+        ("min",r#"{"name":"min","version":"1.0.0","patchedDependencies":{"abbrev@2.0.0":"patches/a.patch"}}"#.to_owned(),None),
+    ]{
+        let tmp=package(&original);
+        fs::write(tmp.path().join("index.js"),"module.exports = 1\n").unwrap();
+        let f=DirFetcher::open(tmp.path(),"file:pkg",opts()).unwrap();
+        let out=tempfile::tempdir().unwrap();
+        f.extract(out.path()).unwrap();
+        let packed=fs::read_to_string(out.path().join("package.json")).unwrap();
+        assert!(!packed.contains("patchedDependencies"));
+        assert_eq!(serde_json::from_str::<Value>(&packed).unwrap()["name"],name);
+        if name=="plain"{assert_eq!(packed,original);}
+        if let Some(expected)=expected{assert_eq!(packed,expected);}
+        assert_eq!(fs::read_to_string(tmp.path().join("package.json")).unwrap(),original);
+    }
+}
+
+#[test]
+fn forwards_global_ignore_file() {
+    for path in [None, Some(Path::new("/some/path/to/.npmignore"))] {
+        let tmp = package(r#"{"name":"pacote-fwd","version":"1.0.0"}"#);
+        fs::write(tmp.path().join("index.js"), "").unwrap();
+        let received = Cell::new(false);
+        let packlist = |root: &Path, pkg: &Value, ignore: Option<&Path>| {
+            received.set(true);
+            assert_eq!(ignore, path);
+            files(root, pkg, ignore)
+        };
+        let fetcher = DirFetcher::open(
+            tmp.path(),
+            "file:pkg",
+            Options {
+                packlist: Some(&packlist),
+                global_ignore_file: path,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!fetcher.tarball().unwrap().is_empty());
+        assert!(received.get());
+    }
+}
+
+#[test]
+fn requires_tree() {
+    let tmp = package(r#"{"name":"pkg","version":"1.0.0"}"#);
+    let f = DirFetcher::open(tmp.path(), "file:pkg", Default::default()).unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    assert_eq!(
+        f.extract(dest.path()).unwrap_err().to_string(),
+        "DirFetcher requires either a tree or an Arborist constructor to pack"
+    );
+}
+
+#[test]
+fn missing_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("missing");
+    let err = DirFetcher::open(&root, "file:missing", opts())
+        .err()
+        .unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    assert!(
+        err.to_string()
+            .contains(&format!("open '{}'", root.join("package.json").display()))
+    );
+}
+
+#[test]
+fn propagates_archive_read_failure() {
+    let tmp = package(r#"{"name":"pkg","version":"1.0.0"}"#);
+    let fetcher = DirFetcher::open(
+        tmp.path(),
+        "file:pkg",
+        Options {
+            packlist: Some(&|_, _, _| Err(io::Error::other("fixture read failed"))),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    assert_eq!(
+        fetcher.extract(dest.path()).unwrap_err().to_string(),
+        "fixture read failed"
+    );
+}
+
+#[test]
+fn tar_create_options() {
+    let tar = DirFetcher::tar_create_options(Path::new("/home/foo"));
+    assert_eq!(tar.cwd, Path::new("/home/foo"));
+    assert_eq!(tar.prefix, "package/");
+    assert!(tar.portable);
+    assert_eq!(tar.gzip_level, 9);
+    assert_eq!(tar.mtime, 499_162_500);
+}
+
+#[test]
+fn make_bins_executable() {
+    let tmp = package(r#"{"name":"bin-object","version":"1.0.0","bin":{"command":"script.js"}}"#);
+    fs::write(tmp.path().join("script.js"), "#!/usr/bin/env node\n").unwrap();
+    let f = DirFetcher::open(tmp.path(), "file:test/fixtures/bin-object", opts()).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let info = f.extract(out.path()).unwrap();
+    assert_eq!(info["resolved"], json!(tmp.path()));
+    assert_eq!(info["from"], "file:test/fixtures/bin-object");
+    let bytes = f.tarball().unwrap();
+    modpkg_ssri::Integrity::parse(info["integrity"].as_str().unwrap())
+        .unwrap()
+        .check_data(&bytes)
+        .unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..]));
+    let entry = archive
+        .entries()
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| entry.path().unwrap() == Path::new("package/script.js"))
+        .unwrap();
+    assert_eq!(entry.header().mode().unwrap() & 0o111, 0o111);
+    assert_eq!(entry.header().mtime().unwrap(), 499_162_500);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            out.path()
+                .join("script.js")
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o111,
+            0o111
+        );
+    }
+}
+
+#[test]
+fn only_prepare_runs_unless_ignored() {
+    let tmp = package(
+        r#"{"name":"meow","version":"1.0.0","scripts":{"prepare":"noop","prepack":"noop"}}"#,
+    );
+    let called = Cell::new(false);
+    let prepare = |_: &Path, _: &Value, _: Option<&str>, _: bool| {
+        called.set(true);
+        Ok(())
+    };
+    let dest = tempfile::tempdir().unwrap();
+    DirFetcher::open(
+        tmp.path(),
+        "file:meow",
+        Options {
+            prepare: Some(&prepare),
+            ignore_scripts: true,
+            ..opts()
+        },
+    )
+    .unwrap()
+    .extract(dest.path())
+    .unwrap();
+    assert!(!called.get());
+    let missing = DirFetcher::open(tmp.path(), "file:meow", opts()).unwrap();
+    assert_eq!(
+        missing.tarball().unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn prepares_before_packing() {
+    // The runner executes only our own synthetic local script. The fixture
+    // checks that a development-only input is available before packing, but
+    // absent after extraction. Windows exercises shell forwarding using cmd.
+    use std::process::{Command, Stdio};
+    let platform_shell = if cfg!(windows) { "cmd.exe" } else { "sh" };
+    for (shell, foreground) in [(None, false), (Some(platform_shell), false), (None, true)] {
+        let raw = json!({"name":"git-prepare-script","version":"1.0.0","main":"index.js","scripts":{"prepare":"node prepare.js"},"license":"ISC","devDependencies":{"abbrev":"^1.1.1"}});
+        let tmp = package(&raw.to_string());
+        let root = tmp.path();
+        fs::create_dir_all(root.join("node_modules/abbrev")).unwrap();
+        fs::write(root.join("prepare.js"),r#"const fs=require('node:fs');
+if(!fs.existsSync('node_modules/abbrev')) process.exit(1);
+fs.writeFileSync('index.js',"if(require('node:fs').existsSync('node_modules/abbrev')) process.exit(1);");
+"#).unwrap();
+        let calls = Cell::new(0);
+        let run = |dir: &Path, pkg: &Value, script_shell: Option<&str>, inherit: bool| {
+            calls.set(calls.get() + 1);
+            assert_eq!(pkg["scripts"]["prepare"], "node prepare.js");
+            assert_eq!(script_shell, shell);
+            assert_eq!(inherit, foreground);
+            let mut command = if let Some(name) = script_shell {
+                let mut shell = Command::new(name);
+                shell.args([if cfg!(windows) { "/C" } else { "-c" }, "node prepare.js"]);
+                shell
+            } else {
+                let mut node = Command::new("node");
+                node.arg("prepare.js");
+                node
+            };
+            command.env_remove("NODE_OPTIONS").current_dir(dir);
+            if !inherit {
+                command.stdout(Stdio::piped());
+            }
+            assert!(command.status()?.success());
+            Ok(())
+        };
+        let prefix = "file:test/fixtures/prepare-script";
+        let list = |dir: &Path, package: &Value, ignore: Option<&Path>| {
+            let mut paths = files(dir, package, ignore)?;
+            paths.retain(|path| path != "node_modules");
+            Ok(paths)
+        };
+        let f = DirFetcher::open(
+            root,
+            prefix,
+            Options {
+                prepare: Some(&run),
+                packlist: Some(&list),
+                script_shell: shell,
+                foreground_scripts: foreground,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut expected = raw.clone();
+        expected["_from"] = prefix.into();
+        expected["_id"] = "git-prepare-script@1.0.0".into();
+        expected["_integrity"] = Value::Null;
+        expected["_resolved"] = json!(root);
+        assert_eq!(f.manifest(), &expected);
+        expected["dist"] = json!({"integrity":null,"tarball":format!("file:{}",root.display())});
+        assert_eq!(
+            f.packument("latest").unwrap(),
+            json!({"name":"git-prepare-script","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":expected}})
+        );
+        let out = tempfile::tempdir().unwrap();
+        let report = f.extract(out.path()).unwrap();
+        assert_eq!(report["from"], prefix);
+        assert_eq!(report["resolved"], json!(root));
+        assert!(report["integrity"].as_str().unwrap().starts_with("sha512-"));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            files(out.path(), &raw, None).unwrap(),
+            ["index.js", "package.json", "prepare.js"]
+        );
+        assert!(
+            Command::new("node")
+                .arg("index.js")
+                .env_remove("NODE_OPTIONS")
+                .current_dir(out.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}

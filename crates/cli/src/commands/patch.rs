@@ -1,6 +1,7 @@
 //! Native dependency patch commands from npm/cli lib/commands/patch.js.
 #[path = "patch_diff.rs"]
 mod patch_diff;
+mod update;
 use modpkg_arborist::{
     Arborist, Shrinkwrap,
     patched_dependencies::{match_selector, parse_selector},
@@ -17,6 +18,9 @@ use std::{
 
 fn list() -> Result<(), String> {
     let root = super::prefix::local_prefix()?;
+    if !root.join("package.json").try_exists().map_err(msg)? {
+        return Ok(());
+    }
     let pkg = PackageJson::load(&root)?;
     let Some(map) = pkg.content["patchedDependencies"].as_object() else {
         return Ok(());
@@ -216,7 +220,12 @@ fn patch_path(path: &str) -> Result<PathBuf, String> {
 
 // Rebuild the ideal tree with the proposed manifest before publishing either file.
 fn publish(pkg: &PackageJson, cfg: &Config) -> Result<(), String> {
-    let arb = Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    publish_mode(pkg, cfg, false)
+}
+fn publish_mode(pkg: &PackageJson, cfg: &Config, lock_only: bool) -> Result<(), String> {
+    let arb = Arborist::new(".")
+        .with_allow_unused_patches(lock_only)
+        .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let lock = if Path::new("package-lock.json").try_exists().map_err(msg)? {
         Some(arb.load_virtual_for_install().map_err(msg)?)
     } else {
@@ -237,7 +246,9 @@ fn publish(pkg: &PackageJson, cfg: &Config) -> Result<(), String> {
     let serialized = Shrinkwrap::render(&data, &fs::read(reference).map_err(msg)?).map_err(msg)?;
     let package = super::install::stage("package.json", &pkg.render()?)?;
     let lock = super::install::stage("package-lock.json", &serialized)?;
-    super::ci::reify_quiet(cfg, Some(tree), false, true, "patch")?;
+    if !lock_only {
+        super::ci::reify_quiet(cfg, Some(tree), false, true, "patch")?;
+    }
     package.persist("package.json").map_err(msg)?;
     lock.persist("package-lock.json").map_err(msg)?;
     Ok(())
@@ -251,6 +262,7 @@ pub fn patch(args: &[String]) -> Result<(), String> {
     let mut dir = None;
     let mut patches = "patches".to_string();
     let mut keep = false;
+    let mut to = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let (k, v) = arg
@@ -262,6 +274,7 @@ pub fn patch(args: &[String]) -> Result<(), String> {
                 .ok_or("EUSAGE: missing flag value")
         };
         match k {
+            "--to" => to = Some(value()?),
             "--edit-dir" => dir = Some(value()?),
             "--patches-dir" => patches = value()?,
             "--keep-edit-dir" => keep = true,
@@ -285,7 +298,8 @@ pub fn patch(args: &[String]) -> Result<(), String> {
         ["add", name] => add(name, dir, &cfg),
         ["commit", edit] => commit(Path::new(edit), &patches, keep, &cfg),
         ["rm", spec] => remove(spec, &cfg),
-        ["update", ..] => Err("ENOTSUP: patch update".into()),
+        ["update", spec] => update::run(spec, to.as_deref(), dir, &patches, &cfg),
+        ["update", ..] => Err("EUSAGE: mod patch update <selector> [--to version]".into()),
         [name] if !matches!(*name, "commit" | "rm" | "add") => add(name, dir, &cfg),
         _ => Err("EUSAGE: mod patch add <package> | commit <edit-dir> | rm <package> | ls".into()),
     }
@@ -299,21 +313,21 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
     {
         return Err("EPATCHNOEDITDIR: expected an edit directory with package.json".into());
     }
-    if edit
-        .join(".npm-patch-update.json")
-        .try_exists()
-        .map_err(msg)?
-    {
-        return Err("ENOTSUP: patch update marker".into());
-    }
+
     let edit = edit.canonicalize().map_err(msg)?;
     let root = fs::canonicalize(".").map_err(msg)?;
     if root.starts_with(&edit) || edit.starts_with(root.join("node_modules")) {
         return Err("EPATCHUNSAFE: use a separate edit directory".into());
     }
     let edited = PackageJson::load(&edit)?.content;
-    let name = edited["name"].as_str().ok_or("Missing name")?;
-    let version = edited["version"].as_str().ok_or("Missing version")?;
+    let name = edited["name"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or("Edit directory package.json is missing name or version")?;
+    let version = edited["version"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or("Edit directory package.json is missing name or version")?;
     let key = format!("{name}@{version}");
     let spec = npa(&key, &root).map_err(msg)?;
     if spec.name.as_deref() != Some(name)
@@ -323,6 +337,7 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
     {
         return Err("EPATCHNONREGISTRY: expected a registry name and version".into());
     }
+    let marker = update::marker(&edit, name)?;
     let file = patch_path(&format!("{patches}/{key}.patch"))?;
     let path = file.to_str().ok_or("Invalid path")?.replace('\\', "/");
     if root.join(&file).starts_with(&edit) {
@@ -332,7 +347,19 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
     baseline(name, version, cfg, tmp.path())?;
     let diff = patch_diff::diff(tmp.path(), &edit).map_err(msg)?;
     if diff.is_empty() {
-        eprintln!("No changes detected in {}", edit.display());
+        if fs::read(tmp.path().join("package.json")).map_err(msg)?
+            != fs::read(edit.join("package.json")).map_err(msg)?
+        {
+            eprintln!(
+                "mod warn patch only package.json changed in {}, which is not patchable; nothing to commit",
+                edit.display()
+            );
+        } else {
+            eprintln!(
+                "mod warn patch no changes detected in {}; nothing to commit",
+                edit.display()
+            );
+        }
         return Ok(());
     }
     let mut pkg = PackageJson::load(&root)?;
@@ -350,6 +377,7 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
         Err(e) => return Err(msg(e)),
     };
     map[&key] = Value::String(path.clone());
+    let orphan = update::remove_old(map.as_object_mut().unwrap(), marker.as_deref(), &key)?;
     fs::create_dir_all(file.parent().unwrap()).map_err(msg)?;
     let staged = super::install::stage(&path, &diff)?;
     if original.is_some() {
@@ -357,7 +385,7 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
     } else {
         staged.persist_noclobber(&file).map_err(msg)?;
     }
-    if let Err(err) = publish(&pkg, cfg) {
+    if let Err(err) = publish_mode(&pkg, cfg, marker.is_some()) {
         if let Some(previous) = original {
             super::install::stage(&path, &previous)?
                 .persist(&file)
@@ -366,6 +394,10 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
             fs::remove_file(&file).map_err(|e| format!("EPATCHROLLBACK: {e} after {err}"))?;
         }
         return Err(err);
+    }
+    update::cleanup(orphan);
+    if marker.is_some() {
+        let _ = fs::remove_file(edit.join(update::MARKER));
     }
     // Keep user-chosen edit directories. Clean up only a generated temporary directory.
     if !keep

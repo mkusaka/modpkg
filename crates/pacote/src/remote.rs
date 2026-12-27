@@ -188,10 +188,22 @@ pub fn registry_archive(
     resolved: &str,
     sri: &str,
 ) -> io::Result<Vec<u8>> {
+    registry_download(config, registry, resolved, sri).map(|(_, bytes)| bytes)
+}
+
+/// Return the actual URL for the registry cache index. Lockfiles retain
+/// their original URL even when a configured mirror serves the tarball.
+pub fn registry_download(
+    config: &Config,
+    registry: &str,
+    resolved: &str,
+    sri: &str,
+) -> io::Result<(String, Vec<u8>)> {
     let mode = config.get("replace-registry-host").unwrap_or("npmjs");
     let url = registry_resolved(resolved, registry, mode)
         .ok_or_else(|| Error::other("ERESOLVED: invalid tarball URL"))?;
-    registry_tarball(config, registry, &url, sri)
+    let bytes = registry_tarball(config, registry, &url, sri)?;
+    Ok((url, bytes))
 }
 
 #[derive(Debug)]

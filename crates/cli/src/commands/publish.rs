@@ -47,6 +47,39 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             }
             "--ignore-scripts" => opts.ignore_scripts = true,
             "--offline" => offline = true,
+            "--color" | "--color=always" | "--color=true" | "--no-color" | "--color=false" => {
+                cli.insert(
+                    "color".into(),
+                    (!matches!(arg.as_str(), "--no-color" | "--color=false")).to_string(),
+                );
+            }
+            "--foreground-scripts"
+            | "--foreground-scripts=true"
+            | "--no-foreground-scripts"
+            | "--foreground-scripts=false" => {
+                cli.insert(
+                    "foreground-scripts".into(),
+                    matches!(
+                        arg.as_str(),
+                        "--foreground-scripts" | "--foreground-scripts=true"
+                    )
+                    .to_string(),
+                );
+            }
+            "--unicode" | "--no-unicode" => {
+                cli.insert("unicode".into(), (arg == "--unicode").to_string());
+            }
+            "--script-shell" | "--allow-directory" => {
+                let value = iter
+                    .next()
+                    .filter(|s| !s.starts_with('-'))
+                    .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?;
+                cli.insert(arg[2..].into(), value.clone());
+            }
+            s if s.starts_with("--script-shell=") || s.starts_with("--allow-directory=") => {
+                let (k, v) = s[2..].split_once('=').unwrap();
+                cli.insert(k.into(), v.into());
+            }
             "--force" => opts.force = true,
             "--silent" | "-s" => silent = true,
             "--tag" | "--access" | "--registry" => {
@@ -83,6 +116,17 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             .filter(|v| !v.is_empty())
             .map(Into::into);
     }
+    opts.script_shell = config
+        .get("script-shell")
+        .filter(|v| !matches!(*v, "" | "null"))
+        .map(PathBuf::from);
+    if let Some(value) = config.get("foreground-scripts") {
+        opts.foreground = value == "true";
+    }
+    let unicode = config.get("unicode").map_or_else(
+        || std::env::var("LANG").is_ok_and(|s| s.to_ascii_lowercase().contains("utf")),
+        |s| s == "true",
+    );
     opts.default_tag = config.get("tag").map(String::from);
     opts.default_access = config
         .get("access")
@@ -99,8 +143,13 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
         if registry.is_none() {
             return Err("ENOTSUP: use --dry-run or specify --registry explicitly".into());
         }
-        if offline || opts.force || selection.targets.iter().any(|(name, _)| name.is_some()) {
-            return Err("ENOTSUP: offline, forced and workspace uploads are unavailable".into());
+        if offline
+            || opts.force
+            || (stage && selection.targets.iter().any(|(name, _)| name.is_some()))
+        {
+            return Err(
+                "ENOTSUP: offline, forced and staged workspace uploads are unavailable".into(),
+            );
         }
     }
     let upload = registry
@@ -130,23 +179,92 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
         opts.node_version = super::run_script::engines::node_runtime().map(str::to_owned);
         opts.npm_version = Some(super::script_env::NPM_VERSION.into());
     }
+    let mut excluded = vec![false; paths.len()];
+    if let (Some(destination), Some(prefix)) = (upload, &opts.workspace_prefix) {
+        let prefix = prefix.canonicalize().map_err(|e| e.to_string())?;
+        for (i, ((name, _), root)) in targets.iter().zip(&paths).enumerate() {
+            if !root.starts_with(&prefix) {
+                return Err("Refusing workspace outside project".into());
+            }
+            let name = name.as_deref().ok_or("Missing workspace name")?;
+            excluded[i] =
+                !modpkg_libnpmpublish::preflight_workspace(root, name, &opts, destination)?;
+        }
+    }
+    let color = matches!(config.get("color"), Some("true" | "always"));
+    let label = if color {
+        "\x1b[94mpublish\x1b[39m"
+    } else {
+        "publish"
+    };
     let mut result = Map::new();
-    for ((workspace, _), root) in targets.iter().zip(&paths) {
+    for (i, ((workspace, _), root)) in targets.iter().zip(&paths).enumerate() {
+        let skip = || {
+            if !silent {
+                let name = workspace.as_deref().unwrap_or_default();
+                if color {
+                    eprintln!(
+                        "mod warn {label} Skipping workspace \x1b[36m{name}\x1b[39m, marked as \x1b[1mprivate\x1b[22m"
+                    );
+                } else {
+                    eprintln!("mod warn {label} Skipping workspace {name}, marked as private");
+                }
+            }
+        };
+        if excluded[i] {
+            skip();
+            continue;
+        }
+        if i > 0
+            && let (Some(destination), Some(name)) = (upload, workspace)
+            && !modpkg_libnpmpublish::preflight_workspace(root, name, &opts, destination)?
+        {
+            skip();
+            continue;
+        }
         let data = match modpkg_libnpmpublish::publish(root, &opts, &paths, upload) {
             Err(e) if workspace.is_some() && e.starts_with("EPRIVATE") => {
-                if !silent {
-                    eprintln!(
-                        "mod warn Skipping private workspace {}",
-                        workspace.as_deref().unwrap_or_default()
-                    )
-                }
+                skip();
                 continue;
             }
             out => out?,
         };
-        if preview && !silent {
+        if !silent && !stage {
+            if !data.changes.is_empty() {
+                eprintln!(
+                    "mod warn {label} mod auto-corrected some errors in your package.json when publishing.  Please run \"mod pkg fix\" to address these errors."
+                );
+                eprintln!("mod warn {label} errors corrected:");
+                for message in data.changes {
+                    // Avoid echoing credentials embedded in repository URLs.
+                    let message = if message.contains(['@', '?', '#']) {
+                        "\"repository.url\" was normalized"
+                    } else {
+                        &message
+                    };
+                    eprintln!("mod warn {label} {message}");
+                }
+            }
+            if !json {
+                super::pack::notices::report(&data.contents, unicode);
+            }
+            let raw = registry.as_deref().unwrap_or_else(|| {
+                config.registry_for(data.contents["name"].as_str().unwrap_or_default())
+            });
+            let origin = url::Url::parse(raw)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+                .map(|url| format!("{}/", url.origin().ascii_serialization()))
+                .unwrap_or_else(|| "configured registry".into());
+            if preview && modpkg_npm_registry_fetch::public_metadata(raw, &config).unwrap_or(false)
+            {
+                eprintln!(
+                    "mod warn publish This command requires you to be logged in to {origin} (dry-run)"
+                );
+            }
+            let suffix = if preview { " (dry-run)" } else { "" };
             eprintln!(
-                "mod notice Local preview with tag {} and {} access (dry-run)",
+                "mod notice Publishing to {origin} with tag {} and {} access{suffix}",
                 data.tag, data.access
             );
         }

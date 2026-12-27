@@ -9,6 +9,9 @@ fn list(dir: &Path, prefix: &str, files: &mut BTreeSet<String>) -> io::Result<()
             .file_name()
             .into_string()
             .map_err(|_| io::Error::other("Invalid filename"))?;
+        if prefix.is_empty() && name == super::update::MARKER {
+            continue;
+        }
         if name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("node_modules") {
             continue;
         }
@@ -52,7 +55,9 @@ pub(super) fn diff(base: &Path, edit: &Path) -> io::Result<String> {
             continue;
         }
         if file.eq_ignore_ascii_case("package.json") {
-            eprintln!("Changes to package.json are ignored");
+            eprintln!(
+                "mod warn patch changes to package.json are not included in patches and were ignored"
+            );
             continue;
         }
         let name = |prefix: &str, present: bool| {

@@ -58,8 +58,10 @@ pub struct Arborist {
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
     pub path: PathBuf,
+    pub(crate) allow_unused_patches: bool,
     pub(crate) removals: std::collections::HashSet<String>,
     save: bool,
+    include_workspace_root: bool,
     legacy_peer_deps: bool,
     frozen_locations: Option<std::collections::HashSet<String>>,
     overlays: Overlays,
@@ -76,6 +78,12 @@ impl Arborist {
     /// Only an explicit command-line decision can enable this bypass.
     pub fn with_allow_all_scripts(mut self, enabled: bool) -> Self {
         self.allow_all_scripts = enabled;
+        self
+    }
+
+    /// Apply explicit updates to the root as well as edited workspaces.
+    pub fn with_workspace_root(mut self, include: bool) -> Self {
+        self.include_workspace_root = include;
         self
     }
 
@@ -146,9 +154,11 @@ impl Arborist {
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
+            allow_unused_patches: false,
             removals: Default::default(),
             frozen_locations: None,
             save: true,
+            include_workspace_root: false,
             legacy_peer_deps: false,
             overlays: Overlays::new(),
         }

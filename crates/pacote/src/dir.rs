@@ -1,0 +1,185 @@
+//! pacote/lib/dir.js. The caller supplies the tree's npm-packlist function
+//! and lifecycle runner, avoiding a cycle between Arborist and pacote.
+use flate2::{Compression, write::GzEncoder};
+use modpkg_package_json::PackageJson;
+use modpkg_ssri::{Integrity, from_data};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Error, ErrorKind},
+    path::{Path, PathBuf},
+};
+use tar::{Builder, Header};
+
+pub type Packlist<'a> = dyn Fn(&Path, &Value, Option<&Path>) -> io::Result<Vec<String>> + 'a;
+pub type Prepare<'a> = dyn Fn(&Path, &Value, Option<&str>, bool) -> io::Result<()> + 'a;
+
+#[derive(Default)]
+pub struct Options<'a> {
+    pub packlist: Option<&'a Packlist<'a>>,
+    /// Only a caller-approved prepare runner may execute lifecycle scripts.
+    pub prepare: Option<&'a Prepare<'a>>,
+    pub ignore_scripts: bool,
+    pub foreground_scripts: bool,
+    pub script_shell: Option<&'a str>,
+    pub global_ignore_file: Option<&'a Path>,
+    pub integrity: Option<&'a str>,
+}
+
+pub struct TarCreateOptions<'a> {
+    pub cwd: &'a Path,
+    pub prefix: &'static str,
+    pub portable: bool,
+    pub gzip_level: u32,
+    pub mtime: u64,
+}
+
+pub struct DirFetcher<'a> {
+    root: PathBuf,
+    package: Value,
+    options: Options<'a>,
+}
+
+fn read_manifest(root: &Path) -> io::Result<PackageJson> {
+    let file = root.join("package.json");
+    let meta = file
+        .symlink_metadata()
+        .map_err(|e| Error::new(e.kind(), format!("open '{}': {e}", file.display())))?;
+    if !meta.is_file() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "expected regular package.json",
+        ));
+    }
+    PackageJson::load(root).map_err(Error::other)
+}
+
+impl<'a> DirFetcher<'a> {
+    pub const TYPES: [&'static str; 1] = ["directory"];
+    pub fn tar_create_options(root: &Path) -> TarCreateOptions<'_> {
+        TarCreateOptions {
+            cwd: root,
+            prefix: "package/",
+            portable: true,
+            gzip_level: 9,
+            mtime: 499_162_500,
+        }
+    }
+    pub fn open(dir: &Path, from: &str, options: Options<'a>) -> io::Result<Self> {
+        let root = std::path::absolute(dir)?;
+        let mut pkg = read_manifest(&root)?;
+        pkg.normalize().map_err(Error::other)?;
+        let mut package = pkg.content;
+        package["_resolved"] = root
+            .to_str()
+            .ok_or_else(|| Error::other("invalid package path"))?
+            .into();
+        package["_from"] = from.into();
+        package["_integrity"] = options.integrity.into();
+        Ok(Self {
+            root: root.canonicalize()?,
+            package,
+            options,
+        })
+    }
+    pub fn manifest(&self) -> &Value {
+        &self.package
+    }
+    pub fn packument(&self, tag: &str) -> Result<Value, String> {
+        super::file::packument(&self.package, tag)
+    }
+    pub fn tarball(&self) -> io::Result<Vec<u8>> {
+        let opts = &self.options;
+        let list = opts.packlist.ok_or_else(|| {
+            Error::other("DirFetcher requires either a tree or an Arborist constructor to pack")
+        })?;
+        if !opts.ignore_scripts
+            && self.package["scripts"]["prepare"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        {
+            let run = opts.prepare.ok_or_else(|| {
+                Error::new(
+                    ErrorKind::PermissionDenied,
+                    "prepare requires an authorized lifecycle runner",
+                )
+            })?;
+            run(
+                &self.root,
+                &self.package,
+                opts.script_shell,
+                opts.foreground_scripts,
+            )?;
+        }
+        // prepare can modify package.json or create new files.
+        let mut current = read_manifest(&self.root)?;
+        let files = list(&self.root, &current.content, opts.global_ignore_file)?;
+        let strip = current
+            .content
+            .as_object_mut()
+            .and_then(|o| o.shift_remove("patchedDependencies"))
+            .is_some();
+        let tar_options = Self::tar_create_options(&self.root);
+        let mut tar = Builder::new(GzEncoder::new(
+            Vec::new(),
+            Compression::new(tar_options.gzip_level),
+        ));
+        let bins = self.package["bin"].as_object();
+        let mut total = 0u64;
+        for path in files {
+            if path.contains(['\\', ':'])
+                || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+            {
+                return Err(Error::new(ErrorKind::InvalidInput, "invalid packlist path"));
+            }
+            let source = self.root.join(&path);
+            let meta = source.symlink_metadata()?;
+            if !meta.is_file() || !source.canonicalize()?.starts_with(&self.root) {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "invalid packlist source",
+                ));
+            }
+            total = total
+                .checked_add(meta.len())
+                .filter(|n| *n <= 1024 * 1024 * 1024)
+                .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
+            let data = if path == "package.json" && strip {
+                current.render().map_err(Error::other)?.into_bytes()
+            } else {
+                fs::read(source)?
+            };
+            let mut mode = 0o644;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                mode |= meta.permissions().mode() & 0o111;
+            }
+            if bins.is_some_and(|bins| bins.values().any(|bin| bin.as_str() == Some(&path))) {
+                mode |= 0o111;
+            }
+            let mut header = Header::new_ustar();
+            header.set_mode(mode);
+            header.set_mtime(tar_options.mtime);
+            header.set_size(data.len() as u64);
+            tar.append_data(
+                &mut header,
+                format!("{}{path}", tar_options.prefix),
+                data.as_slice(),
+            )?;
+        }
+        let bytes = tar.into_inner()?.finish()?;
+        if let Some(sri) = opts.integrity {
+            Integrity::parse(sri)?.check_data(&bytes)?;
+        }
+        Ok(bytes)
+    }
+    pub fn extract(&self, dest: &Path) -> io::Result<Value> {
+        let bytes = self.tarball()?;
+        let digest = from_data(&bytes, "sha512")?.to_string();
+        super::extract(&bytes, dest)?;
+        Ok(
+            json!({"integrity":digest,"from":self.package["_from"],"resolved":self.package["_resolved"]}),
+        )
+    }
+}

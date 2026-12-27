@@ -614,3 +614,17 @@ fn manifest_identity_must_match_listing() {
         f.server.join().unwrap();
     }
 }
+
+#[test]
+fn before_implies_full_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = Config::load_from(
+        tmp.path(),
+        &BTreeMap::new(),
+        &BTreeMap::from([("before".into(), "1979-07-01".into())]),
+        None,
+    )
+    .unwrap();
+    let f = RegistryFetcher::new(&cfg, "foo", "", None).unwrap();
+    assert!(f.full_metadata());
+}

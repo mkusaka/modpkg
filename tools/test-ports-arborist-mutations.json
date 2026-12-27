@@ -1,0 +1,11 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 2989, "add packages to workspaces, not root", "tests/workspace_mutations.rs::add_remove_selected_members_leaves_root_and_siblings_untouched"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3017, "add one workspace to another", "../cli/tests/ci.rs::workspace_directory_argument_is_saved_relative_to_consumer"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3342, "no args", "tests/workspace_mutations.rs::workspace_versions_and_nested_placement"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3351, "add mkdirp 0.5.0 to b", "tests/workspace_mutations.rs::workspace_only_and_root_inclusive_add"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3360, "remove mkdirp from a", "tests/workspace_mutations.rs::remove_or_upgrade_dedupes_nested_workspace_package"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3369, "upgrade mkdirp in a, dedupe on root", "tests/workspace_mutations.rs::remove_or_upgrade_dedupes_nested_workspace_package"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3379, "KEEP in the root, prune out unnecessary dupe", "tests/workspace_mutations.rs::remove_or_upgrade_dedupes_nested_workspace_package"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3426, "no args", "tests/workspace_mutations.rs::workspace_versions_and_nested_placement"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3436, "add mkdirp 0.5.0 to b", "tests/workspace_mutations.rs::workspace_only_and_root_inclusive_add"]
+]

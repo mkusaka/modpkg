@@ -146,7 +146,19 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
 /// All metadata and subsequent extractions refer to that same content.
 pub struct FileFetcher {
     data: Vec<u8>,
+    integrity: Integrity,
     package: Value,
+    registry: String,
+    replace_registry_host: String,
+}
+
+#[derive(Default)]
+pub struct FileOptions<'a> {
+    pub full_read_json: bool,
+    pub integrity: Option<&'a str>,
+    pub registry: Option<&'a str>,
+    pub replace_registry_host: Option<&'a str>,
+    pub default_integrity_algorithm: Option<&'a str>,
 }
 
 impl FileFetcher {
@@ -158,30 +170,120 @@ impl FileFetcher {
         cache: &Path,
         full_read_json: bool,
     ) -> Result<Self, String> {
+        Self::open_with_options(
+            root,
+            raw,
+            cache,
+            &FileOptions {
+                full_read_json,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn open_with_options(
+        root: &Path,
+        raw: &str,
+        cache: &Path,
+        options: &FileOptions<'_>,
+    ) -> Result<Self, String> {
         let (path, from) = local_path(root, raw).map_err(|e| e.to_string())?;
-        let data = fs::read(&path).map_err(|e| e.to_string())?;
-        let integrity = from_data(&data, "sha512")
-            .map_err(|e| e.to_string())?
-            .to_string();
+        let (data, integrity) = if let Some(sri) = options.integrity {
+            // Keep the original path validation even on a verified cache hit.
+            let data = super::cached_tarball(sri, cache, false, || fs::read(&path))
+                .map_err(|e| e.to_string())?;
+            let pin = Integrity::parse(sri).map_err(|e| e.to_string())?;
+            (data, pin)
+        } else {
+            let data = fs::read(&path).map_err(|e| e.to_string())?;
+            let digest = from_data(
+                &data,
+                options.default_integrity_algorithm.unwrap_or("sha512"),
+            )
+            .map_err(|e| e.to_string())?;
+            (
+                data,
+                Integrity::parse(&digest.to_string()).map_err(|e| e.to_string())?,
+            )
+        };
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
         extract(&data, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
-        let mut package = if full_read_json {
+        let mut package = if options.full_read_json {
             modpkg_package_json::PackageJson::prepare(temp.path())?.content
         } else {
             let mut json = modpkg_package_json::PackageJson::load(temp.path())?;
             json.normalize()?;
             json.content
         };
-        modpkg_cacache::write(
-            cache,
-            &Integrity::parse(&integrity).map_err(|e| e.to_string())?,
-            &data,
-        )
-        .map_err(|e| e.to_string())?;
+        if options.integrity.is_none() {
+            modpkg_cacache::write(cache, &integrity, &data).map_err(|e| e.to_string())?;
+        }
         package["_resolved"] = path.to_str().ok_or("invalid tarball path")?.into();
         package["_from"] = from.into();
-        package["_integrity"] = integrity.into();
-        Ok(Self { data, package })
+        package["_integrity"] = integrity.to_string().into();
+        let registry = options
+            .registry
+            .unwrap_or("https://registry.npmjs.org")
+            .trim_end_matches('/')
+            .to_string();
+        let replace_registry_host = match options.replace_registry_host {
+            None | Some("" | "npmjs") => "registry.npmjs.org",
+            Some(mode) => mode,
+        }
+        .into();
+        Ok(Self {
+            data,
+            integrity,
+            package,
+            registry,
+            replace_registry_host,
+        })
+    }
+
+    pub fn integrity(&self) -> &Integrity {
+        &self.integrity
+    }
+
+    /// Only add verified digests. Clearing the option does not discard a
+    /// previously checked lock pin.
+    pub fn set_integrity(&mut self, sri: Option<&str>) -> io::Result<()> {
+        if let Some(sri) = sri {
+            let extra = Integrity::parse(sri)?;
+            extra.check_data(&self.data)?;
+            self.integrity.merge(&extra)?;
+            self.package["_integrity"] = self.integrity.to_string().into();
+        }
+        Ok(())
+    }
+    pub fn registry(&self) -> &str {
+        &self.registry
+    }
+
+    pub fn replace_registry_host(&self) -> &str {
+        &self.replace_registry_host
+    }
+
+    pub fn tarball(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// Write the exact archive backing this manifest. Publish only after a
+    /// complete write and never replace a pre-existing destination.
+    pub fn tarball_file(&self, target: &Path) -> io::Result<()> {
+        let dir = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        self.write_tarball(temp.as_file_mut())?;
+        temp.persist_noclobber(target)?;
+        Ok(())
+    }
+
+    pub fn write_tarball(&self, mut output: impl io::Write) -> io::Result<()> {
+        output.write_all(&self.data)?;
+        output.flush()
     }
 
     pub fn manifest(&self) -> &Value {
@@ -189,21 +291,7 @@ impl FileFetcher {
     }
 
     pub fn packument(&self, tag: &str) -> Result<Value, String> {
-        let mut version = self.package.clone();
-        let number = self.package["version"]
-            .as_str()
-            .ok_or("missing tarball package version")?;
-        let path = self.package["_resolved"]
-            .as_str()
-            .ok_or("invalid tarball path")?;
-        version["dist"] = serde_json::json!({
-            "integrity":self.package["_integrity"], "tarball":format!("file:{path}")
-        });
-        Ok(serde_json::json!({
-            "name":self.package["name"],
-            "dist-tags":{(tag):number},
-            "versions":{(number):version}
-        }))
+        packument(&self.package, tag)
     }
 
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
@@ -214,4 +302,22 @@ impl FileFetcher {
             "resolved":self.package["_resolved"]
         }))
     }
+}
+
+pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
+    let mut version = package.clone();
+    let number = package["version"]
+        .as_str()
+        .ok_or("missing tarball package version")?;
+    let path = package["_resolved"]
+        .as_str()
+        .ok_or("invalid tarball path")?;
+    version["dist"] = serde_json::json!({
+        "integrity":package["_integrity"], "tarball":format!("file:{path}")
+    });
+    Ok(serde_json::json!({
+        "name":package["name"],
+        "dist-tags":{(tag):number},
+        "versions":{(number):version}
+    }))
 }

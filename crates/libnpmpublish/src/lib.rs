@@ -24,6 +24,7 @@ pub struct Options {
     pub tag: Option<String>,
     pub access: Option<String>,
     pub ignore_scripts: bool,
+    pub script_shell: Option<PathBuf>,
     pub foreground: bool,
     pub force: bool,
     pub workspace_prefix: Option<PathBuf>,
@@ -31,6 +32,7 @@ pub struct Options {
 }
 
 pub struct Report {
+    pub changes: Vec<String>,
     pub tag: String,
     pub access: String,
     pub contents: Value,
@@ -65,6 +67,11 @@ fn settings(root: &Path, manifest: &Value, opts: &Options) -> Result<(String, St
         .or_else(|| config["access"].as_str())
         .or(opts.default_access.as_deref())
         .unwrap_or("default");
+    let access = if access == "private" {
+        "restricted"
+    } else {
+        access
+    };
     let name = manifest["name"].as_str().ok_or("Missing package name")?;
     if valid_range(tag).is_some() {
         return Err(format!("Tag name must not be a valid SemVer range: {tag}"));
@@ -105,6 +112,7 @@ fn lifecycle(
     }
     let mut run = RunOptions::new(root, event);
     run.inherit = opts.foreground;
+    run.script_shell = opts.script_shell.clone();
     run.env.insert("npm_config_dry_run".into(), dry.to_string());
     run.env.insert(
         "npm_command".into(),
@@ -115,6 +123,28 @@ fn lifecycle(
         return Err(format!("{event} failed with code {}", out.code));
     }
     Ok(())
+}
+
+/// Validate all selected workspace destinations before the first hook or upload.
+/// A private member remains excluded even if an earlier hook changes it.
+pub fn preflight_workspace(
+    root: &Path,
+    name: &str,
+    opts: &Options,
+    registry: (&str, &Config),
+) -> Result<bool, String> {
+    if root.canonicalize().map_err(|e| e.to_string())? != root || !root.is_dir() {
+        return Err("Refusing changed workspace path".into());
+    }
+    let (manifest, _, _) = match check_manifest(root, opts) {
+        Err(e) if e.starts_with("EPRIVATE:") => return Ok(false),
+        other => other?,
+    };
+    if manifest["name"] != name {
+        return Err("EMANIFESTMISMATCH: workspace name changed".into());
+    }
+    endpoint(registry.0, registry.1, &manifest, opts.stage)?;
+    Ok(true)
 }
 
 pub fn publish(
@@ -146,6 +176,14 @@ pub fn publish(
         .map_err(|e| e.to_string())?;
     // Hooks can change publishConfig or introduce forbidden project policy.
     let (manifest, tag, access) = check_manifest(root, opts)?;
+    // Normalize repository metadata for the registry without touching the
+    // packed bytes or the source package.json.
+    let mut changes = Vec::new();
+    let mut metadata = PackageJson::from_content(manifest.clone())?;
+    if !opts.stage && manifest.get("repository").is_some() {
+        metadata.fix_with_changes(false, false, Some(&mut changes))?;
+        changes.retain(|s| s.starts_with("\"repository\"") || s.starts_with("\"repository.url\""));
+    }
     if let (Some((_, config)), Some((base, target))) = (registry, endpoint) {
         let mut final_manifest = manifest.clone();
         final_manifest
@@ -162,11 +200,15 @@ pub fn publish(
         if confirmed != target {
             return Err("EMANIFESTMISMATCH: package name changed during packing".into());
         }
+        if let Some(repository) = metadata.content.get("repository") {
+            archive.manifest["repository"] = repository.clone();
+        }
         upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
     }
     lifecycle(root, &manifest, "publish", opts, dry)?;
     lifecycle(root, &manifest, "postpublish", opts, dry)?;
     Ok(Report {
+        changes,
         tag,
         access,
         contents: archive.contents,
@@ -314,6 +356,10 @@ fn check_registry_versions(
         result => result.map_err(|e| e.to_string())?,
     };
     let doc: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid registry response")?;
+    // An empty object or an empty versions table is also a first publish.
+    if doc == json!({}) || doc == json!({"versions": {}}) {
+        return Ok(());
+    }
     if doc["name"] != name {
         return Err("EMANIFESTMISMATCH: unexpected registry package".into());
     }
@@ -420,6 +466,7 @@ fn publish_tarball(
         upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
     }
     Ok(Report {
+        changes: Vec::new(),
         tag,
         access,
         contents: archive.contents,

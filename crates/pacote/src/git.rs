@@ -2,7 +2,7 @@
 //! are accepted. Git sources have no registry SRI per npm RFC 525.
 use flate2::{Compression, write::GzEncoder};
 use modpkg_config::Config;
-use modpkg_git::{archive, revs, valid_sha, validate_remote};
+use modpkg_git::{archive_tree, revs, valid_sha, validate_remote};
 use modpkg_npm_package_arg::{Kind, PackageSpec};
 use modpkg_npm_pick_manifest::{Options, pick_manifest};
 use serde_json::{Value, json};
@@ -88,9 +88,9 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
     Ok(format!("git+{remote}#{}", doc.sha))
 }
 
-fn fetch(c: &Config, resolved: &str) -> io::Result<(Vec<u8>, Value)> {
+fn fetch(c: &Config, resolved: &str, subdir: Option<&str>) -> io::Result<(Vec<u8>, Value)> {
     let (repo, sha) = pinned(resolved)?;
-    let data = archive(&repo, sha, c.offline())?;
+    let data = archive_tree(&repo, sha, c.offline(), subdir)?;
     let mut writer = GzEncoder::new(Vec::new(), Compression::default());
     writer.write_all(&data)?;
     let bytes = writer.finish()?;
@@ -107,7 +107,7 @@ fn fetch(c: &Config, resolved: &str) -> io::Result<(Vec<u8>, Value)> {
     {
         return Err(invalid());
     }
-    if !pkg["workspaces"].is_null()
+    let requires_prepare = !pkg["workspaces"].is_null()
         || pkg["scripts"].as_object().is_some_and(|scripts| {
             [
                 "prepare",
@@ -120,8 +120,8 @@ fn fetch(c: &Config, resolved: &str) -> io::Result<(Vec<u8>, Value)> {
             .iter()
             .any(|s| scripts.contains_key(*s))
         })
-        || dir.path().join("binding.gyp").exists()
-    {
+        || dir.path().join("binding.gyp").exists();
+    if requires_prepare && c.get("ignore-scripts") != Some("true") {
         return Err(Error::other(
             "ENOTSUP: git source requires unsupported package preparation",
         ));
@@ -147,11 +147,129 @@ fn fetch(c: &Config, resolved: &str) -> io::Result<(Vec<u8>, Value)> {
 /// Callers must gate local URLs on an explicit root dependency before fetching.
 pub fn manifest(c: &Config, spec: &PackageSpec) -> Result<Value, String> {
     let resolved = resolve(c, spec)?;
-    fetch(c, &resolved)
+    fetch(c, &resolved, None)
         .map(|(_, pkg)| pkg)
         .map_err(|e| e.to_string())
 }
 /// The caller must check the lock origin against the requested package.
 pub fn tarball(c: &Config, resolved: &str) -> io::Result<Vec<u8>> {
-    fetch(c, resolved).map(|(bytes, _)| bytes)
+    fetch(c, resolved, None).map(|(bytes, _)| bytes)
+}
+
+/// Format a hosted URL as pacote does when recording a Git reference. This is
+/// not a transport selector. Fetching still goes through validate_remote.
+pub fn repo_url(host: &modpkg_hosted_git_info::GitHost) -> String {
+    let mode = if host.auth.is_some() || host.representation == "https" {
+        "https"
+    } else {
+        "sshurl"
+    };
+    host.render(mode, false, false)
+}
+
+/// Replace the complete committish, including any previous fragment suffix.
+/// This formatting helper does not authorize credentials or a fetch.
+pub fn add_git_sha(raw: &str, sha: &str) -> String {
+    let base = raw.split_once('#').map_or(raw, |(base, _)| base);
+    let Some(host) = modpkg_hosted_git_info::from_url(base) else {
+        return format!("{base}#{sha}");
+    };
+    let repr = if host.auth.is_some() || host.representation == "https" {
+        "https"
+    } else {
+        "shortcut"
+    };
+    format!("{}#{sha}", host.render(repr, true, true))
+}
+
+/// A single request keeps its resolved commit and archive together. Git
+/// subdirectories are interpreted only in this explicit fetcher, never
+/// inferred from a lock record missing a subdirectory binding.
+pub struct GitFetcher<'a> {
+    config: &'a Config,
+    request: PackageSpec,
+    subdir: Option<String>,
+    resolved: Option<String>,
+    package: Option<(Vec<u8>, Value)>,
+}
+
+impl<'a> GitFetcher<'a> {
+    pub const TYPES: [&'static str; 1] = ["git"];
+    pub fn new(config: &'a Config, spec: &PackageSpec) -> Result<Self, String> {
+        if spec.git_subdir.is_some()
+            && spec.raw_spec.split_once('#').is_some_and(|(_, fragment)| {
+                fragment.contains('\\') || fragment.chars().any(char::is_control)
+            })
+        {
+            return Err("EINVALIDGIT: invalid git subdirectory".into());
+        }
+        let mut request = spec.clone();
+        let subdir = request
+            .git_subdir
+            .take()
+            .map(|s| s.strip_prefix('/').unwrap_or(&s).to_owned());
+        let remote = origin(&request)?;
+        let resolved = request
+            .git_committish
+            .as_deref()
+            .filter(|sha| valid_sha(sha))
+            .map(|sha| format!("git+{remote}#{sha}"));
+        Ok(Self {
+            config,
+            request,
+            subdir,
+            resolved,
+            package: None,
+        })
+    }
+    /// npm RFC 525. A caller's tarball integrity cannot identify a Git
+    /// checkout. Never log the underlying URL or any user-supplied metadata.
+    pub fn with_integrity(self, integrity: Option<&str>, log: impl FnOnce(&str, &str)) -> Self {
+        if integrity.is_some_and(|pin| !pin.is_empty()) {
+            log("warn", "skipping integrity check for git dependency");
+        }
+        self
+    }
+    pub fn resolved_sha(&self) -> Option<&str> {
+        self.resolved
+            .as_deref()?
+            .split_once('#')
+            .map(|(_, sha)| sha)
+    }
+    pub fn resolve(&mut self) -> Result<&str, String> {
+        if self.resolved.is_none() {
+            self.resolved = Some(resolve(self.config, &self.request)?);
+        }
+        Ok(self.resolved.as_deref().unwrap())
+    }
+    fn load(&mut self) -> Result<&(Vec<u8>, Value), String> {
+        if self.package.is_none() {
+            let resolved = self.resolve()?.to_string();
+            let (data, mut pkg) =
+                fetch(self.config, &resolved, self.subdir.as_deref()).map_err(|e| e.to_string())?;
+            pkg["_id"] = format!(
+                "{}@{}",
+                pkg["name"].as_str().unwrap(),
+                pkg["version"].as_str().unwrap()
+            )
+            .into();
+            pkg["_resolved"] = resolved.into();
+            self.package = Some((data, pkg));
+        }
+        Ok(self.package.as_ref().unwrap())
+    }
+    pub fn manifest(&mut self) -> Result<&Value, String> {
+        Ok(&self.load()?.1)
+    }
+    pub fn packument(&mut self, tag: &str) -> Result<Value, String> {
+        super::file::packument(self.manifest()?, tag)
+    }
+    pub fn tarball(&mut self) -> Result<&[u8], String> {
+        Ok(&self.load()?.0)
+    }
+    pub fn extract(&mut self, dest: &Path) -> Result<Value, String> {
+        let (data, pkg) = self.load()?;
+        super::extract(data, dest).map_err(|e| e.to_string())?;
+        Ok(json!({"resolved":pkg["_resolved"]}))
+    }
 }
