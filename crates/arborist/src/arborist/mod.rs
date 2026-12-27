@@ -47,6 +47,9 @@ impl std::str::FromStr for InstallStrategy {
 
 #[derive(Debug)]
 pub struct Arborist {
+    script_env: std::collections::BTreeMap<String, String>,
+    script_shell: Option<PathBuf>,
+    foreground_scripts: bool,
     install_strategy: InstallStrategy,
     pub path: PathBuf,
     pub(crate) removals: std::collections::HashSet<String>,
@@ -55,6 +58,28 @@ pub struct Arborist {
 }
 
 impl Arborist {
+    /// npm passes command-level lifecycle settings to the rebuild queues.
+    /// Per-package environment values take precedence at spawn time.
+    pub fn with_script_options(
+        mut self,
+        env: std::collections::BTreeMap<String, String>,
+        shell: Option<PathBuf>,
+        foreground: bool,
+    ) -> Self {
+        self.script_env = env;
+        self.script_shell = shell;
+        self.foreground_scripts = foreground;
+        self
+    }
+
+    fn script_options(&self, path: &Path, event: &str) -> modpkg_run_script::RunOptions {
+        let mut options = modpkg_run_script::RunOptions::new(path, event);
+        options.env.clone_from(&self.script_env);
+        options.script_shell.clone_from(&self.script_shell);
+        options.inherit = self.foreground_scripts;
+        options
+    }
+
     pub fn with_install_strategy(mut self, strategy: InstallStrategy) -> Self {
         self.install_strategy = strategy;
         self
@@ -69,6 +94,9 @@ impl Arborist {
     pub fn new(path: impl AsRef<Path>) -> Self {
         Self {
             path: path.as_ref().to_owned(),
+            script_env: Default::default(),
+            script_shell: None,
+            foreground_scripts: false,
             install_strategy: InstallStrategy::default(),
             removals: Default::default(),
             legacy_peer_deps: false,

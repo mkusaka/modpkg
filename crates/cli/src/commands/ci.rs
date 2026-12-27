@@ -37,6 +37,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "strict-allow-scripts"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
+                    | "foreground-scripts"
                     | "ignore-scripts"
                     | "offline"
                     | "prefer-offline"
@@ -60,6 +61,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 .ok_or("EUSAGE: missing value")?,
             "--lockfile-version"
             | "--tag"
+            | "--script-shell"
+            | "--node-gyp"
             | "--install-strategy"
             | "--fetch-timeout"
             | "--fetch-retries"
@@ -124,14 +127,15 @@ pub(super) fn strategy(
 }
 pub fn ci(args: &[String]) -> Result<(), String> {
     let cfg = config(args)?;
-    reify(&cfg, None, true)
+    reify(&cfg, None, true, "ci")
 }
 pub fn reify(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
     run_root_scripts: bool,
+    command: &str,
 ) -> Result<(), String> {
-    reify_quiet(cfg, ideal, run_root_scripts, false)
+    reify_quiet(cfg, ideal, run_root_scripts, false, command)
 }
 /// Return the effective URL alongside the bytes for the npm cache index.
 pub(super) fn registry_download(
@@ -263,11 +267,29 @@ pub(super) fn extract_node(
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
     modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()))
 }
+pub(super) fn script_arborist(
+    cfg: &modpkg_config::Config,
+    command: &str,
+) -> Result<Arborist, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let env = super::script_env::script_env(cfg, &cwd, command);
+    let shell = cfg
+        .get("script-shell")
+        .filter(|s| !s.is_empty())
+        .map(Into::into);
+    Ok(Arborist::new(".").with_script_options(
+        env,
+        shell,
+        cfg.get("foreground-scripts") == Some("true"),
+    ))
+}
+
 pub fn reify_quiet(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
     run_root_scripts: bool,
     quiet: bool,
+    command: &str,
 ) -> Result<(), String> {
     let options = options(cfg, run_root_scripts);
     let root = if let Some(tree) = &ideal {
@@ -276,7 +298,8 @@ pub fn reify_quiet(
         modpkg_package_json::PackageJson::load(Path::new("."))?.content
     };
     let extract = |node: &modpkg_arborist::Node, dest: &Path| extract_node(cfg, &root, node, dest);
-    let arb = Arborist::new(".").with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    let arb = script_arborist(cfg, command)?
+        .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let dry = cfg.get("dry-run") == Some("true");
     let actual = if ideal.is_some() {
         arb.load_actual().ok()

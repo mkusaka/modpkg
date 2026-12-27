@@ -563,7 +563,7 @@ impl Arborist {
         let root = tree
             .root()
             .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", "Missing root"))?;
-        let mut opts = modpkg_run_script::RunOptions::new(&self.path, event);
+        let mut opts = self.script_options(&self.path, event);
         opts.inherit = true;
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());
@@ -755,14 +755,14 @@ impl Arborist {
                 task.path = self.path.join(&task.location);
             }
             workspace::publish(&self.path, &stage.0, &workspaces, || {
-                tree.build_queues(staged, options, &project["allowScripts"])?;
+                tree.build_queues(self, staged, options, &project["allowScripts"])?;
                 let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
                 Tree::write_hidden(&hidden, &self.path.join("node_modules"), &reference)?;
                 self.finish_install(&tree, options)
             })?;
             return Ok((tree, false));
         }
-        tree.build_queues(staged, options, &project["allowScripts"])?;
+        tree.build_queues(self, staged, options, &project["allowScripts"])?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 let temp = stage.0.join(location);

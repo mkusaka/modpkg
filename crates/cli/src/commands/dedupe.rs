@@ -19,7 +19,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         let text = serde_json::to_string_pretty(&lock).map_err(|e| e.to_string())? + "\n";
         let tmp = install::stage("package-lock.json", &text)?;
         if !lock_only {
-            ci::reify_quiet(&cfg, Some(tree), false, json)?;
+            ci::reify_quiet(&cfg, Some(tree), false, json, "dedupe")?;
         }
         tmp.persist("package-lock.json")
             .map_err(|e| e.to_string())?;

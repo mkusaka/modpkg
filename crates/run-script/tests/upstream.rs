@@ -121,3 +121,59 @@ fn signal_exit_status() {
     assert_eq!(output.signal, Some(15));
     assert_eq!(output.code, 143);
 }
+
+// test/run-script.js uses spawk to check the command. Execute only the
+// synthetic echo command here so we can also check its result.
+#[test]
+fn local_package_or_supplied_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = json!({"name":"@npmcli/run-script-test-package","scripts":{"test":"echo test"}});
+    let opts = RunOptions::new(dir.path(), "test");
+    let supplied = run_script_pkg(&opts, &pkg).unwrap();
+    fs::write(dir.path().join("package.json"), pkg.to_string()).unwrap();
+    for out in [supplied, run_script(&opts).unwrap()] {
+        assert_eq!((out.code, out.signal), (0, None));
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "test");
+    }
+}
+
+#[test]
+fn missing_scripts_exit_early() {
+    let dir = tempfile::tempdir().unwrap();
+    for (event, pkg) in [
+        ("foo", json!({})),
+        ("foo", json!({"scripts":{}})),
+        ("install", json!({})),
+        ("start", json!({})),
+        (
+            "start",
+            json!({"_id":"@npmcli/run-script-test@1.2.3","scripts":{}}),
+        ),
+    ] {
+        if pkg["_id"].is_string() {
+            fs::write(dir.path().join("server.js"), "process.exit(7)").unwrap();
+        }
+        let mut opts = RunOptions::new(dir.path(), event);
+        opts.script_shell = Some(dir.path().join("must-not-spawn"));
+        let out = run_script_pkg(&opts, &pkg).unwrap();
+        assert_eq!((out.code, out.signal), (0, None));
+    }
+}
+
+#[test]
+fn missing_script_with_custom_cmd() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opts = RunOptions::new(dir.path(), "foo");
+    opts.cmd = Some("node testcmd.cjs".into());
+    fs::write(
+        dir.path().join("testcmd.cjs"),
+        "console.log(process.env.npm_lifecycle_event,process.env.npm_lifecycle_script)",
+    )
+    .unwrap();
+    let out = run_script_pkg(&opts, &json!({"scripts":{}})).unwrap();
+    assert_eq!((out.code, out.signal), (0, None));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        "foo node testcmd.cjs"
+    );
+}

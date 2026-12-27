@@ -76,6 +76,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             "--lockfile-version"
             | "--save-prefix"
             | "--tag"
+            | "--script-shell"
+            | "--node-gyp"
             | "--install-strategy"
             | "--fetch-timeout"
             | "--fetch-retries"
@@ -402,13 +404,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     if cfg.get("dry-run") == Some("true") {
-        return reify(&cfg, Some(ideal), false);
+        return reify(&cfg, Some(ideal), false, cmd);
     }
     if !persist {
         if lock_only {
             return Ok(());
         }
-        return reify(&cfg, Some(ideal), run_root);
+        return reify(&cfg, Some(ideal), run_root, cmd);
     }
     if cmd == "uninstall"
         && let Some(root) = ideal.root()
@@ -459,7 +461,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         staged.push((path, file));
     }
     if !lock_only {
-        reify(&cfg, Some(ideal), run_root)?
+        reify(&cfg, Some(ideal), run_root, cmd)?
     } else if cfg.get("json") == Some("true") {
         println!(
             "{}",

@@ -1,10 +1,9 @@
 //! Local rebuild command. Script decisions belong to Arborist.
-use modpkg_arborist::Arborist;
 pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
     let (flags, names): (Vec<_>, Vec<_>) = args.iter().cloned().partition(|s| s.starts_with('-'));
     let cfg = super::ci::config(&flags)?;
     let options = super::ci::options(&cfg, false);
-    let report = Arborist::new(".")
+    let report = super::ci::script_arborist(&cfg, "rebuild")?
         .rebuild(options, &names)
         .map_err(|e| e.to_string())?;
     if json {

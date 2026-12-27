@@ -35,8 +35,8 @@ impl Task {
         script_command(&RunOptions::new(&self.path, event), &self.manifest).is_some()
     }
 
-    fn run(&self, event: &str, options: ReifyOptions) -> Result<(), Error> {
-        let mut opts = RunOptions::new(&self.path, event);
+    fn run(&self, arb: &Arborist, event: &str, options: ReifyOptions) -> Result<(), Error> {
+        let mut opts = arb.script_options(&self.path, event);
         for (key, flag) in [
             ("dev", self.flags.dev),
             ("optional", self.flags.optional),
@@ -98,6 +98,7 @@ impl Tree {
 
     pub(super) fn build_queues(
         &self,
+        arb: &Arborist,
         mut tasks: Vec<Task>,
         options: ReifyOptions,
         policy: &Value,
@@ -155,7 +156,7 @@ impl Tree {
                             );
                         }
                     } else if *run && task.has_script(event) {
-                        task.run(event, options)?;
+                        task.run(arb, event, options)?;
                         report
                             .scripts_run
                             .push((task.location.clone(), event.to_owned()));
@@ -227,6 +228,6 @@ impl Arborist {
                 link: node.target.is_some(),
             });
         }
-        tree.build_queues(tasks, options, &project.package["allowScripts"])
+        tree.build_queues(self, tasks, options, &project.package["allowScripts"])
     }
 }

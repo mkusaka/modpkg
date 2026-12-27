@@ -43,7 +43,7 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                 .map_err(|e| e.to_string())?;
             let staged = super::install::stage(path, &output)?;
             if cfg.get("package-lock-only") != Some("true") {
-                super::ci::reify_quiet(&cfg, Some(tree), false, true)?;
+                super::ci::reify_quiet(&cfg, Some(tree), false, true, "audit")?;
             }
             staged.persist(path).map_err(|e| e.to_string())?;
         }

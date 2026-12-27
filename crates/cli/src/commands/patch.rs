@@ -237,7 +237,7 @@ fn publish(pkg: &PackageJson, cfg: &Config) -> Result<(), String> {
     let serialized = Shrinkwrap::render(&data, &fs::read(reference).map_err(msg)?).map_err(msg)?;
     let package = super::install::stage("package.json", &pkg.render()?)?;
     let lock = super::install::stage("package-lock.json", &serialized)?;
-    super::ci::reify_quiet(cfg, Some(tree), false, true)?;
+    super::ci::reify_quiet(cfg, Some(tree), false, true, "patch")?;
     package.persist("package.json").map_err(msg)?;
     lock.persist("package-lock.json").map_err(msg)?;
     Ok(())
