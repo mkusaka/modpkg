@@ -1,0 +1,9 @@
+[
+  [
+    "cli",
+    "test/lib/cli/entry.js",
+    141,
+    "unsupported node version",
+    "src/commands/version.rs::unsupported_node_version"
+  ]
+]

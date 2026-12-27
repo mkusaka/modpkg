@@ -4775,5 +4775,34 @@
         "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/cli/entry.js",
+    "line": 162,
+    "expression": "version",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "v27.0.0-alpha.0.0.0",
+        "rust": "src/commands/version.rs::prerelease_node_versions"
+      },
+      {
+        "name": "v28.0.0-alpha.0.0.0",
+        "rust": "src/commands/version.rs::prerelease_node_versions"
+      },
+      {
+        "name": "v27.0.0-rc.0",
+        "rust": "src/commands/version.rs::prerelease_node_versions"
+      },
+      {
+        "name": "v26.0.0-alpha.0",
+        "rust": "src/commands/version.rs::prerelease_node_versions"
+      },
+      {
+        "name": "v23.0.0-alpha.0",
+        "rust": "src/commands/version.rs::prerelease_node_versions"
+      }
+    ]
   }
 ]

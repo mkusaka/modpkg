@@ -41,11 +41,14 @@ fn version_skips_cache() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = tmp.path().join("cache");
     fs::create_dir(&cache).unwrap();
-    let out = invoke(tmp.path(), &["-v"]);
-    assert!(out.status.success(), "{out:?}");
     let expected = format!("{}\n", env!("CARGO_PKG_VERSION"));
-    assert_eq!(out.stdout, expected.as_bytes());
-    assert_eq!(fs::read_dir(cache).unwrap().count(), 0);
+    for flag in ["-v", "--version"] {
+        let out = invoke(tmp.path(), &[flag]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected.as_bytes());
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+    }
 }
 
 #[test]
@@ -75,4 +78,69 @@ fn versions_override_command() {
     assert_eq!(after, manifest);
     assert!(!root.join("node_modules").exists());
     assert!(!root.join("package-lock.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn report_warns_only_for_an_observed_runtime() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let node = root.join("node");
+    fs::write(
+        &node,
+        "#!/bin/sh\nprintf '%s\\n' '{\"node\":\"12.6.0\",\"v8\":\"fixture\"}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("PREFIX", root)
+            .env("PATH", root)
+            .env("npm_config_loglevel", "notice")
+            .env("npm_config_offline", "true")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let report = run(&["install", "or", "whatever", "--versions", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    let value: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(value["node"], "12.6.0");
+    assert_eq!(value["v8"], "fixture");
+    assert_eq!(value["npm"], "12.2.3");
+    let stderr = String::from_utf8(report.stderr).unwrap();
+    assert!(stderr.contains("npm v12.2.3 does not support Node.js 12.6.0."));
+    let quiet = run(&["--versions", "--json", "--silent"]);
+    assert!(quiet.status.success(), "{quiet:?}");
+    assert_eq!(quiet.stdout, report.stdout);
+    assert!(quiet.stderr.is_empty());
+    let native = run(&["--version"]);
+    assert!(native.status.success(), "{native:?}");
+    assert!(native.stderr.is_empty());
+}
+
+#[test]
+fn version_report_does_not_log_registry_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for flags in [
+        &["--registry", "https://u:password@npmjs.org/password"][..],
+        &["--registry=https://u:password@npmjs.org"],
+    ] {
+        let mut args = vec!["version", "--versions", "--json"];
+        args.extend_from_slice(flags);
+        let out = invoke(root, &args);
+        assert!(out.status.success(), "{out:?}");
+        for stream in [&out.stdout, &out.stderr] {
+            let text = String::from_utf8_lossy(stream);
+            assert!(!text.contains("password"));
+            assert!(!text.contains("npmjs.org"));
+        }
+    }
 }

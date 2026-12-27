@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/registry-resolved.js", 195, "shared alias slots require compatible registry selections", "cli:src/commands/ci/registry_resolved.rs::shared_alias_slots"],
+  ["arborist", "test/registry-resolved.js", 260, "bundle status is checked once per registry lookup", "src/registry_resolved.rs::bundle_lookup_once"],
+  ["arborist", "test/registry-resolved.js", 301, "different alias targets require the same registry origin and path", "cli:src/commands/ci/registry_resolved.rs::alias_origins_and_paths"],
+  ["arborist", "test/registry-resolved.js", 412, "linked transformations carry trusted identity without trusting copied metadata", "cli:src/commands/ci/registry_resolved.rs::linked_identity"],
+  ["arborist", "test/registry-resolved.js", 433, "unverifiable or malformed identity cannot be carried into an exemption", "cli:src/commands/ci/registry_resolved.rs::invalid_store_identity"]
+]

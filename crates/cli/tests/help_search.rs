@@ -24,7 +24,11 @@ fn search(args: &[&str]) -> String {
 fn exec_hits() {
     let output = search(&["exec"]);
     assert!(output.starts_with("Top hits for \"exec\""));
-    assert!(output.lines().any(|line| line.starts_with("mod help exec ")));
+    assert!(
+        output
+            .lines()
+            .any(|line| line.starts_with("mod help exec "))
+    );
     assert!(!output.contains('\x1b'));
 }
 

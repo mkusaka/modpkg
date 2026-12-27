@@ -37,13 +37,6 @@
   [
     "cli",
     "test/lib/utils/display.js",
-    303,
-    "prompt functionality",
-    "tests/display.rs::prompt_metadata"
-  ],
-  [
-    "cli",
-    "test/lib/utils/display.js",
     304,
     "regular prompt completion works",
     "tests/display.rs::regular_prompt"

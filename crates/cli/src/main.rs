@@ -113,7 +113,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     }
     exit.configure(&mut args, end)?;
     if exit.versions {
-        return commands::version::version(&[], exit.json);
+        return commands::version::version(&[], exit.json, exit.silent);
     }
     match args.as_slice() {
         [] => {
@@ -233,7 +233,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "prune") => commands::prune::prune(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "cache") => commands::cache::cache(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "version") => {
-            commands::version::version(rest, json)?
+            commands::version::version(rest, json, exit.silent)?
         }
         [a, rest @ ..] if a == "audit" => {
             let code = commands::audit::audit(rest, json)?;

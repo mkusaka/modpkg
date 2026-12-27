@@ -173,6 +173,13 @@ pub struct ReifyOptions<'a> {
     pub omit: Flags,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstallMode {
+    Frozen,
+    Fresh,
+    Incremental,
+}
+
 fn check_supported(pkg: &Value) -> Result<(), Error> {
     if !pkg.is_object() {
         return Err(Error::new(
@@ -836,7 +843,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let mut tree = self.frozen_tree_with_options(options)?;
         self.hydrate_linked_bundles(&mut tree, options, &mut extract)?;
-        self.install_tree(tree, options, false, 1, |jobs| {
+        self.install_tree(tree, options, InstallMode::Frozen, 1, |jobs| {
             jobs.iter().map(|(n, d)| extract(n, d)).collect()
         })
         .map(|(tree, _)| tree)
@@ -849,7 +856,7 @@ impl Arborist {
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
         self.validate_ideal(&tree, options)?;
-        self.install_tree(tree, options, false, 1, |jobs| {
+        self.install_tree(tree, options, InstallMode::Fresh, 1, |jobs| {
             jobs.iter().map(|(n, d)| extract(n, d)).collect()
         })
         .map(|(tree, _)| tree)
@@ -864,7 +871,7 @@ impl Arborist {
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<(Tree, bool), Error> {
         self.validate_ideal(&tree, options)?;
-        self.install_tree(tree, options, true, 1, |jobs| {
+        self.install_tree(tree, options, InstallMode::Incremental, 1, |jobs| {
             jobs.iter().map(|(n, d)| extract(n, d)).collect()
         })
     }
@@ -912,7 +919,11 @@ impl Arborist {
         extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
         mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
     ) -> Result<(Tree, bool), Error> {
-        let incremental = ideal.is_some();
+        let mode = if ideal.is_some() {
+            InstallMode::Incremental
+        } else {
+            InstallMode::Frozen
+        };
         let tree = match ideal {
             Some(t) => {
                 self.validate_ideal(&t, options)?;
@@ -946,7 +957,7 @@ impl Arborist {
             extract(node, dest, reuse)
         };
         let mut scheduler = scheduler::Scheduler::new(limit);
-        self.install_tree(tree, options, incremental, scheduler.batch_size(), |jobs| {
+        self.install_tree(tree, options, mode, scheduler.batch_size(), |jobs| {
             scheduler.run(jobs, &extract)
         })
     }
@@ -1015,10 +1026,26 @@ impl Arborist {
         &self,
         mut tree: Tree,
         options: ReifyOptions,
-        incremental: bool,
+        mode: InstallMode,
         limit: usize,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
+        let incremental = mode == InstallMode::Incremental;
+        if mode != InstallMode::Frozen {
+            // npm/arborist#252. Only create a missing project on a real
+            // install. Never infer ownership or change existing permissions.
+            fs::create_dir_all(&self.path).map_err(io_error)?;
+        }
+        let allow_missing =
+            incremental || (mode == InstallMode::Fresh && tree.inventory.iter().len() == 1);
+        let creating_manifest = || {
+            allow_missing
+                && self
+                    .path
+                    .join("package.json")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
         // Load failures exist only in the ideal inventory. Unlike a platform
         // exclusion they have no valid package metadata to install or save.
         let failed: Vec<_> = tree
@@ -1126,7 +1153,11 @@ impl Arborist {
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
             {
-                let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
+                let reference = if creating_manifest() {
+                    b"{}".to_vec()
+                } else {
+                    fs::read(self.path.join("package.json")).map_err(io_error)?
+                };
                 Tree::write_hidden(&tree.hidden_lockfile()?, &modules, &reference)?;
             }
             self.finish_install(&tree, options)?;
@@ -1412,12 +1443,7 @@ impl Arborist {
         if !inert.is_empty() {
             tree.resolve_edges();
         }
-        let creating_manifest = incremental
-            && self
-                .path
-                .join("package.json")
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        let creating_manifest = creating_manifest();
         let project = if creating_manifest {
             serde_json::json!({})
         } else {

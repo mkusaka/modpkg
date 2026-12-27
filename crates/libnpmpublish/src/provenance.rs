@@ -119,7 +119,9 @@ fn provider(present: impl Fn(&str) -> bool) -> Result<(), String> {
             .into());
         }
     } else {
-        return Err("EUSAGE: Automatic provenance generation not supported for this provider".into());
+        return Err(
+            "EUSAGE: Automatic provenance generation not supported for this provider".into(),
+        );
     }
     Ok(())
 }

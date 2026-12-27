@@ -1,5 +1,6 @@
 //! Attached Arborist links borrow their live target from the tree.
-use crate::{Node, Tree};
+use crate::{Error, Node, Tree};
+use serde_json::{json, Value};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug)]
@@ -51,11 +52,244 @@ impl Tree {
     }
 }
 
+/// A pathless link owns its temporary target until the pair is attached.
+/// No placeholder or stale reverse index is published in the inventory.
+#[derive(Debug)]
+pub struct PendingLink {
+    name: String,
+    realpath: String,
+    target: Option<Node>,
+    fallback: Value,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum LinkParent<'a> {
+    /// Explicit path in this tree, relative to the project root.
+    Root(&'a str),
+    /// Ordinary directory entry, outside a node_modules folder.
+    FsParent(&'a str),
+    /// Installed package under the given parent's node_modules.
+    Parent(&'a str),
+}
+
+fn check_path(path: &str) -> Result<(), Error> {
+    if path.split('/').any(|part| {
+        matches!(part, "" | "." | "..")
+            || part.contains(['\\', ':', '\0'])
+            || part.ends_with([' ', '.'])
+    }) {
+        return Err(Error::new("EINVALIDLOCATION", path));
+    }
+    Ok(())
+}
+
+impl PendingLink {
+    pub fn new(name: &str, realpath: &str, package: Value) -> Result<Self, Error> {
+        if realpath.is_empty() {
+            let message = "must provide realpath for Link node";
+            return Err(Error::new("EMISSINGTARGET", message));
+        }
+        check_path(realpath)?;
+        check_path(name)?;
+        if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages {
+            return Err(Error::new("EINVALIDPACKAGENAME", name));
+        }
+        Ok(Self {
+            name: name.into(),
+            realpath: realpath.into(),
+            target: Some(Node::new(realpath, package)?),
+            fallback: json!({}),
+        })
+    }
+
+    pub fn realpath(&self) -> &str {
+        &self.realpath
+    }
+
+    pub fn target(&self) -> Option<&Node> {
+        self.target.as_ref()
+    }
+
+    pub fn package(&self) -> &Value {
+        self.target().map_or(&self.fallback, |node| &node.package)
+    }
+
+    pub fn version(&self) -> &str {
+        self.package()["version"].as_str().unwrap_or_default()
+    }
+
+    pub fn set_package(&mut self, package: Value) -> Result<(), Error> {
+        if self.target.is_some() || !package.is_object() {
+            return Err(Error::new("EINVALIDPACKAGEDATA", &self.name));
+        }
+        self.fallback = package;
+        Ok(())
+    }
+
+    /// A target without a location inherits the provisional realpath.
+    /// Rebuild its edges with the new origin before exposing it to callers.
+    pub fn set_target(&mut self, target: Option<Node>) -> Result<(), Error> {
+        if let Some(node) = target {
+            if node.target.is_some() {
+                return Err(Error::new("EINVALIDLOCATION", node.location));
+            }
+            let path = if node.location.is_empty() {
+                &self.realpath
+            } else {
+                &node.location
+            };
+            check_path(path)?;
+            let target = Node::new(path, node.package)?;
+            self.realpath.clone_from(&target.location);
+            self.target = Some(target);
+        } else if self.target.take().is_some() {
+            self.fallback = json!({});
+        }
+        Ok(())
+    }
+
+    pub fn attach(self, tree: &mut Tree, parent: LinkParent<'_>) -> Result<(), Error> {
+        tree.link_destination("")?;
+        let location = match parent {
+            LinkParent::Root(path) => path.to_owned(),
+            LinkParent::Parent(base) | LinkParent::FsParent(base) => {
+                tree.link_destination(base)?;
+                let prefix = if base.is_empty() {
+                    String::new()
+                } else {
+                    format!("{base}/")
+                };
+                if matches!(parent, LinkParent::Parent(_)) {
+                    format!("{prefix}node_modules/{}", self.name)
+                } else {
+                    format!("{prefix}{}", self.name)
+                }
+            }
+        };
+        check_path(&location)?;
+        let target = self
+            .target
+            .ok_or_else(|| Error::new("EMISSINGTARGET", &location))?;
+        if location == target.location
+            || target.location.starts_with(&format!("{location}/"))
+            || tree.inventory.get(&location).is_some()
+        {
+            return Err(Error::new("EEXIST", location));
+        }
+        let existing = tree.inventory.get(&target.location);
+        let conflict = |n: &Node| n.target.is_some() || n.package != target.package;
+        if existing.is_some_and(conflict) {
+            return Err(Error::new("EEXIST", &target.location));
+        }
+        let prefix = format!("{location}/");
+        let occupied = tree.inventory.iter().any(|(p, _)| p.starts_with(&prefix));
+        if occupied {
+            return Err(Error::new("EEXIST", location));
+        }
+        for path in [&location, &target.location] {
+            let mut ancestor = path.as_str();
+            while let Some((prefix, _)) = ancestor.rsplit_once('/') {
+                let node = tree.inventory.get(prefix);
+                if node.is_some_and(|n| n.target.is_some()) {
+                    return Err(Error::new("EINVALIDLOCATION", path));
+                }
+                ancestor = prefix;
+            }
+        }
+        let link = link_node(&location, &target)?;
+        let inserted = existing.is_none();
+        if inserted {
+            tree.inventory.add(target);
+        }
+        if let Err(err) = tree.replace_link(&location, Some(link)) {
+            if inserted {
+                tree.inventory.delete(&self.realpath);
+            }
+            tree.reload_edges()?;
+            return Err(err);
+        }
+        Ok(())
+    }
+}
+
+fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
+    let mut link = Node::new(location, target.package.clone())?;
+    link.target = Some(target.location.clone());
+    link.edges_out.clear();
+    Ok(link)
+}
+
+impl Tree {
+    fn link_destination(&self, path: &str) -> Result<&Node, Error> {
+        self.inventory
+            .get(path)
+            .filter(|node| node.target.is_none())
+            .ok_or_else(|| Error::new("EMISSINGTARGET", path))
+    }
+
+    /// Reindex all package fields and realpath, then update both sides of
+    /// dependency edges, including override propagation through the new link.
+    fn replace_link(&mut self, location: &str, link: Option<Node>) -> Result<(), Error> {
+        let previous = self.inventory.delete(location);
+        if let Some(link) = link {
+            self.inventory.add(link);
+        }
+        if let Err(err) = self.reload_edges() {
+            self.inventory.delete(location);
+            if let Some(old) = previous {
+                self.inventory.add(old);
+                self.reload_edges()?;
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Retarget an attached link to another physical node in this tree.
+    /// Detaching returns a pathless handle and leaves the target installed.
+    pub fn set_link_target(
+        &mut self,
+        location: &str,
+        target: Option<&str>,
+    ) -> Result<Option<PendingLink>, Error> {
+        let Some(current) = self.inventory.get(location) else {
+            if target.is_none() {
+                return Ok(None);
+            }
+            return Err(Error::new("ENOENT", location));
+        };
+        let Some(old) = current.target.as_deref() else {
+            return Err(Error::new("EINVALIDLOCATION", location));
+        };
+        if let Some(path) = target {
+            if !path.is_empty() {
+                check_path(path)?;
+            }
+            if path.starts_with(&format!("{location}/")) {
+                return Err(Error::new("EINVALIDLOCATION", path));
+            }
+            if path != old {
+                let link = link_node(location, self.link_destination(path)?)?;
+                self.replace_link(location, Some(link))?;
+            }
+            Ok(None)
+        } else {
+            let detached = PendingLink {
+                name: current.name.clone(),
+                realpath: old.into(),
+                target: None,
+                fallback: json!({}),
+            };
+            self.replace_link(location, None)?;
+            Ok(Some(detached))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Arborist, Shrinkwrap};
-    use serde_json::json;
 
     fn tree(packages: serde_json::Value) -> Tree {
         let data = json!({"lockfileVersion":3,"packages":packages});

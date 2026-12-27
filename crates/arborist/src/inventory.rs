@@ -1,7 +1,11 @@
 //! Location map with secondary indexes, ported from lib/inventory.js.
 use crate::Node;
 use indexmap::{IndexMap, IndexSet};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 type Values = IndexMap<Option<Arc<str>>, Locations>;
 
@@ -61,6 +65,7 @@ impl Locations {
 pub struct Inventory {
     pub(crate) nodes: IndexMap<String, Node>,
     indexes: HashMap<&'static str, Values>,
+    owner: OnceLock<Arc<PathBuf>>,
 }
 
 impl Inventory {
@@ -113,6 +118,8 @@ impl Inventory {
         self.delete(&node.location)
     }
 
+    /// Insert a detached node. Use add_owned to preserve the source graph
+    /// when passing an existing inventory member between trees.
     pub fn add(&mut self, node: Node) {
         if self.has(&node) {
             return;
@@ -145,6 +152,13 @@ impl Inventory {
 
     pub fn delete(&mut self, location: &str) -> Option<Node> {
         let node = self.nodes.shift_remove(location)?;
+        if location.is_empty() {
+            // A subsequent root must not accept handles to this one. Fork
+            // the identity only when another inventory or handle shares it.
+            if let Some(owner) = self.owner.get_mut() {
+                let _ = Arc::make_mut(owner);
+            }
+        }
         for (key, values) in &mut self.indexes {
             let value = Lookup(Self::key(&node, key));
             if values
@@ -171,5 +185,93 @@ impl Inventory {
             .into_iter()
             .flat_map(Locations::iter)
             .map(|location| &self.nodes[location.as_ref()])
+    }
+}
+
+/// A snapshot crossing an inventory boundary retains its root's identity.
+/// Detached Node values constructed by the resolver carry no owner token.
+#[derive(Debug)]
+pub struct InventoryMember {
+    owner: Arc<PathBuf>,
+    path: PathBuf,
+    node: Node,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ExternalNodeError {
+    pub root: PathBuf,
+    pub node: PathBuf,
+    pub node_root: PathBuf,
+}
+
+impl ExternalNodeError {
+    pub fn metadata(&self) -> serde_json::Value {
+        serde_json::json!({
+            "message": self.to_string(),
+            "root": self.root.to_string_lossy(),
+            "node": self.node.to_string_lossy(),
+            "nodeRoot": self.node_root.to_string_lossy(),
+        })
+    }
+}
+
+impl std::fmt::Display for ExternalNodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("adding external node to inventory")
+    }
+}
+
+impl std::error::Error for ExternalNodeError {}
+
+impl Inventory {
+    /// Paths are diagnostic labels. Distinct graphs at the same path have
+    /// distinct identities, as do roots with identical manifests.
+    pub fn with_root_path(path: impl Into<PathBuf>) -> Self {
+        Self {
+            owner: OnceLock::from(Arc::new(path.into())),
+            ..Self::default()
+        }
+    }
+
+    fn owner(&self) -> &Arc<PathBuf> {
+        self.owner.get_or_init(Default::default)
+    }
+
+    /// Capture the physical path separately from the logical location, e.g.
+    /// for a project reached through a symlink. Unrooted graphs have no owner.
+    pub fn member(&self, location: &str, path: impl Into<PathBuf>) -> Option<InventoryMember> {
+        self.get("")?;
+        let node = self.get(location)?.clone();
+        Some(InventoryMember {
+            owner: self.owner().clone(),
+            path: path.into(),
+            node,
+        })
+    }
+
+    /// Returns false for a foreign node outside debug mode. The ownership
+    /// check precedes both idempotence and eviction at the same location.
+    pub fn add_owned(
+        &mut self,
+        member: InventoryMember,
+        debug: bool,
+    ) -> Result<bool, ExternalNodeError> {
+        if self.get("").is_some() && !Arc::ptr_eq(self.owner(), &member.owner) {
+            if !debug {
+                return Ok(false);
+            }
+            return Err(ExternalNodeError {
+                root: self.owner().as_ref().clone(),
+                node: member.path,
+                node_root: member.owner.as_ref().clone(),
+            });
+        }
+        let is_root = member.node.location.is_empty();
+        self.add(member.node);
+        if is_root {
+            // An inventory seeded by an existing root accepts its graph.
+            self.owner = OnceLock::from(member.owner);
+        }
+        Ok(true)
     }
 }

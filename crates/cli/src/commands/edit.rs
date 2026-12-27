@@ -1,8 +1,21 @@
 //! npm edit resolves nested and scoped packages before invoking the editor.
 use crate::utils::resolve_allow_scripts::{Mode, policy};
 use modpkg_config::{Config, Source};
-use std::{collections::BTreeMap, env, process::Command};
+use std::{collections::BTreeMap, env, path::PathBuf, process::Command};
+
+const REBUILT: &str = "rebuilt dependencies successfully";
+
 pub fn edit(args: &[String]) -> Result<(), String> {
+    let message = edit_with(args, super::prefix::local_prefix, |_| {})?;
+    println!("{message}");
+    Ok(())
+}
+
+fn edit_with(
+    args: &[String],
+    prefix: impl FnOnce() -> Result<PathBuf, String>,
+    mut input: impl FnMut(&'static str),
+) -> Result<&'static str, String> {
     let mut cli = BTreeMap::new();
     let mut spec = None;
     let mut it = args.iter();
@@ -26,7 +39,7 @@ pub fn edit(args: &[String]) -> Result<(), String> {
             _ => return Err(usage.into()),
         }
     }
-    let prefix = super::prefix::local_prefix()?;
+    let prefix = prefix()?;
     let root = prefix.canonicalize().map_err(|e| e.to_string())?;
     let mut parts = spec.ok_or(usage)?.split('/');
     let mut dir = root.clone();
@@ -80,13 +93,22 @@ pub fn edit(args: &[String]) -> Result<(), String> {
             }
         });
     let mut argv = editor.split_whitespace();
-    let status = Command::new(argv.next().ok_or(usage)?)
+    let mut command = Command::new(argv.next().ok_or(usage)?);
+    // Keep the caller's path spelling for external editors. Canonical
+    // paths on Windows otherwise introduce a verbatim namespace.
+    command
         .args(argv)
-        // Keep the caller's path spelling for external editors. Canonical
-        // paths on Windows otherwise introduce a verbatim namespace.
-        .arg(prefix.join(dir.strip_prefix(&root).map_err(|_| usage)?))
-        .status()
-        .map_err(|e| e.to_string())?;
+        .arg(prefix.join(dir.strip_prefix(&root).map_err(|_| usage)?));
+    // proc-log input.start pauses progress while the editor owns the
+    // terminal. Release both output locks even when spawning fails.
+    let status = {
+        let _stdout = std::io::stdout().lock();
+        let _stderr = std::io::stderr().lock();
+        input("start");
+        let result = command.status();
+        input("end");
+        result.map_err(|e| e.to_string())?
+    };
     if !status.success() {
         return Err(format!(
             "editor process exited with code: {}",
@@ -95,8 +117,7 @@ pub fn edit(args: &[String]) -> Result<(), String> {
     }
     validate()?;
     if !dir.join("package.json").exists() {
-        println!("rebuilt dependencies successfully");
-        return Ok(());
+        return Ok(REBUILT);
     }
     let opts = super::ci::options(&cfg, false);
     let env = super::script_env::script_env(&cfg, &root, "edit");
@@ -120,6 +141,81 @@ pub fn edit(args: &[String]) -> Result<(), String> {
     for name in report.unreviewed {
         eprintln!("mod warn unreviewed install script: {name}");
     }
-    println!("rebuilt dependencies successfully");
-    Ok(())
+    Ok(REBUILT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io::Write};
+
+    // npm/cli test/lib/commands/edit.js:54. The editor and lifecycle
+    // command append to the same file as the terminal input events.
+    #[test]
+    fn editor_yields_terminal_before_rebuild() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("node_modules/semver");
+        fs::create_dir_all(dir.join("node_modules/abbrev")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"project","dependencies":{"semver":"1.0.0"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("package.json"),
+            r#"{"name":"semver","version":"1.0.0","scripts":{"install":"node install.cjs"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("install.cjs"),
+            "require('fs').appendFileSync('order','install')",
+        )
+        .unwrap();
+        let editor = concat!(
+            "node -e require('fs').appendFileSync(",
+            "require('path').join(process.argv[1],'order'),'editor,')"
+        );
+        let args = [
+            "semver".into(),
+            "--no-ignore-scripts".into(),
+            "--dangerously-allow-all-scripts".into(),
+            format!("--editor={editor}"),
+        ];
+        let order = dir.join("order");
+        let message = edit_with(
+            &args,
+            || Ok(root.to_path_buf()),
+            |event| {
+                let mut log = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&order)
+                    .unwrap();
+                write!(log, "{event},").unwrap();
+            },
+        )
+        .unwrap();
+        assert_eq!(message, "rebuilt dependencies successfully");
+        assert_eq!(
+            fs::read_to_string(order).unwrap(),
+            "start,editor,end,install"
+        );
+    }
+
+    #[test]
+    fn spawn_failure_resumes_terminal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("node_modules/semver")).unwrap();
+        let args = [
+            "semver".into(),
+            "--editor=nonexistent-modpkg-fixture-editor".into(),
+        ];
+        let mut events = Vec::new();
+        let prefix = || Ok(root.to_path_buf());
+        let result = edit_with(&args, prefix, |event| events.push(event));
+        assert!(result.is_err());
+        assert_eq!(events, ["start", "end"]);
+    }
 }

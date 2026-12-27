@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/inventory.js", 116, "do not allow external nodes to be added to inventory", "tests/inventory_owner.rs::reject_external_node_in_debug_mode"],
+  ["arborist", "test/inventory.js", 129, "adding external nodes is no-op outside debug mode", "tests/inventory_owner.rs::ignore_external_node_outside_debug_mode"]
+]

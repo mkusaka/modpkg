@@ -26,9 +26,20 @@ fn check_graph(tree: &Tree, fixture: &str, expected: &Value) {
     assert_eq!(tree.inventory.iter().len(), nodes.len(), "{fixture}");
     for (loc, snapshot) in nodes {
         let context = format!("{fixture}/{loc}");
-        let node = tree.inventory.get(loc).unwrap_or_else(|| panic!("{context}"));
-        assert_eq!(node.target.as_deref(), snapshot["target"].as_str(), "{context}");
-        assert_eq!(node.version.as_deref(), snapshot["version"].as_str(), "{context}");
+        let node = tree
+            .inventory
+            .get(loc)
+            .unwrap_or_else(|| panic!("{context}"));
+        assert_eq!(
+            node.target.as_deref(),
+            snapshot["target"].as_str(),
+            "{context}"
+        );
+        assert_eq!(
+            node.version.as_deref(),
+            snapshot["version"].as_str(),
+            "{context}"
+        );
         let error = node.errors.first().map(|e| e.code);
         assert_eq!(error, snapshot["error"].as_str(), "{context}");
         let f = flags[loc.as_str()];

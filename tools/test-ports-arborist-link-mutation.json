@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/link.js", 70, "link.target setter", "tests/link_mutation.rs::link_target_setter"],
+  ["arborist", "test/link.js", 111, "get from root", "tests/link_mutation.rs::from_root"],
+  ["arborist", "test/link.js", 127, "get from fsParent", "tests/link_mutation.rs::from_fs_parent"],
+  ["arborist", "test/link.js", 143, "get from parent", "tests/link_mutation.rs::from_parent"],
+  ["arborist", "test/link.js", 161, "temporary link node pending attachment to a tree", "tests/link_mutation.rs::pending_attachment"],
+  ["arborist", "test/link.js", 193, "link gets version from target", "tests/link_mutation.rs::version_from_target"]
+]

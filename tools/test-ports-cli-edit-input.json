@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/commands/edit.js", 54, "npm edit", "src/commands/edit.rs::editor_yields_terminal_before_rebuild"]
+]

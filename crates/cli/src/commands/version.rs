@@ -3,7 +3,7 @@ use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
 use serde_json::json;
 
-pub fn version(args: &[String], json: bool) -> Result<(), String> {
+pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> {
     let selection = super::workspaces::select(args)?;
     let workspace = selection.workspace_prefix.as_deref();
     let root = workspace.unwrap_or(&selection.targets[0].1);
@@ -143,6 +143,13 @@ pub fn version(args: &[String], json: bool) -> Result<(), String> {
         // target, while mod --version identifies the native executable.
         result["npm"] = super::script_env::NPM_VERSION.into();
         if let Some(versions) = runtime_versions() {
+            if !silent
+                && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+                && let Some(node) = versions.get("node").and_then(|v| v.as_str())
+                && let Some(warning) = engine_warning(node)
+            {
+                eprintln!("mod warn cli {warning}");
+            }
             result.as_object_mut().unwrap().extend(versions);
         }
         if json {
@@ -152,6 +159,24 @@ pub fn version(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// npm/cli lib/cli/entry.js checks the runtime already hosting npm. Only
+// check an existing runtime report here. Native startup needs no Node.
+fn engine_warning(node: &str) -> Option<String> {
+    const SUPPORTED: &str = "^22.22.2 || ^24.15.0 || >=26.0.0";
+    let opts = modpkg_node_semver::Options {
+        loose: false,
+        include_prerelease: true,
+    };
+    if modpkg_node_semver::satisfies_with(node, SUPPORTED, opts) {
+        return None;
+    }
+    let npm = super::script_env::NPM_VERSION;
+    let node = crate::utils::error_message::terminal(node);
+    Some(format!(
+        "npm v{npm} does not support Node.js {node}. This version of npm supports the following node versions: `{SUPPORTED}`. You can find the latest version at https://nodejs.org/."
+    ))
 }
 
 fn runtime_versions() -> Option<serde_json::Map<String, serde_json::Value>> {
@@ -186,6 +211,37 @@ fn format_versions(versions: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // npm/cli test/lib/cli/entry.js, using the observed runtime string.
+    #[test]
+    fn unsupported_node_version() {
+        let warning = engine_warning("12.6.0").unwrap();
+        assert!(warning.starts_with("npm v12.2.3 does not support Node.js 12.6.0."));
+        assert!(warning.contains("^22.22.2 || ^24.15.0 || >=26.0.0"));
+        assert!(engine_warning("not-a-version").is_some());
+        assert!(engine_warning("22.22.2").is_none());
+        assert!(engine_warning("24.15.0").is_none());
+        assert!(engine_warning("26.0.0").is_none());
+    }
+
+    #[test]
+    fn prerelease_node_versions() {
+        for (version, supported) in [
+            ("v27.0.0-alpha.0.0.0", true),
+            ("v28.0.0-alpha.0.0.0", true),
+            ("v27.0.0-rc.0", true),
+            ("v26.0.0-alpha.0", false),
+            ("v23.0.0-alpha.0", false),
+        ] {
+            let warning = engine_warning(version);
+            if supported {
+                assert_eq!(warning, None, "{version}");
+            } else {
+                let message = format!("does not support Node.js {version}.");
+                assert!(warning.unwrap().contains(&message));
+            }
+        }
+    }
+
     #[test]
     fn short_version_output() {
         assert_eq!(

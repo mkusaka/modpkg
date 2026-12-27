@@ -98,12 +98,18 @@ fn alias_origins_and_paths() {
         PRIVATE_URL,
     );
     assert_eq!(names, ["@other/pkg", "@private/pkg"]);
+    check_aliases(&names);
+    let store = store_proxy(&names);
+    check_aliases(&store.registry_names);
+}
+
+fn check_aliases(names: &[String]) {
     let cfg = config(DEFAULT, PRIVATE, PRIVATE, "never");
-    assert!(registry_tarball(&cfg, &names, PRIVATE_URL));
+    assert!(registry_tarball(&cfg, names, PRIVATE_URL));
     let nested = "https://private.example.com/npm/";
     for other in ["https://other.example.com/", nested] {
         let cfg = config(DEFAULT, PRIVATE, other, "never");
-        assert!(!registry_tarball(&cfg, &names, PRIVATE_URL));
+        assert!(!registry_tarball(&cfg, names, PRIVATE_URL));
     }
 }
 
@@ -165,5 +171,93 @@ fn bundled_dependency_retains_original_identity() {
         assert_eq!(names, ["example"]);
         let url = node.package["resolved"].as_str().unwrap();
         assert!(registry_tarball(&cfg, &names, url));
+    }
+}
+
+fn store_proxy(names: &[String]) -> modpkg_arborist::Node {
+    let mut proxy = modpkg_arborist::Node::new("node_modules/alias", json!({})).unwrap();
+    proxy.registry_names = names.to_vec();
+    let pkg = json!({"name":"@other/pkg", "isRegistryDependency":true});
+    let mut store = modpkg_arborist::Node::new("node_modules/untrusted-slot", pkg).unwrap();
+    proxy.carry_registry_names_to(&mut store);
+    store
+}
+
+#[test]
+fn shared_alias_slots() {
+    let url = "https://registry.example.com/npm/pkg-1.0.0.tgz";
+    let base = "https://registry.example.com/npm";
+    let scoped = "https://registry.example.com/npm/";
+    let same = config(base, scoped, DEFAULT, "never");
+    let foreign = config(base, "https://private.example.com/npm/", DEFAULT, "never");
+    let parent = config("https://registry.example.com/", scoped, DEFAULT, "never");
+    for direct in [true, false] {
+        let mut packages = json!({
+            "":{"dependencies":{"a":"1"}},
+            "node_modules/alias":{"name":"@private/pkg","version":"1.0.0","resolved":url},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"alias":"npm:@private/pkg@1"}}
+        });
+        if direct {
+            packages[""]["dependencies"]["alias"] = "*".into();
+        } else {
+            packages[""]["dependencies"]["b"] = "1".into();
+            packages["node_modules/b"] = json!({"version":"1.0.0","dependencies":{"alias":"*"}});
+        }
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let node = tree.inventory.get("node_modules/alias").unwrap();
+        assert_eq!(node.edges_in.len(), 2);
+        for (from, key) in &node.edges_in {
+            assert!(tree.edge_valid(&tree.inventory.get(from).unwrap().edges_out[key]));
+        }
+        let names = tree.registry_package_names(node);
+        assert_eq!(names, ["@private/pkg", "alias"]);
+        let store = store_proxy(&names);
+        for identity in [&names, &store.registry_names] {
+            assert!(registry_tarball(&same, identity, url));
+            assert!(!registry_tarball(&foreign, identity, url));
+            assert!(!registry_tarball(&parent, identity, url));
+        }
+    }
+}
+
+#[test]
+fn linked_identity() {
+    let cfg = config(DEFAULT, PRIVATE, DEFAULT, "never");
+    let names = identities("npm:@private/pkg@1", None, "@private/pkg", PRIVATE_URL);
+    let store = store_proxy(&names);
+    let fallback = "https://default.example.com/pkg-1.0.0.tgz";
+    assert!(registry_tarball(&cfg, &store.registry_names, PRIVATE_URL));
+    assert!(!registry_tarball(&cfg, &store.registry_names, fallback));
+}
+
+#[test]
+fn invalid_store_identity() {
+    let cfg = config(DEFAULT, PRIVATE, DEFAULT, "never");
+    for spec in [None, Some("npm:./local-package")] {
+        let mut packages = json!({
+            "":{},
+            "node_modules/alias":{
+                "name":"@private/pkg", "version":"1.0.0",
+                "resolved":PRIVATE_URL, "isRegistryDependency":true
+            }
+        });
+        if let Some(spec) = spec {
+            packages[""]["dependencies"] = json!({"alias":spec});
+        }
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let mut node = tree.inventory.get("node_modules/alias").unwrap().clone();
+        for malformed in [false, true] {
+            if malformed {
+                node.edges_in.push((String::new(), String::new()));
+            }
+            let names = tree.registry_package_names(&node);
+            let store = store_proxy(&names);
+            assert!(store.registry_names.is_empty());
+            assert!(!registry_tarball(&cfg, &store.registry_names, PRIVATE_URL));
+        }
     }
 }

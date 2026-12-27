@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/validate-path.js", 24, "reify a folder that does not exist", "tests/validate_path.rs::reify_creates_missing_project"],
+  ["arborist", "test/arborist/validate-path.js", 31, "reify a folder that does exist, and has different owner", "tests/validate_path.rs::reify_preserves_existing_project_and_child"]
+]

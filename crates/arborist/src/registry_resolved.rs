@@ -7,13 +7,17 @@ use std::{collections::BTreeSet, path::Path};
 impl Tree {
     /// Use trusted dependency names, never a tarball's self-reported package name.
     pub fn registry_package_names(&self, node: &Node) -> Vec<String> {
+        self.names_with_bundle_status(node, || self.is_archive_member(node))
+    }
+
+    fn names_with_bundle_status(&self, node: &Node, bundled: impl FnOnce() -> bool) -> Vec<String> {
         let (mut roots, mut names, mut peers, mut aliases) = (
             BTreeSet::new(),
             BTreeSet::new(),
             BTreeSet::new(),
             BTreeSet::new(),
         );
-        let bundled = self.is_archive_member(node);
+        let bundled = bundled();
         for (location, key) in &node.edges_in {
             let Some(source) = self.inventory.get(location) else {
                 return vec![];
@@ -85,5 +89,37 @@ impl Tree {
         for (location, names) in trusted {
             self.inventory.nodes[&location].registry_names = names;
         }
+    }
+}
+
+impl Node {
+    /// Copy the validated request identities onto a physical store node.
+    /// The destination's own package metadata cannot nominate a registry.
+    pub fn carry_registry_names_to(&self, store: &mut Node) {
+        store.registry_names.clone_from(&self.registry_names);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bundle_lookup_once() {
+    let data = serde_json::json!({"lockfileVersion":3,"packages":{
+        "":{"dependencies":{"example":"1.0.0"}},
+        "node_modules/example":{"version":"1.0.0"},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"example":"*"}},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"example":"*"}}
+    }});
+    let lock = crate::Shrinkwrap::from_json(data).unwrap();
+    let tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let node = tree.inventory.get("node_modules/example").unwrap();
+    assert_eq!(node.edges_in.len(), 3);
+    let mut lookups = 0;
+    for expected in 1..=2 {
+        let names = tree.names_with_bundle_status(node, || {
+            lookups += 1;
+            tree.is_archive_member(node)
+        });
+        assert_eq!(names, ["example"]);
+        assert_eq!(lookups, expected);
     }
 }
