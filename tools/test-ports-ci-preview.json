@@ -1,0 +1,1 @@
+[["cli", "test/lib/commands/ci.js", 54, "reifies, but doesn't remove node_modules because --dry-run", "tests/ci.rs::dry_run_reports_replacement_without_removing_modules"]]

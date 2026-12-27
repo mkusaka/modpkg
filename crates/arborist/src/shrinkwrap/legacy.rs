@@ -233,6 +233,23 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
         let Some(fields) = requires.as_object() else {
             continue;
         };
+        // load-virtual.js #assignBundles: legacy locks mark individual
+        // members, including hoisted descendants. Only direct members
+        // explicitly required by a non-bundled parent are bundle roots.
+        if !loc.is_empty() && packages[&loc]["inBundle"] != true {
+            let bundled: Vec<_> = fields
+                .keys()
+                .filter(|name| {
+                    packages
+                        .get(&child_location(&loc, name))
+                        .is_some_and(|child| child["inBundle"] == true)
+                })
+                .cloned()
+                .collect();
+            if !bundled.is_empty() {
+                packages[&loc]["bundleDependencies"] = json!(bundled);
+            }
+        }
         for (name, spec) in fields {
             let mut parent = loc.as_str();
             let dep = loop {

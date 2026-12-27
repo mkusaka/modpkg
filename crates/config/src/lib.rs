@@ -1,11 +1,15 @@
 //! Rust port of @npmcli/config. The caller provides a resolved project root.
 mod definitions;
+mod diagnostics;
+pub use diagnostics::{Diagnostics, Origin, Unknown};
 mod flatten;
 pub use flatten::flatten;
 mod env_replace;
 mod save;
+mod set_envs;
 mod sources;
 pub use save::valid_option;
+pub use set_envs::Executables;
 mod nerf_dart;
 mod parse_field;
 pub use env_replace::env_replace;
@@ -38,6 +42,7 @@ pub struct Config {
     display_env: Env,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
+    invalid_project_prefix: bool,
     project_skip: Option<&'static str>,
     interpolated: BTreeSet<String>,
 }
@@ -137,6 +142,7 @@ impl Config {
         let defaults = Layer::from([
             ("registry".into(), vec![REGISTRY.into()]),
             ("offline".into(), vec!["false".into()]),
+            ("umask".into(), vec!["0".into()]),
             ("cache".into(), vec![cache.to_string_lossy().into_owned()]),
             ("prefix".into(), vec![prefix.to_string_lossy().into_owned()]),
             (
@@ -235,6 +241,9 @@ impl Config {
             };
             if key == "__proto__" || key.is_empty() {
                 continue;
+            }
+            if source == Source::Project && key == "prefix" {
+                self.invalid_project_prefix = true;
             }
             // A checkout must not redirect writes to the user's configuration.
             if source == Source::Project

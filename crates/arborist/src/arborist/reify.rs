@@ -182,6 +182,15 @@ impl Arborist {
     }
 
     pub fn frozen_tree_with_options(&self, options: ReifyOptions) -> Result<Tree, Error> {
+        self.read_frozen_tree(options, false)
+    }
+
+    /// Plan a dry run without requiring tarball digests needed only for extraction.
+    pub fn preview_frozen_tree(&self, options: ReifyOptions) -> Result<Tree, Error> {
+        self.read_frozen_tree(options, true)
+    }
+
+    fn read_frozen_tree(&self, options: ReifyOptions, preview: bool) -> Result<Tree, Error> {
         let mut lock = Shrinkwrap::load(&self.path)?;
         if lock.packages.is_empty() {
             lock.packages.insert(String::new(), serde_json::json!({}));
@@ -246,7 +255,7 @@ impl Arborist {
             let preview = self.read_virtual(lock.clone(), Some(pkg.clone()))?;
             preview.preflight_scripts(self, options)?;
         }
-        self.validate_lock(&lock, options, &Default::default(), true)?;
+        self.validate_lock(&lock, options, &Default::default(), true, preview)?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
         if let Some(original) = &mut tree.original {
             std::sync::Arc::make_mut(original).packages.extend(orphans);
@@ -275,6 +284,7 @@ impl Arborist {
         options: ReifyOptions,
         overlays: &super::Overlays,
         frozen: bool,
+        preview: bool,
     ) -> Result<(), Error> {
         let mut paths = std::collections::HashSet::new();
         let mut root = Node::new(
@@ -414,7 +424,8 @@ impl Arborist {
                 && !meta["resolved"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
-                || !meta["integrity"].as_str().is_some_and(|s| !s.is_empty())
+                || !(meta["integrity"].as_str().is_some_and(|s| !s.is_empty())
+                    || preview && local_tarball.is_none() && meta.get("integrity").is_none())
                 || meta["version"].as_str().is_none()
             {
                 if meta["inBundle"] == true {
@@ -655,7 +666,7 @@ impl Arborist {
                 })
                 .collect(),
         };
-        self.validate_lock(&lock, options, &tree.overlays, false)?;
+        self.validate_lock(&lock, options, &tree.overlays, false, false)?;
         self.verify_patches(tree)?;
         Self::validate_graph(tree, false)
     }

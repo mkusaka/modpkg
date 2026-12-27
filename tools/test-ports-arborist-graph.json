@@ -1,0 +1,11 @@
+[
+  ["arborist", "test/arborist/load-virtual.js", 104, "load a tree with an empty root, pj, and a lockfile", "tests/legacy_graph.rs::empty_root_with_and_without_manifest"],
+  ["arborist", "test/arborist/load-virtual.js", 109, "load a tree with an empty root, no pj, and a lockfile", "tests/legacy_graph.rs::empty_root_with_and_without_manifest"],
+  ["arborist", "test/arborist/load-virtual.js", 114, "load a tree with a v1 lockfile", "tests/legacy_graph.rs::old_lock_hoists_wrappy"],
+  ["arborist", "test/arborist/load-virtual.js", 235, "do not bundle the entire universe", "tests/legacy_graph.rs::do_not_bundle_the_entire_universe"],
+  ["arborist", "test/arborist/load-virtual.js", 96, "load a tree with optional and dev dependencies", "tests/legacy_graph.rs::dev_optional_and_production_paths"],
+  ["arborist", "test/arborist/load-virtual.js", 100, "load a tree with a bunch of bundles", "tests/legacy_graph.rs::nested_bundle_uses_its_own_dependency_copy"],
+  ["arborist", "test/shrinkwrap.js", 223, "load a shrinkwrap with some dev and optional flags", "tests/legacy_graph.rs::dev_optional_and_production_paths"],
+  ["arborist", "test/shrinkwrap.js", 1638, "metadata that only has one of resolved/integrity", "tests/lock_metadata.rs::metadata_with_only_one_of_resolved_and_integrity"],
+  ["arborist", "test/shrinkwrap.js", 880, "skip inert nodes in commit", "src/shrinkwrap/hidden.rs::skip_inert_nodes_in_commit"]
+]

@@ -1,6 +1,9 @@
 //! Source identity and precedence from @npmcli/config/lib/index.js.
 use crate::{Config, Layer, Source, definitions};
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 const EXCLUSIVE: &[&[&str]] = &[
     &["expect-results", "expect-result-count"],
@@ -9,6 +12,28 @@ const EXCLUSIVE: &[&[&str]] = &[
 ];
 
 impl Config {
+    /// Locate the nearest package root before optional workspace discovery.
+    /// load_from receives the already resolved root from CLI callers.
+    pub fn local_prefix(cwd: &Path, explicit: Option<&Path>) -> io::Result<PathBuf> {
+        let cwd = std::path::absolute(cwd)?;
+        if let Some(prefix) = explicit {
+            return Ok(cwd.join(prefix));
+        }
+        for dir in cwd.ancestors() {
+            if dir.join("package.json").is_file() || dir.join("node_modules").is_dir() {
+                return Ok(dir.to_path_buf());
+            }
+        }
+        Ok(cwd)
+    }
+    pub fn prefix(&self) -> Option<&Path> {
+        if self.get("global") == Some("true") || self.get("location") == Some("global") {
+            self.get("prefix").map(Path::new)
+        } else {
+            self.path(Source::Project)?.parent()
+        }
+    }
+
     /// The logical npmrc source. Keep path() as the write destination even
     /// when the corresponding layer has been skipped while loading.
     pub fn source_label(&self, source: Source) -> Option<String> {
@@ -51,6 +76,15 @@ impl Config {
 
     pub(super) fn insert_layer(&mut self, source: Source, mut layer: Layer) -> io::Result<()> {
         definitions::validate_policies(&mut layer, source)?;
+        if let Some(values) = layer.get("umask") {
+            if let [raw] = values.as_slice()
+                && let Some(mask) = parse_umask(raw)
+            {
+                layer.insert("umask".into(), vec![mask.to_string()]);
+            } else {
+                layer.remove("umask");
+            }
+        }
         for group in EXCLUSIVE {
             let mut set = group
                 .iter()
@@ -77,5 +111,23 @@ impl Config {
         }
         self.layers.insert(source, layer);
         Ok(())
+    }
+}
+
+// @npmcli/config/lib/umask.js treats strings beginning with 0 or 0o as
+// octal. Other digit-only strings are decimal, including the literal "777".
+fn parse_umask(raw: &str) -> Option<u64> {
+    if let Some(octal) = raw.strip_prefix("0o").or_else(|| raw.strip_prefix('0')) {
+        if raw == "0" {
+            return Some(0);
+        }
+        if !octal.bytes().all(|d| matches!(d, b'0'..=b'7')) {
+            return None;
+        }
+        u64::from_str_radix(octal, 8).ok()
+    } else if raw.bytes().all(|d| d.is_ascii_digit()) {
+        raw.parse().ok()
+    } else {
+        None
     }
 }

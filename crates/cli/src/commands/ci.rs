@@ -345,6 +345,7 @@ pub fn reify_quiet(
     quiet: bool,
     command: &str,
 ) -> Result<(), String> {
+    let started = std::time::Instant::now();
     let options = options(cfg, run_root_scripts);
     let root = if let Some(tree) = &ideal {
         tree.root().ok_or("Missing project root")?.package.clone()
@@ -366,14 +367,18 @@ pub fn reify_quiet(
         arb = arb.with_locked_directories(ideal.as_ref());
     }
     let dry = cfg.get("dry-run") == Some("true");
-    let actual = if ideal.is_some() {
+    let actual = if dry && command == "ci" {
+        arb.load_actual_for_diff()
+            .map(Some)
+            .map_err(|e| e.to_string())?
+    } else if ideal.is_some() {
         arb.load_actual().ok()
     } else {
         None
     };
     let (tree, unchanged) = match (ideal, dry) {
         (Some(t), true) => arb.validate_ideal(&t, options).map(|_| (t, false)),
-        (None, true) => arb.frozen_tree_with_options(options).map(|t| (t, false)),
+        (None, true) => arb.preview_frozen_tree(options).map(|t| (t, false)),
         (tree, false) => {
             let limit = cfg
                 .get("maxsockets")
@@ -400,7 +405,13 @@ pub fn reify_quiet(
     }
     let json = cfg.get("json") == Some("true");
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let describe = |n: &modpkg_arborist::Node| serde_json::json!({"name":n.name,"version":n.version,"path":cwd.join(&n.location)});
+    let describe = |n: &modpkg_arborist::Node| {
+        let mut item = serde_json::json!({"name":n.name,"path":cwd.join(&n.location)});
+        if let Some(v) = &n.version {
+            item["version"] = v.clone().into();
+        }
+        item
+    };
     let (mut add, mut change, mut remove) = (Vec::new(), Vec::new(), Vec::new());
     let mut added = 0;
     let mut changed = 0;
@@ -477,14 +488,12 @@ pub fn reify_quiet(
             .filter(|(_, n)| *n > 0)
             .map(|(verb, n)| format!("{verb} {n} package{}", if n == 1 { "" } else { "s" }))
             .collect();
-        println!(
-            "{}",
-            if parts.is_empty() {
-                "up to date".into()
-            } else {
-                parts.join(", ")
-            }
-        );
+        let summary = match parts.split_last() {
+            None => "up to date".to_owned(),
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
+        };
+        println!("{summary} in {}ms", started.elapsed().as_millis());
     }
     Ok(())
 }

@@ -100,7 +100,7 @@ fn decorate_actual(root: &Path, tree: &mut Tree) {
     }
 }
 
-fn children(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
+fn children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error> {
     let path = match dir.canonicalize() {
         Ok(path) => path,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
@@ -113,7 +113,7 @@ fn children(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
     for item in fs::read_dir(dir).map_err(io_error)? {
         let entry = item.map_err(io_error)?;
         let kind = entry.file_type().map_err(io_error)?;
-        if (kind.is_dir() || kind.is_symlink())
+        if (kind.is_dir() || kind.is_symlink() || files && kind.is_file())
             && !entry.file_name().to_string_lossy().starts_with('.')
         {
             entries.push(entry.path());
@@ -134,6 +134,14 @@ fn relative(root: &Path, path: &Path) -> Result<String, Error> {
 impl Arborist {
     /// Inspect the project subtree. External symlink targets are unsupported.
     pub fn load_actual(&self) -> Result<Tree, Error> {
+        self.read_actual(false)
+    }
+
+    /// Include non-directory entries that a clean install would remove.
+    pub fn load_actual_for_diff(&self) -> Result<Tree, Error> {
+        self.read_actual(true)
+    }
+    fn read_actual(&self, files: bool) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut inventory = Inventory::default();
         let mut seen = HashSet::new();
@@ -167,13 +175,17 @@ impl Arborist {
                 node.load_workspaces(workspaces, &root)?;
             }
             inventory.add(node);
+            if files && actual.is_file() {
+                continue;
+            }
             let mut packages = Vec::new();
-            for entry in children(&root, &actual.join("node_modules"))? {
-                if entry
-                    .file_name()
-                    .is_some_and(|s| s.to_string_lossy().starts_with('@'))
+            for entry in children(&root, &actual.join("node_modules"), files)? {
+                if !entry.is_file()
+                    && entry
+                        .file_name()
+                        .is_some_and(|s| s.to_string_lossy().starts_with('@'))
                 {
-                    packages.extend(children(&root, &entry)?);
+                    packages.extend(children(&root, &entry, files)?);
                 } else {
                     packages.push(entry);
                 }

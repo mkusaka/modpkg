@@ -1,0 +1,134 @@
+//! npmrc diagnostics. npm 12 collects file and CLI unknowns for deferred
+//! command-specific validation. Environment and publishConfig keys only warn.
+use crate::{Config, Source, valid_option};
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum Origin {
+    Config(Source),
+    PublishConfig,
+}
+
+pub struct Unknown {
+    pub origin: Origin,
+    pub key: String,
+    pub base_key: Option<String>,
+}
+
+/// Diagnostics deliberately carries neither npmrc values nor credentials.
+/// Positional arguments are retained only until the warning queue is drained.
+#[derive(Default)]
+pub struct Diagnostics {
+    unknown: Vec<Unknown>,
+    warnings: Vec<(String, String)>,
+    errors: Vec<String>,
+}
+
+impl Config {
+    pub fn diagnostics(&self) -> Diagnostics {
+        let mut out = Diagnostics::default();
+        for (&source, layer) in &self.layers {
+            if source == Source::Default {
+                continue;
+            }
+            for key in layer.keys() {
+                if matches!(
+                    key.as_str(),
+                    "maxsockets" | "fetch-retries" | "fetch-timeout" | "depth" | "searchlimit"
+                ) && layer[key]
+                    .iter()
+                    .any(|v| v != "null" && !v.parse::<f64>().is_ok_and(f64::is_finite))
+                {
+                    out.errors
+                        .push(format!("invalid config {key}: must be a numeric value"));
+                }
+                if !self.interpolated(key) {
+                    out.check_unknown(Origin::Config(source), key);
+                }
+            }
+        }
+        if self.invalid_project_prefix
+            && let Some(project) = self.path(Source::Project)
+        {
+            out.errors.push(format!(
+                "prefix cannot be changed from project config: {}",
+                project.display()
+            ));
+        }
+        out
+    }
+}
+
+impl Diagnostics {
+    pub fn check_unknown(&mut self, origin: Origin, key: &str) {
+        if valid_option(key) || matches!(key, "npm-version" | "global-prefix" | "local-prefix") {
+            return;
+        }
+        let base = key.rsplit_once(':').map(|(_, name)| name);
+        if let Some(field) = base
+            && (valid_option(field)
+                || matches!(
+                    field,
+                    "_authToken" | "_password" | "certfile" | "email" | "keyfile" | "username"
+                ))
+        {
+            return;
+        }
+        self.unknown.push(Unknown {
+            origin,
+            key: key.to_owned(),
+            base_key: base.map(str::to_owned),
+        });
+        let location = match origin {
+            Origin::PublishConfig => "publishConfig",
+            Origin::Config(Source::Environment) => "env",
+            _ => return,
+        };
+        let name = base.unwrap_or(key);
+        // Do not include an unvalidated registry URL or scoped prefix.
+        self.queue_warning(name,&format!("Unknown {location} config {name:?}. See `npm help npmrc` for supported config options."));
+    }
+
+    pub fn unknown(&self, source: Option<Origin>) -> impl Iterator<Item = &Unknown> {
+        self.unknown.iter().filter(move |u| match source {
+            Some(s) => u.origin == s,
+            None => !matches!(
+                u.origin,
+                Origin::PublishConfig | Origin::Config(Source::Environment)
+            ),
+        })
+    }
+
+    pub fn valid(&self) -> bool {
+        self.errors.is_empty()
+    }
+    pub fn errors(&self) -> &[String] {
+        &self.errors
+    }
+    pub fn queue_warning(&mut self, key: &str, message: &str) {
+        self.warnings.push((key.into(), message.into()))
+    }
+    pub fn remove_warning(&mut self, key: &str) {
+        self.warnings.retain(|(k, _)| k != key);
+    }
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        self.warnings.drain(..).map(|(_, msg)| msg).collect()
+    }
+    /// Call only for a positional value that is safe to display.
+    pub fn unknown_flag(&mut self, key: &str, next: Option<&str>) {
+        self.check_unknown(Origin::Config(Source::Cli), key);
+        if let Some(value) = next {
+            self.queue_warning(
+                &format!("unknown:{value}"),
+                &format!("{value:?} is being parsed as a normal command line argument."),
+            );
+        }
+    }
+    pub fn unknown_positionals(&self) -> impl Iterator<Item = &str> {
+        self.warnings
+            .iter()
+            .filter_map(|(key, _)| key.strip_prefix("unknown:"))
+    }
+    pub fn remove_unknown_positional(&mut self, value: &str) {
+        self.remove_warning(&format!("unknown:{value}"));
+    }
+}

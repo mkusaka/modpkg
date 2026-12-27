@@ -93,7 +93,29 @@ impl Shrinkwrap {
                 .packages
                 .get(loc)
                 .ok_or_else(|| stale(format!("missing from lockfile: {loc}")))?;
-            if !node.errors.is_empty()
+            // Replacing a manifest in place need not change the directory
+            // mtime. A fresh cache cannot override a conflicting identity
+            // or provenance already established by the installed package.
+            let changed = node.target.is_none()
+                && !node.is_top()
+                && (entry
+                    .get("name")
+                    .map_or(Some(node.name.as_str()), Value::as_str)
+                    != Some(node.package_name())
+                    || [("integrity", "_integrity"), ("resolved", "_resolved")]
+                        .iter()
+                        .any(|&(key, internal)| {
+                            entry[key]
+                                .as_str()
+                                .zip(
+                                    node.package[key]
+                                        .as_str()
+                                        .or_else(|| node.package[internal].as_str()),
+                                )
+                                .is_some_and(|(locked, installed)| locked != installed)
+                        }));
+            if changed
+                || !node.errors.is_empty()
                 || node.target.is_some() != (entry["link"] == true)
                 || node
                     .target
@@ -129,5 +151,41 @@ impl Shrinkwrap {
             }
         }
         Ok(lock)
+    }
+}
+
+// Port of workspaces/arborist/test/shrinkwrap.js, "skip inert nodes in commit".
+#[cfg(test)]
+mod tests {
+    use crate::{Arborist, Flags, Shrinkwrap};
+    use serde_json::json;
+
+    #[test]
+    fn skip_inert_nodes_in_commit() {
+        let broken = "node_modules/esbuild/node_modules/@esbuild/aix-ppc64";
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+            "":{"name":"proxy-registry-repro","version":"1.0.0","devDependencies":{"esbuild":"^0.27.0"},"optionalDependencies":{"my-local-optional":"*","my-disk-optional":"*"}},
+            "node_modules/esbuild":{"version":"0.27.7","optionalDependencies":{"@esbuild/linux-x64":"0.27.7","@esbuild/aix-ppc64":"0.27.7"}},
+            "node_modules/@esbuild/linux-x64":{"version":"0.27.7"},
+            (broken):{"optional":true},
+            "node_modules/my-local-optional":{"resolved":"file:../my-local-optional"},
+            "node_modules/my-disk-optional":{}
+        }})).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let flags = tree.calc_dep_flags(Flags::default());
+        let hidden = tree
+            .hidden_lockfile_for(&flags, &[broken.to_owned()].into_iter().collect())
+            .unwrap();
+        let packages = &hidden["packages"];
+        assert!(packages.get(broken).is_none());
+        assert_eq!(
+            packages["node_modules/@esbuild/linux-x64"]["version"],
+            "0.27.7"
+        );
+        assert_eq!(
+            packages["node_modules/my-local-optional"]["resolved"],
+            "file:../my-local-optional"
+        );
+        assert_eq!(packages["node_modules/my-disk-optional"]["optional"], true);
     }
 }

@@ -1,11 +1,14 @@
 //! npm/cli workspaces/libnpmversion. The caller opts in to git changes.
-use modpkg_node_semver::{Options as SemverOptions, SemVer, clean, coerce_with, inc_with};
+mod git;
+use git::Git;
+use modpkg_node_semver::{Options as SemverOptions, SemVer, clean, inc_with};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
-use std::{path::Path, process::Command};
+use std::path::{Path, PathBuf};
 
 pub struct Options {
     pub preid: String,
+    pub script_shell: Option<PathBuf>,
     pub ignore_scripts: bool,
     pub allow_same_version: bool,
     pub git_tag_version: bool,
@@ -21,6 +24,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             preid: String::new(),
+            script_shell: None,
             ignore_scripts: false,
             allow_same_version: false,
             git_tag_version: false,
@@ -34,24 +38,8 @@ impl Default for Options {
     }
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            args[0],
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
 fn next_version(
-    root: &Path,
+    git: &Git<'_>,
     current: &str,
     requested: &str,
     opts: &Options,
@@ -64,17 +52,7 @@ fn next_version(
     let next = if let Ok(version) = SemVer::parse_with(requested, loose) {
         version.to_string()
     } else if requested == "from-git" {
-        let tag = git(root, &["describe", "--tags", "--abbrev=0", "--match=*.*.*"])?;
-        coerce_with(
-            &tag,
-            SemverOptions {
-                include_prerelease: true,
-                ..loose
-            },
-            false,
-        )
-        .ok_or_else(|| format!("Tag is not a valid version: {tag}"))?
-        .to_string()
+        git::retrieve_tag(git)?
     } else {
         previous
             .as_deref()
@@ -87,74 +65,54 @@ fn next_version(
     Ok(next)
 }
 
-fn commit(root: &Path, new: &str, opts: &Options, lock: bool) -> Result<(), String> {
-    let message = opts.message.replace("%s", new);
-    let mut files = vec!["package.json"];
-    if lock && git(root, &["add", "--", "package-lock.json"]).is_ok() {
-        files.push("package-lock.json");
-    }
-    git(root, &["add", "--", "package.json"])?;
-    let mut args = vec!["commit", "-m", &message];
-    if opts.sign_git_commit {
-        args.push("-S");
-    }
-    if !opts.commit_hooks {
-        args.push("--no-verify");
-    }
-    if opts.allow_same_version {
-        args.push("--allow-empty");
-    }
-    args.push("--");
-    args.extend(files);
-    git(root, &args)?;
-    let tag = format!("{}{new}", opts.tag_version_prefix);
-    let mut args = vec!["tag"];
-    if opts.sign_git_tag {
-        args.push("-s");
-    }
-    if opts.allow_same_version {
-        args.push("-f");
-    }
-    args.extend(["-m", &message, "--", &tag]);
-    git(root, &args)?;
-    Ok(())
-}
-
 pub fn version(root: &Path, requested: &str, opts: &Options) -> Result<String, String> {
     if root.join("package.json").is_symlink() {
         return Err("Refusing to update a symlinked manifest".into());
     }
-    let mut pkg = PackageJson::load(root)?;
+    version_with_package(&mut PackageJson::load(root)?, requested, opts)
+}
+
+/// Use an already loaded manifest, preserving its original path and formatting.
+pub fn version_with_package(
+    pkg: &mut PackageJson,
+    requested: &str,
+    opts: &Options,
+) -> Result<String, String> {
+    let root = pkg
+        .filename
+        .parent()
+        .ok_or("Missing package directory")?
+        .to_owned();
+    if !pkg.filename.ends_with("package.json")
+        || pkg.filename.is_symlink()
+        || !pkg.content.is_object()
+    {
+        return Err("Expected an ordinary package manifest".into());
+    }
+    update(&root, pkg, requested, opts, &|args| git::spawn(&root, args))
+}
+
+fn update(
+    root: &Path,
+    pkg: &mut PackageJson,
+    requested: &str,
+    opts: &Options,
+    git: &Git<'_>,
+) -> Result<String, String> {
     let old = pkg.content["version"]
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or("0.0.0")
         .to_owned();
-    let new = next_version(root, &old, requested, opts)?;
-    let do_git = opts.git_tag_version
-        && git(root, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s == "true");
-    if do_git {
-        if !git(root, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
-            if !opts.force {
-                return Err("Git working directory not clean.".into());
-            }
-            eprintln!("mod warn version Git working directory not clean, proceeding forcefully.");
-        }
-        let tag = format!("{}{new}", opts.tag_version_prefix);
-        let reference = format!("refs/tags/{tag}");
-        git(root, &["check-ref-format", &reference])?;
-        if !opts.allow_same_version
-            && git(root, &["show-ref", "--verify", "--quiet", &reference]).is_ok()
-        {
-            return Err(format!("Tag already exists: {tag}"));
-        }
-    }
+    let new = next_version(git, &old, requested, opts)?;
+    let do_git = git::preflight(root, git, &new, opts)?;
     let hook = |event: &str, pkg: &PackageJson| -> Result<(), String> {
         if opts.ignore_scripts {
             return Ok(());
         }
         let mut options = RunOptions::new(root, event);
         options.inherit = true;
+        options.script_shell.clone_from(&opts.script_shell);
         options.env.insert("npm_command".into(), "version".into());
         options.env.insert("npm_old_version".into(), old.clone());
         options.env.insert("npm_new_version".into(), new.clone());
@@ -164,7 +122,7 @@ pub fn version(root: &Path, requested: &str, opts: &Options) -> Result<String, S
         }
         Ok(())
     };
-    hook("preversion", &pkg)?;
+    hook("preversion", pkg)?;
     let path = root.join("package-lock.json");
     let mut lock = if path.try_exists().map_err(|e| e.to_string())? {
         if path.is_symlink() {
@@ -179,15 +137,19 @@ pub fn version(root: &Path, requested: &str, opts: &Options) -> Result<String, S
     pkg.save().map_err(|e| e.to_string())?;
     if let Some(lock) = lock.as_mut() {
         lock.content["version"] = new.clone().into();
+        lock.content.as_object_mut().unwrap().shift_remove("_id");
         if lock.content["packages"][""].is_object() {
             lock.content["packages"][""]["version"] = new.clone().into();
         }
         lock.save().map_err(|e| e.to_string())?;
     }
-    hook("version", &pkg)?;
+    hook("version", pkg)?;
     if do_git {
-        commit(root, &new, opts, lock.is_some())?;
+        git::commit(git, &new, opts, lock.is_some())?;
     }
-    hook("postversion", &pkg)?;
+    hook("postversion", pkg)?;
     Ok(new)
 }
+
+#[cfg(test)]
+mod tests;

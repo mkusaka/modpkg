@@ -463,3 +463,34 @@ fn strict_ci_with_unreadable_stale_manifest() {
     );
     assert!(dep.join("binding.gyp").is_file());
 }
+
+// npm/cli test/lib/commands/ci.js:54
+#[test]
+fn dry_run_reports_replacement_without_removing_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"test-package","version":"1.0.0","dependencies":{"abbrev":"^1.0.0"}});
+    let dep = json!({"version":"1.0.0","resolved":"https://registry.npmjs.org/abbrev/-/abbrev-1.0.0.tgz"});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"),json!({"name":"test-package","version":"1.0.0","lockfileVersion":2,"requires":true,"packages":{"":pkg,"node_modules/abbrev":dep},"dependencies":{"abbrev":dep}}).to_string()).unwrap();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    fs::write(modules.join("test"), "test file that will not be removed").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["ci", "--dry-run", "--offline"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("added 1 package, and removed 1 package in"),
+        "{out:?}"
+    );
+    let report = invoke(root, &["ci", "--dry-run"]);
+    assert_eq!(report["added"], 1);
+    assert_eq!(report["removed"], 1);
+    assert_eq!(report["remove"][0]["name"], "test");
+    assert!(report["remove"][0].get("version").is_none());
+    assert!(modules.join("test").is_file());
+    assert!(!modules.join("abbrev").exists());
+}

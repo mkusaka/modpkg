@@ -1,0 +1,145 @@
+//! Direct ports of npm/cli workspaces/config/test/set-envs.js.
+use modpkg_config::{Config, Executables};
+use std::{collections::BTreeMap, fs, path::Path};
+
+type Env = BTreeMap<String, String>;
+const EXE: Executables<'static> = Executables {
+    npm: "mod",
+    node: "node",
+    node_gyp: "node-gyp.js",
+};
+fn options(pairs: &[(&str, &str)]) -> Env {
+    pairs
+        .iter()
+        .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+fn load(root: &Path, environment: &[(&str, &str)], cli: &[(&str, &str)]) -> Config {
+    let mut env = options(environment);
+    env.insert("EDITOR".into(), "vim".into());
+    env.insert("HOME".into(), root.join("home").display().to_string());
+    env.insert("PREFIX".into(), root.join("global").display().to_string());
+    Config::load_from(root, &env, &options(cli), None).unwrap()
+}
+fn extras(root: &Path) -> Env {
+    let mut env = options(&[
+        ("NODE", "node"),
+        ("EDITOR", "vim"),
+        ("npm_config_node_gyp", "node-gyp.js"),
+        ("npm_config_npm_version", "unknown"),
+        ("npm_execpath", "mod"),
+        ("npm_node_execpath", "node"),
+    ]);
+    for (key, path) in [
+        ("INIT_CWD", root.to_path_buf()),
+        ("HOME", root.join("home")),
+        ("npm_config_global_prefix", root.join("global")),
+        ("npm_config_local_prefix", root.to_path_buf()),
+    ] {
+        env.insert(key.into(), path.display().to_string());
+    }
+    env
+}
+#[test]
+fn child_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let base = extras(root);
+    let exports = |environment: &[(&str, &str)], cli: &[(&str, &str)]| {
+        let cfg = load(root, environment, cli);
+        let mut out = options(&[("INIT_CWD", "old")]);
+        cfg.set_envs(&mut out, root, EXE);
+        out
+    };
+    assert_eq!(exports(&[], &[]), base);
+    for (key, env_key, env_value, cli_value, reset_value, cli_expected, reset_expected) in [
+        (
+            "call",
+            "npm_config_call",
+            "me, maybe",
+            "me, maybe",
+            "",
+            "me, maybe",
+            "",
+        ),
+        (
+            "omit",
+            "npm_config_omit",
+            "optional\n\npeer",
+            "dev\n\noptional",
+            "",
+            "dev\n\noptional",
+            "",
+        ),
+        (
+            "audit",
+            "npm_config_audit",
+            "false",
+            "false",
+            "true",
+            "",
+            "true",
+        ),
+    ] {
+        assert_eq!(exports(&[(env_key, env_value)], &[]), base);
+        let mut expected = base.clone();
+        expected.insert(env_key.into(), cli_expected.into());
+        assert_eq!(exports(&[], &[(key, cli_value)]), expected);
+        expected.insert(env_key.into(), reset_expected.into());
+        assert_eq!(
+            exports(&[(env_key, env_value)], &[(key, reset_value)]),
+            expected
+        );
+    }
+    let mut expected = base;
+    expected.insert("NODE_OPTIONS".into(), "some options for node".into());
+    expected.insert(
+        "npm_config_node_options".into(),
+        "some options for node".into(),
+    );
+    expected.insert("npm_config_call".into(), "".into());
+    assert_eq!(
+        exports(
+            &[("npm_config_call", "me, maybe")],
+            &[("call", ""), ("node-options", "some options for node")]
+        ),
+        expected
+    );
+}
+
+#[test]
+fn never_export_persistent_policy_or_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("home")).unwrap();
+    fs::write(
+        root.join("home/.npmrc"),
+        "allow-scripts=canvas\n//example.invalid/:_authToken=test-private\npassword=private\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "node-options=project-specific\nrandom-secret=test-private\nnpm-version=test-private\n",
+    )
+    .unwrap();
+    let mut child = Env::new();
+    let cfg = load(root, &[], &[("include-workspace-root", "true")]);
+    cfg.set_envs(&mut child, root, EXE);
+    assert_eq!(child, extras(root));
+    child.insert("npm_config_allow_scripts".into(), "sharp".into());
+    let cfg = load(root, &[("npm_config_allow_scripts", "sharp")], &[]);
+    cfg.set_envs(&mut child, root, EXE);
+    assert_eq!(child["npm_config_allow_scripts"], "sharp");
+}
+#[test]
+fn explicit_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let input = Env::new();
+    let cfg = Config::load_from(root, &input, &options(&[("fund", "false")]), None).unwrap();
+    assert!(input.is_empty());
+    let mut child = Env::new();
+    cfg.set_envs(&mut child, root, EXE);
+    assert_eq!(child["npm_config_fund"], "");
+    assert_eq!(child["npm_execpath"], "mod");
+}
