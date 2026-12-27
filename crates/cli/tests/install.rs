@@ -64,6 +64,8 @@ fn dry_run_and_clean_reinstall() {
     let lock = root.join("package-lock.json");
     let bytes = fs::read_to_string(&lock).unwrap() + "\n";
     fs::write(&lock, &bytes).unwrap();
+    assert!(!root.join("node_modules").exists());
+    fs::create_dir(root.join("node_modules")).unwrap();
     let marker = root.join("node_modules/manual");
     fs::write(&marker, "test").unwrap();
     run(&["install", "--ignore-scripts"]);
