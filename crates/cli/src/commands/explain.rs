@@ -64,7 +64,7 @@ fn explain_node(
             continue;
         }
         let from = explain_node(tree, parent, root, seen, budget)?;
-        let mut why = edge.explain(Some(from), parent.bundles(&edge.name), error);
+        let mut why = parent.explain_edge(edge, Some(from), error);
         if edge.workspace()
             && let Some(path) = edge.spec.strip_prefix("file:")
         {

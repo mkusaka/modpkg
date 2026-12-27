@@ -68,6 +68,18 @@ pub fn stage(args: &[String], json: bool) -> Result<(), String> {
         return super::publish::execute(tail, json, true);
     }
     let (cfg, args) = super::config::parse_options(args)?;
+    if matches!(
+        args.first().map(String::as_str),
+        Some("approve" | "reject" | "view" | "download")
+    ) {
+        if args.len() == 1 {
+            return Err(format!(
+                "EUSAGE: Missing required <stage-id>\n\nUsage:\nnpm stage {} <stage-id>",
+                args[0]
+            ));
+        }
+        crate::base_cmd::flags::positionals(&args[1..], Some(1), &mut cfg.diagnostics())?;
+    }
     let registry = cfg.get("registry").ok_or("Invalid registry")?;
     let get = |u: &url::Url| get_with_config(u.as_str(), &cfg).map_err(|e| e.to_string());
     let read = |u: &url::Url| -> Result<Value, String> {
@@ -93,6 +105,11 @@ pub fn stage(args: &[String], json: bool) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
                 println!("Staged package {id} approved and published successfully.");
             } else {
+                if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+                    eprintln!(
+                        "mod warn Rejecting will permanently delete this staged publish record and tarball from the registry."
+                    );
+                }
                 modpkg_npm_registry_fetch::delete(url.as_str(), &cfg).map_err(|e| e.to_string())?;
                 println!("Staged package {id} has been rejected.");
             }
@@ -167,8 +184,8 @@ pub fn stage(args: &[String], json: bool) -> Result<(), String> {
                     registry,
                     &format!("-/stage/{id}/tarball"),
                 )?)?;
-                let contents =
-                    modpkg_libnpmpack::inspect(&data).map_err(|e| format!("ETAR: {e}"))?;
+                let contents = modpkg_libnpmpack::inspect(&data)
+                    .map_err(|e| format!("ETAR: Could not read package.json from tarball: {e}"))?;
                 let name = contents["name"].as_str().ok_or("Missing package name")?;
                 let filename = format!(
                     "{}-{id}.tgz",

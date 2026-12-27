@@ -73,7 +73,50 @@ fn valid_part(part: &str) -> bool {
 }
 
 fn validate_location(location: &str, lock: &Shrinkwrap) -> Result<(), Error> {
-    validate_parents(location, |parent| lock.packages.contains_key(parent))
+    validate_parents(location, |parent| {
+        lock.packages
+            .get(parent)
+            .is_some_and(|meta| parent == location || meta["link"] != true)
+    })
+}
+
+// The registry link created for a nesting cycle may point only to an
+// identically named package on its own chain of physical ancestors.
+fn ancestor_link(location: &str, target: &str) -> bool {
+    let Some(name) = target.strip_prefix("node_modules/") else {
+        return false;
+    };
+    location
+        .strip_prefix(target)
+        .is_some_and(|rest| rest.starts_with("/node_modules/"))
+        && location
+            .rsplit_once("/node_modules/")
+            .is_some_and(|(_, leaf)| name.rsplit("/node_modules/").next() == Some(leaf))
+}
+
+fn stage_ancestor_link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
+    // Walk the extracted directories without following any archive links.
+    let mut parent = stage.to_path_buf();
+    let (base, _) = location
+        .rsplit_once("/node_modules/")
+        .ok_or_else(|| Error::new("EINVALIDLOCATION", location))?;
+    let existing = base.split('/').count();
+    for (index, component) in location
+        .split('/')
+        .take(location.matches('/').count())
+        .enumerate()
+    {
+        parent.push(component);
+        match parent.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(Error::new("EINVALIDLOCATION", location)),
+            Err(e) if index >= existing && e.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&parent).map_err(io_error)?
+            }
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+    super::local::link_directory(location, target, stage, false)
 }
 
 pub(super) fn validate_parents(
@@ -155,11 +198,8 @@ fn check_supported(pkg: &Value) -> Result<(), Error> {
         return Err(Error::new("EINVALIDBUNDLE", "Expected boolean inBundle"));
     }
     for key in [
-        "packageExtensionsApplied",
         "npmExtensionApplied",
-        "packageExtensionsHash",
         "npmExtensionHash",
-        "packageExtensions",
         "hasShrinkwrap",
         "link",
     ] {
@@ -346,6 +386,8 @@ impl Arborist {
         lock.validate_install_format()?;
         let pkg = read_manifest(&self.path)?;
         check_supported(&pkg)?;
+        crate::package_extensions::PackageExtensions::new(pkg.get("packageExtensions"))?
+            .validate_frozen(&lock)?;
         let root = lock
             .packages
             .get("")
@@ -527,6 +569,25 @@ impl Arborist {
                 if local.target.is_some() {
                     validate_location(location, lock)?;
                 }
+                continue;
+            }
+            if !self.linked
+                && meta["link"] == true
+                && meta["resolved"].as_str().is_some_and(|target| {
+                    ancestor_link(location, target)
+                        && lock.packages.get(target).is_some_and(|ancestor| {
+                            ancestor["link"] != true
+                                && ancestor["inBundle"] != true
+                                && ancestor["version"].is_string()
+                                && ancestor.get("resolved").is_none_or(|v| {
+                                    v.as_str().is_some_and(|url| {
+                                        url.starts_with("https://") || url.starts_with("http://")
+                                    })
+                                })
+                        })
+                })
+            {
+                validate_location(location, lock)?;
                 continue;
             }
             check_supported(meta)?;
@@ -983,6 +1044,9 @@ impl Arborist {
         let root = tree
             .root()
             .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?;
+        let extensions = crate::package_extensions::PackageExtensions::new(
+            root.package.get("packageExtensions"),
+        )?;
         let declared = workspace::workspace_paths(root);
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = tree.inert_with_flags(options, &flags)?;
@@ -1164,13 +1228,28 @@ impl Arborist {
                     self.apply_patch(node, &dest)?;
                     let pkg = read_manifest(&dest)?;
                     check_supported(&pkg)?;
+                    // Validate the effective declarations against the lock,
+                    // while preserving the original on-disk package.json.
+                    let extended = if node.package.get("packageExtensionsApplied").is_some() {
+                        let repaired = extensions
+                            .apply(&pkg)?
+                            .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", location))?;
+                        if repaired.applied != node.package["packageExtensionsApplied"] {
+                            return Err(Error::new("EINVALIDPACKAGEDATA", location));
+                        }
+                        Some(repaired.pkg)
+                    } else {
+                        None
+                    };
+                    let effective = extended.as_ref().unwrap_or(&pkg);
                     for (field, description) in [
                         ("optionalDependencies", "optional dependencies"),
                         ("peerDependencies", "peer declarations"),
                         ("peerDependenciesMeta", "peer declarations"),
                         ("dependencies", "dependency declarations"),
                     ] {
-                        if !crate::diff::same_declarations(&pkg[field], &node.package[field]) {
+                        if !crate::diff::same_declarations(&effective[field], &node.package[field])
+                        {
                             return Err(Error::new(
                                 "EINVALIDPACKAGEDATA",
                                 format!("Unexpected {description} at {location}"),
@@ -1226,6 +1305,12 @@ impl Arborist {
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 if inert.contains(location) {
+                    continue;
+                }
+                if ancestor_link(location, target) {
+                    if !inert.contains(target) {
+                        stage_ancestor_link(&stage.0, location, target)?;
+                    }
                     continue;
                 }
                 let manifest = if target.is_empty() {
@@ -1348,6 +1433,9 @@ impl Arborist {
         if incremental && self.frozen_locations.is_some() {
             active.retain(|name| !self.outside_selection(name));
             workspace::preserve_unselected(self, &stage.0, &mut hidden)?;
+            // Untouched workspaces may still consume linked store packages
+            // until the first full non-linked install (npm/cli #9615).
+            linked::preserve_store(&self.path, &stage.0)?;
         }
         if incremental || clean_before_preinstall {
             let selected = active.intersection(&declared).cloned().collect();
@@ -1383,6 +1471,9 @@ impl Arborist {
         let report = tree.build_queues(self, staged, options, &project["allowScripts"])?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
+                if ancestor_link(location, target) {
+                    continue;
+                }
                 let temp = stage.0.join(location);
                 if !temp.is_symlink() {
                     return Err(Error::new("EINVALIDLOCATION", location));

@@ -1,0 +1,11 @@
+[
+  ["arborist", "test/arborist/reify.js", 4589, "should install package linked", "../cli/tests/linked_switch.rs::linked_package"],
+  ["arborist", "test/arborist/reify.js", 4624, "hidden lockfile records the linked .store layout and round-trips", "../cli/tests/linked_switch.rs::hidden_store_round_trip"],
+  ["arborist", "test/arborist/reify.js", 4661, "hidden lockfile round-trips with an undeclared workspace", "../cli/tests/linked_switch.rs::hidden_store_undeclared_workspace"],
+  ["arborist", "test/arborist/reify.js", 4695, "hidden lockfile round-trips with an undeclared workspace and no store entries", "../cli/tests/linked_switch.rs::hidden_workspace_without_store"],
+  ["arborist", "test/arborist/reify.js", 4737, "does not re-create a workspace dir removed from manifest", "../cli/tests/linked_switch.rs::removed_workspace_stays_absent"],
+  ["arborist", "test/arborist/reify.js", 4770, "removes stale .bin shims after uninstall, keeps surviving ones", "../cli/tests/linked_switch.rs::surviving_shims_preserved"],
+  ["arborist", "test/arborist/reify.js", 4804, "switching hoisted -> linked removes stale real top-level dirs", "../cli/tests/linked_switch.rs::switch_to_linked"],
+  ["arborist", "test/arborist/reify.js", 4840, "switching linked -> hoisted removes the stale .store dir", "../cli/tests/linked_switch.rs::switch_to_hoisted"],
+  ["arborist", "test/arborist/reify.js", 4859, "a partial hoisted install does not wipe a still-referenced linked .store", "../cli/tests/linked_switch.rs::filtered_hoisted_keeps_workspace_store"]
+]

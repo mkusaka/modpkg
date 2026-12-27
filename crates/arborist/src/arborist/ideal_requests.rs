@@ -1,0 +1,156 @@
+//! Disk and request initialization from lib/arborist/build-ideal-tree.js.
+//! Explicit edits affect only the in-memory tree. The caller controls saving.
+use crate::{Arborist, Edge, Error, Tree};
+use modpkg_npm_package_arg::npa;
+use serde_json::{json, Value};
+use std::{fs, io};
+
+impl Arborist {
+    /// Start from a package lock when present, otherwise reuse valid installed
+    /// nodes. As with build_ideal_tree_at, the caller resolves package metadata.
+    pub fn build_ideal_tree_from_disk(
+        &self,
+        add: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        let root = self.path.join("package.json");
+        let mut manifest = match root.symlink_metadata() {
+            Ok(meta) if meta.is_file() => super::reify::read_manifest(&self.path)?,
+            Ok(_) => return Err(Error::new("EINVALIDLOCATION", root.display().to_string())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => json!({}),
+            Err(e) => return Err(Error::new("EIO", e.to_string())),
+        };
+        if !manifest.is_object() {
+            return Err(Error::new("EJSONPARSE", "Expected a package object"));
+        }
+        let lock = self.path.join("package-lock.json");
+        let base = match fs::symlink_metadata(&lock) {
+            Ok(meta) if meta.is_file() => self.load_virtual_for_install()?,
+            Ok(_) => return Err(Error::new("EINVALIDLOCATION", lock.display().to_string())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.load_actual()?,
+            Err(e) => return Err(Error::new("EIO", e.to_string())),
+        };
+        let mut requests = indexmap::IndexSet::new();
+        let sections = [
+            "optionalDependencies",
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+        ];
+        for name in &self.removals {
+            let spec = npa(name, &self.path).map_err(|e| Error::new(e.code, e.message))?;
+            if spec.name.as_ref() != Some(name) {
+                let hint = spec.name.as_deref().unwrap_or("<pkg>");
+                return Err(Error::new(
+                    "ERMARGS",
+                    format!(
+                        "Remove arguments must only contain package names, eg:\n    npm rm {hint}"
+                    ),
+                ));
+            }
+            for section in sections {
+                if let Some(deps) = manifest.get_mut(section).and_then(Value::as_object_mut) {
+                    deps.remove(name);
+                }
+            }
+            requests.insert(name.clone());
+        }
+        let mut updates = Vec::new();
+        for raw in add {
+            let spec = npa(raw, &self.path).map_err(|e| Error::new(e.code, e.message))?;
+            let name = spec
+                .name
+                .filter(|_| spec.registry == Some(true))
+                .ok_or_else(|| Error::new("ENOTSUP", "Expected a named registry request"))?;
+            let section = sections
+                .into_iter()
+                .find(|s| manifest[*s].get(&name).is_some())
+                .unwrap_or("dependencies");
+            if manifest[section].is_null() {
+                manifest[section] = json!({});
+            }
+            let deps = manifest[section]
+                .as_object_mut()
+                .ok_or_else(|| Error::new("EINVALIDPACKAGETYPE", section))?;
+            if raw != &name || !deps.contains_key(&name) {
+                deps.insert(name.clone(), Value::String(spec.raw_spec));
+            }
+            requests.insert(name.clone());
+            updates.push(name);
+        }
+        let mut tree = self.build_ideal_tree_at(manifest, Some(&base), &updates, fetch)?;
+        tree.explicit_requests = requests;
+        Ok(tree)
+    }
+}
+
+impl Arborist {
+    /// Seed an ordinary install from unpinned registry packages when neither
+    /// a public nor a hidden lock exists. Never use installed package metadata
+    /// as authority to fetch an archive, read a local path or run a script.
+    pub fn unlocked_install_base(&self) -> Result<Option<Tree>, Error> {
+        let modules = self.path.join("node_modules");
+        if self.linked
+            || self.install_strategy != crate::InstallStrategy::Hoisted
+            || !modules.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || !modules
+                .join(".package-lock.json")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(None);
+        }
+        let mut actual = self.load_actual_force()?;
+        let mut excluded = vec![];
+        for (location, node) in actual.inventory.iter() {
+            if location.is_empty() {
+                continue;
+            }
+            let manifest = &node.package;
+            if node.target.is_some()
+                || !node.errors.is_empty()
+                || node.version.is_none()
+                || !location.starts_with("node_modules/")
+                || node.name != node.package_name()
+                || [
+                    "_resolved",
+                    "resolved",
+                    "_integrity",
+                    "integrity",
+                    "link",
+                    "patched",
+                    "inBundle",
+                    "scripts",
+                    "hasInstallScript",
+                    "bin",
+                    "bundleDependencies",
+                    "bundledDependencies",
+                ]
+                .iter()
+                .any(|k| manifest.get(*k).is_some())
+                || manifest["directories"]["bin"].is_string()
+                || actual.registry_package_names(node).as_slice() != [node.name.as_str()]
+                || node.edges_out.values().any(|edge| {
+                    !modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, &self.path)
+                        .is_ok_and(|s| s.registry == Some(true))
+                })
+                || !self
+                    .path
+                    .join(location)
+                    .join("binding.gyp")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            {
+                excluded.push(location.to_owned());
+            }
+        }
+        for location in excluded {
+            actual.inventory.delete(&location);
+        }
+        if actual.inventory.iter().len() == 1 {
+            return Ok(None);
+        }
+        actual.reload_edges()?;
+        Ok(Some(actual))
+    }
+}

@@ -77,6 +77,26 @@ impl Task {
 
     fn run(&self, arb: &Arborist, event: &str, options: ReifyOptions) -> Result<(), Error> {
         let mut opts = arb.script_options(&self.path, event);
+        // A bin invoked by a store package runs at its own real path.
+        // Expose the caller's sibling dependencies first (npm/cli #9549).
+        if arb.linked && !self.link && self.path.starts_with(arb.path.join("node_modules/.store")) {
+            let modules = modpkg_bin_links::get_node_modules(&self.path).map_err(io_error)?;
+            let mut node_path = std::path::absolute(modules)
+                .map_err(io_error)?
+                .to_string_lossy()
+                .into_owned();
+            if let Some(existing) = opts
+                .env
+                .get("NODE_PATH")
+                .cloned()
+                .or_else(|| std::env::var("NODE_PATH").ok())
+                .filter(|s| !s.is_empty())
+            {
+                node_path.push(if cfg!(windows) { ';' } else { ':' });
+                node_path.push_str(&existing);
+            }
+            opts.env.insert("NODE_PATH".into(), node_path);
+        }
         for (key, flag) in [
             ("dev", self.flags.dev),
             ("optional", self.flags.optional),

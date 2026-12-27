@@ -138,6 +138,51 @@ impl Layout<'_> {
         Ok(hidden)
     }
 
+    // npm/cli #9613 keeps Windows companion files on a POSIX checkout
+    // when the corresponding executable still belongs to the package.
+    // Never carry across a symlink or a shim for a removed executable.
+    #[cfg(unix)]
+    fn preserve_companion_shims(&self, stage: &Path, tasks: &[Task]) -> Result<(), Error> {
+        let root = &self.arb.path;
+        let manifests: HashMap<_, _> = tasks.iter().map(|t| (&t.path, &t.manifest)).collect();
+        for (location, target) in &self.plan.links {
+            let link = root.join(location);
+            let modules = modpkg_bin_links::get_node_modules(&link).map_err(io_error)?;
+            let Some(parent) = modules.parent() else {
+                continue;
+            };
+            if parent != root && !self.declared.iter().any(|ws| root.join(ws) == parent) {
+                continue;
+            }
+            let Some(manifest) = manifests.get(&root.join(target)) else {
+                continue;
+            };
+            let bins = modules.join(".bin");
+            if !modules.symlink_metadata().is_ok_and(|m| m.is_dir())
+                || !bins.symlink_metadata().is_ok_and(|m| m.is_dir())
+            {
+                continue;
+            }
+            for bin in modpkg_bin_links::owned_local_paths(&link, manifest).map_err(io_error)? {
+                for extension in [".cmd", ".ps1"] {
+                    let mut name = bin.file_name().unwrap().to_owned();
+                    name.push(extension);
+                    let old = bins.join(&name);
+                    let new = stage.join(bins.strip_prefix(root).unwrap()).join(name);
+                    if old.symlink_metadata().is_ok_and(|m| m.is_file())
+                        && new
+                            .symlink_metadata()
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        fs::create_dir_all(new.parent().unwrap()).map_err(io_error)?;
+                        workspace::copy_unselected(&old, &new, &bins)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn publish(
         &self,
         stage: &Path,
@@ -257,6 +302,10 @@ impl Layout<'_> {
         }
         if incremental {
             workspace::preserve_external_links(root, dest, self.declared)?;
+            #[cfg(unix)]
+            if !self.options.no_bin_links {
+                self.preserve_companion_shims(dest, &installed)?;
+            }
         }
         let mut unreviewed = Vec::new();
         workspace::publish(root, dest, &active, || {
@@ -297,7 +346,7 @@ impl Layout<'_> {
     }
 }
 
-fn preserve_store(root: &Path, dest: &Path) -> Result<(), Error> {
+pub(super) fn preserve_store(root: &Path, dest: &Path) -> Result<(), Error> {
     let old = root.join("node_modules/.store");
     let new = dest.join("node_modules/.store");
     match old.symlink_metadata() {

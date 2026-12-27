@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1320, "pathologically nested dependency cycle", "tests/ideal_ancestor_link.rs::pathological_nesting_cycle"]
+]

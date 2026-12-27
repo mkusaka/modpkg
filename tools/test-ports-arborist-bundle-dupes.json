@@ -1,0 +1,10 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 3121, "initial tree state", "tests/ideal_bundle_dupes.rs::initial_bundle_versions"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3136, "did not create dupe", "tests/ideal_bundle_dupes.rs::upgrade_b"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3161, "gut check that dupe synthetically created", "tests/ideal_bundle_dupes.rs::planted_dupe"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3182, "dedupe to remove dupe", "tests/ideal_bundle_dupes.rs::dedupe_b"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3189, "update b to remove dupe", "tests/ideal_bundle_dupes.rs::update_b"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3195, "update all to remove dupe", "tests/ideal_bundle_dupes.rs::update_all"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3199, "reinstall a to remove dupe", "tests/ideal_bundle_dupes.rs::reinstall_a"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3205, "reinstall b to remove dupe", "tests/ideal_bundle_dupes.rs::reinstall_b"]
+]

@@ -6,6 +6,7 @@ mod workspace_modules;
 pub use rebuild::RebuildReport;
 mod build_ideal_tree;
 mod dedupe;
+mod ideal_requests;
 mod inflate;
 mod load_actual;
 mod load_virtual;
@@ -198,6 +199,8 @@ impl Arborist {
 
 #[derive(Debug)]
 pub struct Tree {
+    /// Names explicitly added or removed while initializing the project from disk.
+    pub explicit_requests: indexmap::IndexSet<String>,
     pub unreviewed_scripts: Vec<serde_json::Value>,
     peer_replacements: Vec<crate::Edge>,
     trust_optional_peers: bool,

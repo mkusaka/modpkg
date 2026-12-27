@@ -600,6 +600,7 @@ dependencies = [
  "modpkg-pacote",
  "modpkg-run-script",
  "modpkg-ssri",
+ "modpkg-validate-npm-package-name",
  "serde_json",
  "sha3",
  "tempfile",

@@ -46,6 +46,16 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
+    if index >= 2 && previous[1] == "stage" {
+        if index == 2 {
+            for action in ["publish", "list", "view", "approve", "reject", "download"] {
+                if action.starts_with(prefix) {
+                    println!("{action}");
+                }
+            }
+        }
+        return Ok(());
+    }
     if index >= 2 && previous[1] == "trust" {
         trust(previous, prefix);
         return Ok(());

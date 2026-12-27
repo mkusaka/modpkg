@@ -1,0 +1,246 @@
+//! npm/cli workspaces/arborist/lib/npm-extension.js. Discovery and hashing
+//! never evaluate the file. Only load_trusted runs project-owned JavaScript.
+use crate::Error;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs,
+    path::{Component, Path, PathBuf},
+};
+
+mod worker;
+
+pub const EXTENSION_POINT: &str = "transformManifest";
+const FIELDS: [&str; 4] = [
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "peerDependenciesMeta",
+];
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Source {
+    pub path: PathBuf,
+    pub format: &'static str,
+    pub hash: String,
+}
+
+pub fn hash_file(format: &str, bytes: &[u8]) -> Result<String, Error> {
+    let mut source = format!("npm-extension:v1:{format}\n").into_bytes();
+    source.extend_from_slice(bytes);
+    modpkg_ssri::from_data(&source, "sha512")
+        .map(|s| s.to_string())
+        .map_err(|e| Error::new("ENPMEXTENSIONPATH", e.to_string()))
+}
+
+fn path_error(message: impl Into<String>) -> Error {
+    Error::new("ENPMEXTENSIONPATH", message)
+}
+
+fn inspect(root: &Path, path: &Path) -> Result<Option<Source>, Error> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| path_error("extension-file must resolve inside the project root"))?;
+    let format = match path.extension().and_then(|v| v.to_str()) {
+        Some("mjs") => "mjs",
+        Some("cjs") => "cjs",
+        _ => {
+            return Err(path_error(
+                "extension-file must use a .mjs or .cjs extension",
+            ))
+        }
+    };
+    let mut resolved = root.to_owned();
+    for part in relative.components() {
+        match part {
+            Component::Normal(name) => resolved.push(name),
+            Component::CurDir => continue,
+            _ => {
+                return Err(path_error(
+                    "extension-file must resolve inside the project root",
+                ))
+            }
+        }
+        match fs::symlink_metadata(&resolved) {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(path_error("expected a regular file for .npm-extension"))
+            }
+            Ok(meta) if resolved == path && meta.is_dir() => {
+                return Err(Error::new(
+                    "EISDIR",
+                    "expected a regular file for .npm-extension",
+                ))
+            }
+            Ok(meta) if resolved == path && !meta.is_file() => {
+                return Err(path_error("expected a regular file for .npm-extension"))
+            }
+            Ok(_) => (),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(path_error(err.to_string())),
+        }
+    }
+    let bytes = fs::read(&resolved).map_err(|e| path_error(e.to_string()))?;
+    Ok(Some(Source {
+        path: resolved,
+        format,
+        hash: hash_file(format, &bytes)?,
+    }))
+}
+
+pub fn discover(root: &Path, configured: Option<&Path>) -> Result<Option<Source>, Error> {
+    let root = fs::canonicalize(root).map_err(|e| path_error(e.to_string()))?;
+    if let Some(file) = configured.filter(|f| !f.as_os_str().is_empty()) {
+        let path = if file.is_absolute() {
+            file.to_owned()
+        } else {
+            root.join(file)
+        };
+        return inspect(&root, &path)?
+            .map(Some)
+            .ok_or_else(|| path_error("extension-file was not found"));
+    }
+    let mjs = inspect(&root, &root.join(".npm-extension.mjs"))?;
+    let cjs = inspect(&root, &root.join(".npm-extension.cjs"))?;
+    if mjs.is_some() && cjs.is_some() {
+        return Err(Error::new(
+            "ENPMEXTENSIONDUP",
+            "found both .npm-extension.mjs and .npm-extension.cjs; keep only one",
+        ));
+    }
+    Ok(mjs.or(cjs))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Applied {
+    pub pkg: Value,
+    pub applied: Value,
+}
+
+fn validate(pkg: &Value, returned: Value) -> Result<Option<Applied>, Error> {
+    let map = returned.as_object().ok_or_else(|| {
+        Error::new(
+            "ENPMEXTENSIONRETURN",
+            "transformManifest must return a manifest object synchronously",
+        )
+    })?;
+    for (key, value) in map {
+        if !FIELDS.contains(&key.as_str()) && pkg.get(key) != Some(value) {
+            return Err(Error::new(
+                "ENPMEXTENSIONFIELD",
+                format!("transformManifest changed unsupported field {key:?}"),
+            ));
+        }
+    }
+    let mut next = pkg.clone();
+    let mut applied = json!({"extensionPoint":EXTENSION_POINT});
+    let mut changed = false;
+    for field in FIELDS {
+        let Some(value) = map.get(field) else {
+            continue;
+        };
+        let invalid = || {
+            Error::new(
+                "ENPMEXTENSIONVALUE",
+                format!("transformManifest set an invalid {field}"),
+            )
+        };
+        let entries = value.as_object().ok_or_else(invalid)?;
+        for v in entries.values() {
+            if !(if field == "peerDependenciesMeta" {
+                v.is_object()
+            } else {
+                v.is_string()
+            }) {
+                return Err(invalid());
+            }
+        }
+        let old = pkg[field].as_object();
+        let names = entries
+            .keys()
+            .chain(old.into_iter().flat_map(|m| m.keys()))
+            .filter(|name| entries.get(*name) != old.and_then(|m| m.get(*name)))
+            .collect::<BTreeSet<_>>();
+        if !names.is_empty() {
+            let mut names: Vec<_> = names.into_iter().collect();
+            names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+            applied[field] = json!(names);
+            changed = true;
+        }
+        next[field] = value.clone();
+    }
+    Ok(changed.then_some(Applied { pkg: next, applied }))
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum Identity {
+    Integrity(String),
+    Source(String, String, String),
+}
+
+#[derive(Default)]
+pub struct NpmExtension {
+    root: PathBuf,
+    file: Option<Source>,
+    worker: Option<worker::Worker>,
+    cache: HashMap<Identity, Option<Applied>>,
+}
+impl NpmExtension {
+    pub fn new(root: &Path, configured: Option<&Path>) -> Result<Self, Error> {
+        let root = fs::canonicalize(root).map_err(|e| path_error(e.to_string()))?;
+        let file = discover(&root, configured)?;
+        Ok(Self {
+            root,
+            file,
+            ..Default::default()
+        })
+    }
+    pub fn source(&self) -> Option<&Source> {
+        self.file.as_ref()
+    }
+    /// Call only for an explicitly trusted root, extension and absolute Node
+    /// executable. This runs JavaScript with the user's filesystem permissions,
+    /// including imported modules. A recorded lock hash is not authorization.
+    pub fn load_trusted(&mut self, node: &Path) -> Result<(), Error> {
+        self.worker = None;
+        self.cache.clear();
+        let Some(source) = &self.file else {
+            return Ok(());
+        };
+        if !node.is_absolute() || inspect(&self.root, &source.path)?.as_ref() != Some(source) {
+            return Err(path_error(
+                "expected an absolute Node executable and unchanged extension file",
+            ));
+        }
+        self.worker = Some(worker::Worker::start(node, &self.root, source)?);
+        Ok(())
+    }
+    pub fn apply(&mut self, pkg: &Value, memoize: bool) -> Result<Option<Applied>, Error> {
+        let Some(name) = pkg["name"].as_str().filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        let Some(worker) = self.worker.as_mut() else {
+            return if self.file.is_none() {
+                Ok(None)
+            } else {
+                Err(Error::new("ENPMEXTENSIONLOAD", "extension is not loaded"))
+            };
+        };
+        let key = if let Some(sri) = pkg["_integrity"].as_str().filter(|s| !s.is_empty()) {
+            Identity::Integrity(sri.into())
+        } else {
+            Identity::Source(
+                pkg["_resolved"].as_str().unwrap_or("").into(),
+                name.into(),
+                pkg["version"].as_str().unwrap_or("").into(),
+            )
+        };
+        if let Some(previous) = self.cache.get(&key) {
+            return Ok(previous.clone());
+        }
+        let result = validate(pkg, worker.transform(pkg)?)?;
+        if memoize {
+            self.cache.insert(key, result.clone());
+        }
+        Ok(result)
+    }
+}

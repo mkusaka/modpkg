@@ -163,7 +163,16 @@ impl Node {
     pub(crate) fn store_slot(&self) -> Option<&str> {
         let (slot, _) = self.location.split_once("/node_modules/")?;
         let key = slot.strip_prefix("node_modules/.store/")?;
-        (!key.is_empty() && !key.contains('/')).then_some(slot)
+        let key = if key.starts_with('@') {
+            let (scope, key) = key.split_once('/')?;
+            if scope.len() == 1 {
+                return None;
+            }
+            key
+        } else {
+            key
+        };
+        (!key.is_empty() && !key.contains('/') && !key.starts_with('.')).then_some(slot)
     }
 
     pub fn is_in_store(&self) -> bool {
@@ -356,6 +365,7 @@ impl Arborist {
         }
         let original = None;
         let mut tree = Tree {
+            explicit_requests: Default::default(),
             unreviewed_scripts: Vec::new(),
             peer_replacements: Vec::new(),
             trust_optional_peers: false,

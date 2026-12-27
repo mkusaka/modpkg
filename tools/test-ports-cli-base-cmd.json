@@ -1,0 +1,12 @@
+[
+  ["cli", "test/lib/base-cmd.js", 120, "flags() throws error for unknown flags", "tests/base_cmd.rs::unknown_flags"],
+  ["cli", "test/lib/base-cmd.js", 420, "flags() throws error for multiple unknown flags with pluralization", "tests/base_cmd.rs::unknown_flags"],
+  ["cli", "test/lib/base-cmd.js", 688, "validateCli warns (does not throw) for unknown file configs", "src/base_cmd.rs::warn_file_keys"],
+  ["cli", "test/lib/base-cmd.js", 713, "validateCli unknown file config warning respects loglevel suppression", "src/base_cmd.rs::suppressed"],
+  ["cli", "test/lib/base-cmd.js", 732, "validateCli errors on unknown file configs when strict-npmrc is set", "src/base_cmd.rs::strict"],
+  ["cli", "test/lib/base-cmd.js", 759, "validateCli combines cli and file unknowns under strict-npmrc", "src/base_cmd.rs::combined"],
+  ["cli", "test/lib/base-cmd.js", 797, "validateCli bypasses checks when skipConfigValidation is set", "tests/base_cmd.rs::bypass_config"],
+  ["cli", "test/lib/base-cmd.js", 814, "validateCli throws only on cli unknowns while warning on file unknowns", "src/base_cmd.rs::separate_warnings"],
+  ["cli", "test/lib/base-cmd.js", 850, "validateCli does not throw on unknown env (npm_config_*) configs", "src/base_cmd.rs::env_excluded"],
+  ["cli", "test/lib/base-cmd.js", 874, "flags() throws with scoped (nerfdart) display for unknown cli config", "src/base_cmd.rs::scoped"]
+]

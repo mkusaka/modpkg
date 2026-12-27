@@ -6,7 +6,7 @@ impl Tree {
     /// satisfied. Work deepest-first so a successful parent replacement can
     /// discard any remaining private dependency subtree.
     pub fn dedupe(&mut self) -> Result<usize, Error> {
-        self.replace_nested(false, None)
+        self.replace_nested(false, None, None)
     }
 
     /// Check whether this nested copy could be removed in favor of an
@@ -77,22 +77,67 @@ impl Tree {
     // A frozen lock may contain an obsolete nested copy shadowing an
     // already locked ancestor. Keep every valid placement during ci.
     pub(super) fn repair_shadowed_edges(&mut self) -> Result<(), Error> {
-        self.replace_nested(true, None).map(|_| ())
+        self.replace_nested(true, None, None).map(|_| ())
     }
 
     /// Limit update-time deduplication to locked peer providers whose
     /// replacement was hoisted in this update. Do not restructure other
     /// valid parts of the lockfile as a side effect of updating one package.
     pub(super) fn dedupe_updated_peers(&mut self, prior: &Tree) -> Result<(), Error> {
-        self.replace_nested(false, Some(prior)).map(|_| ())
+        self.replace_nested(false, Some(prior), None).map(|_| ())
     }
 
-    fn replace_nested(&mut self, frozen: bool, prior: Option<&Tree>) -> Result<usize, Error> {
+    // During an explicit install the project's bundled dependencies are
+    // ordinary registry nodes until the next pack. Re-evaluate only copies
+    // nested under a requested bundle or duplicating a requested sibling.
+    pub(super) fn dedupe_requested_bundles(&mut self, requests: &[String]) -> Result<(), Error> {
+        let names = super::bundles::names(&self.root().unwrap().package)?;
+        if !requests.iter().any(|name| names.contains(name)) {
+            return Ok(());
+        }
+        let members = self.project_bundle_members()?;
+        let mut eligible = std::collections::HashSet::new();
+        for location in &members {
+            let Some((parent, _)) = location.rsplit_once("/node_modules/") else {
+                continue;
+            };
+            let node = &self.inventory.nodes[location];
+            let Some(owner) = self.inventory.get(parent) else {
+                continue;
+            };
+            if !members.contains(parent)
+                || !(requests.contains(&node.name) || requests.contains(&owner.name))
+                || !self.can_dedupe(location, false, false)
+            {
+                continue;
+            }
+            if self
+                .dedupe_replacement(node)
+                .is_some_and(|replacement| members.contains(&replacement))
+            {
+                eligible.insert(location.clone());
+            }
+        }
+        if !eligible.is_empty() {
+            self.replace_nested(false, None, Some(&eligible))?;
+        }
+        Ok(())
+    }
+
+    fn replace_nested(
+        &mut self,
+        frozen: bool,
+        prior: Option<&Tree>,
+        eligible: Option<&std::collections::HashSet<String>>,
+    ) -> Result<usize, Error> {
         let initial = self.inventory.iter().len();
         let mut nested: Vec<_> = self
             .inventory
             .iter()
-            .filter(|(_, node)| self.dedupe_candidate(node))
+            .filter(|(loc, node)| {
+                eligible.is_none_or(|locations| locations.contains(*loc))
+                    && self.dedupe_candidate(node)
+            })
             .map(|(loc, _)| loc.to_owned())
             .collect();
         nested.sort_by_key(|loc| std::cmp::Reverse(loc.matches('/').count()));

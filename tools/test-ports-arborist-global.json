@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 805, "global style", "cli:tests/ideal_global.rs::global_style"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 813, "global", "cli:tests/ideal_global.rs::global"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 821, "global has to add or remove", "cli:tests/ideal_global.rs::empty_global_request"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1289, "update global space single dep", "cli:tests/ideal_global.rs::update_global_single"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2508, "update global when nothing in global", "cli:tests/ideal_global.rs::update_empty_global"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2523, "update global ignores hidden node_modules entries", "cli:tests/ideal_global.rs::update_skips_hidden_entries"]
+]

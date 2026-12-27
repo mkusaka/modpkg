@@ -51,7 +51,8 @@ fn named_archive(d: &Path, name: &str) -> Vec<u8> {
     let file = name.trim_start_matches('@').replace('/', "-");
     fs::read(d.join(format!("{file}-1.0.0.tgz"))).unwrap()
 }
-fn serve(server: TcpListener, path: &'static str, data: Vec<u8>) -> std::thread::JoinHandle<()> {
+fn serve(server: TcpListener, path: &str, data: Vec<u8>) -> std::thread::JoinHandle<()> {
+    let path = path.to_owned();
     std::thread::spawn(move || {
         let (stream, _) = server.accept().unwrap();
         let mut socket = BufReader::new(stream);
@@ -311,4 +312,289 @@ fn registry_resolution_with_remote_disabled() {
     assert_eq!(installed["name"], "abbrev");
     assert_eq!(installed["version"], "1.0.0");
     server.join().unwrap();
+}
+
+// npm/cli workspaces/arborist/test/arborist/reify.js. Verify the requests
+// made by reify itself, including the distinction between compared and
+// original URLs. All HTTP responses originate at disposable loopback ports.
+enum Destination {
+    Registry(&'static str),
+    Original(&'static str),
+    Denied,
+}
+fn reify_archive(base: &str, source: &str, selector: &str, expected: Destination, linked: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bytes = named_archive(root, "abbrev");
+    let mirror = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = format!("http://{}", mirror.local_addr().unwrap());
+    let old = format!("http://{}", origin.local_addr().unwrap());
+    let url = source.replace("$mirror", &host).replace("$origin", &old);
+    let selector = selector.replace("$origin", &old);
+    let registry = format!("{host}{base}");
+    let pkg = json!({"name":"app","version":"1.0.0","dependencies":{"abbrev":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join(".npmrc"),format!("registry={registry}\nreplace-registry-host={selector}\nfetch-timeout=3000\nfetch-retries=0\n")).unwrap();
+    let dist = json!({"tarball":url,"integrity":from_data(&bytes,"sha512").unwrap().to_string()});
+    let metadata = json!({"name":"abbrev","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{
+        "name":"abbrev","version":"1.0.0","dist":dist
+    }}})
+    .to_string()
+    .into_bytes();
+    let permitted = !matches!(expected, Destination::Denied);
+    let policy = if matches!(expected, Destination::Original(_)) {
+        "--allow-remote=all"
+    } else {
+        "--allow-remote=none"
+    };
+    let route = format!("{}/abbrev", base.trim_end_matches('/'));
+    let worker = std::thread::spawn(move || {
+        serve(mirror.try_clone().unwrap(), &route, metadata)
+            .join()
+            .unwrap();
+        match expected {
+            Destination::Registry(path) => serve(mirror, path, bytes).join().unwrap(),
+            Destination::Original(path) => serve(origin, path, bytes).join().unwrap(),
+            Destination::Denied => {}
+        }
+    });
+    let strategy = if linked {
+        "--install-strategy=linked"
+    } else {
+        "--install-strategy=hoisted"
+    };
+    let err = run(
+        root,
+        &[
+            "install",
+            policy,
+            strategy,
+            "--no-audit",
+            "--ignore-scripts",
+        ],
+        permitted,
+    );
+    worker.join().unwrap();
+    if permitted {
+        let installed = root.join("node_modules/abbrev");
+        assert_eq!(installed.is_symlink(), linked);
+        let pkg: Value =
+            serde_json::from_slice(&fs::read(installed.join("package.json")).unwrap()).unwrap();
+        assert_eq!(pkg["name"], "abbrev");
+        assert_eq!(pkg["version"], "1.0.0");
+    } else {
+        assert!(err.contains("EALLOWREMOTE"), "{err}");
+        assert!(!root.join("node_modules/abbrev").exists());
+    }
+}
+
+#[test]
+fn reify_registry_direct_url_in_linked_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let data = named_archive(root, "abbrev");
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/abbrev-1.0.0.tgz", socket.local_addr().unwrap());
+    fs::write(
+        root.join("package.json"),
+        json!({"dependencies":{"abbrev":url}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "registry=http://127.0.0.1:1/\nfetch-retries=0\n",
+    )
+    .unwrap();
+    let server = serve(socket, "/abbrev-1.0.0.tgz", data);
+    run(
+        root,
+        &[
+            "install",
+            "--allow-remote=root",
+            "--install-strategy=linked",
+            "--ignore-scripts",
+            "--no-audit",
+        ],
+        true,
+    );
+    server.join().unwrap();
+    let link = root.join("node_modules/abbrev");
+    assert!(link.is_symlink() && link.join("package.json").exists());
+}
+
+#[test]
+fn reify_registry_never() {
+    reify_archive(
+        "",
+        "$origin/abbrev/-/abbrev-1.0.0.tgz",
+        "never",
+        Destination::Original("/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_npmjs() {
+    reify_archive(
+        "",
+        "https://registry.npmjs.org/abbrev/-/abbrev-1.0.0.tgz",
+        "npmjs",
+        Destination::Registry("/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_always() {
+    reify_archive(
+        "",
+        "$origin/abbrev/-/abbrev-1.0.0.tgz",
+        "always",
+        Destination::Registry("/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_same_prefix() {
+    reify_archive(
+        "/api/npm/npm-all",
+        "$origin/api/npm/npm-all/abbrev/-/abbrev-1.0.0.tgz",
+        "always",
+        Destination::Registry("/api/npm/npm-all/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_prepend_path() {
+    reify_archive(
+        "/custom/deep/path/registry",
+        "$origin/abbrev-1.0.0.tgz",
+        "always",
+        Destination::Registry("/custom/deep/path/registry/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_name_prefix() {
+    reify_archive(
+        "/abb",
+        "$origin/abbrev-1.0.0.tgz",
+        "always",
+        Destination::Registry("/abb/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_replace_path() {
+    reify_archive(
+        "/npm/a",
+        "$origin/npm/b/abbrev/-/abbrev-1.0.0.tgz",
+        "$origin/npm/b",
+        Destination::Registry("/npm/a/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_host_only() {
+    reify_archive(
+        "/",
+        "$origin/abbrev/-/abbrev-1.0.0.tgz",
+        "$origin/",
+        Destination::Registry("/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_no_matching_path() {
+    reify_archive(
+        "/npm/a",
+        "$origin/npm/b/abbrev/-/abbrev-1.0.0.tgz",
+        "$origin/npm/c",
+        Destination::Original("/npm/b/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_under_path() {
+    reify_archive(
+        "/npm",
+        "$mirror/npm/abbrev/-/abbrev-1.0.0.tgz",
+        "npmjs",
+        Destination::Registry("/npm/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_outside_path() {
+    reify_archive(
+        "/npm/",
+        "$mirror/other/abbrev/-/abbrev-1.0.0.tgz",
+        "npmjs",
+        Destination::Denied,
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_root_path() {
+    reify_archive(
+        "",
+        "$mirror/other/abbrev-1.0.0.tgz",
+        "npmjs",
+        Destination::Registry("/other/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_mirror() {
+    reify_archive(
+        "",
+        "https://registry.npmjs.org/abbrev/-/abbrev-1.0.0.tgz",
+        "npmjs",
+        Destination::Registry("/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_mirror_always() {
+    reify_archive(
+        "/npm",
+        "$origin/abbrev/-/abbrev-1.0.0.tgz",
+        "always",
+        Destination::Registry("/npm/abbrev/-/abbrev-1.0.0.tgz"),
+        false,
+    );
+}
+
+#[test]
+fn reify_registry_linked() {
+    reify_archive(
+        "/npm",
+        "$mirror/npm/abbrev/-/abbrev-1.0.0.tgz",
+        "npmjs",
+        Destination::Registry("/npm/abbrev/-/abbrev-1.0.0.tgz"),
+        true,
+    );
+}
+
+#[test]
+fn reify_registry_swap_protocol() {
+    reify_archive(
+        "/custom/deep/path/registry",
+        "https://127.0.0.1:1/abbrev-1.0.0.tgz",
+        "always",
+        Destination::Registry("/custom/deep/path/registry/abbrev-1.0.0.tgz"),
+        false,
+    );
 }

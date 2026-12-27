@@ -1,0 +1,13 @@
+[
+  ["arborist", "test/arborist/reify.js", 2483, "no args", "../cli/tests/reify_workspace.rs::no_args"],
+  ["arborist", "test/arborist/reify.js", 2494, "add mkdirp 0.5.0 to b", "../cli/tests/reify_workspace.rs::add_to_b"],
+  ["arborist", "test/arborist/reify.js", 2507, "remove mkdirp from a", "../cli/tests/reify_workspace.rs::remove_from_a"],
+  ["arborist", "test/arborist/reify.js", 2521, "upgrade mkdirp in a, dedupe on root", "../cli/tests/reify_workspace.rs::dedupe_on_root"],
+  ["arborist", "test/arborist/reify.js", 2535, "add mkdirp 0.5.0 to b, empty start", "../cli/tests/reify_workspace.rs::add_to_b_empty"],
+  ["arborist", "test/arborist/reify.js", 2547, "remove mkdirp from a, empty start", "../cli/tests/reify_workspace.rs::remove_from_a_empty"],
+  ["arborist", "test/arborist/reify.js", 2560, "upgrade mkdirp in a, dedupe on root, empty start", "../cli/tests/reify_workspace.rs::dedupe_on_root_empty"],
+  ["arborist", "test/arborist/reify.js", 2573, "add a to root", "../cli/tests/reify_workspace.rs::add_a_to_root"],
+  ["arborist", "test/arborist/reify.js", 2857, "includeWorkspaceRoot in addition to workspace", "../cli/tests/reify_workspace.rs::include_workspace_root"],
+  ["arborist", "test/arborist/reify.js", 2894, "no workspace", "../cli/tests/reify_workspace.rs::no_workspace"],
+  ["arborist", "test/arborist/reify.js", 5025, "workspace installs retain existing versions with newer package specs", "../cli/tests/reify_workspace.rs::newer_workspace_spec_retains_existing_version"]
+]

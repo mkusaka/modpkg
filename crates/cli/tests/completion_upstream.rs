@@ -167,3 +167,12 @@ fn trust_flags() {
         assert_eq!(complete(&format!("mod trust github {arg}")), "");
     }
 }
+
+#[test]
+fn stage_actions() {
+    assert_eq!(
+        complete("mod stage "),
+        "publish\nlist\nview\napprove\nreject\ndownload\n"
+    );
+    assert_eq!(complete("mod stage publish "), "");
+}

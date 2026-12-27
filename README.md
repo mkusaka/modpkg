@@ -42,7 +42,7 @@ cargo test --workspace --locked --doc
 - For supported registry projects, use `mod install`, `mod update`,
   `mod uninstall` and `mod ci`. Local directory links must stay in the project.
   Use `--lockfile-version=1`, `2` or `3` for ordinary registry installs.
-  Text patches use v4. With `--omit-lockfile-registry-resolved`, registry
+  Text patches and declarative `packageExtensions` use v4. With `--omit-lockfile-registry-resolved`, registry
   tarball URLs are omitted while the lock's integrity digest is retained.
 - Use `mod ci --workspace <name>` for a workspace and its transitive
   dependencies. Add `--include-workspace-root` to include root dependencies.

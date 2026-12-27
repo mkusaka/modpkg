@@ -213,7 +213,9 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
         }
     }
     let color = matches!(config.get("color"), Some("true" | "always"));
-    let label = if color {
+    let label = if stage {
+        "stage"
+    } else if color {
         "\x1b[94mpublish\x1b[39m"
     } else {
         "publish"
@@ -250,7 +252,7 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             }
             out => out?,
         };
-        if !silent && !stage {
+        if !silent {
             for warning in data.config_warnings {
                 eprintln!("mod warn {label} {warning}");
             }
@@ -286,12 +288,13 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             if preview && modpkg_npm_registry_fetch::public_metadata(raw, &config).unwrap_or(false)
             {
                 eprintln!(
-                    "mod warn publish This command requires you to be logged in to {origin} (dry-run)"
+                    "mod warn {label} This command requires you to be logged in to {origin} (dry-run)"
                 );
             }
             let suffix = if preview { " (dry-run)" } else { "" };
+            let verb = if stage { "Staging" } else { "Publishing" };
             eprintln!(
-                "mod notice Publishing to {origin} with tag {} and {} access{suffix}",
+                "mod notice {verb} to {origin} with tag {} and {} access{suffix}",
                 data.tag, data.access
             );
         }
@@ -309,10 +312,14 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             } else {
                 String::new()
             };
-            println!(
-                "+ {}{suffix}",
-                data.contents["id"].as_str().unwrap_or_default()
-            );
+            let id = data.contents["id"].as_str().unwrap_or_default();
+            println!("+ {id}{suffix}");
+            if stage {
+                eprintln!(
+                    "mod notice stage package {id} has been staged with tag {}",
+                    data.tag
+                );
+            }
         }
     }
     if json {

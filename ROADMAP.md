@@ -63,7 +63,7 @@ the Rust and Node compressors. This does not establish publish byte parity.
 ## Compatibility backlog
 
 Checked items have a repeatable test for the stated scope. They do not certify
-all npm inputs. At [6ead1a0](https://github.com/mkusaka/modpkg/actions/runs/52105787026)
+all npm inputs. At [c531bd6](https://github.com/mkusaka/modpkg/actions/runs/52121448057)
 all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden
 locks and five production installations created no module tree on either side.
 The 87 projects contributed 1,279,575 entries for ci, 1,278,580 for install
@@ -282,8 +282,8 @@ I/O measurements remain open.
 
 ## Upstream inventory
 
-After the linked folder, registry, search, reify output and isolated mode batches the reviewed
-literal count is 3,339 of 4,727, leaving 1,388 unmapped.
+After the workspace, extension, peer placement and staged package batches the reviewed
+literal count is 3,551 of 4,727, leaving 1,176 unmapped.
 32 dynamic sites have 936 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
@@ -322,3 +322,14 @@ In a three-run Linux debug comparison with mixed integrity expressions
 cache reuse reduced median block outputs from 17,840 to 15,760 cold and
 16,648 to 14,568 warm. Cold GETs remained at two and warm GETs at zero.
 All trees matched. Timing results are too noisy for a speed claim.
+
+### Additional Phase 4 and 5 checks
+
+Local registry tests cover declarative package extensions during resolution,
+lockfile v4 persistence after removal, frozen installs, implicit updates from
+an existing tree and linked store reuse. Explicitly trusted JavaScript
+extension files have a separate library loader. The CLI does not automatically
+execute these modules. Registry mutation tests for stage use disposable
+loopback servers and exclude production authentication. The Rust command
+parser checks npmrc keys for commands using the shared option parser and
+installation configuration. Other command-specific parsers still need review.

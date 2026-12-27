@@ -1,0 +1,172 @@
+//! Global and shallow cases from npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js.
+//! The manifests retain the dependency specifications in npm's pinned registry mocks.
+#[path = "support/isolated_registry.rs"]
+mod isolated_registry;
+use isolated_registry::{Registry, write_package};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+fn modules(root: &Path) -> PathBuf {
+    root.join(if cfg!(windows) {
+        "prefix/node_modules"
+    } else {
+        "prefix/lib/node_modules"
+    })
+}
+fn run(root: &Path, packages: &Value, args: &[&str], global: bool) -> Output {
+    let registry = Registry::start(&json!({"registry":packages}), false);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    for (key, _) in std::env::vars_os() {
+        let key_name = key.to_string_lossy().to_ascii_lowercase();
+        if key_name.starts_with("npm_") || key_name.ends_with("_proxy") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("NO_PROXY", "*")
+        .args(args)
+        .args([
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--fetch-retries=0",
+            "--registry",
+            &registry.url,
+            "--cache",
+        ])
+        .arg(root.join("cache"));
+    if global {
+        cmd.args(["--global", "--prefix"]).arg(root.join("prefix"));
+    } else {
+        cmd.arg("--install-strategy=shallow");
+    }
+    cmd.output().unwrap()
+}
+fn version(dir: &Path) -> Value {
+    let pkg: Value = serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
+    pkg["version"].clone()
+}
+
+fn rimraf(global: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let registry = json!([
+    {"name":"balanced-match","version":"1.0.0"},
+    {"name":"brace-expansion","version":"1.1.11","dependencies":{"balanced-match":"^1.0.0","concat-map":"0.0.1"}},
+    {"name":"concat-map","version":"0.0.1"},
+    {"name":"fs.realpath","version":"1.0.0"},
+    {"name":"glob","version":"7.1.6","dependencies":{"fs.realpath":"^1.0.0","inflight":"^1.0.4","inherits":"2","minimatch":"^3.0.4","once":"^1.3.0","path-is-absolute":"^1.0.0"}},
+    {"name":"inflight","version":"1.0.6","dependencies":{"once":"^1.3.0","wrappy":"1"}},
+    {"name":"inherits","version":"2.0.4"},
+    {"name":"minimatch","version":"3.0.4","dependencies":{"brace-expansion":"^1.1.7"}},
+    {"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}},
+    {"name":"path-is-absolute","version":"1.0.1"},
+    {"name":"wrappy","version":"1.0.2"},
+    {"name":"rimraf","version":"3.0.2","dependencies":{"glob":"^7.1.3"}}
+    ]);
+    let out = run(root, &registry, &["install", "rimraf"], global);
+    assert!(out.status.success(), "{out:?}");
+    let nm = if global {
+        modules(root)
+    } else {
+        root.join("node_modules")
+    };
+    for pkg in registry.as_array().unwrap() {
+        let name = pkg["name"].as_str().unwrap();
+        let path = if name == "rimraf" {
+            nm.join(name)
+        } else {
+            assert!(!nm.join(name).exists());
+            let path = nm.join("rimraf/node_modules").join(name);
+            assert!(!path.join("node_modules").exists());
+            path
+        };
+        assert_eq!(version(&path), pkg["version"], "{name}");
+    }
+}
+#[test]
+fn global_style() {
+    rimraf(false);
+}
+#[test]
+fn global() {
+    rimraf(true);
+}
+
+#[test]
+fn empty_global_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(tmp.path(), &json!([]), &["install"], true);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EUSAGE"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn update_empty_global() {
+    for create in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let nm = modules(root);
+        if create {
+            fs::create_dir_all(&nm).unwrap();
+        }
+        let out = run(root, &json!([]), &["update"], true);
+        assert!(out.status.success(), "{out:?}");
+        if nm.exists() {
+            assert!(fs::read_dir(nm).unwrap().next().is_none());
+        }
+    }
+}
+
+#[test]
+fn update_global_single() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = modules(root).join("abbrev");
+    write_package(&path, &json!({"name":"abbrev","version":"1.0.0"}));
+    let out = run(
+        root,
+        &json!([{"name":"abbrev","version":"1.1.1"}]),
+        &["update"],
+        true,
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(version(&path), "1.1.1");
+}
+#[test]
+fn update_skips_hidden_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let nm = modules(root);
+    let hidden = [
+        ".hidden-non-package/node_modules",
+        "@scope/.retired-package/node_modules",
+    ];
+    for path in hidden {
+        fs::create_dir_all(nm.join(path)).unwrap();
+    }
+    let once = nm.join("once");
+    let wrappy = once.join("node_modules/wrappy");
+    write_package(
+        &once,
+        &json!({"name":"once","version":"1.3.1","dependencies":{"wrappy":"1"}}),
+    );
+    write_package(&wrappy, &json!({"name":"wrappy","version":"1.0.1"}));
+    let registry = json!([{"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}},{"name":"wrappy","version":"1.0.2"}]);
+    let out = run(root, &registry, &["update"], true);
+    assert!(out.status.success(), "{out:?}");
+    for path in hidden {
+        assert!(nm.join(path).is_dir());
+    }
+    assert_eq!(version(&once), "1.4.0");
+    assert_eq!(version(&wrappy), "1.0.2");
+}

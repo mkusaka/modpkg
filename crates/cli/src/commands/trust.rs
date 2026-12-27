@@ -54,9 +54,7 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
         .map(String::as_str)
         .filter(|s| matches!(*s, "list" | "github" | "gitlab" | "circleci" | "revoke"))
         .ok_or("EUSAGE: mod trust <list|github|gitlab|circleci|revoke>")?;
-    if args.len() > 2 {
-        return Err("EUSAGE: expected at most one package".into());
-    };
+    crate::base_cmd::flags::positionals(&args[1..], Some(1), &mut cfg.diagnostics())?;
     let manifest = modpkg_package_json::PackageJson::load(&super::prefix::local_prefix()?)
         .ok()
         .map(|p| p.content)

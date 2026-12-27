@@ -53,6 +53,15 @@ impl Arborist {
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
         mut extract: impl FnMut(&Node, &std::path::Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
+        let rules =
+            crate::package_extensions::PackageExtensions::new(root.get("packageExtensions"))?;
+        let previous = lock
+            .and_then(|tree| tree.original.as_ref())
+            .and_then(|sw| sw.packages.get(""))
+            .and_then(|entry| entry["packageExtensionsHash"].as_str());
+        let changed = previous != rules.hash.as_deref();
+        // Apply repairs once, including manifests fetched while resolving peer sets.
+        let mut fetch = |edge: &Edge| rules.candidate(fetch(edge)?);
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
         // npm uses the project folder name only in the outer lock header.
@@ -78,6 +87,17 @@ impl Arborist {
                     || node.target.is_some()
                     || (!loc.starts_with("node_modules/")
                         && super::workspace_modules::split(loc, &module_paths).is_none())
+                {
+                    continue;
+                }
+                // The lock holds the effective manifest, so changing a
+                // matching rule requires fetching the original manifest again.
+                if changed
+                    && (node.package.get("packageExtensionsApplied").is_some()
+                        || rules.would_match(
+                            node.package_name(),
+                            node.version.as_deref().unwrap_or_default(),
+                        ))
                 {
                     continue;
                 }
@@ -128,6 +148,7 @@ impl Arborist {
         }
         let original = lock.and_then(|tree| tree.original.clone());
         let mut tree = Tree {
+            explicit_requests: Default::default(),
             unreviewed_scripts: Vec::new(),
             peer_replacements: Vec::new(),
             trust_optional_peers: !self.save && update_names.is_empty() && self.removals.is_empty(),
@@ -331,8 +352,11 @@ impl Arborist {
                 };
                 let manifest = match fetched {
                     Err(e)
-                        if edge.kind == crate::EdgeType::Optional
-                            && edge.to.is_none()
+                        if edge.to.is_none()
+                            && (edge.kind == crate::EdgeType::Optional
+                                || edge.kind == crate::EdgeType::Prod
+                                    && tree.calc_dep_flags(Flags::default())[from.as_str()]
+                                        .optional)
                             && (matches!(e.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
                                 || e.code == "EFETCH"
                                     && (e.message.starts_with("ETARGET:")
@@ -397,6 +421,11 @@ impl Arborist {
                     &constraints,
                     self.install_strategy,
                 )?;
+                if tree.inventory.nodes[&placed].target.is_some() {
+                    // A cycle link refers to an ancestor already processed.
+                    mutated = true;
+                    continue;
+                }
                 if !self.strict_peer_deps
                     && self.install_strategy == crate::InstallStrategy::Hoisted
                     && tree.hoist_competing_consumer(&mut placed, &mut peer_queue, &mut pending)
@@ -466,6 +495,12 @@ impl Arborist {
         tree.prune_for_install(tree.original.is_none() || !mutated);
         if let Some(prior) = lock.filter(|_| !updated.is_empty()) {
             tree.dedupe_updated_peers(prior)?;
+        }
+        if lock.is_some()
+            && !update_names.is_empty()
+            && self.install_strategy == crate::InstallStrategy::Hoisted
+        {
+            tree.dedupe_requested_bundles(update_names)?;
         }
         tree.mark_optional_failures(failures)?;
         for (loc, node) in tree.inventory.iter() {

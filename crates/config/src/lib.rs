@@ -50,6 +50,7 @@ pub struct Config {
     node_bin: Option<PathBuf>,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
+    file_key_order: BTreeMap<Source, Vec<String>>,
     invalid_project_prefix: bool,
     discovery_messages: Vec<String>,
     project_skip: Option<&'static str>,
@@ -316,6 +317,12 @@ impl Config {
             }
             if raw_key.contains("${") || val.contains("${") {
                 self.interpolated.insert(key.clone());
+            }
+            if !layer.contains_key(&key) {
+                self.file_key_order
+                    .entry(source)
+                    .or_default()
+                    .push(key.clone());
             }
             let value = parse(&key, &unquote(val));
             if arrays.contains(&key) {

@@ -88,6 +88,22 @@ pub(super) fn save_dep(
     bundle: bool,
 ) {
     let section = save_section(root, name, requested);
+    // Reify updates overlapping declarations only when a dev add would
+    // otherwise leave disjoint ranges. Explicit save types choose one
+    // destination, and local archives or folders have no intersecting range.
+    if requested.is_none()
+        && section == "devDependencies"
+        && let Some(spec) = value.as_str()
+    {
+        for field in ["peerDependencies", "optionalDependencies"] {
+            if let Some(old) = root[field][name].as_str()
+                && (spec.starts_with("file:")
+                    || matches!(modpkg_node_semver::intersects(spec, old), Ok(false)))
+            {
+                root[field][name] = value.clone();
+            }
+        }
+    }
     for key in SAVE_PRIORITY {
         if key == section
             || (key == "devDependencies"
@@ -377,6 +393,10 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             (Some(tree), Some(source))
         }
+        None if run_root && use_lock && !lock_only && members.is_empty() => (
+            arb.unlocked_install_base().map_err(|e| e.to_string())?,
+            None,
+        ),
         None => (None, None),
     };
     let reify = |cfg: &modpkg_config::Config, ideal, run_scripts, command: &str| {
@@ -799,6 +819,11 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     super::ci::warn_peer_overrides(&ideal);
+    if cfg.get("loglevel") != Some("silent") {
+        for warning in ideal.workspace_extension_warnings(&arb.path) {
+            eprintln!("mod warn {warning}");
+        }
+    }
     if cfg.get("dry-run") == Some("true") {
         return reify(&cfg, Some(ideal), false, cmd);
     }

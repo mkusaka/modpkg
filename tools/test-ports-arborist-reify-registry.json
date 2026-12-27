@@ -1,0 +1,16 @@
+[
+  ["arborist", "test/arborist/reify.js", 3762, "registry with path should only swap hostname", "../cli/tests/remote_tarball.rs::reify_registry_same_prefix"],
+  ["arborist", "test/arborist/reify.js", 3808, "registry path prepending", "../cli/tests/remote_tarball.rs::reify_registry_prepend_path"],
+  ["arborist", "test/arborist/reify.js", 3863, "registry path prepending with registry path being a package name prefix", "../cli/tests/remote_tarball.rs::reify_registry_name_prefix"],
+  ["arborist", "test/arborist/reify.js", 3922, "replace-registry-host as full URL with path replaces entire prefix", "../cli/tests/remote_tarball.rs::reify_registry_replace_path"],
+  ["arborist", "test/arborist/reify.js", 3970, "replace-registry-host as host-only URL leaves resolved path unchanged", "../cli/tests/remote_tarball.rs::reify_registry_host_only"],
+  ["arborist", "test/arborist/reify.js", 4019, "replace-registry-host as full URL with path does not replace non-matching path", "../cli/tests/remote_tarball.rs::reify_registry_no_matching_path"],
+  ["arborist", "test/arborist/reify.js", 4067, "allowRemote=none allows registry tarball under registry path without trailing slash", "../cli/tests/remote_tarball.rs::reify_registry_under_path"],
+  ["arborist", "test/arborist/reify.js", 4114, "allowRemote=none blocks same-origin tarball outside registry path", "../cli/tests/remote_tarball.rs::reify_registry_outside_path"],
+  ["arborist", "test/arborist/reify.js", 4157, "allowRemote=none allows same-origin tarball for root registry path", "../cli/tests/remote_tarball.rs::reify_registry_root_path"],
+  ["arborist", "test/arborist/reify.js", 4204, "allowRemote=none allows registry tarball whose resolved origin differs from the configured registry", "../cli/tests/remote_tarball.rs::reify_registry_mirror"],
+  ["arborist", "test/arborist/reify.js", 4254, "allowRemote=none allows registry tarball with replaceRegistryHost=always", "../cli/tests/remote_tarball.rs::reify_registry_mirror_always"],
+  ["arborist", "test/arborist/reify.js", 4304, "allowRemote=none allows registry tarball under linked install strategy", "../cli/tests/remote_tarball.rs::reify_registry_linked"],
+  ["arborist", "test/arborist/reify.js", 4483, "allowRemote=root allows root-direct remote tarball under linked install strategy", "../cli/tests/remote_tarball.rs::reify_registry_direct_url_in_linked_root"],
+  ["arborist", "test/arborist/reify.js", 4513, "registry with different protocol should swap protocol", "../cli/tests/remote_tarball.rs::reify_registry_swap_protocol"]
+]

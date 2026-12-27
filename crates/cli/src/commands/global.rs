@@ -14,7 +14,7 @@ fn io_error(e: io::Error) -> String {
     e.to_string()
 }
 
-fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<String, String> {
+fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(String, bool), String> {
     if spec.is_empty() {
         return Err("EUSAGE: Usage: mod install -g <package>".into());
     }
@@ -33,7 +33,8 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
                 true,
                 cfg.get("bin-links") != Some("false"),
                 dry,
-            );
+            )
+            .map(|name| (name, false));
         }
         Kind::File => {
             if cfg.get("allow-file") == Some("none") {
@@ -67,9 +68,33 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
     let modules = base.join("node_modules");
     let target = modules.join(&name);
     let parent = target.parent().ok_or("Invalid package path")?;
-    if modules.is_symlink() || parent.is_symlink() || target.symlink_metadata().is_ok() {
+    if modules.is_symlink() || parent.is_symlink() {
         return Err(format!("EEXIST: {}", target.display()));
     }
+    // A global re-install always uses the shallow layout. Only retire a
+    // recognized installation, never an arbitrary directory or npm link.
+    let previous = match target.symlink_metadata() {
+        Ok(meta)
+            if meta.is_dir()
+                && target
+                    .join("package.json")
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file()) =>
+        {
+            let old = PackageJson::load(&target)?.content;
+            if old["name"] != name
+                || !old["version"]
+                    .as_str()
+                    .is_some_and(|v| modpkg_node_semver::SemVer::parse(v).is_ok())
+            {
+                return Err(format!("EEXIST: {}", target.display()));
+            }
+            Some(old)
+        }
+        Ok(_) => return Err(format!("EEXIST: {}", target.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(io_error(e)),
+    };
     if !dry {
         super::link::directory(base)?;
     }
@@ -131,7 +156,7 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
     if dry {
         arb.validate_ideal(&ideal, options)
             .map_err(|e| e.to_string())?;
-        return Ok(name);
+        return Ok((name, previous.is_some()));
     }
     let (tree, _) = arb
         .reify_parallel(
@@ -149,6 +174,20 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
     }
     let source = dir.join("node_modules").join(&name);
     let manifest = PackageJson::load(&source)?.content;
+    if let Some(old) = previous {
+        if manifest["name"] != name {
+            return Err("EMANIFESTMISMATCH".into());
+        }
+        replace_installation(
+            base,
+            &target,
+            &source,
+            &old,
+            &manifest,
+            !options.no_bin_links,
+        )?;
+        return Ok((name, true));
+    }
     if !options.no_bin_links {
         if bin_target(&target, true).map_err(io_error)?.is_symlink() {
             return Err("EINVALIDLOCATION: global bin symlink".into());
@@ -168,7 +207,7 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
         fs::rename(&target, &source).map_err(io_error)?;
         return Err(e.to_string());
     }
-    Ok(name)
+    Ok((name, false))
 }
 fn remove_one(base: &Path, name: &str, dry: bool, local: Option<&Path>) -> Result<bool, String> {
     super::link::check(name)?;
@@ -274,28 +313,45 @@ fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
     if manifest["name"] != name || version(&manifest)? != wanted {
         return Err("EMANIFESTMISMATCH".into());
     }
-    let mut retired = modpkg_bin_links::owned_paths(&target, &old).map_err(io_error)?;
-    let bins = cfg.get("bin-links") != Some("false");
+    replace_installation(
+        base,
+        &target,
+        &source,
+        &old,
+        &manifest,
+        cfg.get("bin-links") != Some("false"),
+    )?;
+    Ok(true)
+}
+
+fn replace_installation(
+    base: &Path,
+    target: &Path,
+    source: &Path,
+    old: &serde_json::Value,
+    manifest: &serde_json::Value,
+    bins: bool,
+) -> Result<(), String> {
+    let mut retired = modpkg_bin_links::owned_paths(target, old).map_err(io_error)?;
     if bins {
-        for dest in get_paths(&target, &manifest, true, true).map_err(io_error)? {
+        for dest in get_paths(target, manifest, true, true).map_err(io_error)? {
             if !retired.contains(&dest) && dest.symlink_metadata().is_ok() {
                 return Err(format!("EEXIST: {}", dest.display()));
             }
         }
     }
-    retired.push(target.clone());
+    retired.push(target.to_owned());
     replace(base, &retired, || {
-        fs::rename(&source, &target).map_err(io_error)?;
-        if bins && let Err(err) = BinLinks::default().link(&target, &manifest, true, true, false) {
-            for bin in modpkg_bin_links::owned_paths(&target, &manifest).map_err(io_error)? {
+        fs::rename(source, target).map_err(io_error)?;
+        if bins && let Err(err) = BinLinks::default().link(target, manifest, true, true, false) {
+            for bin in modpkg_bin_links::owned_paths(target, manifest).map_err(io_error)? {
                 fs::remove_file(bin).map_err(io_error)?;
             }
-            fs::rename(&target, &source).map_err(io_error)?;
+            fs::rename(target, source).map_err(io_error)?;
             return Err(io_error(err));
         }
         Ok(())
-    })?;
-    Ok(true)
+    })
 }
 
 // Discover only direct registry installations. Never follow links into
@@ -357,20 +413,27 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut specs = Vec::new();
     let mut flags = Vec::new();
     let mut prefix = None;
+    let mut lock_only = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-g" | "--global" | "--location=global" => {}
+            "--package-lock-only" | "--package-lock-only=true" => lock_only = Some(true),
+            "--no-package-lock-only" | "--package-lock-only=false" => lock_only = Some(false),
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
             "--depth" | "--registry" | "--cache" | "--omit" | "--include" | "--allow-file"
-            | "--cafile" | "--allow-scripts" => {
+            | "--cafile" | "--allow-scripts" | "--install-strategy" => {
                 flags.push(arg.clone());
                 flags.push(it.next().ok_or("Missing value")?.clone());
             }
             s if s.starts_with('-') => flags.push(arg.clone()),
             _ => specs.push(arg),
         }
+    }
+    let cfg = super::ci::config(&flags)?;
+    if lock_only.unwrap_or_else(|| cfg.get("package-lock-only") == Some("true")) {
+        return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
     }
     let mut local = None;
     let inferred;
@@ -404,7 +467,6 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if specs.is_empty() && cmd != "update" {
         return Err(format!("EUSAGE: mod {cmd} -g <package>"));
     }
-    let cfg = super::ci::config(&flags)?;
     super::install::warn_update_depth(cmd, &cfg);
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
         return Err("Unsupported project prefix".into());
@@ -461,18 +523,30 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let mut installed = vec![];
+    let mut changed = 0;
     for spec in specs {
-        installed.push(install_one(
-            &cfg,
-            &base,
-            spec,
-            cfg.get("dry-run") == Some("true"),
-        )?);
+        let (name, replaced) = install_one(&cfg, &base, spec, cfg.get("dry-run") == Some("true"))?;
+        installed.push(name);
+        changed += usize::from(replaced);
     }
+    let added = installed.len() - changed;
     if cfg.get("json") == Some("true") {
-        println!("{}", json!({"added":installed.len(),"packages":installed}));
+        println!(
+            "{}",
+            json!({"added":added,"changed":changed,"packages":installed})
+        );
     } else {
-        println!("added {} packages", installed.len());
+        let counts = [("added", added), ("changed", changed)]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(action, count)| {
+                format!(
+                    "{action} {count} package{}",
+                    if count == 1 { "" } else { "s" }
+                )
+            })
+            .collect::<Vec<_>>();
+        println!("{}", counts.join(", and "));
     }
     Ok(())
 }

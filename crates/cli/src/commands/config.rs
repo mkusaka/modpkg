@@ -46,6 +46,11 @@ fn is_private(key: &str, value: &str) -> bool {
 }
 
 pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), String> {
+    parse(args, true)
+}
+
+fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), String> {
+    let mut unknown = vec![];
     let mut cli = BTreeMap::new();
     let mut fields = Vec::new();
     let mut iter = args.iter();
@@ -58,14 +63,15 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
         let value = match key {
-            "json" | "dry-run" | "package-lock-only" | "ignore-scripts" | "no-browser"
-            | "browser" | "long" | "offline" | "prefer-offline" | "global" | "parseable"
-            | "color" | "unicode" | "prefer-online" => value.unwrap_or("true"),
-            "no-color" | "no-unicode" => {
+            "strict-npmrc" | "json" | "dry-run" | "package-lock-only" | "ignore-scripts"
+            | "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"
+            | "parseable" | "color" | "unicode" | "prefer-online" => value.unwrap_or("true"),
+            "no-strict-npmrc" | "no-color" | "no-unicode" => {
                 cli.insert(key[3..].to_owned(), "false".into());
                 continue;
             }
-            "cache"
+            "loglevel"
+            | "cache"
             | "registry"
             | "allow-remote"
             | "allow-git"
@@ -96,14 +102,19 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|s| !s.is_empty())
                 .ok_or("EUSAGE: missing option value")?,
+            _ if validate => {
+                unknown.push(key);
+                continue;
+            }
             _ => return Err("EUSAGE: unsupported option".into()),
         };
         cli.insert(key.to_owned(), value.to_owned());
     }
-    Ok((
-        Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?,
-        fields,
-    ))
+    let cfg = Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    if validate {
+        crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
+    }
+    Ok((cfg, fields))
 }
 fn protected(cfg: &Config, key: &str) -> bool {
     cfg.interpolated(key)
@@ -403,7 +414,7 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
     if json {
         args.push("--json".into());
     }
-    let (cfg, fields) = parse_options(&args)?;
+    let (cfg, fields) = parse(&args, false)?;
     if cfg
         .get("location")
         .is_some_and(|v| !matches!(v, "user" | "global" | "project"))

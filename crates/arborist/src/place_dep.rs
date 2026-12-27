@@ -162,30 +162,41 @@ impl Tree {
             )
         })?;
         if action != Placement::Keep {
-            if strategy == InstallStrategy::Nested {
-                let mut path = location.as_str();
-                while let Some((ancestor, _)) = path.rsplit_once("/node_modules/") {
-                    if self
-                        .inventory
-                        .get(ancestor)
-                        .is_some_and(|node| node.name == dep.name && node.version == dep.version)
+            // npm links a matching physical ancestor instead of nesting the
+            // same dependency cycle indefinitely (a1 -> b1 -> a2 -> b2 -> a1).
+            let mut path = location.as_str();
+            let mut target = dep.target.as_deref();
+            while let Some((ancestor, _)) = path.rsplit_once("/node_modules/") {
+                if target.is_some() {
+                    break;
+                }
+                if let Some(node) = self.inventory.get(ancestor).filter(|n| {
+                    n.name == dep.name
+                        && n.version == dep.version
+                        && n.package_name() == dep.package_name()
+                }) {
+                    if node.target.is_some()
+                        || !ancestor.starts_with("node_modules/")
+                        || !crate::diff::same_source(&node.package, &dep.package)
                     {
                         return Err(Error::new(
                             "ENOTSUP",
-                            format!("Nested cycle requires an ancestor link at {location}"),
+                            format!("Incompatible ancestor link at {location}"),
                         ));
                     }
-                    path = ancestor;
+                    target = Some(ancestor);
+                    break;
                 }
+                path = ancestor;
             }
-            let mut next = if let Some(target) = &dep.target {
+            let mut next = if let Some(target) = target {
                 let source = self
                     .inventory
                     .get(target)
                     .filter(|node| node.target.is_none() && node.location != location)
                     .ok_or_else(|| Error::new("EMISSINGTARGET", target))?;
                 let mut link = Node::new(&location, source.package.clone())?;
-                link.target = Some(target.clone());
+                link.target = Some(target.to_owned());
                 link.edges_out.clear();
                 link
             } else {

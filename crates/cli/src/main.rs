@@ -1,4 +1,5 @@
 // Modified Rust port of selected npm CLI commands. See LICENSE.
+mod base_cmd;
 mod commands {
     pub mod access;
     pub mod audit;

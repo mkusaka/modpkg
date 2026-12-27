@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 262, "packageLockOnly does not work on globals", "../cli/tests/link.rs::global_lock_only"]
+]

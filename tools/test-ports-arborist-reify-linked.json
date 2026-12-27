@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/arborist/reify.js", 204, "packageLockOnly with linked strategy in workspaces", "../cli/tests/reify_linked.rs::lock_only_in_workspace"],
+  ["arborist", "test/arborist/reify.js", 4897, "linked strategy --workspaces=false and --include-workspace-root do not crash", "../cli/tests/reify_linked.rs::filter_root_and_workspace_prunes_removed_dependency"],
+  ["arborist", "test/arborist/reify.js", 4938, "global install ignores a per-call linked strategy", "../cli/tests/reify_linked.rs::global_reinstall_keeps_shallow_layout"],
+  ["arborist", "test/arborist/reify.js", 4955, "linked strategy exposes store node_modules via NODE_PATH for lifecycle scripts", "../cli/tests/reify_linked.rs::scripts_prepend_store_modules_to_node_path"],
+  ["arborist", "test/arborist/reify.js", 5166, "externalOptionalDependencies excludes inert optional node with installStrategy linked", "../cli/tests/reify_linked.rs::optional_inert_node_is_excluded_from_store"]
+]

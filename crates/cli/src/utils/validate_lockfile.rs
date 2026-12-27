@@ -97,16 +97,17 @@ pub fn explain(arb: &Arborist, error: Error) -> String {
 // hash in workspaces/arborist/lib/package-extensions.js sorts object keys
 // recursively. Array order and version ranges must be preserved.
 fn extension_hash(raw: &Value) -> Result<String, String> {
-    let mut canonical = raw.clone();
-    canonical.sort_all_objects();
-    modpkg_ssri::from_data(canonical.to_string().as_bytes(), "sha512")
-        .map(|h| h.to_string())
-        .map_err(|e| e.to_string())
+    modpkg_arborist::package_extensions::canonical_hash(raw).map_err(|e| e.to_string())
 }
 
 fn validate_package_extensions(lock: &Value, rules: Option<&Value>) -> Result<(), String> {
     let expected = rules.map(extension_hash).transpose()?;
-    match (lock["packageExtensionsHash"].as_str(), expected.as_deref()) {
+    match (
+        lock["packages"][""]["packageExtensionsHash"]
+            .as_str()
+            .or_else(|| lock["packageExtensionsHash"].as_str()),
+        expected.as_deref(),
+    ) {
         (None, Some(_)) => return Err("Missing: packageExtensions state from lock file".into()),
         (Some(_), None) => {
             return Err(
@@ -121,60 +122,8 @@ fn validate_package_extensions(lock: &Value, rules: Option<&Value>) -> Result<()
         }
         _ => (),
     }
-    let options = modpkg_node_semver::Options {
-        loose: true,
-        ..Default::default()
-    };
-    let mut selectors = Vec::new();
-    if let Some(raw) = rules {
-        let rules = raw
-            .as_object()
-            .ok_or("Invalid: packageExtensions must be an object")?;
-        for (key, extension) in rules {
-            let (name, range) = modpkg_arborist::patched_dependencies::parse_selector(key);
-            if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
-                || range.is_some_and(|s| s.trim().is_empty())
-            {
-                return Err(format!("Invalid: invalid packageExtensions selector {key}"));
-            }
-            let range = range
-                .map(|s| modpkg_node_semver::Range::parse_with(s, options))
-                .transpose()
-                .map_err(|_| format!("Invalid: invalid packageExtensions range {key}"))?;
-            selectors.push((key, name, range));
-            let fields = extension
-                .as_object()
-                .ok_or_else(|| format!("Invalid: packageExtensions[{key}] must be an object"))?;
-            for (field, values) in fields {
-                if !matches!(
-                    field.as_str(),
-                    "dependencies"
-                        | "optionalDependencies"
-                        | "peerDependencies"
-                        | "peerDependenciesMeta"
-                ) {
-                    return Err(format!(
-                        "Invalid: packageExtensions[{key}] has unsupported field {field}"
-                    ));
-                }
-                let entries = values.as_object().ok_or_else(|| {
-                    format!("Invalid: packageExtensions[{key}].{field} must be an object")
-                })?;
-                for (dep, value) in entries {
-                    let invalid = if field == "peerDependenciesMeta" {
-                        !value.is_object()
-                    } else {
-                        value.is_null() || value == false || value == "-"
-                    };
-                    if invalid {
-                        return Err(format!(
-                            "Invalid: invalid packageExtensions[{key}].{field}.{dep}"
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    let extensions = modpkg_arborist::package_extensions::PackageExtensions::new(rules)
+        .map_err(|e| format!("Invalid: {}", e.message))?;
     for (location, pkg) in lock["packages"].as_object().into_iter().flatten() {
         if !location.split('/').any(|s| s == "node_modules") || pkg["link"] == true {
             continue;
@@ -182,23 +131,11 @@ fn validate_package_extensions(lock: &Value, rules: Option<&Value>) -> Result<()
         let folder = location.rsplit("node_modules/").next().unwrap_or_default();
         let name = pkg["name"].as_str().unwrap_or(folder);
         let version = pkg["version"].as_str().unwrap_or("undefined");
-        let parsed = modpkg_node_semver::SemVer::parse_with(version, options).ok();
-        let mut matches = selectors.iter().filter(|(_, target, range)| {
-            *target == name
-                && range
-                    .as_ref()
-                    .is_none_or(|r| parsed.as_ref().is_some_and(|v| r.test(v)))
-        });
-        let matched = matches.next();
-        if matches.next().is_some() {
-            return Err(format!(
-                "Invalid: Multiple packageExtensions selectors match {name}@{version}"
-            ));
-        }
+        let matched = extensions
+            .selector(name, version)
+            .map_err(|e| format!("Invalid: {}", e.message))?;
         let applied = &pkg["packageExtensionsApplied"];
-        if !applied.is_null()
-            && matched.is_none_or(|(key, _, _)| applied["selector"] != key.as_str())
-        {
+        if !applied.is_null() && matched.is_none_or(|s| applied["selector"] != s.key.as_str()) {
             return Err(format!(
                 "Invalid: stale packageExtensions provenance for {folder}@{version}"
             ));
@@ -227,22 +164,9 @@ fn validate_npm_extension(
 
 // Discovery only. Never import an extension or follow a link to its source.
 pub fn extension_state(root: &Value, inspect_lock: bool) -> Result<(), String> {
-    let mut files = Vec::new();
-    for ext in ["mjs", "cjs"] {
-        let file = format!(".npm-extension.{ext}");
-        match fs::symlink_metadata(&file) {
-            Ok(meta) if meta.is_file() => files.push((ext, file)),
-            Ok(_) => return Err(format!("EUSAGE: expected a regular file for {file}")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    if files.len() > 1 {
-        return Err(
-            "EUSAGE: found both .npm-extension.mjs and .npm-extension.cjs; keep only one".into(),
-        );
-    }
-    if !inspect_lock && files.is_empty() && root.get("packageExtensions").is_none() {
+    let extension = modpkg_arborist::npm_extension::discover(Path::new("."), None)
+        .map_err(|e| format!("EUSAGE: {}", e.message))?;
+    if !inspect_lock && extension.is_none() && root.get("packageExtensions").is_none() {
         return Ok(());
     }
     let path = Path::new("package-lock.json");
@@ -254,17 +178,7 @@ pub fn extension_state(root: &Value, inspect_lock: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     validate_package_extensions(&lock, root.get("packageExtensions"))
         .map_err(|e| format!("EUSAGE: {e}"))?;
-    let hash = if let Some((ext, file)) = files.first() {
-        let mut bytes = format!("npm-extension:v1:{ext}\n").into_bytes();
-        bytes.extend(fs::read(file).map_err(|e| e.to_string())?);
-        Some(
-            modpkg_ssri::from_data(&bytes, "sha512")
-                .map_err(|e| e.to_string())?
-                .to_string(),
-        )
-    } else {
-        None
-    };
+    let hash = extension.map(|source| source.hash);
     let provenance = lock["packages"]
         .as_object()
         .is_some_and(|pkgs| pkgs.values().any(|p| !p["npmExtensionApplied"].is_null()));

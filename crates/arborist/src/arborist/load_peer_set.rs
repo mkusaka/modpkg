@@ -70,6 +70,50 @@ impl PeerSet {
 }
 
 impl Tree {
+    // A dependency providing a conflicting peer may itself be the entry
+    // to a peer group. Nest that entry while it still has a single owner
+    // and leave the root free to satisfy the other consumer's peer range.
+    fn split_provider(
+        &self,
+        owner: &Node,
+        inner: &str,
+        outer: &str,
+    ) -> Option<BTreeMap<String, String>> {
+        use crate::can_place_dep::child_location;
+        let provider = self.inventory.get(inner)?;
+        let consumer = self.inventory.get(outer)?;
+        let peer = consumer.edges_out.get(&provider.name)?;
+        let root = &self.inventory.nodes[""];
+        if inner != child_location("", &provider.name)
+            || outer != child_location(&owner.location, &consumer.name)
+            || root.edges_out.contains_key(&consumer.name)
+            || root.edges_out.contains_key(&provider.name)
+            || owner.edges_out.get(&provider.name)?.kind != crate::EdgeType::Prod
+            || consumer.edges_in.len() != 1
+            || consumer.edges_out.len() != 1
+            || peer.to.as_deref() != Some(inner)
+            || !self.overridden_peer(peer)
+            || provider
+                .edges_in
+                .iter()
+                .any(|(from, _)| from != &owner.location && from != outer)
+            || provider.edges_out.is_empty()
+            || provider
+                .edges_out
+                .values()
+                .any(|e| e.kind != crate::EdgeType::Peer || e.to.is_some())
+        {
+            return None;
+        }
+        Some(BTreeMap::from([
+            (
+                inner.to_owned(),
+                child_location(&owner.location, &provider.name),
+            ),
+            (outer.to_owned(), child_location("", &consumer.name)),
+        ]))
+    }
+
     // npm/arborist #325: two consumers placed in the same dependency step
     // can both appear hoistable before their peer edges run. Separate the
     // sets before processing those edges. If the parent also declares the
@@ -92,6 +136,19 @@ impl Tree {
         let Some(source) = self.inventory.get(parent) else {
             return false;
         };
+        if peers.len() - start == 2 {
+            for (inner, outer) in [(start, start + 1), (start + 1, start)] {
+                if let Some(moves) = self.split_provider(source, &peers[inner], &peers[outer]) {
+                    if !self.relocate_peer_set(moves, peers, pending) {
+                        return false;
+                    }
+                    // Place the outer provider first, so its peers constrain
+                    // the remaining group while resolving its dependencies.
+                    peers.swap(start, outer);
+                    return true;
+                }
+            }
+        }
         let mut groups = HashMap::<&str, Vec<&Edge>>::new();
         for location in peers.iter().skip(start) {
             let Some(consumer) = self.inventory.get(location) else {

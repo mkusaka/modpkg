@@ -1,0 +1,10 @@
+[
+  ["cli", "test/lib/arborist-cmd.js", 72, "single name", "src/commands/workspaces.rs::workspaces_by_name_and_path"],
+  ["cli", "test/lib/arborist-cmd.js", 79, "single path", "src/commands/workspaces.rs::workspaces_by_name_and_path"],
+  ["cli", "test/lib/arborist-cmd.js", 85, "single full path", "src/commands/workspaces.rs::workspaces_by_name_and_path"],
+  ["cli", "test/lib/arborist-cmd.js", 91, "multiple names", "src/commands/workspaces.rs::workspaces_by_name_and_path"],
+  ["cli", "test/lib/arborist-cmd.js", 97, "multiple paths", "src/commands/workspaces.rs::workspaces_by_name_and_path"],
+  ["cli", "test/lib/arborist-cmd.js", 103, "parent path", "src/commands/workspaces.rs::workspaces_by_name_and_path"],
+  ["cli", "test/lib/arborist-cmd.js", 109, "parent path", "src/commands/workspaces.rs::workspaces_by_name_and_path"],
+  ["cli", "test/lib/arborist-cmd.js", 115, "prefix inside cwd", "src/commands/workspaces.rs::workspaces_by_name_and_path"]
+]

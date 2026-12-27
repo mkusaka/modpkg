@@ -1,0 +1,17 @@
+[
+  ["cli", "test/lib/commands/stage/index.js", 18, "stages a package from cwd", "tests/stage_publish.rs::stage_directory"],
+  ["cli", "test/lib/commands/stage/index.js", 61, "stages with --dry-run", "tests/stage_publish.rs::stage_preview"],
+  ["cli", "test/lib/commands/stage/index.js", 73, "stages with --json", "tests/stage_publish.rs::stage_identifier"],
+  ["cli", "test/lib/commands/stage/index.js", 92, "stages with --json includes stageId", "tests/stage_publish.rs::stage_identifier"],
+  ["cli", "test/lib/commands/stage/index.js", 112, "completion returns subcommands", "tests/completion_upstream.rs::stage_actions"],
+  ["cli", "test/lib/commands/stage/index.js", 118, "completion returns empty for subcommand", "tests/completion_upstream.rs::stage_actions"],
+  ["cli", "test/lib/commands/stage/index.js", 124, "throws on invalid semver tag", "tests/stage_publish.rs::stage_errors"],
+  ["cli", "test/lib/commands/stage/index.js", 148, "warns on --dry-run with no credentials", "tests/stage_publish.rs::stage_preview"],
+  ["cli", "test/lib/commands/stage/index.js", 159, "stages a package with positional arg", "tests/stage_publish.rs::stage_directory"],
+  ["cli", "test/lib/commands/stage/index.js", 176, "respects ignore-scripts", "tests/stage_publish.rs::stage_lifecycle"],
+  ["cli", "test/lib/commands/stage/index.js", 200, "foreground-scripts can be set to false", "tests/stage_publish.rs::stage_directory"],
+  ["cli", "test/lib/commands/stage/index.js", 217, "runs lifecycle scripts", "tests/stage_publish.rs::stage_lifecycle"],
+  ["cli", "test/lib/commands/stage/index.js", 270, "warns about auto-corrected package.json errors", "tests/stage_publish.rs::stage_corrections"],
+  ["cli", "test/lib/commands/stage/index.js", 332, "throws EPRIVATE for private packages", "tests/stage_publish.rs::stage_errors"],
+  ["cli", "test/lib/commands/stage/index.js", 344, "outputs stageId when returned", "tests/stage_publish.rs::stage_identifier"]
+]

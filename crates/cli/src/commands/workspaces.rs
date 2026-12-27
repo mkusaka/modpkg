@@ -19,6 +19,20 @@ pub fn select_implicit(args: &[String]) -> Result<Selection, String> {
 }
 
 fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
+    select_at(
+        args,
+        implicit,
+        super::prefix::local_prefix()?,
+        &std::env::current_dir().map_err(|e| e.to_string())?,
+    )
+}
+
+fn select_at(
+    args: &[String],
+    implicit: bool,
+    prefix: PathBuf,
+    cwd: &std::path::Path,
+) -> Result<Selection, String> {
     let mut all = None;
     let mut include_root = false;
     let mut filters = vec![];
@@ -49,7 +63,6 @@ fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
     if all == Some(false) && !filters.is_empty() {
         return Err("Can not use --no-workspaces and --workspace at the same time".into());
     }
-    let prefix = super::prefix::local_prefix()?;
     if implicit
         && all != Some(false)
         && filters.is_empty()
@@ -102,7 +115,6 @@ fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
     if filters.is_empty() {
         selected.extend(members);
     } else {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         for filter in &filters {
             if filter.is_empty() || filter.starts_with('-') {
                 return Err("EUSAGE: missing workspace".into());
@@ -251,5 +263,78 @@ impl Scope {
             }
         }
         Some(selected)
+    }
+}
+
+// npm/cli test/lib/arborist-cmd.js, workspace selection before exec.
+#[cfg(test)]
+mod arborist_cmd {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn workspaces_by_name_and_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("prefix");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("package.json"),json!({"name":"simple-workspaces-list","version":"1.1.1","workspaces":["a","b","group/*"]}).to_string()).unwrap();
+        for (name, location) in [
+            ("a", "a"),
+            ("b", "b"),
+            ("c", "group/c"),
+            ("d", "group/d"),
+            ("abbrev", "node_modules/abbrev"),
+        ] {
+            fs::create_dir_all(root.join(location)).unwrap();
+            let mut pkg = json!({"name":name,"version":"1.0.0"});
+            if name == "abbrev" {
+                pkg["version"] = json!("1.1.1");
+            }
+            if name == "c" {
+                pkg["dependencies"] = json!({"abbrev":"^1.1.1"});
+            }
+            fs::write(root.join(location).join("package.json"), pkg.to_string()).unwrap();
+        }
+        #[cfg(unix)]
+        for name in ["a", "b"] {
+            std::os::unix::fs::symlink(format!("../{name}"), root.join("node_modules").join(name))
+                .unwrap();
+        }
+        let full = root.join("a");
+        for (filters, expected, inside) in [
+            (vec!["a"], vec!["a"], true),
+            (vec!["./a"], vec!["a"], true),
+            (vec![full.to_str().unwrap()], vec!["a"], true),
+            (vec!["a", "c"], vec!["a", "c"], true),
+            (vec!["./a", "group/c"], vec!["a", "c"], true),
+            (vec!["./group"], vec!["c", "d"], true),
+            (vec!["a", "c"], vec!["a", "c"], false),
+        ] {
+            let mut args: Vec<_> = filters.iter().map(|f| format!("--workspace={f}")).collect();
+            if filters == ["a"] {
+                args.push("foo".into());
+            }
+            let result = select_at(
+                &args,
+                true,
+                root.clone(),
+                if inside { &root } else { dir.path() },
+            )
+            .unwrap();
+            assert_eq!(
+                result
+                    .targets
+                    .into_iter()
+                    .map(|(name, _)| name.unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            if filters == ["a"] {
+                assert_eq!(result.args, ["foo"]);
+            } else {
+                assert!(result.args.is_empty());
+            }
+        }
     }
 }

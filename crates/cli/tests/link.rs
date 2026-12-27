@@ -61,6 +61,7 @@ fn global_tarball_install_preserves_existing_prefix_and_local_project() {
             .output()
             .unwrap();
         assert_eq!(out.status.success(), ok, "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
     };
     run(&["pack", "--ignore-scripts"], true);
     let global = |dry: bool, ok: bool| {
@@ -76,7 +77,7 @@ fn global_tarball_install_preserves_existing_prefix_and_local_project() {
         if dry {
             args.push("--dry-run");
         }
-        run(&args, ok);
+        run(&args, ok)
     };
     global(true, true);
     assert!(!prefix.exists());
@@ -98,9 +99,14 @@ fn global_tarball_install_preserves_existing_prefix_and_local_project() {
     });
     assert!(target.join("tool.js").is_file());
     assert!(bin.is_file());
+    // npm 12.2.3 replaces an installed package even when the archive
+    // version is unchanged. A preview must leave its files alone.
     fs::write(target.join("marker"), "keep").unwrap();
-    global(false, false);
+    assert!(global(true, true).contains("changed 1 package"));
     assert!(target.join("marker").exists());
+    assert!(global(false, true).contains("changed 1 package"));
+    assert!(!target.join("marker").exists());
+    assert!(bin.is_file());
     let remove = |dry: bool| {
         let mut args = vec!["rm", "-g", "tool", "--prefix", prefix.to_str().unwrap()];
         if dry {
@@ -116,6 +122,10 @@ fn global_tarball_install_preserves_existing_prefix_and_local_project() {
     global(false, true);
     fs::remove_file(&bin).unwrap();
     fs::write(&bin, "other program").unwrap();
+    fs::write(target.join("marker"), "keep").unwrap();
+    global(false, false);
+    assert_eq!(fs::read_to_string(&bin).unwrap(), "other program");
+    assert!(target.join("marker").exists());
     remove(false);
     assert_eq!(fs::read_to_string(&bin).unwrap(), "other program");
     assert!(!root.join("package-lock.json").exists());
@@ -203,5 +213,37 @@ fn update_depth_warns_without_limiting_updates() {
             warn,
             "{out:?}"
         );
+    }
+}
+
+#[test]
+fn global_lock_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = dir.path().join("global");
+    fs::write(dir.path().join("package.json"), "{}").unwrap();
+    for flag in [
+        Some("--package-lock-only"),
+        Some("--package-lock-only=true"),
+        None,
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env(
+                "npm_config_package_lock_only",
+                if flag.is_none() { "true" } else { "false" },
+            )
+            .args(["install", "-g", "--prefix"])
+            .arg(&prefix)
+            .args(["abbrev@1.1.1", "--offline", "--ignore-scripts"])
+            .args(flag)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("ESHRINKWRAPGLOBAL"),
+            "{out:?}"
+        );
+        assert!(!prefix.exists());
+        assert!(!dir.path().join("package-lock.json").exists());
     }
 }

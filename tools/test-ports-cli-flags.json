@@ -1,0 +1,17 @@
+[
+  ["cli", "test/lib/base-cmd.js", 6, "flags() method with command definitions", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 39, "flags() method with default values", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 67, "flags() method filters unknown options", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 102, "flags() method with no definitions", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 155, "flags() maps alias to main key", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 188, "flags() throws error when both main key and alias are provided", "src/base_cmd/flags.rs::aliases_conflict"],
+  ["cli", "test/lib/base-cmd.js", 325, "flags() handles definition with multiple aliases", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 358, "flags() handles definition with short as array", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 389, "flags() returns defaults when argv is empty", "src/base_cmd/flags.rs::definitions"],
+  ["cli", "test/lib/base-cmd.js", 472, "flags() removes unknown positional warning when value is consumed by command definition", "src/base_cmd/flags.rs::consumed_warnings"],
+  ["cli", "test/lib/base-cmd.js", 517, "flags() keeps unknown positional warning when multiple values follow unknown flag", "src/base_cmd/flags.rs::consumed_warnings"],
+  ["cli", "test/lib/base-cmd.js", 563, "flags() does not remove unknown positional warning when value is in remains", "src/base_cmd/flags.rs::consumed_warnings"],
+  ["cli", "test/lib/base-cmd.js", 612, "flags() throws error for extra positional arguments beyond expected count", "src/base_cmd/flags.rs::positional_limits"],
+  ["cli", "test/lib/base-cmd.js", 651, "flags() does not throw when positionals is null (unlimited)", "src/base_cmd/flags.rs::positional_limits"],
+  ["cli", "test/lib/base-cmd.js", 900, "flags() throws singular \"argument\" for a single extra positional", "src/base_cmd/flags.rs::positional_limits"]
+]

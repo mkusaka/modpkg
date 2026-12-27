@@ -105,6 +105,7 @@ impl Arborist {
             inventory.add(link);
         }
         let mut tree = Tree {
+            explicit_requests: Default::default(),
             unreviewed_scripts: Vec::new(),
             peer_replacements: Vec::new(),
             trust_optional_peers: false,

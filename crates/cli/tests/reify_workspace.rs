@@ -1,0 +1,245 @@
+//! Workspace mutation and selection from npm/cli Arborist test/arborist/reify.js.
+#[path = "support/isolated_registry.rs"]
+mod registry;
+use registry::{Registry, write_package};
+use serde_json::{Value, json};
+use std::{fs, process::Command};
+
+struct Project {
+    dir: tempfile::TempDir,
+    registry: Registry,
+}
+impl Project {
+    fn new(pkg: Value, members: &[(&str, Value)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_package(root, &pkg);
+        for (name, manifest) in members {
+            write_package(&root.join("packages").join(name), manifest);
+        }
+        let registry = Registry::start(
+            &json!({"registry":[
+                {"name":"mkdirp","version":"1.0.4"},
+                {"name":"mkdirp","version":"0.5.5"},
+                {"name":"mkdirp","version":"0.5.0"},
+                {"name":"abbrev","version":"1.1.1"},
+                {"name":"abbrev","version":"1.0.4"},
+                {"name":"once","version":"1.4.0"},
+                {"name":"semver","version":"7.3.2"}
+            ]}),
+            false,
+        );
+        Self { dir, registry }
+    }
+
+    fn run(&self, args: &[&str]) {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(self.dir.path())
+            .env("HOME", self.dir.path())
+            .env("npm_config_offline", "false")
+            .args(args)
+            .args([
+                "--registry",
+                &self.registry.url,
+                "--cache",
+                "cache",
+                "--ignore-scripts",
+                "--no-fund",
+                "--no-audit",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+    }
+
+    fn read(&self, name: &str) -> Value {
+        serde_json::from_slice(&fs::read(self.dir.path().join(name)).unwrap()).unwrap()
+    }
+
+    fn version(&self, loc: &str, expected: Option<&str>) {
+        if let Some(version) = expected {
+            assert_eq!(
+                self.read(&format!("{loc}/package.json"))["version"],
+                version,
+                "{loc}"
+            );
+            assert_eq!(
+                self.read("package-lock.json")["packages"][loc]["version"],
+                version,
+                "{loc}"
+            );
+        } else {
+            assert!(
+                self.dir.path().join(loc).symlink_metadata().is_err(),
+                "unexpected {loc}"
+            );
+        }
+    }
+
+    fn mkdirp(full: bool) -> Self {
+        let p = Self::new(
+            json!({"workspaces":["packages/*"],"dependencies":{"mkdirp":"^1.0.4"}}),
+            &[
+                (
+                    "a",
+                    json!({"name":"a","version":"1.2.3","dependencies":{"mkdirp":"^0.5.0"}}),
+                ),
+                ("b", json!({"name":"b","version":"1.2.3"})),
+            ],
+        );
+        if full {
+            p.run(&["install"]);
+        }
+        p
+    }
+    fn layout(&self, root: bool, a: bool, b: bool) {
+        self.version("node_modules/mkdirp", root.then_some("1.0.4"));
+        self.version("packages/a/node_modules/mkdirp", a.then_some("0.5.5"));
+        self.version("packages/b/node_modules/mkdirp", b.then_some("0.5.0"));
+    }
+    fn declaration(&self, name: &str, version: Option<&str>) {
+        let loc = format!("packages/{name}");
+        assert_eq!(
+            self.read(&format!("{loc}/package.json"))["dependencies"]["mkdirp"].as_str(),
+            version
+        );
+        assert_eq!(
+            self.read("package-lock.json")["packages"][loc]["dependencies"]["mkdirp"].as_str(),
+            version
+        );
+    }
+}
+#[test]
+fn no_args() {
+    let p = Project::mkdirp(true);
+    p.layout(true, true, false);
+    p.declaration("a", Some("^0.5.0"));
+}
+fn add(full: bool) {
+    let p = Project::mkdirp(full);
+    p.run(&["install", "mkdirp@0.5.0", "-w", "b"]);
+    p.layout(full, full, true);
+    p.declaration("b", Some("^0.5.0"));
+    if !full {
+        p.version("node_modules/a", None);
+    }
+}
+#[test]
+fn add_to_b() {
+    add(true);
+}
+#[test]
+fn add_to_b_empty() {
+    add(false);
+}
+fn remove(full: bool) {
+    let p = Project::mkdirp(full);
+    p.run(&["uninstall", "mkdirp", "-w", "a"]);
+    p.layout(full, false, false);
+    p.declaration("a", None);
+    if !full {
+        p.version("node_modules/b", None);
+    }
+}
+#[test]
+fn remove_from_a() {
+    remove(true);
+}
+#[test]
+fn remove_from_a_empty() {
+    remove(false);
+}
+fn upgrade(full: bool) {
+    let p = Project::mkdirp(full);
+    p.run(&["install", "mkdirp@1", "-w", "a"]);
+    p.layout(true, false, false);
+    p.declaration("a", Some("^1.0.4"));
+    if !full {
+        p.version("node_modules/b", None);
+    }
+}
+#[test]
+fn dedupe_on_root() {
+    upgrade(true);
+}
+#[test]
+fn dedupe_on_root_empty() {
+    upgrade(false);
+}
+#[test]
+fn add_a_to_root() {
+    let p = Project::mkdirp(true);
+    p.run(&["install", "a", "--lockfile-version=3"]);
+    assert_eq!(
+        p.read("package.json"),
+        json!({"dependencies":{"a":"^1.2.3","mkdirp":"^1.0.4"},"workspaces":["packages/*"]})
+    );
+    assert_eq!(
+        p.read("package-lock.json")["packages"]["node_modules/a"],
+        json!({"resolved":"packages/a","link":true})
+    );
+    p.layout(true, true, false);
+}
+
+fn filter(include: bool) {
+    let p = Project::new(
+        json!({"dependencies":{"once":""},"workspaces":["packages/*"]}),
+        &[
+            (
+                "a",
+                json!({"name":"a","version":"1.0.1","dependencies":{"abbrev":""}}),
+            ),
+            (
+                "b",
+                json!({"name":"b","version":"9.8.1","dependencies":{"semver":""}}),
+            ),
+        ],
+    );
+    if include {
+        p.run(&["install", "-w", "a", "--include-workspace-root"]);
+    } else {
+        p.run(&["install", "--workspaces=false"]);
+    }
+    p.version("node_modules/semver", None);
+    p.version("node_modules/abbrev", include.then_some("1.1.1"));
+    p.version("node_modules/once", Some("1.4.0"));
+}
+#[test]
+fn include_workspace_root() {
+    filter(true);
+}
+#[test]
+fn no_workspace() {
+    filter(false);
+}
+#[test]
+fn newer_workspace_spec_retains_existing_version() {
+    let p = Project::new(
+        json!({"workspaces":["packages/*"],"overrides":{"doesnt-matter-can-be-anything":"1.2.3"}}),
+        &[
+            ("my-cool-package", json!({})),
+            ("another-cool-package", json!({})),
+        ],
+    );
+    let root = "node_modules/abbrev";
+    let nested = "packages/another-cool-package/node_modules/abbrev";
+    for (name, version) in [
+        ("my-cool-package", "1.0.4"),
+        ("another-cool-package", "1.1.1"),
+        ("another-cool-package", "1.0.4"),
+    ] {
+        p.run(&[
+            "install",
+            &format!("abbrev@{version}"),
+            "--save-exact",
+            "-w",
+            name,
+        ]);
+        p.version(root, Some("1.0.4"));
+        p.version(nested, (version == "1.1.1").then_some("1.1.1"));
+        assert_eq!(
+            p.read(&format!("packages/{name}/package.json"))["dependencies"],
+            json!({"abbrev":version})
+        );
+    }
+}

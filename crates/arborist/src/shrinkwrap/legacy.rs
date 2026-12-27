@@ -391,10 +391,12 @@ impl Tree {
                 }
             }
         }
-        if self
-            .inventory
-            .iter()
-            .any(|(_, node)| node.package.get("patched").is_some())
+        if self.inventory.iter().any(|(_, node)| {
+            node.package.get("patched").is_some()
+                || node.package.get("packageExtensionsApplied").is_some()
+        }) || lock["packages"][""].get("packageExtensionsHash").is_some()
+            // npm retains an existing v4 lock even after its last rule is removed.
+            || (requested.is_none() && self.original.as_ref().is_some_and(|old| old.version==4))
         {
             lock["lockfileVersion"] = 4.into();
             return Ok(lock);

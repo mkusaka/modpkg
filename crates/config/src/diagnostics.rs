@@ -30,7 +30,14 @@ impl Config {
             if source == Source::Default {
                 continue;
             }
-            for key in layer.keys() {
+            // Unknown npmrc keys are reported in declaration order.
+            let ordered = self.file_key_order.get(&source);
+            let keys = ordered
+                .into_iter()
+                .flatten()
+                .filter(|key| layer.contains_key(*key))
+                .chain(layer.keys().filter(|_| ordered.is_none()));
+            for key in keys {
                 if matches!(
                     key.as_str(),
                     "maxsockets" | "fetch-retries" | "fetch-timeout" | "depth" | "searchlimit"

@@ -23,6 +23,7 @@ modpkg-run-script = { path = "../run-script" }
 modpkg-map-workspaces = { path = "../map-workspaces" }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }
 modpkg-node-semver = { path = "../node-semver" }
+modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = "2"
 

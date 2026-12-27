@@ -1,0 +1,15 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 80, "fail on malformed package.json", "tests/ideal_requests.rs::malformed_project_json"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 142, "a tree with an outdated dep, missing dep, no lockfile", "tests/ideal_requests.rs::missing_dep_does_not_upgrade_existing"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 333, "expose explicitRequest", "tests/ideal_requests.rs::exposes_named_requests"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 759, "optional dependency failures", "tests/ideal_requests.rs::optional_dependency_failures"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 774, "prod dependency failures", "tests/ideal_requests.rs::production_dependency_failures"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 888, "empty update should not trigger old lockfile", "cli:tests/ideal_edits.rs::empty_update_keeps_v3"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 916, "update v3 doesnt downgrade lockfile", "cli:tests/ideal_edits.rs::empty_update_keeps_v3"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1374, "do not get confused if root matches duped metadep", "tests/ideal_requests.rs::duplicated_metadep_with_same_name_as_project"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1493, "no old lockfile warning with no package-lock", "cli:tests/ideal_edits.rs::unlocked_install_reuses_matching_package_without_old_lock_warning"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2595, "remove deps when initializing tree from actual tree", "tests/ideal_requests.rs::remove_actual_dep_without_manifest"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2613, "remove deps with a version spec", "tests/ideal_requests.rs::remove_rejects_versioned_names"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4498, "should take devEngines in account", "tests/ideal_requests.rs::dev_engines_are_not_lock_metadata"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5527, "overrides do not apply inside a dependency that bundles", "tests/ideal_requests.rs::nested_bundle_override_cannot_escape"]
+]

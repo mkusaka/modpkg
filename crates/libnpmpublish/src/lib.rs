@@ -236,7 +236,7 @@ fn publish_package(
     // packed bytes or the source package.json.
     let mut changes = Vec::new();
     let mut metadata = PackageJson::from_content(manifest.clone())?;
-    if !opts.stage && manifest.get("repository").is_some() {
+    if manifest.get("repository").is_some() {
         metadata.fix_with_changes(false, false, Some(&mut changes))?;
         changes.retain(|s| s.starts_with("\"repository\"") || s.starts_with("\"repository.url\""));
     }
@@ -474,6 +474,9 @@ fn upload(
         let bytes = post_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
         let reply: Value =
             serde_json::from_slice(&bytes).map_err(|_| "Invalid stage response after upload")?;
+        if reply.is_object() && reply["stageId"].is_null() {
+            return Ok(());
+        }
         let id = reply["stageId"]
             .as_str()
             .filter(|id| {

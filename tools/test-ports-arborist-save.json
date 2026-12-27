@@ -1,0 +1,13 @@
+[
+  ["arborist", "test/arborist/reify.js", 195, "packageLockOnly can add deps", "../cli/tests/reify_save.rs::lock_only_adds_dependency"],
+  ["arborist", "test/arborist/reify.js", 2282, "save-prod, with optional", "../cli/tests/reify_save.rs::save_prod_with_optional"],
+  ["arborist", "test/arborist/reify.js", 2295, "saveBundle", "../cli/tests/reify_save.rs::save_bundle"],
+  ["arborist", "test/arborist/reify.js", 2307, "no saveType: dev w/ compatible peer", "../cli/tests/reify_save.rs::dev_with_compatible_peer"],
+  ["arborist", "test/arborist/reify.js", 2320, "no saveType: dev w/ incompatible peer", "../cli/tests/reify_save.rs::dev_with_incompatible_peer"],
+  ["arborist", "test/arborist/reify.js", 2333, "no saveType: dev w/ compatible optional", "../cli/tests/reify_save.rs::dev_with_compatible_optional"],
+  ["arborist", "test/arborist/reify.js", 2346, "no saveType: dev w/ incompatible optional", "../cli/tests/reify_save.rs::dev_with_incompatible_optional"],
+  ["arborist", "test/arborist/reify.js", 2359, "no saveType: prod w/ peer", "../cli/tests/reify_save.rs::prod_with_peer"],
+  ["arborist", "test/arborist/reify.js", 2372, "no saveType: peer only", "../cli/tests/reify_save.rs::peer_only"],
+  ["arborist", "test/arborist/reify.js", 2384, "no saveType: optional only", "../cli/tests/reify_save.rs::optional_only"],
+  ["arborist", "test/arborist/reify.js", 2931, "add local dep with existing dev + peer/optional", "../cli/tests/reify_save.rs::local_dep_with_existing_dev_peer_and_optional"]
+]

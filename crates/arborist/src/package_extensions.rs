@@ -1,0 +1,371 @@
+//! Root-owned declarative repairs from @npmcli/arborist/lib/package-extensions.js.
+use crate::Error;
+use modpkg_node_semver::{Options, Range, SemVer};
+use serde_json::{json, Value};
+
+const FIELDS: [&str; 4] = [
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "peerDependenciesMeta",
+];
+const OPTIONS: Options = Options {
+    loose: true,
+    include_prerelease: false,
+};
+
+pub fn parse_selector(key: &str) -> Result<(&str, Option<&str>), Error> {
+    let (name, range) = crate::patched_dependencies::parse_selector(key);
+    if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
+        || range.is_some_and(|s| s.trim().is_empty() || Range::parse_with(s, OPTIONS).is_err())
+    {
+        return Err(Error::new(
+            "EEXTENSIONSELECTOR",
+            format!("Invalid packageExtensions selector: {key:?}"),
+        ));
+    }
+    Ok((name, range))
+}
+
+pub fn range_matches(range: Option<&str>, version: &str) -> bool {
+    range.is_none_or(|spec| {
+        Range::parse_with(spec, OPTIONS).is_ok_and(|range| matches_version(&range, version))
+    })
+}
+fn matches_version(range: &Range, version: &str) -> bool {
+    SemVer::parse_with(version, OPTIONS).is_ok_and(|version| range.test(&version))
+}
+
+pub fn canonical_stringify(value: &Value) -> String {
+    match value {
+        Value::Array(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(canonical_stringify)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Value::Object(map) => {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            format!(
+                "{{{}}}",
+                entries
+                    .into_iter()
+                    .map(|(key, val)| format!("{}:{}", json!(key), canonical_stringify(val)))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        }
+        Value::Number(n)
+            if n.is_f64()
+                && n.as_f64()
+                    .is_some_and(|n| n.fract() == 0.0 && n.abs() < 1e21) =>
+        {
+            let n = n.as_f64().unwrap();
+            if n == 0.0 {
+                "0".into()
+            } else {
+                n.to_string()
+            }
+        }
+        _ => value.to_string(),
+    }
+}
+pub fn canonical_hash(value: &Value) -> Result<String, Error> {
+    modpkg_ssri::from_data(canonical_stringify(value).as_bytes(), "sha512")
+        .map(|hash| hash.to_string())
+        .map_err(|e| Error::new("EEXTENSIONVALUE", e.to_string()))
+}
+
+fn validate(key: &str, extension: &Value) -> Result<(), Error> {
+    let invalid = || {
+        Error::new(
+            "EEXTENSIONVALUE",
+            format!("Invalid value in packageExtensions[{key:?}]"),
+        )
+    };
+    for (field, value) in extension.as_object().ok_or_else(invalid)? {
+        if !FIELDS.contains(&field.as_str()) {
+            return Err(Error::new(
+                "EEXTENSIONFIELD",
+                format!("packageExtensions[{key:?}] has unsupported field {field:?}"),
+            ));
+        }
+        for (name, entry) in value.as_object().ok_or_else(invalid)? {
+            if field == "peerDependenciesMeta" {
+                if !entry.is_object() {
+                    return Err(invalid());
+                }
+            } else if entry.is_null() || entry == false || entry == "-" {
+                return Err(Error::new(
+                    "EEXTENSIONDELETE",
+                    format!("packageExtensions[{key:?}].{field}.{name} attempts deletion"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct Selector {
+    pub key: String,
+    name: String,
+    range: Option<Range>,
+    extension: Value,
+}
+
+#[derive(Debug, Default)]
+pub struct PackageExtensions {
+    selectors: Vec<Selector>,
+    pub hash: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct Applied {
+    pub pkg: Value,
+    pub applied: Value,
+}
+
+impl PackageExtensions {
+    pub fn new(raw: Option<&Value>) -> Result<Self, Error> {
+        let Some(raw) = raw else {
+            return Ok(Self::default());
+        };
+        let rules = raw
+            .as_object()
+            .ok_or_else(|| Error::new("EEXTENSIONROOT", "packageExtensions must be an object"))?;
+        let mut selectors = Vec::with_capacity(rules.len());
+        for (key, extension) in rules {
+            let (name, range) = parse_selector(key)?;
+            validate(key, extension)?;
+            selectors.push(Selector {
+                key: key.clone(),
+                name: name.into(),
+                range: range.map(|s| Range::parse_with(s, OPTIONS).expect("validated selector")),
+                extension: extension.clone(),
+            });
+        }
+        Ok(Self {
+            selectors,
+            hash: Some(canonical_hash(raw)?),
+        })
+    }
+
+    fn matching<'a>(
+        &'a self,
+        name: &'a str,
+        version: &'a str,
+    ) -> impl Iterator<Item = &'a Selector> {
+        self.selectors.iter().filter(move |s| {
+            s.name == name && s.range.as_ref().is_none_or(|r| matches_version(r, version))
+        })
+    }
+    pub fn would_match(&self, name: &str, version: &str) -> bool {
+        self.matching(name, version).next().is_some()
+    }
+    pub fn selector<'a>(
+        &'a self,
+        name: &'a str,
+        version: &'a str,
+    ) -> Result<Option<&'a Selector>, Error> {
+        let mut matches = self.matching(name, version);
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(Error::new(
+                "EEXTENSIONCONFLICT",
+                format!("Multiple packageExtensions selectors match {name}@{version}"),
+            ));
+        }
+        Ok(first)
+    }
+    pub fn apply(&self, pkg: &Value) -> Result<Option<Applied>, Error> {
+        let Some(name) = pkg["name"].as_str() else {
+            return Ok(None);
+        };
+        let Some(selector) = self.selector(name, pkg["version"].as_str().unwrap_or(""))? else {
+            return Ok(None);
+        };
+        let mut next = pkg.clone();
+        let mut applied = json!({"selector":selector.key});
+        for field in FIELDS {
+            let Some(entries) = selector.extension[field].as_object() else {
+                continue;
+            };
+            if !next[field].is_null() && !next[field].is_object() {
+                return Err(Error::new(
+                    "EEXTENSIONVALUE",
+                    format!("Invalid {field} on {name}"),
+                ));
+            }
+            if next[field].is_null() && (!entries.is_empty() || field.starts_with("peer")) {
+                next[field] = json!({});
+            }
+            for (dep, val) in entries {
+                if FIELDS[..2].contains(&field)
+                    && FIELDS[..2].iter().any(|k| next[*k].get(dep).is_some())
+                {
+                    return Err(Error::new("EEXTENSIONDUPDEP",format!("packageExtensions[{:?}].{field}.{dep} conflicts with an existing dependency",selector.key)));
+                }
+                if field == "peerDependenciesMeta" {
+                    if next["peerDependencies"].get(dep).is_none() {
+                        return Err(Error::new("EEXTENSIONORPHANMETA",format!("No corresponding peerDependencies.{dep} after extension application")));
+                    }
+                    let mut merged = next[field][dep].as_object().cloned().unwrap_or_default();
+                    merged.extend(val.as_object().unwrap().clone());
+                    next[field][dep] = Value::Object(merged);
+                } else {
+                    next[field][dep] = val.clone();
+                }
+            }
+            if !entries.is_empty() {
+                applied[field] = json!(entries.keys().collect::<Vec<_>>());
+            }
+        }
+        Ok(Some(Applied { pkg: next, applied }))
+    }
+}
+
+impl PackageExtensions {
+    /// Third-party manifests cannot declare root policy or invent provenance.
+    pub(crate) fn candidate(&self, mut pkg: Value) -> Result<Value, Error> {
+        if let Some(map) = pkg.as_object_mut() {
+            for key in [
+                "packageExtensions",
+                "packageExtensionsHash",
+                "packageExtensionsApplied",
+            ] {
+                map.shift_remove(key);
+            }
+        }
+        if let Some(applied) = self.apply(&pkg)? {
+            pkg = applied.pkg;
+            pkg["packageExtensionsApplied"] = applied.applied;
+        }
+        Ok(pkg)
+    }
+
+    pub(crate) fn validate_frozen(&self, lock: &crate::Shrinkwrap) -> Result<(), Error> {
+        let recorded = lock
+            .packages
+            .get("")
+            .and_then(|root| root["packageExtensionsHash"].as_str());
+        if recorded != self.hash.as_deref() {
+            return Err(Error::new(
+                "EUSAGE",
+                "Lockfile out of sync: packageExtensions",
+            ));
+        }
+        if recorded.is_none() {
+            return Ok(());
+        }
+        for (location, pkg) in &lock.packages {
+            if pkg["link"] == true || !location.split('/').any(|p| p == "node_modules") {
+                continue;
+            }
+            let name = pkg["name"]
+                .as_str()
+                .unwrap_or_else(|| location.rsplit("node_modules/").next().unwrap_or(""));
+            let version = pkg["version"].as_str().unwrap_or_default();
+            let selected = self.selector(name, version)?;
+            let applied = pkg.get("packageExtensionsApplied");
+            if selected.map(|s| s.key.as_str()) != applied.and_then(|a| a["selector"].as_str()) {
+                return Err(Error::new(
+                    "EUSAGE",
+                    format!("Stale packageExtensions provenance for {location}"),
+                ));
+            }
+            if let Some(rule) = selected {
+                for field in FIELDS {
+                    let Some(entries) = rule.extension[field].as_object() else {
+                        continue;
+                    };
+                    for (dep, expected) in entries {
+                        let actual = &pkg[field][dep];
+                        let matches = if field == "peerDependenciesMeta" {
+                            expected
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .all(|(k, v)| actual.get(k) == Some(v))
+                        } else {
+                            actual == expected
+                        };
+                        if !matches {
+                            return Err(Error::new("EUSAGE",format!("Stale packageExtensions declaration for {location}: {field}.{dep}")));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl crate::Node {
+    /// Attach provenance to an individual repaired edge without exposing
+    /// unrelated entries in the same manifest.
+    pub fn explain_edge(
+        &self,
+        edge: &crate::Edge,
+        from: Option<Value>,
+        error: Option<&str>,
+    ) -> Value {
+        let mut result = edge.explain(from, self.bundles(&edge.name), error);
+        let applied = &self.package["packageExtensionsApplied"];
+        if let Some(selector) = applied["selector"].as_str() {
+            if let Some(field) = FIELDS.iter().find(|field| {
+                applied[**field]
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|name| name == &edge.name))
+            }) {
+                result["packageExtensions"] = json!({"selector":selector,"field":field});
+            }
+        }
+        result
+    }
+}
+
+impl crate::Tree {
+    /// npm considers each workspace target once, independently of the
+    /// number of links to it. A workspace's own rules never affect siblings.
+    pub fn workspace_extension_warnings(&self, root: &std::path::Path) -> Vec<String> {
+        let Some(project) = self
+            .root()
+            .filter(|p| p.package["workspaces"].is_array() || p.package["workspaces"].is_object())
+        else {
+            return Vec::new();
+        };
+        let rules =
+            PackageExtensions::new(project.package.get("packageExtensions")).unwrap_or_default();
+        let mut warnings = Vec::new();
+        for (location, node) in self.inventory.iter() {
+            if node.target.is_some() || !self.is_workspace(node) {
+                continue;
+            }
+            let name = node.package_name();
+            let version = node.version.as_deref().unwrap_or("undefined");
+            if rules.hash.is_some() {
+                if node.package.get("packageExtensions").is_some() {
+                    warnings.push(format!("packageExtensions \"packageExtensions\" in workspace {name} is ignored. Define it at the workspace root."));
+                }
+                if rules.would_match(name, version) {
+                    warnings.push(format!("packageExtensions selector matches workspace package {name}@{version}. Edit its package.json directly."));
+                }
+            }
+            let relative = std::path::Path::new(location);
+            if relative
+                .components()
+                .all(|p| matches!(p, std::path::Component::Normal(_)))
+                && [".npm-extension.mjs", ".npm-extension.cjs"]
+                    .iter()
+                    .any(|file| root.join(relative).join(file).symlink_metadata().is_ok())
+            {
+                warnings.push(format!("npm-extension \".npm-extension\" in workspace {name} is ignored. Define it at the workspace root."));
+            }
+        }
+        warnings
+    }
+}

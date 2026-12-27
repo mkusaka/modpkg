@@ -125,13 +125,27 @@ pub(super) fn preserve_external_links(
                     }
                     continue;
                 }
-                if !kind.is_symlink() {
+                if !kind.is_symlink() && !kind.is_dir() {
                     continue;
                 }
                 match path.symlink_metadata() {
                     Ok(_) => continue,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => return Err(io_error(e)),
+                }
+                if kind.is_dir() {
+                    // Switching strategies removes stale packages, never
+                    // unrelated directories containing user data.
+                    let source = entry.path();
+                    match source.join("package.json").symlink_metadata() {
+                        Ok(_) => (),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                            fs::create_dir_all(&to).map_err(io_error)?;
+                            copy_unselected(&source, &path, &source)?;
+                        }
+                        Err(e) => return Err(io_error(e)),
+                    }
+                    continue;
                 }
                 let target = fs::read_link(entry.path()).map_err(io_error)?;
                 let mut resolved = PathBuf::new();
@@ -485,7 +499,7 @@ pub(super) fn preserve_unselected(
             if !source.is_symlink() || target.is_empty() {
                 return Err(invalid(&source));
             }
-            if arb.linked && target.starts_with("node_modules/.store/") {
+            if target.starts_with("node_modules/.store/") {
                 if stage.join(loc).symlink_metadata().is_ok() {
                     continue;
                 }

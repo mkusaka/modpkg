@@ -3,6 +3,7 @@ use modpkg_arborist::{Arborist, Error};
 use std::{collections::BTreeMap, path::Path};
 pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
     let mut cli = BTreeMap::new();
+    let mut unknown = vec![];
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let (key, value) = arg
@@ -45,6 +46,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 positive,
                 "legacy-peer-deps"
                     | "strict-peer-deps"
+                    | "strict-npmrc"
                     | "dry-run"
                     | "json"
                     | "long"
@@ -81,6 +83,8 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
             "--lockfile-version"
+            | "--userconfig"
+            | "--globalconfig"
             | "--loglevel"
             | "--os"
             | "--cpu"
@@ -118,6 +122,10 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|v| !v.is_empty())
                 .ok_or("EUSAGE: missing value")?,
+            _ if key.starts_with("--") => {
+                unknown.push(&key[2..]);
+                continue;
+            }
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
         let key = &key[2..];
@@ -141,6 +149,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
     }
     let cfg =
         modpkg_config::Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
     if !matches!(
         cfg.get("allow-directory"),
         None | Some("all" | "root" | "none")
@@ -524,6 +533,11 @@ pub(super) fn reify_selected(
     })?;
     if command == "ci" {
         warn_peer_overrides(&tree);
+        if cfg.get("loglevel") != Some("silent") {
+            for warning in tree.workspace_extension_warnings(&arb.path) {
+                eprintln!("mod warn {warning}");
+            }
+        }
     }
     if quiet {
         return Ok(());

@@ -27,16 +27,24 @@ pub struct InstallReference<'a> {
 
 impl Shrinkwrap {
     pub(crate) fn validate_install_format(&self) -> Result<(), Error> {
-        if self.version == 4
-            && !self
-                .packages
-                .values()
-                .any(|meta| meta["patched"].is_object())
-            || self.version < 4
-                && self
-                    .packages
-                    .values()
-                    .any(|meta| meta.get("patched").is_some())
+        let extension_hash = self
+            .packages
+            .get("")
+            .and_then(|p| p.get("packageExtensionsHash"));
+        if extension_hash.is_some_and(|h| {
+            !h.as_str().is_some_and(|s| {
+                modpkg_ssri::Integrity::parse(s).is_ok_and(|pin| {
+                    pin.preferred().algorithm == "sha512" && pin.preferred().to_string() == s
+                })
+            })
+        }) || self.packages.values().any(|meta| {
+            meta.get("npmExtensionHash").is_some() || meta.get("npmExtensionApplied").is_some()
+        }) || self.version < 4
+            && self.packages.values().any(|meta| {
+                meta.get("patched").is_some()
+                    || meta.get("packageExtensionsHash").is_some()
+                    || meta.get("packageExtensionsApplied").is_some()
+            })
             || [
                 "patches",
                 "packageExtensionsHash",
@@ -97,6 +105,18 @@ impl Shrinkwrap {
                     }) {
                         return Err(invalid(key));
                     }
+                }
+            }
+            if fields.contains_key("packageExtensionsHash") && !location.is_empty() {
+                return Err(invalid("packageExtensionsHash"));
+            }
+            if let Some(applied) = fields.get("packageExtensionsApplied") {
+                if extension_hash.is_none()
+                    || !applied["selector"].is_string()
+                    || location.is_empty()
+                    || meta["link"] == true
+                {
+                    return Err(invalid("packageExtensionsApplied"));
                 }
             }
             if let Some(patch) = fields.get("patched") {
@@ -253,13 +273,7 @@ impl Shrinkwrap {
             return Ok(serde_json::json!({"resolved":target,"link":true}));
         }
         let pkg = &node.package;
-        for key in [
-            "packageExtensionsHash",
-            "npmExtensionHash",
-            "packageExtensionsApplied",
-            "npmExtensionApplied",
-            "packageExtensions",
-        ] {
+        for key in ["npmExtensionHash", "npmExtensionApplied"] {
             if meaningful(&pkg[key]) {
                 return Err(Error::new(
                     "ELOCKFILEVERSION",
@@ -268,6 +282,18 @@ impl Shrinkwrap {
             }
         }
         let mut meta = Map::new();
+        if node.location.is_empty() {
+            if let Some(rules) = pkg.get("packageExtensions") {
+                meta.insert(
+                    "packageExtensionsHash".into(),
+                    crate::package_extensions::canonical_hash(rules)?.into(),
+                );
+            } else if let Some(hash) = pkg.get("packageExtensionsHash") {
+                meta.insert("packageExtensionsHash".into(), hash.clone());
+            }
+        } else if let Some(applied) = pkg.get("packageExtensionsApplied") {
+            meta.insert("packageExtensionsApplied".into(), applied.clone());
+        }
         if !node.package_name().is_empty()
             && (node.location.is_empty() || node.package_name() != node.name)
         {
@@ -348,14 +374,16 @@ impl Shrinkwrap {
 impl crate::Tree {
     /// Produce a new v3 package table. Does not rewrite an existing lockfile.
     pub fn lockfile_v3(&self) -> Result<Value, Error> {
-        if self
-            .inventory
-            .iter()
-            .any(|(_, n)| n.package.get("patched").is_some())
-        {
+        if self.inventory.iter().any(|(location, n)| {
+            n.package.get("patched").is_some()
+                || n.package.get("packageExtensionsApplied").is_some()
+                || (location.is_empty()
+                    && (n.package.get("packageExtensions").is_some()
+                        || n.package.get("packageExtensionsHash").is_some()))
+        }) {
             return Err(Error::new(
                 "ELOCKFILEVERSION",
-                "Patched dependency requires lockfile v4",
+                "Patched dependency or manifest extension requires lockfile v4",
             ));
         }
         self.package_table()
@@ -438,6 +466,8 @@ impl crate::Tree {
                             key.as_str(),
                             "name"
                                 | "patched"
+                                | "packageExtensionsHash"
+                                | "packageExtensionsApplied"
                                 | "integrity"
                                 | "resolved"
                                 | "devDependencies"

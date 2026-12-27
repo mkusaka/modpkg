@@ -1,0 +1,19 @@
+[
+  ["arborist", "test/npm-extension.js", 10, "discover", "tests/npm_extension.rs::discovery"],
+  ["arborist", "test/npm-extension.js", 34, "hashFile is deterministic and format-tagged", "tests/npm_extension.rs::format_tagged_hash"],
+  ["arborist", "test/npm-extension.js", 41, "constructor without root is absent", "tests/npm_extension.rs::no_root"],
+  ["arborist", "test/npm-extension.js", 47, "load: honors an ESM default export", "tests/npm_extension.rs::esm_default"],
+  ["arborist", "test/npm-extension.js", 56, "apply: keys the cache by resolved source when integrity is absent", "tests/npm_extension.rs::source_identity"],
+  ["arborist", "test/npm-extension.js", 65, "apply: a manifest without a name is skipped", "tests/npm_extension.rs::unnamed_skipped"],
+  ["arborist", "test/npm-extension.js", 72, "load: rejects a bad export shape", "tests/npm_extension.rs::bad_export"],
+  ["arborist", "test/npm-extension.js", 80, "load: absent extension is a no-op", "tests/npm_extension.rs::missing_extension"],
+  ["arborist", "test/npm-extension.js", 86, "apply: cjs adds a dependency", "tests/npm_extension.rs::cjs_dependency"],
+  ["arborist", "test/npm-extension.js", 98, "apply: mjs adds optional peer and meta, sorted provenance", "tests/npm_extension.rs::optional_peer_meta"],
+  ["arborist", "test/npm-extension.js", 116, "apply: can replace a range and delete an entry", "tests/npm_extension.rs::replace_delete"],
+  ["arborist", "test/npm-extension.js", 134, "apply: no-op transform returns null", "tests/npm_extension.rs::no_change"],
+  ["arborist", "test/npm-extension.js", 141, "apply: caches per identity and isolates consumers", "tests/npm_extension.rs::cache_isolation"],
+  ["arborist", "test/npm-extension.js", 155, "apply: rejects invalid transform output", "tests/npm_extension.rs::invalid_output"],
+  ["arborist", "test/npm-extension.js", 178, "apply: a handler may return a new object with only repaired fields", "tests/npm_extension.rs::partial_overlay"],
+  ["arborist", "test/npm-extension.js", 189, "apply: isolates cached provenance between consumers", "tests/npm_extension.rs::provenance_isolation"],
+  ["arborist", "test/npm-extension.js", 199, "apply: does not mutate the input manifest", "tests/npm_extension.rs::input_unchanged"]
+]

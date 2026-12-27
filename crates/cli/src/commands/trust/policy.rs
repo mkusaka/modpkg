@@ -13,9 +13,36 @@ pub(super) struct Flags {
 
 impl Flags {
     pub fn parse(args: &[String]) -> Result<(Self, Vec<String>), String> {
-        let mut flags = Self::default();
+        use crate::base_cmd::flags::{Definition, parse};
+        let parsed = parse(
+            &[
+                Definition {
+                    key: "repository",
+                    aliases: &["repo"],
+                    ..Default::default()
+                },
+                Definition {
+                    key: "environment",
+                    aliases: &["env"],
+                    ..Default::default()
+                },
+                Definition {
+                    key: "id",
+                    ..Default::default()
+                },
+            ],
+            args,
+        )?;
+        let mut flags = Self {
+            values: parsed
+                .values
+                .into_iter()
+                .filter_map(|(key, v)| v.map(|value| (key.to_owned(), value)))
+                .collect(),
+            ..Default::default()
+        };
         let mut rest = vec![];
-        let mut iter = args.iter();
+        let mut iter = parsed.rest.iter();
         while let Some(arg) = iter.next() {
             let (key, value) = arg
                 .split_once('=')
@@ -34,17 +61,12 @@ impl Flags {
                     flags.staged = true
                 }
                 "--file"
-                | "--repo"
-                | "--repository"
                 | "--project"
-                | "--environment"
-                | "--env"
                 | "--org-id"
                 | "--project-id"
                 | "--pipeline-definition-id"
                 | "--vcs-origin"
-                | "--context-id"
-                | "--id" => {
+                | "--context-id" => {
                     let value = value
                         .or_else(|| iter.next().map(String::as_str))
                         .filter(|s| {
@@ -53,11 +75,7 @@ impl Flags {
                                 && !s.chars().any(char::is_control)
                         })
                         .ok_or("EUSAGE: missing trust option value")?;
-                    let key = match key {
-                        "--repo" => "repository",
-                        "--env" => "environment",
-                        other => &other[2..],
-                    };
+                    let key = &key[2..];
                     if key == "context-id" {
                         flags.contexts.push(value.into())
                     } else if flags.values.insert(key.into(), value.into()).is_some() {

@@ -275,9 +275,35 @@ fn check_entries(
             {
                 continue;
             }
-            if !leaves.contains(&item.path()) {
-                return None;
+            if leaves.contains(&item.path()) {
+                continue;
             }
+            // Incremental linked swaps retain non-package directories and
+            // companion shims, so these are not grounds for another swap.
+            if modules.contains(&dir)
+                && !name.as_encoded_bytes().starts_with(b"@")
+                && !name.as_encoded_bytes().starts_with(b".")
+                && item.file_type().ok()?.is_dir()
+                && item
+                    .path()
+                    .join("package.json")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                continue;
+            }
+            #[cfg(unix)]
+            if dir.ends_with(".bin")
+                && item.file_type().ok()?.is_file()
+                && matches!(
+                    item.path().extension().and_then(|s| s.to_str()),
+                    Some("cmd" | "ps1")
+                )
+                && leaves.contains(&item.path().with_extension(""))
+            {
+                continue;
+            }
+            return None;
         }
     }
     Some(())
