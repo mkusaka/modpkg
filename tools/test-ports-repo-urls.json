@@ -1,0 +1,9 @@
+[
+  ["cli", "test/lib/commands/repo.js", 207, "open repo urls", "tests/package_urls.rs::repo_urls"],
+  ["cli", "test/lib/commands/repo.js", 241, "fail if cannot figure out repo url", "tests/package_urls.rs::repo_missing_url"],
+  ["cli", "test/lib/commands/repo.js", 268, "include workspace root", "tests/package_urls.rs::repo_workspaces"],
+  ["cli", "test/lib/commands/repo.js", 281, "all workspaces", "tests/package_urls.rs::repo_workspaces"],
+  ["cli", "test/lib/commands/repo.js", 292, "one workspace", "tests/package_urls.rs::repo_workspaces"],
+  ["cli", "test/lib/commands/repo.js", 302, "invalid workspace", "tests/package_urls.rs::repo_workspaces"],
+  ["cli", "test/lib/commands/repo.js", 313, "package arg and workspace", "tests/package_urls.rs::repo_workspaces"]
+]

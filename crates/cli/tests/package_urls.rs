@@ -166,3 +166,120 @@ fn registry() {
         "https://example.com/fund"
     );
 }
+
+#[test]
+fn repo_workspaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let repo = "https://github.com/npm/workspaces-test";
+    let a = "https://repo.workspace-a/";
+    let b = "https://github.com/npm/workspace-b";
+    let pkg = json!({
+        "name":"workspaces-test","version":"1.2.3-test","repository":repo,
+        "workspaces":["workspace-a","workspace-b","workspace-c"]
+    });
+    write(root, pkg);
+    for (name, version, url) in [
+        ("workspace-a", "1.2.3-a", "http://repo.workspace-a/"),
+        ("workspace-b", "1.2.3-n", b),
+    ] {
+        let pkg = json!({"name":name,"version":version,"repository":url});
+        write(&root.join(name), pkg);
+    }
+    let c = json!({"package.json":{"name":"workspace-n","version":"1.2.3-n"}});
+    fs::write(root.join("workspace-c"), c.to_string()).unwrap();
+    let check = |flags: &[&str], expected: &[&str]| {
+        let mut args = vec!["repo", "--offline"];
+        args.extend_from_slice(flags);
+        let output = ok(root, &args);
+        let one = std::slice::from_ref(&output);
+        let records = output.as_array().map_or(one, Vec::as_slice);
+        let urls: Vec<_> = records.iter().map(|r| r["url"].as_str().unwrap()).collect();
+        assert_eq!(urls, expected);
+    };
+    let flags = ["--workspaces", "--include-workspace-root"];
+    check(&flags, &[repo, a, b]);
+    check(&["--workspaces"], &[a, b]);
+    check(&["--workspace=workspace-a"], &[a]);
+    let bad = invoke(root, &["repo", "--offline", "--workspace=workspace-x"]);
+    assert!(!bad.status.success());
+    let error = String::from_utf8_lossy(&bad.stdout);
+    let log = String::from_utf8_lossy(&bad.stderr);
+    assert!(format!("{error}{log}").contains("workspace-x"));
+    assert!(!error.contains("https://"));
+    check(&["--workspace=workspace-x", "."], &[repo]);
+}
+
+#[test]
+fn repo_urls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let check = |name: &str, repository: Value, expected: &str| {
+        write(&root.join(name), json!({"repository":repository}));
+        let path = format!("./{name}");
+        let result = ok(root, &["repo", "--offline", &path]);
+        assert_eq!(result["url"], expected, "{name}");
+    };
+    for (prefix, host) in [("hosted", "github.com"), ("unhosted", "gothib.com")] {
+        for (kind, scheme) in [
+            ("git", "git://"),
+            ("gitat", "git@"),
+            ("ssh", "ssh://git@"),
+            ("gitssh", "git+ssh://git@"),
+            ("githttp", "git+http://"),
+            ("githttps", "git+https://"),
+        ] {
+            if prefix == "unhosted" && kind == "gitat" {
+                continue;
+            }
+            let sep = if kind == "gitat" { ':' } else { '/' };
+            let http = prefix == "unhosted" && kind == "githttp";
+            let proto = if http { "http" } else { "https" };
+            for suffix in ["", "obj"] {
+                let name = format!("{prefix}{kind}{suffix}");
+                let raw = format!("{scheme}{host}{sep}foo/{name}");
+                let repo = if suffix.is_empty() {
+                    json!(raw)
+                } else {
+                    json!({"url":raw})
+                };
+                check(&name, repo, &format!("{proto}://{host}/foo/{name}"));
+            }
+        }
+    }
+    let directory = json!({
+        "type":"git","url":"git+https://github.com/foo/test-repo-with-directory.git",
+        "directory":"some/directory"
+    });
+    check(
+        "directory",
+        directory,
+        "https://github.com/foo/test-repo-with-directory/tree/HEAD/some/directory",
+    );
+    let repo = "https://example.com/thispkg.git";
+    let pkg = json!({"name":"thispkg","version":"1.2.3","repository":repo});
+    write(root, pkg);
+    let out = ok(root, &["repo", "--offline", "./."]);
+    assert_eq!(out["url"], "https://example.com/thispkg");
+}
+
+#[test]
+fn repo_missing_url() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let git = "git@gothib.com:foo/unhostedgitat";
+    for (name, pkg) in [
+        ("norepo", json!({"name":"norepo","version":"1.2.3"})),
+        ("repoobbj-nourl", json!({"repository":{"no":"url"}})),
+        ("unhostedgitat", json!({"repository":git})),
+        ("unhostedgitatobj", json!({"repository":{"url":git}})),
+    ] {
+        write(&root.join(name), pkg);
+        let path = format!("./{name}");
+        let bad = invoke(root, &["repo", "--offline", &path]);
+        assert!(!bad.status.success());
+        let error = String::from_utf8_lossy(&bad.stdout);
+        let log = String::from_utf8_lossy(&bad.stderr);
+        assert!(format!("{error}{log}").contains(name), "{bad:?}");
+    }
+}

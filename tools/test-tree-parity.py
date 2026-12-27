@@ -2,7 +2,10 @@
 from pathlib import Path
 import os
 import runpy
+import subprocess
+import tarfile
 import tempfile
+from unittest.mock import patch
 import unittest
 
 harness = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
@@ -19,6 +22,34 @@ class TreeComparison(unittest.TestCase):
             (self.root / name).write_bytes(b"{}")
         self.modules = self.root / "node_modules"
         self.hidden = self.modules / ".package-lock.json"
+
+    def test_cache_publishes_only_complete_pinned_archives(self):
+        archive = self.root / "source.tgz"
+        extract = harness["extract_project"]
+
+        def fetch(args, check):
+            self.assertTrue(check)
+            path = args[-1]
+            if mode == "timeout":
+                path.write_bytes(b"partial")
+                raise subprocess.CalledProcessError(28, args)
+            with tarfile.open(path, "w:gz", pax_headers={"comment": mode}) as tar:
+                tar.add(self.root / "package.json", "project/package.json")
+
+        with patch("subprocess.run", side_effect=fetch) as curl:
+            mode = "timeout"
+            with self.assertRaises(subprocess.CalledProcessError):
+                extract("npm/cli", "pin", archive, self.root / "ci")
+            self.assertFalse(archive.exists())
+            mode = "wrong"
+            with self.assertRaisesRegex(ValueError, "Unexpected revision"):
+                extract("npm/cli", "pin", archive, self.root / "ci")
+            self.assertFalse(archive.exists())
+            mode = "pin"
+            for run in ("ci", "install", "production"):
+                extract("npm/cli", "pin", archive, self.root / run)
+                self.assertEqual((self.root / run / "project/package.json").read_bytes(), b"{}")
+            self.assertEqual(curl.call_count, 3)
 
     def test_empty_project_and_missing_lock(self):
         self.assertEqual(len(snapshot(self.root)), 2)

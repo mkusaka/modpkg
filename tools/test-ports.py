@@ -51,6 +51,14 @@ def validate_target(crate, target):
         if not re.fullmatch(r"[a-z0-9-]+", crate):
             raise ValueError(f"Invalid test crate: {target}")
     text = (root / "crates" / crate / path).read_text()
+    if function.startswith("compile_fail:"):
+        name = function.removeprefix("compile_fail:")
+        blocks = re.findall(r"^/// ```compile_fail(?:,E\d{4})?\n((?:///[^\n]*\n)+?)^/// ```$",
+                            text, re.MULTILINE)
+        pattern = r"^/// fn " + re.escape(name) + r"\(\) \{$"
+        if not any(re.search(pattern, block, re.MULTILINE) for block in blocks):
+            raise ValueError(f"Missing compile-fail doctest: {crate}/{target}")
+        return
     if not re.search(r"#\[test\]\s+fn\s+" + re.escape(function) + r"\s*\(", text):
         raise ValueError(f"Missing Rust test: {crate}/{target}")
 

@@ -155,10 +155,10 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
         "issues" => "bugs",
         name => name,
     };
-    let selection = super::workspaces::select(args)?;
-    let (cfg, fields) = super::config::parse_options(&selection.args)?;
+    let package_args = super::workspaces::package_args(args)?;
+    let (cfg, fields) = super::config::parse_options(&package_args)?;
     let packages = if fields.is_empty() {
-        selection
+        super::workspaces::select(args)?
             .targets
             .into_iter()
             .map(|(_, dir)| PackageJson::load(&dir).map(|p| p.content))
@@ -170,9 +170,17 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
             .collect::<Result<Vec<_>, _>>()?
     };
     let mut results = vec![];
-    for pkg in packages {
-        let Some(url) = crate::utils::open_url::open(&cfg, &package_url(command, &pkg)?, false)?
-        else {
+    for (index, pkg) in packages.into_iter().enumerate() {
+        let url = package_url(command, &pkg).map_err(|message| {
+            let local = fields
+                .get(index)
+                .and_then(|s| s.strip_prefix("./").or_else(|| s.strip_prefix(".\\")));
+            match local.or_else(|| pkg["name"].as_str()) {
+                Some(id) => format!("{message}: {}", id.escape_default()),
+                None => message,
+            }
+        })?;
+        let Some(url) = crate::utils::open_url::open(&cfg, &url, false)? else {
             continue;
         };
         let name = pkg["name"].as_str().unwrap_or("undefined");

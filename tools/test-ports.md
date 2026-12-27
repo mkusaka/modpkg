@@ -106,3 +106,9 @@ no recognized sites has null line and title. The inventory workflow prints
 these records in a separate step. Suites are reported in the summary only.
 A reviewed dynamic registration is excluded from this queue even when the
 same file has other unreviewed registrations.
+
+A target such as `src/lib.rs::compile_fail:private_constructor` identifies
+a named function inside a Rustdoc `compile_fail` example. The inventory
+checks the function and enclosing fence. The workspace doctest job checks
+the expected compilation failure. Use this for compile-time API boundaries
+that cannot be observed by a runtime test.

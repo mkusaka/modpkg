@@ -10,6 +10,11 @@ pub struct Selection {
     pub targets: Vec<(Option<String>, PathBuf)>,
 }
 
+/// URL commands resolve workspace filters only when no package is named.
+pub(super) fn package_args(args: &[String]) -> Result<Vec<String>, String> {
+    Ok(options(args, false)?.rest)
+}
+
 pub fn select(args: &[String]) -> Result<Selection, String> {
     select_inner(args, false)
 }

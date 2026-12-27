@@ -87,6 +87,28 @@ def lock_difference(oracle, native, key):
     return f"first byte mismatch at {offset}, lengths {len(a)} and {len(b)}"
 
 
+def extract_project(repo, revision, archive, destination):
+    def unpack(path):
+        with tarfile.open(path) as source:
+            if source.pax_headers.get("comment") != revision:
+                raise ValueError(f"Unexpected revision for {repo}")
+            source.extractall(destination, filter="data")
+
+    if archive.exists():
+        unpack(archive)
+        return
+    # The next comparison shares this archive. A timeout must never publish
+    # partial bytes, and a successful HTTP response must still match the pin.
+    with tempfile.TemporaryDirectory(dir=archive.parent) as staging:
+        download = Path(staging) / "download.tgz"
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20",
+                        "--max-time", "300" if repo == "npm/cli" else "120",
+                        f"https://codeload.github.com/{repo}/tar.gz/{revision}",
+                        "-o", download], check=True)
+        unpack(download)
+        download.replace(archive)
+
+
 def compare(args, project):
     repo, revision = project.split()
     with tempfile.TemporaryDirectory() as tmp:
@@ -94,14 +116,7 @@ def compare(args, project):
         archive = base / "source.tar.gz"
         if args.archives:
             archive = args.archives / (repo.replace("/", "_") + ".tgz")
-        if not archive.exists():
-            subprocess.run(["curl", "-fsSL", "--retry", "3", "--max-time", "120",
-                            f"https://codeload.github.com/{repo}/tar.gz/{revision}",
-                            "-o", archive], check=True)
-        with tarfile.open(archive) as source:
-            if source.pax_headers.get("comment") != revision:
-                raise ValueError(f"Unexpected revision for {repo}")
-            source.extractall(base / "src", filter="data")
+        extract_project(repo, revision, archive, base / "src")
         root, = (base / "src").iterdir()
         oracle = base / "npm/app"
         native = base / "mod/app"

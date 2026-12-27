@@ -1,0 +1,3 @@
+[
+  ["ssri", "test/integrity.js", 144, "semi-private", "src/lib.rs::compile_fail:private_constructor"]
+]

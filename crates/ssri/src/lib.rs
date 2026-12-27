@@ -48,6 +48,15 @@ pub fn from_data(data: &[u8], algorithm: &str) -> Result<Hash> {
         digest: digest.to_vec(),
     })
 }
+/// Parsed integrity metadata. Callers may name the type but cannot use
+/// its private tuple constructor to bypass parsing.
+///
+/// ```compile_fail,E0423
+/// use modpkg_ssri::Integrity;
+/// fn private_constructor() {
+///     let _ = Integrity(Vec::new());
+/// }
+/// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Integrity(Vec<Hash>);
 impl std::fmt::Display for Integrity {
