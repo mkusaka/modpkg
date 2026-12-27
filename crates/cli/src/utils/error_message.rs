@@ -107,3 +107,37 @@ fn not_found(text: &str) -> (&str, String) {
     );
     (summary, detail)
 }
+
+/// Render controls in caret notation for terminal output only. npm preserves
+/// spacing and short SGR color sequences. JSON keeps its own escaping.
+pub fn terminal(input: &str) -> Cow<'_, str> {
+    let text = redact(input);
+    let control = |c: char| c.is_control() && !matches!(c, '\t' | '\n' | '\x0b' | '\r');
+    if !text.contains(control) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    for (i, c) in text.char_indices() {
+        if !control(c) {
+            out.push(c);
+            continue;
+        }
+        if c == '\x1b'
+            && let Some(params) = text[i + 1..].strip_prefix('[')
+        {
+            let n = params
+                .bytes()
+                .take(9)
+                .take_while(|b| b.is_ascii_digit() || *b == b';')
+                .count();
+            if n <= 8 && params.as_bytes().get(n) == Some(&b'm') {
+                out.push(c);
+                continue;
+            }
+        }
+        out.push('^');
+        let byte = c as u8;
+        out.push(char::from(if byte < 32 { byte + 64 } else { byte - 64 }));
+    }
+    Cow::Owned(out)
+}

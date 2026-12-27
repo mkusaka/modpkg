@@ -1,5 +1,4 @@
 [
-  ["arborist", "test/arborist/build-ideal-tree.js", 1253, "add symlink that points to a symlink", "cli:tests/link.rs::link_resolves_final_destination"],
   ["arborist", "test/arborist/reify.js", 176, "cli-750-fresh", "cli:tests/reify_lock_only.rs::cli_750_fresh"],
   ["node-semver", "test/internal/trim-comparator-whitespace.js", 205, "does not share regex iteration state", "src/internal/trim_comparator_whitespace.rs::independent_scan_state"]
 ]

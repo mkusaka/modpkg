@@ -128,3 +128,26 @@ fn network_and_storage() {
             .contains("package version")
     );
 }
+
+#[test]
+fn clean_log() {
+    use error_message::terminal;
+    assert_eq!(terminal("test\0message"), "test^@message");
+    assert_eq!(error_message::redact("test\0message"), "test\0message");
+    let url = "https://registry.npmjs.org/-/user/token/";
+    let info = format!("fetch DELETE 200 {url}npm_{} 477ms", "0".repeat(36));
+    let expected = format!("fetch DELETE 200 {url}npm_*** 477ms");
+    assert_eq!(terminal(&info), expected);
+    for (input, expected) in [
+        ("\x07\x1e\x1f\x7f", "^G^^^_^?"),
+        ("\u{80}\u{87}\u{9e}\u{9f}", "^@^G^^^_"),
+        ("\x1b[2A", "^[[2A"),
+        ("\u{9d}echo goodbye\u{9c}", "^]echo goodbye^\\"),
+        ("\x1b[123456789m", "^[[123456789m"),
+    ] {
+        assert_eq!(terminal(input), expected);
+    }
+    for safe in ["\t\n\x0b\r", "\x1b[m", "\x1b[38;5;254m", "🚀"] {
+        assert_eq!(terminal(safe), safe);
+    }
+}

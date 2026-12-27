@@ -274,7 +274,13 @@ fn link_resolves_final_destination() {
         .current_dir(&project)
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
-        .args(["link", "--offline", "--ignore-scripts", "--save", "--prefix"])
+        .args([
+            "link",
+            "--offline",
+            "--ignore-scripts",
+            "--save",
+            "--prefix",
+        ])
         .arg(&prefix)
         .arg("a")
         .output()

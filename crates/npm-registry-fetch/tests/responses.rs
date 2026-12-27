@@ -549,3 +549,23 @@ fn cache_public_get() {
     );
     assert!(packument(&url, &config(Some("prefer-online"))).is_err());
 }
+
+#[test]
+fn stream_ends_before_first_member() {
+    for body in ["{", "[", " \t{\n "] {
+        let raw = response("/hello", "200 OK", "", body);
+        let mut values = Vec::new();
+        json_stream::stream(&raw, &Config::default(), Some("*"), |_, value| {
+            values.push(value);
+        })
+        .unwrap();
+        assert!(values.is_empty());
+        let result = json_stream::select_reader(body.as_bytes(), &[], |_, _| panic!());
+        assert!(result.is_err());
+    }
+    for body in [r#"{"a":"#, "[1,", r#"{"x"#] {
+        let input = body.as_bytes();
+        let result = json_stream::select_reader(input, &[Selector::Any], |_, _| {});
+        assert!(result.is_err());
+    }
+}

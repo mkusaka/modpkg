@@ -102,7 +102,7 @@ impl ExitHandler {
             println!("{}", serde_json::to_string_pretty(&error).unwrap());
         }
         if !self.silent {
-            eprintln!("mod error {}", error_message::redact(message));
+            eprintln!("mod error {}", error_message::terminal(message));
         }
     }
 }

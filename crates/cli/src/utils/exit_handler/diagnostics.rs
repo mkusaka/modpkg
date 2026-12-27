@@ -127,7 +127,7 @@ impl Diagnostics {
     pub(super) fn finish(&self, code: i32, error: Option<&str>, silent: bool) {
         let log = |level: &str, text: &str| {
             if !silent && (level != "info" || self.info) {
-                eprintln!("mod {level} {}", error_message::redact(text));
+                eprintln!("mod {level} {}", error_message::terminal(text));
             }
         };
         if error.is_some() && self.retention == Some(0) {

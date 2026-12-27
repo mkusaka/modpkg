@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/utils/display.js", 36, "can log cleanly", "tests/error_message.rs::clean_log"]
+]

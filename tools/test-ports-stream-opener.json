@@ -1,0 +1,3 @@
+[
+  ["npm-registry-fetch", "test/stream.js", 224, "fetch.json.stream encounters malformed json", "tests/responses.rs::stream_ends_before_first_member"]
+]

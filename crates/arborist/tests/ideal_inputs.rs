@@ -343,7 +343,10 @@ fn optional_peer_reuses_a_concrete_provider_with_other_requests_pending() {
         ("plugin", "node_modules/util", "29.0.0"),
         ("z", "node_modules/z/node_modules/util", "27.0.0"),
     ] {
-        let node = tree.inventory.get(&format!("node_modules/{owner}")).unwrap();
+        let node = tree
+            .inventory
+            .get(&format!("node_modules/{owner}"))
+            .unwrap();
         let edge = &node.edges_out["util"];
         assert!(tree.edge_valid(edge));
         assert_eq!(edge.to.as_deref(), Some(path));

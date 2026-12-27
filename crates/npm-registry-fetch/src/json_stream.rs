@@ -202,6 +202,8 @@ pub fn select_reader(
         inner: R,
         head: [u8; 5],
         len: usize,
+        first: Option<u8>,
+        has_more: bool,
     }
     impl<R: io::Read> io::Read for Prefix<R> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -209,6 +211,17 @@ pub fn select_reader(
             let keep = n.min(self.head.len() - self.len);
             self.head[self.len..self.len + keep].copy_from_slice(&buf[..keep]);
             self.len += keep;
+            if !self.has_more {
+                for &byte in &buf[..n] {
+                    if matches!(byte, b' ' | b'\r' | b'\n' | b'\t') {
+                        continue;
+                    }
+                    if self.first.replace(byte).is_some() {
+                        self.has_more = true;
+                        break;
+                    }
+                }
+            }
             Ok(n)
         }
     }
@@ -216,6 +229,8 @@ pub fn select_reader(
         inner: input,
         head: [0; 5],
         len: 0,
+        first: None,
+        has_more: false,
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
     let parse = if path.is_empty() {
@@ -227,7 +242,17 @@ pub fn select_reader(
             emit: &mut emit,
         })
     };
-    parse.and_then(|_| de.end()).map_err(|err| {
+    let result = parse.and_then(|_| de.end());
+    // A selector stream has no items when it ends at a container opener.
+    // Whole documents, partially read members and I/O failures stay strict.
+    if !path.is_empty()
+        && result.as_ref().is_err_and(serde_json::Error::is_eof)
+        && matches!(input.first, Some(b'{' | b'['))
+        && !input.has_more
+    {
+        return Ok(());
+    }
+    result.map_err(|err| {
         if err.is_io() {
             return io::Error::from(err);
         }
