@@ -90,6 +90,8 @@ fn bin_archive(name: &str, data: &[u8], integrity: &str) {
         json!({"from":format!("file:{raw}"),"integrity":integrity,"resolved":path.canonicalize().unwrap()})
     );
     assert!(script.is_file());
+    #[cfg(windows)]
+    assert!(!script.metadata().unwrap().permissions().readonly());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -268,6 +270,8 @@ fn known_manifest_bin_permissions() {
     );
     let script = out.path().join("script.js");
     assert!(script.is_file());
+    #[cfg(windows)]
+    assert!(!script.metadata().unwrap().permissions().readonly());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -123,7 +123,18 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     }
     let mut results = Map::new();
     let mut filenames = vec![];
-    for package in packages {
+    // Keep lifecycle announcements on stderr, and keep child output out
+    // of the single JSON document emitted on stdout.
+    let announce = options.foreground && !silent;
+    options.foreground &= !json;
+    for mut package in packages {
+        if announce && let Source::Directory(pkg) = &mut package {
+            pkg.script_notice = Some(|line| {
+                let clean: String = line.chars().filter(|c| !c.is_control()).collect();
+                let safe = crate::utils::error_message::redact(&clean);
+                eprintln!("mod notice run {safe}");
+            });
+        }
         let data = package.pack(&options, &workspace_paths)?;
         if !json && !silent {
             notices::report(&data, unicode);

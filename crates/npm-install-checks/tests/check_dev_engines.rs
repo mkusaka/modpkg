@@ -200,6 +200,49 @@ fn empty_array_alongside_error() {
 #[test]
 fn engine_fields() {
     for field in ["os", "cpu", "libc", "runtime", "packageManager"] {
+        for (wanted, installed, expected) in [
+            (
+                json!({field:{
+                    "name":format!("test-{field}-wanted"),"extra":format!("test-{field}-extra")
+                }}),
+                json!({field:{"name":format!("test-{field}-current")}}),
+                format!(r#"Invalid property "extra" for "{field}""#),
+            ),
+            (
+                json!({field:{"name":format!("test-{field}-wanted")}}),
+                json!({}),
+                format!(r#"Unable to determine "name" for "{field}""#),
+            ),
+            (
+                json!({field:{"name":"test-name","version":"^1.0.0","onFail":"unrecognized"}}),
+                json!({field:{"name":"test-name","version":"1.0.0"}}),
+                format!(r#"Invalid onFail value "unrecognized" for "{field}""#),
+            ),
+            (
+                json!({field:{"name":"alpha","version":"1"}}),
+                json!({field:{"name":"alpha"}}),
+                format!(r#"Unable to determine "version" for "{field}" "alpha""#),
+            ),
+        ] {
+            assert_eq!(
+                check_dev_engines(&wanted, &installed, Default::default()).unwrap_err(),
+                expected
+            );
+        }
+        let name_only = json!({field:{"name":"test-name"}});
+        assert!(
+            check_dev_engines(&name_only, &name_only, Default::default())
+                .unwrap()
+                .is_empty()
+        );
+        only_error(
+            &json!({field:{"name":"test-name","version":"test-version-wanted"}}),
+            &json!({field:{"name":"test-name","version":"test-version-current"}}),
+            field,
+            &[&format!(
+                r#"Invalid version "test-version-wanted" does not match "test-version-current" for "{field}""#
+            )],
+        );
         let current = json!({field:{"name":"test-name","version":"1.0.0"}});
         for (rule, error) in [
             (

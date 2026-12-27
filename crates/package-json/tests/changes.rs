@@ -358,9 +358,73 @@ fn fix_changes() {
             "binRefs empty bin name" | "binRefs no bin target" => {
                 assert!(expected.get("bin").is_none())
             }
-            _ => (),
+            "fixNameField scoped package name with whitespace" => {
+                assert_eq!(expected["name"], "@npmcli/test-package")
+            }
+            "fixNameField unscoped package name with whitespace" => {
+                assert_eq!(expected["name"], "npmcli-test-package")
+            }
+            "fixName step warning for builtin module name" => assert_eq!(expected["name"], "fs"),
+            "fixName step allows uppercase in package name" => {
+                assert_eq!(expected["name"], "@NPMCLI/Test-Package")
+            }
+            "fixVersionField unclean" => assert_eq!(expected["version"], "1.0.0"),
+            "fixRepositoryField repositories array" => assert_eq!(
+                expected["repository"],
+                json!({"type":"git","url":"github.com/npm/cli"})
+            ),
+            "fixRepositoryField shortcut" | "fixRepositoryField full" => assert_eq!(
+                expected["repository"],
+                json!({"type":"git","url":"git+https://github.com/npm/cli.git"})
+            ),
+            "fixRepositoryField object no url" => {
+                assert_eq!(expected["repository"], json!({"shortcut":"github/npm"}))
+            }
+            "fixDependencies string dependencies" | "fixDependencies array dependencies" => {
+                assert_eq!(expected["dependencies"], json!({"npm":"1.0.0"}))
+            }
+            "fixDependencies false dependencies" | "fixDependencies non-string dependency" => {
+                assert!(expected.get("dependencies").is_none())
+            }
+            "fixDependencies git dependency" => {
+                assert_eq!(expected["dependencies"], json!({"npm":"github:github/npm"}))
+            }
+            _ => panic!("missing output assertion for {name}"),
         }
         count += 1;
     }
     assert_eq!(count, snapshots.as_object().unwrap().len());
+}
+
+#[test]
+fn fix_errors() {
+    let invalid = "Invalid name";
+    let array = json!(["@npmcli/invalid-test-package"]);
+    for (name, strict, legacy, message) in [
+        (json!("@npmcli/test-package/extra"), false, false, invalid),
+        (json!(".@npmcli/test-package"), false, false, invalid),
+        (json!("node_modules"), false, false, invalid),
+        (json!("favicon.ico"), false, false, invalid),
+        (array, false, false, "string"),
+        (json!("@npmcli%2ftest-package"), false, false, invalid),
+        (json!("@npmcli/Test-Package"), true, false, invalid),
+        (json!("@npmcli/test-package "), true, false, invalid),
+        (json!(".invalid-name"), true, true, invalid),
+        (json!("@npmcli/test-package"), true, false, "Invalid version"),
+    ] {
+        let mut input = json!({
+            "name":name,"version":"1.0.0","scripts":{},
+            "repository":{"type":"git","url":"git+https://github.com/npm/cli.git"}
+        });
+        if message == "Invalid version" {
+            input["version"] = "v1.0.0-00".into();
+        }
+        for tracked in [true, false] {
+            let mut pkg = PackageJson::from_content(input.clone()).unwrap();
+            let mut changes = Vec::new();
+            let log = tracked.then_some(&mut changes);
+            let err = pkg.fix_with_changes(strict, legacy, log).unwrap_err();
+            assert!(err.contains(message), "{name}: {err}");
+        }
+    }
 }

@@ -333,6 +333,14 @@ impl Config {
         }
         self.insert_layer(source, layer)
     }
+    /// Distinguish an unknown key from a config that has not been loaded.
+    pub fn find(&self, key: &str) -> io::Result<Option<Source>> {
+        if !self.layers.contains_key(&Source::Default) {
+            return Err(io::Error::other("call config.load() before reading values"));
+        }
+        Ok(self.source(key))
+    }
+
     pub fn source(&self, key: &str) -> Option<Source> {
         self.layers
             .iter()

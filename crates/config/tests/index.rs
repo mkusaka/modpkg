@@ -110,3 +110,17 @@ fn normalized_env() {
     assert_eq!(c.registry_for("x"), "https://registry.npmjs.org/");
     assert!(!format!("{c:?}").contains("sEcReT"));
 }
+
+#[test]
+fn find_requires_loaded_config() {
+    assert_eq!(
+        Config::default().find("registry").unwrap_err().to_string(),
+        "call config.load() before reading values"
+    );
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().display().to_string();
+    let env = BTreeMap::from([("HOME".into(), path.clone()), ("PREFIX".into(), path)]);
+    let c = Config::load_from(tmp.path(), &env, &BTreeMap::new(), None).unwrap();
+    assert_eq!(c.find("registry").unwrap(), Some(Source::Default));
+    assert_eq!(c.find("no config value here").unwrap(), None);
+}

@@ -1,0 +1,5 @@
+[
+  ["npm-package-arg", "test/github.js", 3, "basic", "tests/upstream.rs::github"],
+  ["npm-package-arg", "test/gitlab.js", 3, "basic", "tests/upstream.rs::gitlab"],
+  ["npm-package-arg", "test/bitbucket.js", 3, "basic", "tests/upstream.rs::bitbucket"]
+]

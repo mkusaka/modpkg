@@ -14,9 +14,14 @@ function declarations (source) {
     if (!node || !node.type) return
     if (node.type === 'CallExpression') {
       const callee = node.callee
+      const receiver = callee.object
+      const directTap = receiver?.type === 'CallExpression' &&
+        receiver.callee.type === 'Identifier' && receiver.callee.name === 'require' &&
+        receiver.arguments.length === 1 && receiver.arguments[0].type === 'Literal' &&
+        receiver.arguments[0].value === 'tap'
       const selector = callee.type === 'Identifier' ? callee.name
         : callee.type === 'MemberExpression' && !callee.computed &&
-          ['t', 'tap', 'rhTest'].includes(callee.object.name) && callee.property.name
+          (['t', 'tap', 'rhTest'].includes(callee.object.name) || directTap) && callee.property.name
       // A fixture callback can also be named test. Passing TAP as its
       // first argument invokes that callback inside an existing registration.
       const callback = callee.type === 'Identifier' && selector === 'test' &&

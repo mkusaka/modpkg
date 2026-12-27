@@ -20,11 +20,14 @@ impl Project {
         let registry = Registry::start(
             &json!({"registry":[
                 {"name":"mkdirp","version":"1.0.4"},
-                {"name":"mkdirp","version":"0.5.5"},
-                {"name":"mkdirp","version":"0.5.0"},
+                {"name":"mkdirp","version":"0.5.5","dependencies":{"minimist":"^1.2.5"}},
+                {"name":"mkdirp","version":"0.5.0","dependencies":{"minimist":"0.0.8"}},
+                {"name":"minimist","version":"1.2.5"},
+                {"name":"minimist","version":"0.0.8"},
                 {"name":"abbrev","version":"1.1.1"},
                 {"name":"abbrev","version":"1.0.4"},
-                {"name":"once","version":"1.4.0"},
+                {"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}},
+                {"name":"wrappy","version":"1.0.2"},
                 {"name":"semver","version":"7.3.2"}
             ]}),
             false,
@@ -96,6 +99,15 @@ impl Project {
         self.version("node_modules/mkdirp", root.then_some("1.0.4"));
         self.version("packages/a/node_modules/mkdirp", a.then_some("0.5.5"));
         self.version("packages/b/node_modules/mkdirp", b.then_some("0.5.0"));
+        self.version("node_modules/minimist", a.then_some("1.2.5"));
+        self.version("packages/b/node_modules/minimist", b.then_some("0.0.8"));
+        // A fresh filtered install records the unselected workspace's
+        // transitive dependency without materializing it on disk.
+        let lock = self.read("package-lock.json");
+        assert_eq!(
+            lock["packages"]["node_modules/minimist"]["version"].as_str(),
+            (a || b).then_some("1.2.5")
+        );
     }
     fn declaration(&self, name: &str, version: Option<&str>) {
         let loc = format!("packages/{name}");
@@ -203,6 +215,7 @@ fn filter(include: bool) {
     p.version("node_modules/semver", None);
     p.version("node_modules/abbrev", include.then_some("1.1.1"));
     p.version("node_modules/once", Some("1.4.0"));
+    p.version("node_modules/wrappy", Some("1.0.2"));
 }
 #[test]
 fn include_workspace_root() {

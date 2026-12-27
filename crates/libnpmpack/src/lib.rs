@@ -110,10 +110,10 @@ impl Package {
                 .insert("npm_package_integrity".into(), sri.to_owned());
         }
         if let Some(notice) = self.script_notice
-            && let Some([_, command]) = modpkg_run_script::script_banner(&opts, pkg)
+            && let Some(command) = modpkg_run_script::script_command(&opts, pkg)
         {
             notice(&format!("{}@{} {event}", self.name, self.version));
-            notice(&command);
+            notice(command.trim());
         }
         let out = run_script_pkg(&opts, pkg)?;
         if out.code != 0 {

@@ -72,6 +72,15 @@ fn bin() {
     let pkg = PackageJson::prepare_in(root, root, &mut warnings).unwrap();
     assert_eq!(pkg.content["bin"], json!({"bin-test":"bin/missing"}));
     assert_eq!(warnings, ["No bin file found at bin/missing"]);
+    let mut logs = Vec::new();
+    let pkg = PackageJson::prepare_with_log(root, root, |id, message| {
+        logs.push((id.to_owned(), message));
+    })
+    .unwrap();
+    assert_eq!(pkg.content["bin"], json!({"bin-test":"bin/missing"}));
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].0, "bin-test@");
+    assert_eq!(logs[0].1, "No bin file found at bin/missing");
 }
 #[test]
 fn man() {
@@ -224,7 +233,9 @@ fn git_head() {
 fn types() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    assert!(prepare(root, json!({})).get("types").is_none());
+    let empty = prepare(root, json!({}));
+    assert!(empty.get("type").is_none());
+    assert!(empty.get("types").is_none());
     write(root, "index.d.ts", "");
     assert_eq!(prepare(root, json!({}))["types"], "./index.d.ts");
     for base in ["custom-path", "lib/custom-path"] {
@@ -244,11 +255,17 @@ fn types() {
 fn index_comment() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    for index in [None, Some("no comments here"), Some("/**package\n{\n}")] {
+    for index in [
+        None,
+        Some("no comments here"),
+        Some("console.log(\"I don't close my comment\")\n/**package\n{\n}"),
+    ] {
         if let Some(text) = index {
             write(root, "index.js", text);
         }
-        assert!(PackageJson::prepare(root).unwrap_err().contains("ENOENT"));
+        let error = PackageJson::prepare(root).unwrap_err();
+        assert!(error.starts_with("ENOENT:"), "{error}");
+        assert!(error.contains("package.json"), "{error}");
     }
     write(root, ".git/HEAD", "testgitref");
     write(

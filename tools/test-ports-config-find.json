@@ -1,0 +1,3 @@
+[
+  ["config", "test/index.js", 2080, "find throws when config not loaded", "tests/index.rs::find_requires_loaded_config"]
+]

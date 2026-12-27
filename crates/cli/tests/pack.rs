@@ -441,6 +441,23 @@ fn pack_foreground_scripts() {
         assert!(out.status.success(), "{out:?}");
         let stdout = String::from_utf8(out.stdout).unwrap();
         let stderr = String::from_utf8(out.stderr).unwrap();
+        let notices: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("mod notice run "))
+            .collect();
+        if flag.is_none() {
+            assert_eq!(
+                notices,
+                [
+                    "test-fg-scripts@0.0.0 prepack",
+                    "echo prepack!",
+                    "test-fg-scripts@0.0.0 postpack",
+                    "echo postpack!"
+                ]
+            );
+        } else {
+            assert!(notices.is_empty());
+        }
         let filename = "test-fg-scripts-0.0.0.tgz";
         assert_eq!(stdout.lines().last(), Some(filename));
         if flag.is_some() {
@@ -602,4 +619,42 @@ fn tar_notices_with_bundle() {
             "{log}"
         );
     }
+}
+
+#[test]
+fn scoped_json_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let manifest = concat!(
+        r#"{"name":"@myscope/test-package","version":"1.0.0","#,
+        r#""scripts":{"prepack":"echo prepack!"}}"#
+    );
+    assert_eq!(manifest.len(), 88);
+    fs::write(cwd.join("package.json"), manifest).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .args(["pack", "--json"])
+        .env("npm_config_progress", "false")
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let filename = "myscope-test-package-1.0.0.tgz";
+    let blob = fs::read(cwd.join(filename)).unwrap();
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let expected = json!({"@myscope/test-package": {
+        "id":"@myscope/test-package@1.0.0", "name":"@myscope/test-package",
+        "version":"1.0.0", "filename":filename, "size":blob.len(), "unpackedSize":88,
+        "shasum":modpkg_ssri::from_data(&blob, "sha1").unwrap().hex_digest(),
+        "integrity":modpkg_ssri::from_data(&blob, "sha512").unwrap().to_string(),
+        "entryCount":1,"files":[{"mode":420,"path":"package.json","size":88}],"bundled":[]
+    }});
+    assert_eq!(report, expected);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        stderr.lines().collect::<Vec<_>>(),
+        [
+            "mod notice run @myscope/test-package@1.0.0 prepack",
+            "mod notice run echo prepack!"
+        ]
+    );
 }

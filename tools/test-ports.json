@@ -73,7 +73,7 @@
   ["cli", "test/lib/commands/ls.js", 1072, "cycle deps", "tests/list_and_explain.rs::depth_dedupe_and_missing"],
   ["cli", "test/lib/commands/pack.js", 10, "should pack current directory with no arguments", "tests/pack.rs::dry_run_and_pack_destination"],
   ["cli", "test/lib/commands/pack.js", 26, "follows pack-destination config", "tests/pack.rs::dry_run_and_pack_destination"],
-  ["cli", "test/lib/commands/pack.js", 75, "should log scoped package output as valid json", "tests/pack.rs::scoped_manifest_and_files"],
+  ["cli", "test/lib/commands/pack.js", 75, "should log scoped package output as valid json", "tests/pack.rs::scoped_json_report"],
   ["cli", "test/lib/commands/pack.js", 98, "dry run", "tests/pack.rs::dry_run_and_pack_destination"],
   ["cli", "test/lib/commands/pack.js", 286, "all workspaces", "tests/workspaces.rs::pack_all_and_one_workspace"],
   ["cli", "test/lib/commands/pack.js", 292, "all workspaces, `.` first arg", "tests/workspaces.rs::pack_all_and_one_workspace"],

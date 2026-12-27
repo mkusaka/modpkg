@@ -150,7 +150,12 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
         .filter(|v| !matches!(*v, "" | "null"))
         .map(String::from);
     silent |= config.get("loglevel") == Some("silent");
-    if !silent && !json && !stage && !matches!(config.get("loglevel"), Some("warn" | "error")) {
+    if opts.foreground
+        && !silent
+        && !json
+        && !stage
+        && !matches!(config.get("loglevel"), Some("warn" | "error"))
+    {
         opts.script_notice = Some(|line| {
             let clean: String = line.chars().filter(|c| !c.is_control()).collect();
             let safe = crate::utils::error_message::redact(&clean);

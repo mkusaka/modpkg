@@ -2020,5 +2020,1758 @@
         "rust": "tests/changes.rs::normalization_changes"
       }
     ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 132,
+    "expression": "current name does not match, wanted has extra attribute",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "current name does not match, wanted has extra attribute",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current name does not match, wanted has extra attribute",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current name does not match, wanted has extra attribute",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current name does not match, wanted has extra attribute",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current name does not match, wanted has extra attribute",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 140,
+    "expression": "current is not given",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "current is not given",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current is not given",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current is not given",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current is not given",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "current is not given",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 147,
+    "expression": "name only",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "name only",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "name only",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "name only",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "name only",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "name only",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 152,
+    "expression": "non-semver version is not the same",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "non-semver version is not the same",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is not the same",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is not the same",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is not the same",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "non-semver version is not the same",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 221,
+    "expression": "unrecognized onFail",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "unrecognized onFail",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "unrecognized onFail",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "unrecognized onFail",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "unrecognized onFail",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "unrecognized onFail",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "npm-install-checks",
+    "file": "test/check-dev-engines.js",
+    "line": 253,
+    "expression": "missing version",
+    "revision": "510a6fffb802181b1589ead4ddcd9209e35a222c",
+    "cases": [
+      {
+        "name": "missing version",
+        "inputs": [
+          "packageManager"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing version",
+        "inputs": [
+          "runtime"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing version",
+        "inputs": [
+          "cpu"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing version",
+        "inputs": [
+          "libc"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      },
+      {
+        "name": "missing version",
+        "inputs": [
+          "os"
+        ],
+        "rust": "tests/check_dev_engines.rs::engine_fields"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 108,
+    "expression": "scoped package name with whitespace",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "scoped package name with whitespace",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "scoped package name with whitespace",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 117,
+    "expression": "unscoped package name with whitespace",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "unscoped package name with whitespace",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "unscoped package name with whitespace",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 128,
+    "expression": "warning for builtin module name",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "warning for builtin module name",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "warning for builtin module name",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 152,
+    "expression": "allows uppercase in package name",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "allows uppercase in package name",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "allows uppercase in package name",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 163,
+    "expression": "none",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "none",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "none",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 170,
+    "expression": "unclean",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "unclean",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "unclean",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 188,
+    "expression": "repositories array",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "repositories array",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "repositories array",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 195,
+    "expression": "shortcut",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "shortcut",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "shortcut",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 202,
+    "expression": "full",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "full",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "full",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 209,
+    "expression": "object no url",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "object no url",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "object no url",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 218,
+    "expression": "non-object scripts",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "non-object scripts",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "non-object scripts",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 225,
+    "expression": "non-object script entry",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "non-object script entry",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "non-object script entry",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 232,
+    "expression": "strips node_modules/.bin",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "strips node_modules/.bin",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "strips node_modules/.bin",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 239,
+    "expression": "no scripts",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "no scripts",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "no scripts",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 246,
+    "expression": "falsy scripts",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "falsy scripts",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "falsy scripts",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 255,
+    "expression": "null",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "null",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "null",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 264,
+    "expression": "scoped name",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "scoped name",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "scoped name",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 271,
+    "expression": "array",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "array",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "array",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 278,
+    "expression": "no bin target",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "no bin target",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "no bin target",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 285,
+    "expression": "empty bin name",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "empty bin name",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "empty bin name",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 294,
+    "expression": "string dependencies",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "string dependencies",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "string dependencies",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 301,
+    "expression": "array dependencies",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "array dependencies",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "array dependencies",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 308,
+    "expression": "false dependencies",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "false dependencies",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "false dependencies",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 315,
+    "expression": "non-string dependency",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "non-string dependency",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "non-string dependency",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 322,
+    "expression": "git dependency",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "git dependency",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      },
+      {
+        "name": "git dependency",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_changes"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 23,
+    "expression": "raises an error for missing file",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "raises an error for missing file",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/index.rs::missing_and_malformed"
+      },
+      {
+        "name": "raises an error for missing file",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/index.rs::missing_and_malformed"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 26,
+    "expression": "rejects if file is not json",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "rejects if file is not json",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/index.rs::missing_and_malformed"
+      },
+      {
+        "name": "rejects if file is not json",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/index.rs::missing_and_malformed"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 240,
+    "expression": "directories.bin without filesystem path",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.bin without filesystem path",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/index.rs::detached_bin_directory"
+      },
+      {
+        "name": "directories.bin without filesystem path",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/index.rs::detached_bin_directory"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "line": 306,
+    "expression": "preserve indentation",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "preserve indentation",
+        "inputs": [
+          "@npmcli/package-json - with changes"
+        ],
+        "rust": "tests/normalize.rs::preserve_indentation_and_line_endings"
+      },
+      {
+        "name": "preserve indentation",
+        "inputs": [
+          "@npmcli/package-json - no changes"
+        ],
+        "rust": "tests/normalize.rs::preserve_indentation_and_line_endings"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 24,
+    "expression": "invalid version",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "invalid version",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::errors_and_internal_fields"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 39,
+    "expression": "strip underscores",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "strip underscores",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::errors_and_internal_fields"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 51,
+    "expression": "non-string",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "non-string",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 60,
+    "expression": "good",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "good",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 119,
+    "expression": "bin trim prefix",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "bin trim prefix",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 198,
+    "expression": "resolves directory",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "resolves directory",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 208,
+    "expression": "resolves hidden directory",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "resolves hidden directory",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 219,
+    "expression": "non-string",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "non-string",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 228,
+    "expression": "good",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "good",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 237,
+    "expression": "empty",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "empty",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 352,
+    "expression": "preserves a non-empty object",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "preserves a non-empty object",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 361,
+    "expression": "removes empty object",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "removes empty object",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 388,
+    "expression": "removes null",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "removes null",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 400,
+    "expression": "with install",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "with install",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::gyp_and_authors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 409,
+    "expression": "with preinstall",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "with preinstall",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::gyp_and_authors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 419,
+    "expression": "no other scripts",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "no other scripts",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::gyp_and_authors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 430,
+    "expression": "contributors already exists",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "contributors already exists",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::gyp_and_authors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 439,
+    "expression": "contributors does not exist",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "contributors does not exist",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::gyp_and_authors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 461,
+    "expression": "no readme at all",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "no readme at all",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::readme"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 468,
+    "expression": "finds .md file",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "finds .md file",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::readme"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 484,
+    "expression": "ignores directory",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "ignores directory",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::readme"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 492,
+    "expression": "ignores non-md",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "ignores non-md",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::readme"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 504,
+    "expression": "HEAD with no ref",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "HEAD with no ref",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::git_head"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 512,
+    "expression": "HEAD with ref",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "HEAD with ref",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::git_head"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 523,
+    "expression": "HEAD with valid packed ref",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "HEAD with valid packed ref",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::git_head"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 534,
+    "expression": "HEAD with empty packed ref",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "HEAD with empty packed ref",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::git_head"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 545,
+    "expression": "HEAD with unparseable packed ref",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "HEAD with unparseable packed ref",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::git_head"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 556,
+    "expression": "HEAD with ref in subdir",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "HEAD with ref in subdir",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::git_head"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 567,
+    "expression": "HEAD with ref in subdir but stop at root",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "HEAD with ref in subdir but stop at root",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::git_head"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 581,
+    "expression": "custom main field",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "custom main field",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::types"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 591,
+    "expression": "inferred index.js",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "inferred index.js",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::types"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 721,
+    "expression": "parseable index.js",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "parseable index.js",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::index_comment"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 71,
+    "expression": "missing",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "missing",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 622,
+    "expression": "no types present",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "no types present",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::types"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 705,
+    "expression": "no files at all",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "no files at all",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::index_comment"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 708,
+    "expression": "index.js present but empty",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "index.js present but empty",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::index_comment"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 713,
+    "expression": "index.js present but invalid",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "index.js present but invalid",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::index_comment"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 36,
+    "expression": "extra slash",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "extra slash",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "extra slash",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 45,
+    "expression": "leading dot",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "leading dot",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "leading dot",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 54,
+    "expression": "node_modules",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "node_modules",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "node_modules",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 63,
+    "expression": "favicon.ico",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "favicon.ico",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "favicon.ico",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 72,
+    "expression": "non-string",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "non-string",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "non-string",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 81,
+    "expression": "encoded",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "encoded",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "encoded",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 90,
+    "expression": "strict upper case",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "strict upper case",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "strict upper case",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 99,
+    "expression": "strict whitespace",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "strict whitespace",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "strict whitespace",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 141,
+    "expression": "should reject invalid package name",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "should reject invalid package name",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "should reject invalid package name",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "line": 177,
+    "expression": "strict",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "strict",
+        "inputs": [
+          "with changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      },
+      {
+        "name": "strict",
+        "inputs": [
+          "no changes"
+        ],
+        "rust": "tests/changes.rs::fix_errors"
+      }
+    ]
   }
 ]

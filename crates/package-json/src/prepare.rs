@@ -181,6 +181,15 @@ impl PackageJson {
         boundary: &Path,
         warnings: &mut Vec<String>,
     ) -> Result<Self, String> {
+        Self::prepare_with_log(dir, boundary, |_, message| warnings.push(message))
+    }
+
+    /// Report missing binaries with the package identity used by npm.
+    pub fn prepare_with_log(
+        dir: &Path,
+        boundary: &Path,
+        mut warn: impl FnMut(&str, String),
+    ) -> Result<Self, String> {
         let root = dir
             .canonicalize()
             .map_err(|e| format!("Could not read package.json: {e}"))?;
@@ -210,6 +219,9 @@ impl PackageJson {
                 .shift_remove("bundleDependencies");
         }
         let readme_needed = pkg.content["readme"].as_str().is_none_or(str::is_empty);
+        let name = pkg.content["name"].as_str().unwrap_or_default();
+        let version = pkg.content["version"].as_str().unwrap_or_default();
+        let id = format!("{name}@{version}");
         pkg.normalize_steps(SYNC, None)?;
         let data = &mut pkg.content;
         let mut files = fs::read_dir(&root)
@@ -274,7 +286,7 @@ impl PackageJson {
         if let Some(bins) = data["bin"].as_object() {
             for target in bins.values().filter_map(Value::as_str) {
                 if !local(&root, Path::new(target)).is_some_and(|p| p.is_file()) {
-                    warnings.push(format!("No bin file found at {target}"));
+                    warn(&id, format!("No bin file found at {target}"));
                 }
             }
         }
