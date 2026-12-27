@@ -1,6 +1,6 @@
 //! The bulk-advisory subset of @npmcli/arborist/lib/audit-report.js.
 //! The bulk endpoint reports package advisories, not remediation or metavulnerabilities.
-use crate::{Error, Node, Tree};
+use crate::{Error, Flags, Node, Tree};
 use modpkg_node_semver::{Options, Range, SemVer};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -16,37 +16,81 @@ pub fn threshold(level: &str) -> Result<usize, Error> {
         .ok_or_else(|| Error::new("EUSAGE", "invalid audit level"))
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditOptions<'a> {
+    pub audit: Option<bool>,
+    pub offline: bool,
+    pub omit: &'a [String],
+    /// Inventory locations, not package names. An empty filter includes all locations.
+    pub filter_set: &'a [&'a str],
+}
+
+impl AuditOptions<'_> {
+    pub fn enabled(self) -> bool {
+        self.audit != Some(false) && !self.offline
+    }
+}
+
+type Payload<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+
 pub struct AuditReport<'a> {
+    tree: Option<&'a Tree>,
+    options: AuditOptions<'a>,
     packages: BTreeMap<&'a str, Vec<&'a Node>>,
     dependencies: Value,
 }
+impl Default for AuditReport<'_> {
+    fn default() -> Self {
+        Self::with_options(None, AuditOptions::default())
+    }
+}
+
 impl<'a> AuditReport<'a> {
-    pub fn new(tree: &'a Tree, omit: &[String]) -> Self {
+    pub fn new(tree: &'a Tree, omit: &'a [String]) -> Self {
+        Self::with_options(
+            Some(tree),
+            AuditOptions {
+                omit,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn with_options(tree: Option<&'a Tree>, options: AuditOptions<'a>) -> Self {
+        let inventory = || tree.into_iter().flat_map(|t| t.inventory.iter());
+        let filter: HashSet<_> = options.filter_set.iter().copied().collect();
         let mut packages: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        let targets: HashSet<_> = tree
-            .inventory
-            .iter()
+        let targets: HashSet<_> = inventory()
             .filter_map(|(_, n)| n.target.as_deref())
             .collect();
-        let mut dependencies = json!({"prod":0,"dev":0,"optional":0,"peer":0,"peerOptional":0,"total":tree.inventory.iter().len().saturating_sub(1)});
-        let omitted = |key: &str| omit.iter().any(|s| s == key);
-        for (location, node) in tree.inventory.iter() {
+        let mut dependencies = json!({"prod":0,"dev":0,"optional":0,"peer":0,"peerOptional":0,"total":tree.map_or(0,|t| t.inventory.iter().len().saturating_sub(1))});
+        let omitted = |key: &str| options.omit.iter().any(|s| s == key);
+        let omit = Flags {
+            dev: omitted("dev"),
+            optional: omitted("optional"),
+            peer: omitted("peer"),
+            ..Default::default()
+        };
+        for (location, node) in inventory() {
             let mut prod = true;
-            let mut skip = false;
             for key in ["dev", "optional", "peer", "peerOptional"] {
                 if node.package[key] == true {
                     dependencies[key] = json!(dependencies[key].as_u64().unwrap() + 1);
                     prod = false;
-                    skip |= omitted(key);
                 }
             }
             if prod {
                 dependencies["prod"] = json!(dependencies["prod"].as_u64().unwrap() + 1);
             }
-            if node.package["devOptional"] == true && omitted("dev") && omitted("optional") {
-                skip = true;
-            }
-            if skip
+            let flags = Flags {
+                dev: node.package["dev"] == true,
+                dev_optional: node.package["devOptional"] == true,
+                peer: node.package["peer"] == true,
+                optional: node.package["optional"] == true,
+                ..Default::default()
+            };
+            if flags.should_omit(omit)
+                || (!filter.is_empty() && !filter.contains(location))
                 || location.is_empty()
                 || node.target.is_some()
                 || targets.contains(location)
@@ -57,11 +101,30 @@ impl<'a> AuditReport<'a> {
             packages.entry(node.package_name()).or_default().push(node);
         }
         Self {
+            tree,
+            options,
             packages,
             dependencies,
         }
     }
-    pub fn prepare_bulk_data(&self) -> BTreeMap<&str, BTreeSet<&str>> {
+    pub fn tree(&self) -> Option<&Tree> {
+        self.tree
+    }
+    pub fn options(&self) -> AuditOptions<'_> {
+        self.options
+    }
+    /// A skipped request has no response. Keep this separate from a
+    /// successful empty registry response and from a failed transport.
+    pub fn request<E>(
+        &self,
+        send: impl FnOnce(Payload<'_>) -> Result<Value, E>,
+    ) -> Result<Option<Value>, E> {
+        if !self.options.enabled() || self.packages.is_empty() {
+            return Ok(None);
+        }
+        send(self.prepare_bulk_data()).map(Some)
+    }
+    pub fn prepare_bulk_data(&self) -> Payload<'_> {
         self.packages
             .iter()
             .map(|(&name, nodes)| {
@@ -76,24 +139,40 @@ impl<'a> AuditReport<'a> {
         let invalid = || Error::new("EAUDIT", "Invalid registry advisory response");
         let data = bulk.as_object().ok_or_else(invalid)?;
         let mut counts = json!({"info":0,"low":0,"moderate":0,"high":0,"critical":0,"total":0});
-        let mut vulnerabilities = BTreeMap::new();
+        let mut vulnerabilities = Vec::new();
+        let english = icu_collator::Collator::try_new(
+            icu_locale_core::locale!("en").into(),
+            Default::default(),
+        )
+        .expect("compiled English collation data");
         let mut fail = false;
         let opts = Options {
             loose: true,
             include_prerelease: true,
         };
         for (name, advisories) in data {
-            let candidates = self.packages.get(name.as_str()).ok_or_else(invalid)?;
+            let advisories = advisories.as_array().ok_or_else(invalid)?;
+            // An older endpoint can include records excluded by the current
+            // tree or filter. Never import their names into this report.
+            let candidates = self
+                .packages
+                .get(name.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             let mut severity = 0;
             let mut direct = false;
             let mut nodes = BTreeSet::new();
             let mut ranges = BTreeSet::new();
             let mut via = Vec::new();
-            for advisory in advisories.as_array().ok_or_else(invalid)? {
+            for advisory in advisories {
                 let spec = advisory["vulnerable_versions"]
                     .as_str()
                     .ok_or_else(invalid)?;
                 let range = Range::parse_with(spec, opts).map_err(|_| invalid())?;
+                let rank = LEVELS
+                    .iter()
+                    .position(|&s| advisory["severity"] == s)
+                    .ok_or_else(invalid)?;
                 let mut matches = false;
                 for node in candidates {
                     let version = SemVer::parse_with(node.version.as_deref().unwrap(), opts)
@@ -107,10 +186,6 @@ impl<'a> AuditReport<'a> {
                 if !matches {
                     continue;
                 }
-                let rank = LEVELS
-                    .iter()
-                    .position(|&s| advisory["severity"] == s)
-                    .ok_or_else(invalid)?;
                 severity = severity.max(rank);
                 ranges.insert(spec);
                 let mut entry = json!({"source":advisory["id"],"name":name,"dependency":name,"title":advisory["title"],"url":advisory["url"],"severity":LEVELS[rank],"range":spec});
@@ -128,8 +203,25 @@ impl<'a> AuditReport<'a> {
             counts[key] = json!(counts[key].as_u64().unwrap() + 1);
             fail |= severity >= level;
             let range = ranges.into_iter().collect::<Vec<_>>().join(" || ");
-            vulnerabilities.insert(name,json!({"name":name,"severity":key,"isDirect":direct,"via":via,"effects":[],"range":range,"nodes":nodes,"fixAvailable":null}));
+            let mut nodes: Vec<_> = nodes.into_iter().collect();
+            nodes.sort_by(|a, b| english.compare(a, b));
+            let source = |v: &Value| {
+                v["source"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v["source"].to_string())
+            };
+            via.sort_by_cached_key(source);
+            vulnerabilities.push((
+                name.clone(),
+                json!({
+                    "name":name, "severity":key, "isDirect":direct, "via":via,
+                    "effects":[], "range":range, "nodes":nodes, "fixAvailable":null
+                }),
+            ));
         }
+        vulnerabilities.sort_by(|(a, _), (b, _)| english.compare(a, b));
+        let vulnerabilities: serde_json::Map<_, _> = vulnerabilities.into_iter().collect();
         counts["total"] = json!(vulnerabilities.len());
         Ok((
             json!({"auditReportVersion":2,"vulnerabilities":vulnerabilities,"metadata":{"vulnerabilities":counts,"dependencies":self.dependencies}}),

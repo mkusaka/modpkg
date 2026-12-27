@@ -69,9 +69,8 @@ python3 tools/optimization-bench.py train "$work/train" "$oracle" "$work/raw" \
 The training run produced two nonempty raw profiles from eight cold
 requests and zero warm requests. The script rejects existing profile
 directories and missing profiles. Only the training executable receives
-`LLVM_PROFILE_FILE`. The installed Rust toolchains had the profiling
-runtime but lacked `llvm-profdata`, so the merge and optimization steps
-below remain unverified. Set `profdata` to a matching LLVM tool first.
+`LLVM_PROFILE_FILE`. Set `profdata` to the matching `llvm-profdata` from llvm-tools-preview.
+The Linux run used LLVM 23.1.8 for both generation and merging.
 
 ```sh
 "$profdata" merge -o "$work/train.profdata" "$work/raw/"*.profraw
@@ -85,7 +84,10 @@ python3 tools/optimization-bench.py compare "$work/base" "$oracle" "$work/pgo" \
 This comparison changes the payloads and tree size within the same
 synthetic family. A release decision needs separate real training and
 evaluation projects, equivalent release settings and full dependency
-instrumentation. No PGO speedup has been measured.
+instrumentation. A CLI-only dev build measured 40,724,792 bytes against
+40,751,752 for the control. Nine runs passed the parity checks, with
+median cold/warm wall times of 1,800/3,270 ms against 2,743/2,346 ms
+on a busy shared machine. The opposing changes preclude a speed claim.
 
 ## PERF-019 BOLT
 
@@ -104,9 +106,27 @@ python3 tools/optimization-bench.py compare "$work/base" "$oracle" "$work/relocs
 
 The dev binary grew from 40,751,752 to 51,588,136 bytes and contained
 `.rela.text` and `.symtab`. Both binaries passed the five-package parity
-check. This measures input preparation only. The environment lacked
-`llvm-bolt`, `merge-fdata` and `perf2bolt`. Profile collection, rewriting,
-final size and portability remain untested.
+check. Use an isolated writable workspace and the matching BOLT
+runtime library for instrumentation. No performance counters are required.
+
+```sh
+mkdir "$work/bolt-raw"
+llvm-bolt "$work/relocs" -o "$work/instrumented" -instrument \
+    --instrumentation-file="$work/bolt-raw/cli.fdata" --instrumentation-file-append-pid
+python3 tools/bench.py "$work/instrumented" "$oracle" --count 16 --unique 8 --runs 1
+merge-fdata "$work"/bolt-raw/*.fdata >"$work/merged.fdata"
+llvm-bolt "$work/relocs" -data="$work/merged.fdata" -o "$work/rewritten" \
+    -reorder-blocks=ext-tsp -reorder-functions=hfsort+
+python3 tools/optimization-bench.py compare "$work/base" "$oracle" "$work/rewritten" \
+    --count 12 --unique 6 --runs 3
+```
+
+On x86_64 Linux, BOLT 19.1.7 produced two training files. The rewritten
+binary measured 48,983,664 bytes. Three parity runs passed, with median
+cold/warm wall times of 131/148 ms against 213/85 ms. This was a separate
+workload from PGO. BOLT reported relocation warnings and skipped some
+assembly functions. Release validation, real workloads and portability
+remain open. Keep the rewritten executable out of release artifacts.
 
 ## PERF-020 HTTP/3 and PERF-021 platform I/O
 

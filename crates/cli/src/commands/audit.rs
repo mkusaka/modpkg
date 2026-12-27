@@ -1,7 +1,7 @@
 //! Bulk reporting and in-range repairs from npm/cli lib/commands/audit.js.
 use modpkg_arborist::{
     Arborist,
-    audit_report::{AuditReport, threshold},
+    audit_report::{AuditOptions, AuditReport, threshold},
 };
 use serde_json::{Value, json};
 mod fix;
@@ -210,25 +210,23 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
 }
 
 fn query(cfg: &modpkg_config::Config, report: &AuditReport<'_>) -> Result<Value, String> {
-    let payload = report.prepare_bulk_data();
-    let bulk = if payload.is_empty() {
-        json!({})
-    } else {
-        if cfg.offline() {
-            return Err("ENOTCACHED: Cannot retrieve audit advisories in offline mode".into());
-        }
-        let registry = cfg
-            .get("audit-registry")
-            .or_else(|| cfg.get("registry"))
-            .ok_or("Invalid registry")?;
-        let endpoint = super::ping::endpoint(registry, "-/npm/v1/security/advisories/bulk")?;
-        let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-        let bytes = modpkg_npm_registry_fetch::post_json(endpoint.as_str(), cfg, &body)
-            .map_err(|e| format!("audit endpoint returned an error: {e}"))?;
-        serde_json::from_slice::<Value>(&bytes)
-            .map_err(|_| "EAUDIT: Invalid registry advisory response")?
-    };
-    Ok(bulk)
+    report
+        .request(|payload| {
+            if cfg.offline() {
+                return Err("ENOTCACHED: Cannot retrieve audit advisories in offline mode".into());
+            }
+            let registry = cfg
+                .get("audit-registry")
+                .or_else(|| cfg.get("registry"))
+                .ok_or("Invalid registry")?;
+            let endpoint = super::ping::endpoint(registry, "-/npm/v1/security/advisories/bulk")?;
+            let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+            let bytes = modpkg_npm_registry_fetch::post_json(endpoint.as_str(), cfg, &body)
+                .map_err(|e| format!("audit endpoint returned an error: {e}"))?;
+            serde_json::from_slice::<Value>(&bytes)
+                .map_err(|_| "EAUDIT: Invalid registry advisory response".to_owned())
+        })
+        .map(|result| result.unwrap_or_else(|| json!({})))
 }
 
 // Advisory failures are nonfatal during reification. Report a count only
@@ -237,13 +235,19 @@ pub(super) fn installation(
     cfg: &modpkg_config::Config,
     tree: &modpkg_arborist::Tree,
 ) -> Option<Value> {
-    if cfg.offline()
-        || cfg.get("audit") != Some("true")
-        || cfg.source("audit") == Some(modpkg_config::Source::Default)
-    {
+    let options = AuditOptions {
+        offline: cfg.offline(),
+        audit: Some(
+            cfg.get("audit") == Some("true")
+                && cfg.source("audit") != Some(modpkg_config::Source::Default),
+        ),
+        omit: cfg.get_all("omit"),
+        ..Default::default()
+    };
+    if !options.enabled() {
         return None;
     }
-    let report = AuditReport::new(tree, cfg.get_all("omit"));
+    let report = AuditReport::with_options(Some(tree), options);
     let bulk = query(cfg, &report).ok()?;
     let (data, _) = report.report(&bulk, 0).ok()?;
     Some(data["metadata"].clone())

@@ -275,14 +275,15 @@ offline install with scripts disabled and JSON output moved from 7.09 to
 
 See [compiler and runtime experiments](tools/optimization-bench.md) for
 PERF-017 through PERF-021. The allocator comparison did not justify a
-default change. Profile collection and relocatable binary preparation
-succeeded. Optimized PGO and BOLT comparisons, HTTP/3 and cross-platform
+default change. Linux development builds with PGO and BOLT passed
+the synthetic installation comparison, with slower warm medians in both
+runs. Release comparisons on independent projects, HTTP/3 and cross-platform
 I/O measurements remain open.
 
 ## Upstream inventory
 
 After the linked folder, registry, search, reify output and isolated mode batches the reviewed
-literal count is 3,322 of 4,727, leaving 1,405 unmapped.
+literal count is 3,339 of 4,727, leaving 1,388 unmapped.
 32 dynamic sites have 936 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

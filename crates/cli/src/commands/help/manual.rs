@@ -154,7 +154,7 @@ pub(super) fn show(topic: &str, section: Option<u8>, viewer: &str) -> Result<boo
     if viewer == "browser" {
         let url = page.html(&root)?;
         let cfg = modpkg_config::Config::load(Path::new(".")).map_err(|e| e.to_string())?;
-        if !super::super::fund::open(&cfg, &url)? {
+        if let Some(url) = crate::utils::open_url::open(&cfg, &url, true)? {
             println!("help available at the following URL\n{url}")
         }
     } else {

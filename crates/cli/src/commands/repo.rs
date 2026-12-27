@@ -1,9 +1,9 @@
-//! PackageUrlCommand plus npm/cli repo, docs and bugs. Print links as with --no-browser.
+//! PackageUrlCommand plus npm/cli repo, docs and bugs.
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
 use modpkg_pacote::registry::{packument, pick_options};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 use url::Url;
 
@@ -146,7 +146,7 @@ fn package_url(command: &str, mani: &Value) -> Result<String, String> {
     {
         return Err("Invalid URL".into());
     }
-    Ok(value.replace(' ', "%20"))
+    Ok(value)
 }
 
 pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
@@ -171,19 +171,21 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
     };
     let mut results = vec![];
     for pkg in packages {
-        let url = package_url(command, &pkg)?;
+        let Some(url) = crate::utils::open_url::open(&cfg, &package_url(command, &pkg)?, false)?
+        else {
+            continue;
+        };
         let name = pkg["name"].as_str().unwrap_or("undefined");
         let title = format!(
             "{} {command} available at the following URL",
             name.escape_default()
         );
-        if json {
-            results.push(json!({"title":title,"url":url}));
-        } else {
-            println!("{title}:\n{url}");
+        match crate::utils::open_url::message(&title, &url, json) {
+            Value::String(text) => println!("{text}"),
+            record => results.push(record),
         }
     }
-    if json {
+    if json && !results.is_empty() {
         println!(
             "{}",
             if results.len() == 1 {

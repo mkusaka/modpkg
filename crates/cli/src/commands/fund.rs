@@ -1,11 +1,11 @@
 //! npm/cli lib/commands/fund.js.
+use crate::utils::open_url;
 use modpkg_arborist::Arborist;
-use modpkg_config::{Config, Source};
 use modpkg_libnpmfund::{is_valid_funding, normalize_funding, read_tree_with_options};
 use modpkg_node_semver::SemVer;
 use modpkg_npm_package_arg::npa;
 use serde_json::{Value, json};
-use std::{path::Path, process::Command};
+
 mod display;
 
 fn sources(funding: &Value) -> Vec<&Value> {
@@ -22,41 +22,6 @@ fn printable(name: &str, pkg: &Value) -> String {
         .map(|v| format!("@{v}"))
         .unwrap_or_default();
     format!("{name}{version}").escape_default().to_string()
-}
-// Never execute a browser configured by the checked-out project. Pass the
-// validated URL as a single argument without interpreting a shell command.
-pub(super) fn open(cfg: &Config, url: &str) -> Result<bool, String> {
-    if cfg.get("no-browser") == Some("true")
-        || !matches!(
-            cfg.source("browser"),
-            Some(Source::Cli | Source::Environment)
-        )
-    {
-        return Ok(false);
-    }
-    let Some(browser) = cfg
-        .get("browser")
-        .filter(|v| !matches!(*v, "false" | "true" | ""))
-    else {
-        return Ok(false);
-    };
-    if !Path::new(browser).is_absolute() {
-        return Err("EUSAGE: --browser requires an absolute executable path".into());
-    }
-    #[cfg(windows)]
-    if !Path::new(browser)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    {
-        return Err("EUSAGE: --browser requires a Windows executable".into());
-    }
-    match Command::new(browser).arg(url).status() {
-        Ok(s) if s.success() => Ok(true),
-        Ok(s) if s.code() == Some(127) => Ok(false),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e.to_string()),
-        Ok(s) => Err(format!("Failed to open browser ({s})")),
-    }
 }
 pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
@@ -129,9 +94,14 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
                 .unwrap_or_else(|| "Funding".into());
             let title = format!("{prefix} available at the following URL");
             let url = source["url"].as_str().unwrap();
-            if selected.is_some() && open(&cfg, url)? {
-                return Ok(());
-            }
+            let url = if selected.is_some() {
+                let Some(encoded) = open_url::open(&cfg, url, false)? else {
+                    return Ok(());
+                };
+                encoded
+            } else {
+                url.to_owned()
+            };
             if json {
                 results.push(json!({"title":title,"url":url}));
             } else if selected.is_some() {

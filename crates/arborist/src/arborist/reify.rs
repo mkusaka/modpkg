@@ -1028,14 +1028,20 @@ impl Arborist {
         {
             tree.preflight_scripts(self, options)?;
         }
-        if incremental
-            && !self.linked
-            && self
-                .path
-                .join("node_modules/.store")
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-            && self.unchanged(&tree, options, &flags, &inert)
+        let linked_reuse = incremental
+            && self.linked
+            && self.frozen_locations.is_none()
+            && self.retained_links.is_empty()
+            && linked::current::reuse(self, &tree, options, &declared, &inert, &flags)?;
+        if linked_reuse
+            || (incremental
+                && !self.linked
+                && self
+                    .path
+                    .join("node_modules/.store")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                && self.unchanged(&tree, options, &flags, &inert))
         {
             if !inert.is_empty() {
                 for location in &inert {

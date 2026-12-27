@@ -1,4 +1,5 @@
 //! Materialize the linked plan without mutating the logical ideal tree.
+pub(super) mod current;
 use super::{io_error, workspace, Arborist, Error, Path, PathBuf, ReifyOptions, Tree, Value};
 use crate::arborist::{isolated_reifier::IsolatedTree, rebuild::Task};
 use serde_json::json;
@@ -18,7 +19,7 @@ pub(super) struct Layout<'a> {
 
 // Links must be relative to their final parent, including links between
 // siblings in .store. Never resolve through an existing installation.
-fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
+fn relative_target(location: &str, target: &str) -> PathBuf {
     let source = Path::new(location).parent().unwrap();
     let to = Path::new(target);
     let common = source
@@ -31,6 +32,11 @@ fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
         relative.push("..");
     }
     relative.extend(to.components().skip(common));
+    relative
+}
+
+fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
+    let relative = relative_target(location, target);
     let dest = stage.join(location);
     fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
     #[cfg(unix)]
@@ -41,6 +47,37 @@ fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
 }
 
 impl Layout<'_> {
+    // npm 12's synthetic isolated root also participates in the dependency
+    // rebuild queue under the explicit CLI override. Use only the same root
+    // manifest and events already authorized by root_script. Never link its
+    // bins here or synthesize an additional implicit node-gyp command.
+    fn owner_task(&self) -> Option<Task> {
+        if !self.arb.allow_all_scripts
+            || !self.options.run_root_scripts
+            || self.options.ignore_scripts
+        {
+            return None;
+        }
+        let mut manifest = self.tree.root()?.package.clone();
+        if !["preinstall", "install", "postinstall"]
+            .iter()
+            .any(|event| manifest["scripts"][event].is_string())
+        {
+            return None;
+        }
+        manifest["bin"] = Value::Null;
+        manifest["directories"] = Value::Null;
+        manifest["gypfile"] = false.into();
+        Some(Task {
+            location: String::new(),
+            path: self.arb.path.clone(),
+            manifest,
+            metadata: Value::Null,
+            flags: Default::default(),
+            link: false,
+        })
+    }
+
     fn hidden(&self, logical: &Value) -> Result<Value, Error> {
         let mut hidden = json!({"lockfileVersion":3,"requires":true,"packages":{}});
         let packages = &mut hidden["packages"];
@@ -242,6 +279,7 @@ impl Layout<'_> {
                     task.manifest["directories"] = Value::Null;
                 }
             }
+            installed.extend(self.owner_task());
             unreviewed = self
                 .tree
                 .build_queues(

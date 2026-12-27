@@ -58,6 +58,7 @@ mod utils {
     pub mod cmd_list;
     pub mod error_message;
     pub mod exit_handler;
+    pub mod open_url;
     pub mod queryable;
     pub mod reify_output;
     pub mod resolve_allow_scripts;

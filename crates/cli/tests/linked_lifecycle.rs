@@ -34,6 +34,7 @@ fn fixture() -> tempfile::TempDir {
         r#"
 const fs = require('node:fs')
 fs.writeFileSync('ran', process.cwd())
+fs.appendFileSync('runs', 'x')
 if (process.env.MOD_TEST_FAIL_LINKED) process.exit(9)
 "#,
     )
@@ -74,6 +75,13 @@ fn linked_scripts_run_inside_the_store_and_failure_restores_the_previous_tree() 
     let hidden = root.join("node_modules/.package-lock.json");
     let original = fs::read(&hidden).unwrap();
     fs::write(link.join("before"), "existing installation").unwrap();
+    // Change the requested archive so rollback is exercised during a real
+    // replacement. An unchanged linked package must skip its install hook.
+    fs::copy(root.join("demo-1.0.0.tgz"), root.join("other.tgz")).unwrap();
+    let pkg = root.join("package.json");
+    let mut next: Value = serde_json::from_slice(&fs::read(&pkg).unwrap()).unwrap();
+    next["dependencies"]["demo"] = "file:other.tgz".into();
+    fs::write(pkg, next.to_string()).unwrap();
     invoke(root, &opts, true);
     assert_eq!(fs::read(hidden).unwrap(), original);
     assert_eq!(
@@ -122,4 +130,151 @@ fn linked_ci_reports_store_paths_and_reinstall_is_quiet() {
         hidden
     );
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+}
+
+#[test]
+fn unchanged_store_keeps_build_outputs_while_missing_bins_trigger_repair() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let opts = [
+        "install",
+        "--offline",
+        "--no-audit",
+        "--no-fund",
+        "--install-strategy=linked",
+        "--dangerously-allow-all-scripts",
+    ];
+    let pkg = root.join("package.json");
+    let mut app: Value = serde_json::from_slice(&fs::read(&pkg).unwrap()).unwrap();
+    app["scripts"]["install"] = "node -e \"require('fs').appendFileSync('root-runs','x')\"".into();
+    fs::write(pkg, app.to_string()).unwrap();
+    invoke(root, &opts, false);
+    let link = root.join("node_modules/demo");
+    let hidden = root.join("node_modules/.package-lock.json");
+    let original = fs::read_to_string(&hidden).unwrap();
+    assert!(original.contains("\"integrity\""));
+    let marker = link.join("generated");
+    fs::write(&marker, "build output").unwrap();
+    for _ in 0..2 {
+        invoke(root, &opts, false);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "build output");
+        assert_eq!(fs::read_to_string(link.join("runs")).unwrap(), "x");
+        assert!(
+            !fs::read_to_string(&hidden)
+                .unwrap()
+                .contains("\"integrity\"")
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("root-runs")).unwrap(),
+        "xxxxxx"
+    );
+    let physical = link.canonicalize().unwrap();
+    for modules in [
+        root.join("node_modules"),
+        physical.parent().unwrap().to_owned(),
+    ] {
+        let bin = modules.join(".bin/demo");
+        fs::remove_file(&bin).unwrap();
+        invoke(root, &opts, false);
+        assert!(bin.exists());
+    }
+    fs::write(&marker, "ci must remove this").unwrap();
+    let mut ci = opts;
+    ci[0] = "ci";
+    invoke(root, &ci, false);
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_reuse_never_follows_replaced_store_or_package_links() {
+    use std::os::unix::fs::symlink;
+    let tmp = fixture();
+    let root = tmp.path();
+    let opts = [
+        "install",
+        "--offline",
+        "--ignore-scripts",
+        "--install-strategy=linked",
+    ];
+    invoke(root, &opts, false);
+    let modules = root.join("node_modules");
+    let link = modules.join("demo");
+    let outside = root.join("unrelated");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep"), "private data").unwrap();
+    fs::remove_file(&link).unwrap();
+    symlink(&outside, &link).unwrap();
+    invoke(root, &opts, false);
+    assert!(link.join("tool.js").is_file());
+    let store = modules.join(".store");
+    fs::remove_dir_all(&store).unwrap();
+    symlink(&outside, &store).unwrap();
+    invoke(root, &opts, false);
+    assert!(!store.is_symlink());
+    assert!(link.join("tool.js").is_file());
+    assert_eq!(
+        fs::read_to_string(outside.join("keep")).unwrap(),
+        "private data"
+    );
+}
+
+// Recorded with npm 12.2.3. The linked strategy includes a synthetic root
+// in the rebuild queue only when all scripts are explicitly enabled.
+#[test]
+fn linked_owner_rebuild_requires_explicit_script_override() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let events = [
+        "preinstall",
+        "install",
+        "postinstall",
+        "prepublish",
+        "preprepare",
+        "prepare",
+        "postprepare",
+    ];
+    let mut pkg = json!({"name":"app","version":"1.0.0","scripts":{}});
+    for event in events {
+        pkg["scripts"][event] = format!("echo {event} >> events").into();
+    }
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let file = root.join("events");
+    let normal = events.join(" ");
+    let doubled = "preinstall preinstall install postinstall install postinstall prepublish preprepare prepare postprepare";
+    for (cmd, strategy, enable, ignore, expected) in [
+        ("install", "linked", true, false, doubled),
+        ("install", "linked", true, false, doubled),
+        ("ci", "linked", true, false, doubled),
+        ("install", "linked", false, false, normal.as_str()),
+        ("install", "linked", true, true, ""),
+        ("install", "hoisted", true, false, normal.as_str()),
+    ] {
+        let mut args = vec![
+            cmd,
+            "--install-strategy",
+            strategy,
+            "--no-audit",
+            "--offline",
+            "--no-fund",
+        ];
+        if enable {
+            args.push("--dangerously-allow-all-scripts");
+        }
+        if ignore {
+            args.push("--ignore-scripts");
+        }
+        fs::write(&file, "").unwrap();
+        invoke(root, &args, false);
+        assert_eq!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            expected,
+            "{args:?}"
+        );
+    }
 }

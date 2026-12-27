@@ -48,7 +48,7 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ("completion", "", "Print the Bash completion script."),
     (
         "install",
-        "[package...] [--save-dev] [--save-exact] [--package-lock-only] [--offline] [--ignore-scripts] [--install-strategy hoisted|shallow|nested]\n  mod install -g <package> [--prefix path]",
+        "[package...] [--save-dev] [--save-exact] [--package-lock-only] [--offline] [--ignore-scripts] [--install-strategy hoisted|shallow|nested|linked]\n  mod install -g <package> [--prefix path]",
         "Install project dependencies or add packages. This can run scripts and update both manifest and lockfile.",
     ),
     (

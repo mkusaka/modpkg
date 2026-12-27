@@ -169,7 +169,17 @@ fn scripts(target: &str) -> [String; 3] {
 
 /// Select only links still pointing at the installed program.
 pub fn owned_paths(path: &Path, pkg: &serde_json::Value) -> io::Result<Vec<PathBuf>> {
-    let dir = super::bin_target(path, true)?;
+    owned_bins(path, pkg, true)
+}
+
+/// Check local .bin owners using the same relative paths and shim templates
+/// used at link creation. Callers must first validate the parent directories.
+pub fn owned_local_paths(path: &Path, pkg: &serde_json::Value) -> io::Result<Vec<PathBuf>> {
+    owned_bins(path, pkg, false)
+}
+
+fn owned_bins(path: &Path, pkg: &serde_json::Value, top: bool) -> io::Result<Vec<PathBuf>> {
+    let dir = super::bin_target(path, top)?;
     if dir.is_symlink() {
         return Err(io::Error::other("Unexpected bin symlink"));
     }

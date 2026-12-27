@@ -556,9 +556,12 @@ pub(super) fn reify_selected(
                     .is_some_and(|locations| locations.contains(loc))
         };
         if strategy(cfg)? == modpkg_arborist::InstallStrategy::Linked {
+            // Store keys include absolute file: paths. Use the same base
+            // as the physical reifier, including Windows verbatim prefixes.
+            let base = cwd.canonicalize().map_err(|e| e.to_string())?;
             let plan = tree
                 .isolated_tree_at(
-                    &cwd,
+                    &base,
                     options.omit,
                     inert.as_ref().unwrap_or(&Default::default()),
                 )

@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/audit-report.js", 101, "get advisory about node not in tree", "tests/audit_report.rs::unrelated_older_response_records_are_ignored"],
+  ["arborist", "test/audit-report.js", 287, "audit disabled by config", "tests/audit_report.rs::disabled_by_config"],
+  ["arborist", "test/audit-report.js", 307, "audit disabled by offline mode", "tests/audit_report.rs::offline_mode"],
+  ["arborist", "test/audit-report.js", 357, "get default opts when loaded without opts", "tests/audit_report.rs::defaults_without_tree"],
+  ["arborist", "test/audit-report.js", 415, "audit when tree is empty", "tests/audit_report.rs::empty_tree"],
+  ["arborist", "test/audit-report.js", 425, "audit when bulk report does not have anything in it", "tests/audit_report.rs::omitted_all_packages"],
+  ["arborist", "test/audit-report.js", 526, "linked local package should not be audited against the registry", "tests/audit_report.rs::no_linked_package_data"]
+]

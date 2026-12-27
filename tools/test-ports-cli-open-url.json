@@ -1,0 +1,12 @@
+[
+  ["cli", "test/lib/utils/open-url.js", 205, "opens a url", "src/utils/open_url.rs::opens_url"],
+  ["cli", "test/lib/utils/open-url.js", 213, "returns error for non-https url", "src/utils/open_url.rs::invalid_protocols"],
+  ["cli", "test/lib/utils/open-url.js", 225, "returns error for file url", "src/utils/open_url.rs::invalid_protocols"],
+  ["cli", "test/lib/utils/open-url.js", 237, "file url allowed if explicitly asked for", "src/utils/open_url.rs::explicit_manual"],
+  ["cli", "test/lib/utils/open-url.js", 245, "returns error for non-parseable url", "src/utils/open_url.rs::invalid_protocols"],
+  ["cli", "test/lib/utils/open-url.js", 257, "encodes non-URL-safe characters in url provided", "src/utils/open_url.rs::encode_before_launch"],
+  ["cli", "test/lib/utils/open-url.js", 275, "prints where to go when browser is disabled", "src/utils/open_url.rs::disabled"],
+  ["cli", "test/lib/utils/open-url.js", 283, "prints where to go when browser is disabled and json is enabled", "src/utils/open_url.rs::disabled"],
+  ["cli", "test/lib/utils/open-url.js", 291, "prints where to go when given browser does not exist", "src/utils/open_url.rs::missing_command"],
+  ["cli", "test/lib/utils/open-url.js", 304, "handles unknown opener error", "src/utils/open_url.rs::failed_opener"]
+]
