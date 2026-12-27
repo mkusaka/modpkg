@@ -196,3 +196,33 @@ fn preserve_exact_ranges() {
 fn preserve_exact_ranges_missing_actual() {
     exact(false);
 }
+
+#[test]
+fn exact_pin_only_protects_its_own_provider() {
+    for (pin, expected) in [("1.1.1", "^1.0.4"), ("1.0.4", "^1.1.1")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"host","dependencies":{"abbrev":"^1.0.4","consumer":"1.0.0"}});
+        write_package(root, &pkg);
+        let registry = Registry::start(
+            &json!({"registry":[
+                {"name":"abbrev","version":"1.1.1"},
+                {"name":"abbrev","version":"1.0.4"},
+                {"name":"consumer","version":"1.0.0","dependencies":{"abbrev":pin}}
+            ]}),
+            false,
+        );
+        run(root, &registry, &["update", "--save"]);
+        let pkgs = &read(root.join("package-lock.json"))["packages"];
+        assert_eq!(pkgs["node_modules/abbrev"]["version"], "1.1.1");
+        assert_eq!(pkgs["node_modules/consumer"]["dependencies"]["abbrev"], pin);
+        let nested = pkgs.get("node_modules/consumer/node_modules/abbrev");
+        assert_eq!(
+            nested.and_then(|p| p["version"].as_str()),
+            (pin == "1.0.4").then_some(pin)
+        );
+        assert_eq!(pkgs[""]["dependencies"]["abbrev"], expected);
+        let host = read(root.join("package.json"));
+        assert_eq!(host["dependencies"]["abbrev"], expected);
+    }
+}

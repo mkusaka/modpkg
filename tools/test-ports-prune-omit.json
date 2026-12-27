@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/pruner.js", 58, "prune with actual tree omit dev", "tests/pruner.rs::omit_dev_from_actual"],
+  ["arborist", "test/arborist/pruner.js", 131, "prune workspaces", "tests/pruner.rs::prune_workspaces"]
+]

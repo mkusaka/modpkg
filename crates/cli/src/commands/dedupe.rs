@@ -15,14 +15,9 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     }) {
         return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
     }
-    let dry = find || args.iter().any(|a| a == "--dry-run");
-    let lock_only = args.iter().any(|a| a == "--package-lock-only");
-    let rest: Vec<_> = args
-        .iter()
-        .filter(|a| !matches!(a.as_str(), "--dry-run" | "--package-lock-only"))
-        .cloned()
-        .collect();
-    let cfg = ci::config(&rest)?;
+    let cfg = ci::config(args)?;
+    let lock_only = cfg.get("package-lock-only") == Some("true");
+    let dry = find || cfg.get("dry-run") == Some("true");
     if cfg.get("global") == Some("true") {
         return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
     }

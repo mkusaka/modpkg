@@ -165,32 +165,38 @@ fn removed_linked_updated() {
     removed_workspace("linked", true);
 }
 
-// npm 12.2.3 also rewrites unselected manifests on some update-all paths.
-// Keep explicit user selection authoritative for writes, including --save.
+// Save scope follows incoming edges of the hoisted provider even when
+// installation itself is filtered.
 #[test]
-fn filtered_update_changes_only_selected_manifest() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    let manifest = json!({"name":"host","dependencies":{"abbrev":"^1.0.4"},"workspaces":["a","b"]});
-    write_package(root, &manifest);
-    for name in ["a", "b"] {
-        write_package(
-            &root.join(name),
-            &json!({"name":name,"version":"1.0.0","dependencies":{"abbrev":"^1.0.4"}}),
-        );
-    }
+fn filtered_update_saves_shared_ranges() {
     let registry = Registry::start(
         &json!({"registry":[{"name":"abbrev","version":"1.1.1"}]}),
         false,
     );
-    run(root, Some(&registry), &["update", "--save", "-w", "a"]);
-    assert_eq!(read(root.join("package.json")), manifest);
-    assert_eq!(
-        read(root.join("b/package.json"))["dependencies"]["abbrev"],
-        "^1.0.4"
-    );
-    assert_eq!(
-        read(root.join("a/package.json"))["dependencies"]["abbrev"],
-        "^1.1.1"
-    );
+    for named in [false, true] {
+        for flags in [&["-w", "a"][..], &["--no-workspaces"][..]] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let mut host = json!({"dependencies":{"abbrev":"^1.0.4"},"workspaces":["a","b"]});
+            if named {
+                host["name"] = json!("host");
+            }
+            write_package(root, &host);
+            for name in ["a", "b"] {
+                let pkg = json!({
+                    "name":name,"version":"1.0.0","dependencies":{"abbrev":"^1.0.4"}
+                });
+                write_package(&root.join(name), &pkg);
+            }
+            let args = [&["update", "--save"][..], flags].concat();
+            run(root, Some(&registry), &args);
+            let lock = read(root.join("package-lock.json"));
+            for loc in ["", "a", "b"] {
+                let pkg = read(root.join(loc).join("package.json"));
+                let deps = &lock["packages"][loc]["dependencies"];
+                assert_eq!(pkg["dependencies"]["abbrev"], "^1.1.1", "{loc}");
+                assert_eq!(deps["abbrev"], "^1.1.1", "{loc}");
+            }
+        }
+    }
 }

@@ -3,7 +3,22 @@ use modpkg_arborist::Arborist;
 use modpkg_package_json::PackageJson;
 use std::path::Path;
 pub fn prune(args: &[String], json: bool) -> Result<(), String> {
-    let cfg = super::ci::config(args)?;
+    let enabled = super::workspaces::enabled(args);
+    let flags: Vec<_> = args
+        .iter()
+        .filter(|arg| {
+            !matches!(
+                arg.as_str(),
+                "--no-workspaces"
+                    | "--workspaces=false"
+                    | "--workspaces"
+                    | "--workspaces=true"
+                    | "-ws"
+            )
+        })
+        .cloned()
+        .collect();
+    let cfg = super::ci::config(&flags)?;
     let dry_run = cfg.get("dry-run") == Some("true");
     let pkg = PackageJson::load(Path::new("."))?;
     for field in [
@@ -21,7 +36,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let removed = Arborist::new(".")
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"))
         .with_save(cfg.get("save") != Some("false") && cfg.get("package-lock") != Some("false"))
-        .prune(super::ci::options(&cfg, false), dry_run)
+        .prune_with_workspaces(super::ci::options(&cfg, false), dry_run, enabled)
         .map_err(|e| e.to_string())?;
     if json {
         println!(

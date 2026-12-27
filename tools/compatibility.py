@@ -307,9 +307,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     expected = repair(Path(d) / "npm-repair", oracle, registry)
     found = repair(Path(d) / "mod-repair", [binary], registry)
     assert found == expected, (found, expected)
-    for label, command in [("npm", oracle), ("mod", [binary])]:
-        ranges = filtered_update(Path(d) / (label + "-filtered"), command, registry)
-        print("Filtered update ranges", label, ranges, flush=True)
+    expected = filtered_update(Path(d) / "npm-filtered", oracle, registry)
+    found = filtered_update(Path(d) / "mod-filtered", [binary], registry)
+    assert found == expected, (found, expected)
+    print("Matched npm workspace ranges for all four filtered updates")
     for label, command in [("npm", oracle), ("mod", [binary])]:
         project = Path(d) / (label + "-omit-resolved")
         project.mkdir()

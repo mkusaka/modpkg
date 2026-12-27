@@ -236,15 +236,7 @@ impl Selection {
             .workspace_prefix
             .as_ref()
             .is_none_or(|root| self.targets.iter().any(|(_, path)| path == root));
-        let enabled = args
-            .iter()
-            .rev()
-            .find_map(|arg| match arg.as_str() {
-                "--no-workspaces" | "--workspaces=false" => Some(false),
-                "--workspaces" | "--workspaces=true" | "-ws" => Some(true),
-                _ => None,
-            })
-            .unwrap_or(true);
+        let enabled = enabled(args);
         Scope {
             names,
             include_root,
@@ -397,3 +389,14 @@ mod arborist_cmd {
 
 #[cfg(test)]
 mod upstream;
+
+pub(super) fn enabled(args: &[String]) -> bool {
+    args.iter()
+        .rev()
+        .find_map(|arg| match arg.as_str() {
+            "--no-workspaces" | "--workspaces=false" => Some(false),
+            "--workspaces" | "--workspaces=true" | "-ws" => Some(true),
+            _ => None,
+        })
+        .unwrap_or(true)
+}

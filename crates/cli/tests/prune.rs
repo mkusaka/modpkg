@@ -36,6 +36,27 @@ fn dedupe_and_preview() {
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let file = root.join("package-lock.json");
     fs::write(&file, lock.to_string()).unwrap();
+    let original = fs::read(&file).unwrap();
+    for (name, flag) in [
+        ("dedupe", Some("--dry-run=true")),
+        ("dedupe", None),
+        ("find-dupes", Some("--no-dry-run")),
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.args([name, "--json", "--package-lock-only"]);
+        if let Some(arg) = flag {
+            cmd.arg(arg);
+        } else {
+            cmd.env("npm_config_dry_run", "true");
+        }
+        let result = cmd.current_dir(root).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["removed"],
+            1
+        );
+        assert_eq!(fs::read(&file).unwrap(), original);
+    }
     for cmd in ["find-dupes", "dedupe"] {
         let result = Command::new(env!("CARGO_BIN_EXE_mod"))
             .args([cmd, "--json", "--package-lock-only"])

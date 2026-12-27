@@ -68,11 +68,10 @@ compares each package to the integrity-verified archive and checks the
 installed layout under the execution lease. Changed files force a fresh
 install. Windows checks each executable shim against the bin-links templates.
 
-Known update difference: on an unnamed workspace root, npm 12.2.3 can
-rewrite unselected dependency ranges with `update --save -w a` or
-`update --save --no-workspaces`. The current implementation preserves
-unselected manifests. The unfiltered workspace update tests do not
-establish parity for that case.
+The filtered update check runs both named and unnamed workspace roots
+with `update --save -w a` and `update --save --no-workspaces`. It compares
+each manifest and lock range against npm. Shared root providers can affect
+unselected owners. An exact incoming pin protects only its own provider.
 
 ## Compatibility backlog
 
@@ -297,8 +296,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,905 of 4,730, leaving 825 unmapped.
-163 dynamic sites have 1,289 reviewed cases tracked separately. The
+literal count is 3,907 of 4,730, leaving 823 unmapped.
+169 dynamic sites have 1,972 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 23 exercise direct assertions,
 4 are helpers and 5 await review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
@@ -348,3 +347,8 @@ execute these modules. Registry mutation tests for stage use disposable
 loopback servers and exclude production authentication. The Rust command
 parser checks npmrc keys for commands using the shared option parser and
 installation configuration. Other command-specific parsers still need review.
+
+Pruning an ordinary registry tree can recover an absent public lock before
+omitting development dependencies. A fully pruned installation gets an empty
+hidden lock. Partial trees still need hidden lock regeneration. Windows bin
+cleanup preserves unrelated files, including foreign plain .cmd files.

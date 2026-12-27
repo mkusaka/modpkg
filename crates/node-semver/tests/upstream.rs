@@ -15,7 +15,17 @@ fn comparisons() {
     ] {
         for &(a, b, m) in pairs {
             let parse = |v| SemVer::parse_with(v, options(m)).unwrap();
-            assert_eq!(parse(a).cmp(&parse(b)), order, "{a} {b}");
+            let left = parse(a);
+            let right = parse(b);
+            assert_eq!(left.cmp(&right), order, "{a} {b}");
+            assert_eq!(right.cmp(&left), order.reverse());
+            assert_eq!(left.cmp(&parse(b)), order);
+            assert_eq!(right.cmp(&parse(a)), order.reverse());
+            assert_eq!(left.cmp(&parse(a)), Ordering::Equal);
+            assert_eq!(right.cmp(&parse(b)), Ordering::Equal);
+            if order == Ordering::Equal {
+                assert_eq!(left.compare_pre(&right), Ordering::Equal);
+            }
         }
     }
 }

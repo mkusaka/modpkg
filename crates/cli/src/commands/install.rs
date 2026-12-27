@@ -157,11 +157,44 @@ fn save_dep_with_raw(
 
 // npm update defaults to saving only the lock. Explicit --save also
 // narrows registry ranges on the selected root or workspace.
+// Upstream retrieveUpdatedNodes uses the entire ideal tree. Compute the
+// provider set before editing any ranges, including for --save-exact.
+fn updated_providers(
+    tree: &modpkg_arborist::Tree,
+    names: Option<&[String]>,
+) -> std::collections::HashSet<String> {
+    let mut providers = std::collections::HashSet::new();
+    for (loc, node) in tree.inventory.iter() {
+        if node.target.is_some()
+            || loc != format!("node_modules/{}", node.name)
+            || names.is_some_and(|names| !names.contains(&node.name))
+        {
+            continue;
+        }
+        let Some(version) = node.version.as_deref() else {
+            continue;
+        };
+        let pinned = node.edges_in.iter().any(|(from, key)| {
+            tree.inventory
+                .get(from)
+                .and_then(|owner| owner.edges_out.get(key))
+                .is_some_and(|edge| {
+                    modpkg_node_semver::subset_with(&edge.spec, version, Default::default())
+                        .unwrap_or(false)
+                })
+        });
+        if !pinned {
+            providers.insert(loc.to_owned());
+        }
+    }
+    providers
+}
+
 fn save_updates(
     tree: &mut modpkg_arborist::Tree,
     location: &str,
     pkg: &mut modpkg_package_json::PackageJson,
-    names: &[String],
+    providers: &std::collections::HashSet<String>,
     prefix: &str,
 ) -> bool {
     use modpkg_arborist::EdgeType;
@@ -174,7 +207,9 @@ fn save_updates(
         include_prerelease: false,
     };
     for edge in node.edges_out.values_mut() {
-        if !names.contains(&edge.name) || edge.override_key.is_some() {
+        if edge.override_key.is_some()
+            || edge.to.as_ref().is_none_or(|to| !providers.contains(to))
+        {
             continue;
         }
         let section = match edge.kind {
@@ -877,13 +912,40 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         return reify(&cfg, Some(ideal), run_root, cmd).map(drop);
     }
+    if save_update {
+        // Updating selected workspaces limits resolution. Shared hoisted
+        // providers can still have top-level consumers outside the filter.
+        for dir in std::iter::once(&project).chain(members.values()) {
+            let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+            let location = dir
+                .strip_prefix(&project)
+                .map_err(|_| "EWORKSPACES: outside project")?
+                .to_str()
+                .ok_or("Invalid workspace path")?
+                .replace('\\', "/");
+            if update_targets.iter().any(|(loc, _)| loc == &location) {
+                continue;
+            }
+            let pkg = modpkg_package_json::PackageJson::load(&dir)?;
+            update_targets.push((location, pkg));
+        }
+    }
+    let providers = if save_update {
+        let named = (!specs.is_empty()).then_some(updates.as_slice());
+        updated_providers(&ideal, named)
+    } else {
+        Default::default()
+    };
     for (location, mut pkg) in update_targets {
         let prefix = if exact {
             ""
         } else {
             cfg.get("save-prefix").unwrap_or("^")
         };
-        if save_updates(&mut ideal, &location, &mut pkg, &updates, prefix) {
+        if save_updates(&mut ideal, &location, &mut pkg, &providers, prefix) {
+            ideal
+                .stage_workspace_ranges(&project, &location, &pkg.content)
+                .map_err(|e| e.to_string())?;
             edits.push((pkg.filename.clone(), pkg.render()?));
         }
     }

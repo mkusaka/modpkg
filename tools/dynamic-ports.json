@@ -3790,5 +3790,119 @@
         "rust": "tests/index.rs::default_directory_and_silent"
       }
     ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/classes/semver.js",
+    "line": 27,
+    "expression": "`${v0} ${v1}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparisons",
+    "rust": "tests/upstream.rs::comparisons"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/classes/semver.js",
+    "line": 42,
+    "expression": "`${v0} ${v1} ${loose}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "equality",
+    "rust": "tests/upstream.rs::comparisons"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/integration/comparator-normalization.js",
+    "line": 51,
+    "expression": "`${JSON.stringify(input)} ${JSON.stringify(opts)}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparator-normalization",
+    "rust": "tests/integration.rs::comparator_normalization"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/integration/comparator-normalization.js",
+    "line": 94,
+    "expression": "JSON.stringify(input)",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "cases": [
+      {
+        "name": "\">=\\t1.2.3 <\\n2.0.0\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\">= 1.2 < 2\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\"~ 1.2 >= 1.2.3\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\"^ 0.2.3 < 0.3.0\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\"<= 0.x\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\"> *\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\">= 2 < 1\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\">= 1.x <= 2.X\"",
+        "rust": "tests/integration.rs::release_bounds"
+      },
+      {
+        "name": "\"1.2.3+build - 2.0.0+build\"",
+        "rust": "tests/integration.rs::release_bounds"
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/integration/comparator-normalization.js",
+    "line": 114,
+    "expression": "`${JSON.stringify(input)} ${JSON.stringify(opts)}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "comparator-normalization",
+    "rust": "tests/integration.rs::malformed_boundaries"
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/integration/comparator-normalization.js",
+    "line": 140,
+    "expression": "`${JSON.stringify(input)} ${JSON.stringify(opts)}`",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "cases": [
+      {
+        "name": "\"1.2.3-dev || 1.2.3-dev= x\" {\"loose\":true,\"includePrerelease\":false}",
+        "rust": "tests/integration.rs::loose_alternatives"
+      },
+      {
+        "name": "\"1.2.3-dev= 1 || 2.0.0\" {\"loose\":true,\"includePrerelease\":false}",
+        "rust": "tests/integration.rs::loose_alternatives"
+      },
+      {
+        "name": "\"1.2.3 || 1.2.3= x\" {\"loose\":true,\"includePrerelease\":false}",
+        "rust": "tests/integration.rs::loose_alternatives"
+      },
+      {
+        "name": "\"1.2.3-dev || 1.2.3-dev= x\" {\"loose\":true,\"includePrerelease\":true}",
+        "rust": "tests/integration.rs::loose_alternatives"
+      },
+      {
+        "name": "\"1.2.3-dev= 1 || 2.0.0\" {\"loose\":true,\"includePrerelease\":true}",
+        "rust": "tests/integration.rs::loose_alternatives"
+      },
+      {
+        "name": "\"1.2.3 || 1.2.3= x\" {\"loose\":true,\"includePrerelease\":true}",
+        "rust": "tests/integration.rs::loose_alternatives"
+      }
+    ]
   }
 ]

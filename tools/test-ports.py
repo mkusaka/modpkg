@@ -88,6 +88,22 @@ def dynamic_mappings():
                 raise ValueError("Missing or unexpected reify output snapshots")
             cases = [{"name": "", "inputs": [row[k] for k in fields], "rust": group["rust"]}
                      for row in rows]
+        elif group.get("matrix") == "comparator-normalization":
+            if key[:2] != ("node-semver", "test/integration/comparator-normalization.js") or "cases" in group:
+                raise ValueError(f"Invalid comparator registration: {key}")
+            flags = (False, True)
+            if key[2] == 51:
+                names = ("", "dev", "v", "vv", "1.dev", "dev.1", "beta.1", "preview")
+                builds = ("", "+build", "+build.1")
+                spaces = (" ", "  ", "\t", "\n", "\u00a0", "\ufeff")
+                rows = itertools.product(names, builds, spaces, flags, flags)
+            elif key[2] == 114:
+                inputs = ("1.2.3-dev= 1", "1.2.3-v= x", "1.2.3-1.dev= 2.0.0",
+                          "1.2.3-dev+build= 1", "1.2.3= 1", "1.2.3-beta.1= 1")
+                rows = itertools.product(inputs, flags, flags)
+            else:
+                raise ValueError(f"Unexpected comparator site: {key}")
+            cases = [{"name": "", "inputs": list(row), "rust": group["rust"]} for row in rows]
         elif "matrix" in group:
             if "cases" in group or group["crate"] != "node-semver":
                 raise ValueError(f"Invalid matrix registration: {key}")

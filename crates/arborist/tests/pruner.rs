@@ -116,3 +116,134 @@ fn prune_optional_peer() {
     expected["packages"].as_object_mut().unwrap().remove(peer);
     assert_eq!(saved, expected);
 }
+
+fn write(dir: &std::path::Path, pkg: Value) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+}
+
+#[test]
+fn omit_dev_from_actual() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    let host = json!({
+        "name":"prune-actual","version":"1.0.0","devDependencies":{"once":"^1.4.0"}
+    });
+    write(root, host.clone());
+    write(
+        &modules.join("abbrev"),
+        json!({"name":"abbrev","version":"1.1.1"}),
+    );
+    write(
+        &modules.join("once"),
+        json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}}),
+    );
+    write(
+        &modules.join("wrappy"),
+        json!({"name":"wrappy","version":"1.0.2"}),
+    );
+    let mut options = ReifyOptions::default();
+    options.omit.dev = true;
+    let arb = Arborist::new(root);
+    let removed = arb.prune(options, false).unwrap();
+    assert_eq!(removed.len(), 3);
+    let saved = fs::read(root.join("package-lock.json")).unwrap();
+    let lock: Value = serde_json::from_slice(&saved).unwrap();
+    let expected = json!({
+        "lockfileVersion":3,"name":"prune-actual","version":"1.0.0","requires":true,
+        "packages":{
+            "":host,
+            "node_modules/once":{"version":"1.4.0","dependencies":{"wrappy":"1"},"dev":true},
+            "node_modules/wrappy":{"version":"1.0.2","dev":true}
+        }
+    });
+    assert_eq!(lock, expected);
+    let actual = arb.load_actual().unwrap();
+    assert_eq!(actual.inventory.iter().len(), 1);
+    assert!(actual.root().unwrap().edges_out["once"].missing());
+}
+
+#[test]
+fn prune_omit_dev_with_bins() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let modules = root.join("node_modules");
+    let yes = modules.join("yes");
+    let host = json!({
+        "name":"prune-dev-bins","version":"1.0.0","devDependencies":{"yes":"^1.0.0"}
+    });
+    write(root, host);
+    let pkg = json!({"name":"yes","version":"1.1.1","bin":{"yes":"yes.js"}});
+    write(&yes, pkg.clone());
+    fs::write(yes.join("yes.js"), "#!/usr/bin/env node\n").unwrap();
+    let links = modpkg_bin_links::BinLinks::default()
+        .link(&yes, &pkg, false, false, false)
+        .unwrap();
+    let arb = Arborist::new(root);
+    let mut opts = ReifyOptions::default();
+    opts.omit.dev = true;
+    arb.prune(opts, true).unwrap();
+    assert!(!links.is_empty());
+    for link in &links {
+        assert!(link.symlink_metadata().is_ok());
+    }
+    assert_eq!(arb.prune(opts, false).unwrap(), ["node_modules/yes"]);
+    let mut names: Vec<_> = fs::read_dir(&modules)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".bin", ".package-lock.json"]);
+    let data = fs::read(modules.join(".package-lock.json")).unwrap();
+    let hidden: Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(hidden["packages"], json!({}));
+    assert!(!yes.exists());
+    for link in links {
+        let error = link.symlink_metadata().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+}
+
+#[test]
+fn prune_workspaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let host = json!({
+        "name":"prune-workspaces","version":"1.0.0","workspaces":["packages/a","packages/b"],
+        "dependencies":{"qs":"","derp":""}
+    });
+    write(root, host);
+    let modules = root.join("node_modules");
+    for name in ["a", "b", "once", "wrappy", "qs", "derp"] {
+        let mut pkg = json!({"name":name,"version":"1.2.3"});
+        match name {
+            "a" => pkg["dependencies"] = json!({"once":""}),
+            "once" => pkg["dependencies"] = json!({"wrappy":"","derp":""}),
+            "derp" => pkg["version"] = "90.2.11".into(),
+            _ => {}
+        }
+        if matches!(name, "a" | "b") {
+            write(&root.join("packages").join(name), pkg.clone());
+        }
+        write(&modules.join(name), pkg);
+    }
+    let arb = Arborist::new(root);
+    let opts = ReifyOptions::default();
+    let preview = arb.prune_with_workspaces(opts, true, false).unwrap();
+    assert_eq!(preview.len(), 4);
+    assert!(modules.join("once").exists());
+    let removed = arb.prune_with_workspaces(opts, false, false).unwrap();
+    assert_eq!(removed, preview);
+    for name in ["a", "b", "once", "wrappy"] {
+        assert!(!modules.join(name).exists(), "{name}");
+    }
+    for name in [
+        "node_modules/qs",
+        "node_modules/derp",
+        "packages/a",
+        "packages/b",
+    ] {
+        assert!(root.join(name).join("package.json").is_file(), "{name}");
+    }
+}

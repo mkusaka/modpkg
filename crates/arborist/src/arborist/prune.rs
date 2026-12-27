@@ -31,7 +31,52 @@ impl Arborist {
             return Ok(None);
         }
         let mut editor = LockfileEditor::load(root)?;
-        if !editor.loaded_from_disk || !matches!(editor.original_version, Some(2 | 3)) {
+        if !editor.loaded_from_disk {
+            // Never replace an unreadable lock or infer source provenance
+            // from package-supplied metadata in an installed directory.
+            if editor.filename.try_exists().map_err(io_error)? {
+                return Ok(None);
+            }
+            let flags = actual.calc_dep_flags(Flags::default());
+            for (loc, node) in actual.inventory.iter() {
+                if flags[loc].extraneous {
+                    continue;
+                }
+                if !node.errors.is_empty()
+                    || node.edges_out.values().any(|edge| {
+                        (!edge.optional() && edge.missing())
+                            || !modpkg_npm_package_arg::resolve(
+                                Some(&edge.name),
+                                &edge.raw_spec,
+                                root,
+                            )
+                            .is_ok_and(|spec| spec.registry == Some(true))
+                    })
+                {
+                    return Ok(None);
+                }
+                let mut clean = node.clone();
+                if let Some(pkg) = clean.package.as_object_mut() {
+                    for key in [
+                        "resolved",
+                        "_resolved",
+                        "integrity",
+                        "_integrity",
+                        "inBundle",
+                        "patched",
+                        "packageExtensionsApplied",
+                        "packageExtensionsHash",
+                        "npmExtensionApplied",
+                        "npmExtensionHash",
+                    ] {
+                        pkg.shift_remove(key);
+                    }
+                }
+                editor.add(&clean, flags[loc])?;
+            }
+            return Ok(Some(editor));
+        }
+        if !matches!(editor.original_version, Some(2 | 3)) {
             return Ok(None);
         }
         let lock = crate::Shrinkwrap::from_json(editor.data().clone())?;
@@ -58,13 +103,26 @@ impl Arborist {
     /// Only operate on actual entries under the root node_modules. Linked source
     /// trees can be inspected, but are never themselves removal targets.
     pub fn prune(&self, options: ReifyOptions, dry_run: bool) -> Result<Vec<String>, Error> {
+        self.prune_with_workspaces(options, dry_run, true)
+    }
+
+    pub fn prune_with_workspaces(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        enabled: bool,
+    ) -> Result<Vec<String>, Error> {
         let tree = self.load_actual()?;
+        let retained = (!enabled).then(|| tree.non_workspace_closure());
         let root = self.path.canonicalize().map_err(io_error)?;
         let flags = tree.calc_dep_flags(Flags::default());
         let mut removals = Vec::new();
         for (loc, node) in tree.inventory.iter() {
             let f = flags[loc];
-            if !f.extraneous && !f.should_omit(options.omit) {
+            if !f.extraneous
+                && !f.should_omit(options.omit)
+                && retained.as_ref().is_none_or(|set| set.contains(loc))
+            {
                 if let Some(err) = node.errors.first() {
                     return Err(err.clone());
                 }
@@ -85,7 +143,11 @@ impl Arborist {
         if dry_run {
             return Ok(removals);
         }
-        let lock = self.prune_lock(&root, &tree)?;
+        let lock = if removals.is_empty() && !root.join("package-lock.json").is_file() {
+            None
+        } else {
+            self.prune_lock(&root, &tree)?
+        };
         if removals.is_empty() {
             if let Some(editor) = lock {
                 editor.save(None, None)?;
@@ -94,6 +156,7 @@ impl Arborist {
         }
         let mut targets = HashSet::new();
         let mut bin_dirs = HashSet::new();
+        let mut paths = Vec::new();
         for loc in &removals {
             let path = root.join(loc);
             if path.ancestors().skip(1).any(|p| targets.contains(p)) {
@@ -105,12 +168,17 @@ impl Arborist {
             } else {
                 parent.parent().unwrap()
             };
-            bin_dirs.insert(modules.join(".bin"));
+            let bins = modules.join(".bin");
+            if bins.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                let node = tree.inventory.get(loc).expect("removal from inventory");
+                let owned = modpkg_bin_links::owned_local_paths(&path, &node.package);
+                paths.extend(owned.map_err(io_error)?);
+            }
+            bin_dirs.insert(bins);
             targets.insert(path);
         }
 
         // Remove only symlinks which point inside the packages being removed.
-        let mut paths = Vec::new();
         for dir in bin_dirs {
             if !dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
                 continue;
@@ -127,24 +195,71 @@ impl Arborist {
                 }
             }
         }
+        paths.sort();
+        paths.dedup();
         let hidden = root.join("node_modules/.package-lock.json");
-        if hidden.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            paths.push(hidden);
-        }
+        let cacheable = match hidden.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {
+                paths.push(hidden);
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            _ => false,
+        };
+        let cache = if cacheable && tree.inventory.iter().len() == removals.len() + 1 {
+            let inert = removals.iter().cloned().collect();
+            let data = tree.hidden_lockfile_for(&flags, &inert)?;
+            let reference = fs::read(root.join("package.json")).map_err(io_error)?;
+            Some((data, reference))
+        } else {
+            None
+        };
         paths.extend(targets);
-        retire(&root, &paths, lock.as_ref())?;
+        retire(&root, &paths, lock.as_ref(), cache)?;
         Ok(removals)
     }
 }
 
-fn retire(root: &Path, paths: &[PathBuf], lock: Option<&LockfileEditor>) -> Result<(), Error> {
+impl Tree {
+    // Keep shared providers reached from the root without passing through a
+    // workspace, independently of the original tree's omission flags.
+    fn non_workspace_closure(&self) -> HashSet<&str> {
+        let mut keep = HashSet::new();
+        let mut todo = vec![""];
+        while let Some(loc) = todo.pop() {
+            let Some(node) = self.inventory.get(loc) else {
+                continue;
+            };
+            if self.is_workspace(node) || !keep.insert(loc) {
+                continue;
+            }
+            todo.extend(node.target.as_deref());
+            todo.extend(node.edges_out.values().filter_map(|e| e.to.as_deref()));
+        }
+        keep
+    }
+}
+
+fn retire(
+    root: &Path,
+    paths: &[PathBuf],
+    lock: Option<&LockfileEditor>,
+    cache: Option<(serde_json::Value, Vec<u8>)>,
+) -> Result<(), Error> {
     let trash = root.join(format!(".modpkg-prune-{}", std::process::id()));
     fs::create_dir(&trash).map_err(io_error)?;
     let mut moved = 0;
+    let hidden = root.join("node_modules/.package-lock.json");
+    let mut published = false;
     let result: Result<(), Error> = (|| {
         for path in paths {
             fs::rename(path, trash.join(moved.to_string())).map_err(io_error)?;
             moved += 1;
+        }
+        if let Some((data, reference)) = cache {
+            Tree::write_hidden(&data, &trash, &reference)?;
+            fs::hard_link(trash.join(".package-lock.json"), &hidden).map_err(io_error)?;
+            published = true;
         }
         if let Some(editor) = lock {
             editor.save(None, None)?;
@@ -152,6 +267,9 @@ fn retire(root: &Path, paths: &[PathBuf], lock: Option<&LockfileEditor>) -> Resu
         Ok(())
     })();
     if let Err(error) = result {
+        if published {
+            fs::remove_file(hidden).map_err(io_error)?;
+        }
         for (j, previous) in paths[..moved].iter().enumerate().rev() {
             fs::rename(trash.join(j.to_string()), previous).map_err(|e| {
                 Error::new(
@@ -159,6 +277,10 @@ fn retire(root: &Path, paths: &[PathBuf], lock: Option<&LockfileEditor>) -> Resu
                     format!("Rollback failed: {e}. Retired files at {}", trash.display()),
                 )
             })?;
+        }
+        let staged = trash.join(".package-lock.json");
+        if staged.is_file() {
+            fs::remove_file(staged).map_err(io_error)?;
         }
         fs::remove_dir(&trash).map_err(io_error)?;
         return Err(error);

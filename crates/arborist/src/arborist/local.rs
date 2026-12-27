@@ -48,6 +48,22 @@ fn same_root_request(root: &Node, edge: &crate::Edge, link: &Node) -> bool {
 }
 
 impl Tree {
+    /// Add a save-only workspace after resolution, without selecting it for
+    /// dependency updates. Existing overlays retain their original snapshot.
+    pub fn stage_workspace_ranges(
+        &mut self,
+        project: &Path,
+        location: &str,
+        manifest: &Value,
+    ) -> Result<(), Error> {
+        if !location.is_empty() && !self.overlays.contains_key(location) {
+            let staged =
+                Arborist::new(project).with_workspace_manifest(location, manifest.clone())?;
+            self.overlays.extend(staged.overlays);
+        }
+        Ok(())
+    }
+
     /// A detached local leaf is not a provider or an extraction target.
     /// Retain it only while both declarations and the canonical root link
     /// remain in the graph. Normal validation still checks its path on disk.
