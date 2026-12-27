@@ -149,4 +149,4 @@ impl Tree {
         self.inventory.get("")
     }
 }
-pub use reify::ReifyOptions;
+pub use reify::{EnginePolicy, ReifyOptions};

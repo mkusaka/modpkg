@@ -3,6 +3,14 @@ use super::{ci, install};
 use modpkg_arborist::{Arborist, Shrinkwrap};
 use std::{fs, path::Path};
 pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
+    if args.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "-g" | "--global" | "--global=true" | "--location=global"
+        )
+    }) {
+        return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
+    }
     let dry = find || args.iter().any(|a| a == "--dry-run");
     let lock_only = args.iter().any(|a| a == "--package-lock-only");
     let rest: Vec<_> = args
@@ -11,6 +19,9 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         .cloned()
         .collect();
     let cfg = ci::config(&rest)?;
+    if cfg.get("global") == Some("true") {
+        return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
+    }
     let arb = Arborist::new(".");
     let path = Path::new("package-lock.json");
     if path.is_symlink() {
@@ -32,16 +43,23 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         actual
     };
     let removed = tree.dedupe().map_err(|e| e.to_string())?;
+    let (added, hoisted) = tree.hoist_duplicate_leaves().map_err(|e| e.to_string())?;
+    let removed = removed + hoisted;
     if !dry && removed > 0 {
-        if !has_lock {
+        if !has_lock && lock_only {
             return Err("ENOLOCK: dedupe requires a package-lock.json to reify changes".into());
         }
         let lock = tree.lockfile().map_err(|e| e.to_string())?;
-        let reference = fs::read(path).map_err(|e| e.to_string())?;
+        let reference = fs::read(if has_lock {
+            path
+        } else {
+            Path::new("package.json")
+        })
+        .map_err(|e| e.to_string())?;
         let text = Shrinkwrap::render(&lock, &reference).map_err(|e| e.to_string())?;
         let tmp = install::stage("package-lock.json", &text)?;
         if !lock_only {
-            ci::reify_quiet(&cfg, Some(tree), false, json, "dedupe")?;
+            ci::reify_quiet(&cfg, Some(tree), false, true, "dedupe")?;
         }
         tmp.persist("package-lock.json")
             .map_err(|e| e.to_string())?;
@@ -49,8 +67,11 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     if json {
         println!(
             "{}",
-            serde_json::json!({"added":0,"removed":removed,"changed":0})
+            serde_json::json!({"added":added,"removed":removed,"changed":0})
         )
+    } else if added > 0 {
+        let unit = if added == 1 { "package" } else { "packages" };
+        println!("added {added} {unit}, and removed {removed} packages");
     } else if dry {
         println!("would remove {removed} packages")
     } else {

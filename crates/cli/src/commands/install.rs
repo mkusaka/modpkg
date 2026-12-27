@@ -559,6 +559,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     if cfg.get("dry-run") == Some("true") {
         return reify(&cfg, Some(ideal), false, cmd);
     }
+    if lock_only {
+        // Lock-only edits do not otherwise enter reify. Apply npm's engine,
+        // platform and omit rules before writing either project file.
+        ideal
+            .inert(super::ci::options(&cfg, false))
+            .map_err(|err| err.to_string())?;
+    }
     if !persist && cmd != "update" {
         if lock_only {
             return Ok(());

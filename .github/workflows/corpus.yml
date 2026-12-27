@@ -15,7 +15,7 @@ permissions:
   contents: read
 concurrency:
   group: corpus-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   compare:
     runs-on: ubuntu-latest

@@ -622,6 +622,17 @@ pub fn options(
             })
     };
     modpkg_arborist::ReifyOptions {
+        dependency_engines: Some(modpkg_arborist::arborist::EnginePolicy {
+            node_version: super::run_script::engines::node_runtime,
+            npm_version: super::script_env::NPM_VERSION,
+            strict: cfg.get("engine-strict") == Some("true"),
+            force: cfg.get("force") == Some("true"),
+            warn: if cfg.get("loglevel") == Some("silent") {
+                None
+            } else {
+                Some(|err| eprintln!("mod warn {err}"))
+            },
+        }),
         strict_allow_scripts: cfg.get("strict-allow-scripts") == Some("true"),
         omit: modpkg_arborist::Flags {
             dev: omit("dev"),

@@ -59,7 +59,11 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
         let value = match key {
             "json" | "dry-run" | "package-lock-only" | "ignore-scripts" | "no-browser"
             | "browser" | "long" | "offline" | "prefer-offline" | "global" | "parseable"
-            | "prefer-online" => value.unwrap_or("true"),
+            | "color" | "unicode" | "prefer-online" => value.unwrap_or("true"),
+            "no-color" | "no-unicode" => {
+                cli.insert(key[3..].to_owned(), "false".into());
+                continue;
+            }
             "cache"
             | "registry"
             | "allow-remote"

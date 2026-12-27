@@ -87,8 +87,20 @@ pub(super) fn validate_parents(
     Ok(())
 }
 
+/// Dependency checks run before staging. The CLI supplies its cached Node
+/// probe only when a manifest actually declares an engines.node range.
+#[derive(Clone, Copy, Debug)]
+pub struct EnginePolicy {
+    pub node_version: fn() -> Option<&'static str>,
+    pub npm_version: &'static str,
+    pub strict: bool,
+    pub force: bool,
+    pub warn: Option<fn(&Error)>,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReifyOptions {
+    pub dependency_engines: Option<EnginePolicy>,
     pub ignore_scripts: bool,
     pub strict_allow_scripts: bool,
     pub run_root_scripts: bool,
@@ -178,8 +190,47 @@ impl Tree {
                 inert.insert(location.to_owned());
                 continue;
             }
-            if let Err(err) = check_platform(&node.package, false, environment) {
-                if !flags[location].optional {
+            let optional = flags[location].optional;
+            if let Some(policy) = options.dependency_engines {
+                // The CLI checks the root before resolving packages. Check
+                // a local dependency once, at the link that carries its flags.
+                if !location.is_empty() && !node.is_top() && node.package["engines"].is_object() {
+                    let version = if node.package["engines"]["node"].is_string() {
+                        (policy.node_version)()
+                    } else {
+                        None
+                    };
+                    if let Err(err) = modpkg_npm_install_checks::check_engine(
+                        &node.package,
+                        Some(policy.npm_version),
+                        version,
+                        policy.force && !optional,
+                    ) {
+                        if optional {
+                            inert.extend(self.optional_set(location, &inert).unwrap());
+                            continue;
+                        }
+                        let error = Error::new(
+                            err.code,
+                            format!(
+                                "{} for {}, required {}",
+                                err.message,
+                                node.package_name(),
+                                err.required
+                            ),
+                        );
+                        if policy.strict && !policy.force {
+                            return Err(error);
+                        }
+                        if let Some(warn) = policy.warn {
+                            warn(&error);
+                        }
+                    }
+                }
+            }
+            let force = options.dependency_engines.is_some_and(|p| p.force) && !optional;
+            if let Err(err) = check_platform(&node.package, force, environment) {
+                if !optional {
                     return Err(Error::new(err.code, format!("{}: {location}", err.message)));
                 }
                 inert.extend(self.optional_set(location, &inert).unwrap());

@@ -1,0 +1,11 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 68, "fail on mismatched engine when engineStrict is set", "tests/ideal_engines.rs::strict_engine_and_non_strict_warning"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 90, "ignore mismatched engine for optional dependencies", "tests/ideal_engines.rs::incompatible_optional_stays_in_ideal_tree"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 98, "warn on mismatched engine when engineStrict is false", "tests/ideal_engines.rs::strict_engine_and_non_strict_warning"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 110, "fail on mismatched platform", "tests/ideal_engines.rs::platform_mismatch"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 118, "ignore mismatched platform for optional dependencies", "tests/ideal_engines.rs::incompatible_optional_stays_in_ideal_tree"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4517, "fail on engine mismatch in devDependencies without omit=dev", "tests/ideal_engines.rs::omit_skips_engine_checks"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4527, "skip engine check for devDependencies with omit=dev", "tests/ideal_engines.rs::omit_skips_engine_checks"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4537, "skip engine check for optionalDependencies with omit=optional", "tests/ideal_engines.rs::omit_skips_engine_checks"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4547, "skip engine check for peerDependencies with omit=peer", "tests/ideal_engines.rs::omit_skips_engine_checks"]
+]

@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/projects.yml'
       - 'tools/projects.txt'
+      - 'tools/project-parity.py'
+      - 'tools/tree-parity.py'
+      - 'crates/cli/src/commands/ci.rs'
       - 'crates/cli/src/commands/run_script*'
       - 'crates/cli/src/commands/run_script/**'
       - 'crates/run-script/**'
@@ -13,7 +16,7 @@ permissions:
   contents: read
 concurrency:
   group: projects-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   project:
     strategy:
@@ -39,14 +42,17 @@ jobs:
           revision=$(awk -v project="$PROJECT" '$1 == project { print $2 }' tools/projects.txt)
           [[ $revision =~ ^[0-9a-f]{40}$ ]]
           mod="$PWD/target/debug/mod"
+          comparator="$PWD/tools/project-parity.py"
+          npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           cd "$RUNNER_TEMP"
           git init -q app
           cd app
           git fetch --depth=1 "https://github.com/$PROJECT.git" "$revision"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$revision"
-          "$mod" ci --ignore-scripts --no-fund --no-audit
-          git diff --exit-code -- package.json package-lock.json
+          git clone --quiet --no-hardlinks . "$RUNNER_TEMP/reference"
+          python3 "$comparator" "$mod" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            "$RUNNER_TEMP/reference" "$PWD"
           case "$PROJECT" in
             actions/checkout)
               "$mod" run build

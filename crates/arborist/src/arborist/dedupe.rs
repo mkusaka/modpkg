@@ -141,3 +141,82 @@ impl Tree {
         Ok(initial - self.inventory.iter().len())
     }
 }
+
+impl Tree {
+    /// Promote identical registry leaves when no ancestor copy exists.
+    /// Re-resolve every edge before committing the new placement. A root
+    /// copy can also affect unrelated peers or optional requests.
+    pub fn hoist_duplicate_leaves(&mut self) -> Result<(usize, usize), Error> {
+        let mut protected = std::collections::HashSet::new();
+        for (location, node) in self.inventory.iter() {
+            if let Some((parent, _)) = location.rsplit_once("/node_modules/") {
+                protected.insert(parent);
+            }
+            if let Some(target) = node.target.as_deref() {
+                protected.insert(target);
+            }
+        }
+        let mut groups = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for (location, node) in self.inventory.iter() {
+            if self.dedupe_candidate(node)
+                && !protected.contains(location)
+                && !node.edges_in.is_empty()
+                && node.edges_out.is_empty()
+                && node.version.is_some()
+                && node.name == node.package_name()
+                && self.registry_package_names(node) == [node.name.as_str()]
+                && self
+                    .inventory
+                    .get(&format!("node_modules/{}", node.name))
+                    .is_none()
+            {
+                groups
+                    .entry(node.name.clone())
+                    .or_default()
+                    .push(location.into());
+            }
+        }
+        let mut added = 0;
+        let mut removed = 0;
+        for (name, paths) in groups {
+            if paths.len() < 2 {
+                continue;
+            }
+            let Some(first) = self.inventory.get(&paths[0]) else {
+                continue;
+            };
+            if paths.iter().any(|path| {
+                self.inventory
+                    .get(path)
+                    .is_none_or(|n| n.package != first.package)
+            }) {
+                continue;
+            }
+            let target = format!("node_modules/{name}");
+            let promoted = crate::Node::new(&target, first.package.clone())?;
+            let old: Vec<_> = paths
+                .iter()
+                .filter_map(|p| self.inventory.delete(p))
+                .collect();
+            self.inventory.add(promoted);
+            self.resolve_edges();
+            if self.apply_overrides().is_err()
+                || self
+                    .inventory
+                    .iter()
+                    .any(|(_, node)| node.edges_out.values().any(|edge| !self.edge_valid(edge)))
+            {
+                self.inventory.delete(&target);
+                for node in old {
+                    self.inventory.add(node);
+                }
+                self.resolve_edges();
+                self.apply_overrides()?;
+                continue;
+            }
+            added += 1;
+            removed += paths.len();
+        }
+        Ok((added, removed))
+    }
+}

@@ -1,0 +1,1461 @@
+{
+  "packuments": {
+    "red": {
+      "_id": "red@1.0.1",
+      "name": "red",
+      "dist-tags": {
+        "1.0.1": {}
+      },
+      "time": {
+        "unpublished": {
+          "time": "2012-12-20T00:00:00.000Z"
+        }
+      }
+    },
+    "blue": {
+      "_id": "blue",
+      "name": "blue",
+      "dist-tags": {
+        "v1": "1.0.0",
+        "next": "1.0.1",
+        "prev": "1.0.0",
+        "latest": "1.0.0",
+        "a": "1.0.0",
+        "c": "1.0.0",
+        "b": "1.0.0",
+        "d": "1.0.0",
+        "f": "1.0.1",
+        "g": "1.0.1",
+        "h": "1.0.1",
+        "e": "1.0.1",
+        "z": "1.0.0",
+        "x": "1.0.1",
+        "y": "1.0.0"
+      },
+      "time": {
+        "1.0.0": "2025-06-01T00:00:00.000Z",
+        "1.0.1": "2012-12-20T00:00:00.000Z"
+      },
+      "versions": {
+        "1.0.0": {
+          "name": "blue",
+          "version": "1.0.0",
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.blue.com/1.0.0.tgz",
+            "fileCount": 1
+          }
+        },
+        "1.0.1": {
+          "name": "blue",
+          "version": "1.0.1",
+          "dist": {
+            "shasum": "124",
+            "tarball": "http://hm.blue.com/1.0.1.tgz",
+            "integrity": "---",
+            "fileCount": 1,
+            "unpackedSize": 1000
+          }
+        }
+      }
+    },
+    "gray": {
+      "_id": "gray",
+      "name": "gray",
+      "dist-tags": {
+        "latest": "1.1.0",
+        "beta": "1.2.0-beta",
+        "alpha": "1.2.0-alpha",
+        "old": "1.0.0",
+        "stable": "1.1.0"
+      },
+      "versions": {
+        "1.1.0": {
+          "name": "gray",
+          "version": "1.1.0",
+          "dist": {
+            "shasum": "b",
+            "tarball": "http://gray/1.1.0.tgz",
+            "fileCount": 1
+          }
+        }
+      }
+    },
+    "cyan": {
+      "_npmUser": {
+        "name": "claudia",
+        "email": "claudia@cyan.com"
+      },
+      "name": "cyan",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0",
+          "name": "cyan",
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.cyan.com/1.0.0.tgz",
+            "integrity": "---",
+            "fileCount": 1,
+            "unpackedSize": 1000000
+          }
+        },
+        "1.0.1": {}
+      }
+    },
+    "cyan-oidc": {
+      "_npmUser": {
+        "name": "claudia",
+        "email": "claudia@cyan.com",
+        "trustedPublisher": {
+          "id": "github",
+          "oidcConfigId": "oidc:a0e127d0-8d66-45d0-8264-e4f8372c7249"
+        }
+      },
+      "name": "cyan",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0",
+          "name": "cyan",
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.cyan.com/1.0.0.tgz",
+            "integrity": "---",
+            "fileCount": 1,
+            "unpackedSize": 1000000
+          }
+        },
+        "1.0.1": {}
+      }
+    },
+    "brown": {
+      "name": "brown"
+    },
+    "yellow": {
+      "_id": "yellow",
+      "name": "yellow",
+      "author": {
+        "name": "foo",
+        "email": "foo@yellow.com",
+        "twitter": "foo"
+      },
+      "empty": "",
+      "readme": "a very useful readme",
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0",
+          "author": "claudia",
+          "readme": "a very useful readme",
+          "maintainers": [
+            {
+              "name": "claudia",
+              "email": "c@yellow.com",
+              "twitter": "cyellow"
+            },
+            {
+              "name": "isaacs",
+              "email": "i@yellow.com",
+              "twitter": "iyellow"
+            }
+          ]
+        },
+        "1.0.1": {
+          "version": "1.0.1",
+          "author": "claudia"
+        },
+        "1.0.2": {
+          "version": "1.0.2",
+          "author": "claudia"
+        }
+      }
+    },
+    "purple": {
+      "name": "purple",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0",
+          "foo": 1,
+          "metadata": {
+            "channels": [
+              "latest",
+              "next"
+            ],
+            "empty": [],
+            "release": {
+              "stable": true
+            }
+          },
+          "items": [
+            {
+              "tags": [
+                "one",
+                "two"
+              ]
+            }
+          ],
+          "maintainers": [
+            {
+              "name": "claudia"
+            }
+          ]
+        },
+        "1.0.1": {
+          "version": "1.0.1",
+          "metadata": {
+            "channels": [
+              "next"
+            ],
+            "empty": [],
+            "release": {
+              "stable": false
+            }
+          }
+        }
+      }
+    },
+    "green": {
+      "_id": "green",
+      "name": "green",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "maintainers": [
+        {
+          "name": "claudia",
+          "email": "c@yellow.com",
+          "twitter": "cyellow"
+        },
+        {
+          "name": "isaacs",
+          "email": "i@yellow.com",
+          "twitter": "iyellow"
+        }
+      ],
+      "keywords": [
+        "colors",
+        "green",
+        "crayola"
+      ],
+      "versions": {
+        "1.0.0": {
+          "_id": "green",
+          "version": "1.0.0",
+          "description": "green is a very important color",
+          "bugs": {
+            "url": "http://bugs.green.com"
+          },
+          "deprecated": true,
+          "repository": {
+            "url": "http://repository.green.com"
+          },
+          "license": {
+            "type": "ACME"
+          },
+          "bin": {
+            "green": "bin/green.js"
+          },
+          "dependencies": {
+            "red": "1.0.0",
+            "yellow": "1.0.0"
+          },
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.green.com/1.0.0.tgz",
+            "integrity": "---",
+            "fileCount": 1,
+            "unpackedSize": 1000000000
+          }
+        },
+        "1.0.1": {}
+      }
+    },
+    "black": {
+      "name": "black",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0",
+          "bugs": "http://bugs.black.com",
+          "license": {},
+          "dependencies": {
+            "0": "1.0.0",
+            "1": "1.0.0",
+            "2": "1.0.0",
+            "3": "1.0.0",
+            "4": "1.0.0",
+            "5": "1.0.0",
+            "6": "1.0.0",
+            "7": "1.0.0",
+            "8": "1.0.0",
+            "9": "1.0.0",
+            "10": "1.0.0",
+            "11": "1.0.0",
+            "12": "1.0.0",
+            "13": "1.0.0",
+            "14": "1.0.0",
+            "15": "1.0.0",
+            "16": "1.0.0",
+            "17": "1.0.0",
+            "18": "1.0.0",
+            "19": "1.0.0",
+            "20": "1.0.0",
+            "21": "1.0.0",
+            "22": "1.0.0",
+            "23": "1.0.0",
+            "24": "1.0.0"
+          },
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.black.com/1.0.0.tgz",
+            "integrity": "---",
+            "fileCount": 1,
+            "unpackedSize": 1
+          }
+        },
+        "1.0.1": {}
+      }
+    },
+    "pink": {
+      "name": "pink",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0",
+          "maintainers": [
+            {
+              "name": "claudia",
+              "url": "http://c.pink.com"
+            },
+            {
+              "name": "isaacs",
+              "url": "http://i.pink.com"
+            }
+          ],
+          "repository": "http://repository.pink.com",
+          "license": {},
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.pink.com/1.0.0.tgz",
+            "integrity": "---",
+            "fileCount": 1,
+            "unpackedSize": 1
+          }
+        },
+        "1.0.1": {}
+      }
+    },
+    "orange": {
+      "name": "orange",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0",
+          "homepage": "http://hm.orange.com",
+          "license": {},
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.orange.com/1.0.0.tgz",
+            "integrity": "---",
+            "fileCount": 1,
+            "unpackedSize": 1
+          }
+        },
+        "1.0.1": {},
+        "100000000000000000.0.0": {}
+      }
+    },
+    "single-version": {
+      "_id": "single-version",
+      "name": "single-version",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "name": "single-version",
+          "version": "1.0.0",
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.single-version.com/1.0.0.tgz",
+            "fileCount": 1
+          }
+        }
+      }
+    },
+    "error": {
+      "_id": "error",
+      "name": "error",
+      "dist-tags": {
+        "latest": "1.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "name": "error",
+          "version": "1.0.0",
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.error.com/1.0.0.tgz",
+            "fileCount": 1
+          }
+        }
+      }
+    }
+  },
+  "projects": {
+    "675": {
+      "package.json": "{\n  \"name\": \"blue\",\n  \"version\": \"1.0.0\"\n}"
+    },
+    "765": {
+      "package.json": "{}"
+    },
+    "841": {
+      "package.json": "{\"name\":\"workspaces-test-package\",\"version\":\"1.2.3\",\"workspaces\":[\"test-workspace-a\",\"test-workspace-b\"]}",
+      "test-workspace-a": {
+        "package.json": "{\"name\":\"green\",\"version\":\"1.2.3\"}"
+      },
+      "test-workspace-b": {
+        "package.json": "{\"name\":\"orange\",\"version\":\"1.2.3\"}"
+      }
+    }
+  },
+  "cases": {
+    "427": [
+      {
+        "args": [
+          "view",
+          "green@1.0.0",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mgreen@1.0.0\u001b[39m\u001b[24m | \u001b[32mACME\u001b[39m | deps: \u001b[36m2\u001b[39m | versions: \u001b[36m2\u001b[39m\ngreen is a very important color\n\n\u001b[91mDEPRECATED\u001b[39m!! - true\n\nkeywords: \u001b[36mcolors\u001b[39m, \u001b[36mgreen\u001b[39m, \u001b[36mcrayola\u001b[39m\n\nbin: \u001b[36mgreen\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.green.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 GB\u001b[39m\n\ndependencies:\n\u001b[34mred\u001b[39m: 1.0.0, \u001b[34myellow\u001b[39m: 1.0.0\n\nmaintainers:\n- \u001b[34mclaudia\u001b[39m <\u001b[2mc@yellow.com\u001b[22m>\n- \u001b[34misaacs\u001b[39m <\u001b[2mi@yellow.com\u001b[22m>\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0"
+      }
+    ],
+    "433": [
+      {
+        "args": [
+          "view",
+          "green@1.0.0",
+          "--color=always",
+          "--unicode=true"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mgreen@1.0.0\u001b[39m\u001b[24m | \u001b[32mACME\u001b[39m | deps: \u001b[36m2\u001b[39m | versions: \u001b[36m2\u001b[39m\ngreen is a very important color\n\n\u001b[91mDEPRECATED\u001b[39m ⚠️  - true\n\nkeywords: \u001b[36mcolors\u001b[39m, \u001b[36mgreen\u001b[39m, \u001b[36mcrayola\u001b[39m\n\nbin: \u001b[36mgreen\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.green.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 GB\u001b[39m\n\ndependencies:\n\u001b[34mred\u001b[39m: 1.0.0, \u001b[34myellow\u001b[39m: 1.0.0\n\nmaintainers:\n- \u001b[34mclaudia\u001b[39m <\u001b[2mc@yellow.com\u001b[22m>\n- \u001b[34misaacs\u001b[39m <\u001b[2mi@yellow.com\u001b[22m>\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0"
+      }
+    ],
+    "439": [
+      {
+        "args": [
+          "view",
+          "black@1.0.0",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mblack@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36m25\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.black.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1 B\u001b[39m\n\ndependencies:\n\u001b[34m0\u001b[39m: 1.0.0, \u001b[34m1\u001b[39m: 1.0.0, \u001b[34m2\u001b[39m: 1.0.0, \u001b[34m3\u001b[39m: 1.0.0, \u001b[34m4\u001b[39m: 1.0.0, \u001b[34m5\u001b[39m: 1.0.0, \u001b[34m6\u001b[39m: 1.0.0, \u001b[34m7\u001b[39m: 1.0.0, \u001b[34m8\u001b[39m: 1.0.0, \u001b[34m9\u001b[39m: 1.0.0, \u001b[34m10\u001b[39m: 1.0.0, \u001b[34m11\u001b[39m: 1.0.0, \u001b[34m12\u001b[39m: 1.0.0, \u001b[34m13\u001b[39m: 1.0.0, \u001b[34m14\u001b[39m: 1.0.0, \u001b[34m15\u001b[39m: 1.0.0, \u001b[34m16\u001b[39m: 1.0.0, \u001b[34m17\u001b[39m: 1.0.0, \u001b[34m18\u001b[39m: 1.0.0, \u001b[34m19\u001b[39m: 1.0.0, \u001b[34m20\u001b[39m: 1.0.0, \u001b[34m21\u001b[39m: 1.0.0, \u001b[34m22\u001b[39m: 1.0.0, \u001b[34m23\u001b[39m: 1.0.0\n\u001b[2m(...and 1 more.)\u001b[22m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0"
+      }
+    ],
+    "445": [
+      {
+        "args": [
+          "view",
+          "pink@1.0.0",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mpink@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.pink.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1 B\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0"
+      }
+    ],
+    "451": [
+      {
+        "args": [
+          "view",
+          "orange@1.0.0",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "\n\u001b[4m\u001b[36morange@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\u001b[34mhttp://hm.orange.com\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.orange.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1 B\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0"
+      }
+    ],
+    "457": [
+      {
+        "args": [
+          "view",
+          "orange",
+          "versions",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "[ \u001b[32m'1.0.0'\u001b[39m, \u001b[32m'1.0.1'\u001b[39m ]"
+      }
+    ],
+    "463": [
+      {
+        "args": [
+          "view",
+          "brown",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": ""
+      }
+    ],
+    "469": [
+      {
+        "args": [
+          "view",
+          "blue@1.0.0",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mblue@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.blue.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\u001b[34mz\u001b[39m: 1.0.0\n\u001b[34my\u001b[39m: 1.0.0\n\u001b[34mv1\u001b[39m: 1.0.0\n\u001b[34mprev\u001b[39m: 1.0.0\n\u001b[2m(...and 10 more.)\u001b[22m\n\npublished {TIME} ago\u001b[39m"
+      }
+    ],
+    "475": [
+      {
+        "args": [
+          "view",
+          "blue@^1.0.0",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mblue@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.blue.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\u001b[34mz\u001b[39m: 1.0.0\n\u001b[34my\u001b[39m: 1.0.0\n\u001b[34mv1\u001b[39m: 1.0.0\n\u001b[34mprev\u001b[39m: 1.0.0\n\u001b[2m(...and 10 more.)\u001b[22m\n\npublished {TIME} ago\u001b[39m\n\n\u001b[4m\u001b[36mblue@1.0.1\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.blue.com/1.0.1.tgz\u001b[39m\n.shasum: \u001b[32m124\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 kB\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\u001b[34mz\u001b[39m: 1.0.0\n\u001b[34my\u001b[39m: 1.0.0\n\u001b[34mv1\u001b[39m: 1.0.0\n\u001b[34mprev\u001b[39m: 1.0.0\n\u001b[2m(...and 10 more.)\u001b[22m\n\npublished {TIME} ago\u001b[39m"
+      }
+    ],
+    "481": [
+      {
+        "args": [
+          "view",
+          "cyan@1.0.0",
+          "--color=always",
+          "--unicode=false"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mcyan@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.cyan.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 MB\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\npublished by \u001b[34mclaudia\u001b[39m <\u001b[2mclaudia@cyan.com\u001b[22m>"
+      }
+    ],
+    "487": [
+      {
+        "args": [
+          "view",
+          "cyan@^1.0.0",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          {
+            "_npmUser": "claudia <claudia@cyan.com>",
+            "name": "cyan",
+            "dist-tags": {
+              "latest": "1.0.0"
+            },
+            "versions": [
+              "1.0.0",
+              "1.0.1"
+            ],
+            "version": "1.0.0",
+            "dist": {
+              "shasum": "123",
+              "tarball": "http://hm.cyan.com/1.0.0.tgz",
+              "integrity": "---",
+              "fileCount": 1,
+              "unpackedSize": 1000000
+            }
+          },
+          {
+            "_npmUser": "claudia <claudia@cyan.com>",
+            "name": "cyan",
+            "dist-tags": {
+              "latest": "1.0.0"
+            },
+            "versions": [
+              "1.0.0",
+              "1.0.1"
+            ]
+          }
+        ]
+      }
+    ],
+    "493": [
+      {
+        "args": [
+          "view",
+          "single-version@^1",
+          "--color=always",
+          "--json"
+        ],
+        "subset": {
+          "name": "single-version",
+          "version": "1.0.0",
+          "dist": {
+            "shasum": "123",
+            "tarball": "http://hm.single-version.com/1.0.0.tgz",
+            "fileCount": 1
+          }
+        }
+      }
+    ],
+    "510": [
+      {
+        "args": [
+          "view",
+          "single-version@^1",
+          "version",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "1.0.0"
+        ]
+      }
+    ],
+    "516": [
+      {
+        "args": [
+          "view",
+          "cyan-oidc@^1.0.0",
+          "--color=always",
+          "--json"
+        ],
+        "contains": "claudia <claudia@cyan.com>"
+      }
+    ],
+    "522": [
+      {
+        "args": [
+          "view",
+          "brown",
+          "--color=always",
+          "--json"
+        ],
+        "expected": ""
+      }
+    ],
+    "528": [
+      {
+        "args": [
+          "view",
+          "blue",
+          "dist-tags.latest",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "1.0.0"
+        ]
+      }
+    ],
+    "534": [
+      {
+        "args": [
+          "view",
+          "blue",
+          "versions",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "1.0.0",
+          "1.0.1"
+        ]
+      }
+    ],
+    "544": [
+      {
+        "args": [
+          "view",
+          "blue@^1",
+          "versions",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          [
+            "1.0.0",
+            "1.0.1"
+          ],
+          [
+            "1.0.0",
+            "1.0.1"
+          ]
+        ]
+      }
+    ],
+    "638": [
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata.release.stable",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          true
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata.release",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          {
+            "stable": true
+          }
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata.empty",
+          "--color=always",
+          "--json"
+        ],
+        "expected": []
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.1",
+          "metadata.channels",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "next"
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata.channels",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "latest",
+          "next"
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata[channels]",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "latest",
+          "next"
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata.channels[0]",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "latest"
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "pink@1.0.0",
+          "maintainers.url",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          {
+            "maintainers[0].url": "http://c.pink.com",
+            "maintainers[1].url": "http://i.pink.com"
+          }
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "items.tags",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "one",
+          "two"
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata.channels",
+          "metadata.release",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          {
+            "metadata.channels": [
+              "latest",
+              "next"
+            ],
+            "metadata.release": {
+              "stable": true
+            }
+          }
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "metadata.channels",
+          "missing",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "latest",
+          "next"
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@^1",
+          "metadata.channels",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          [
+            "latest",
+            "next"
+          ],
+          [
+            "next"
+          ]
+        ]
+      },
+      {
+        "args": [
+          "view",
+          "purple@^1",
+          "items",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          {
+            "tags": [
+              "one",
+              "two"
+            ]
+          }
+        ]
+      }
+    ],
+    "647": [
+      {
+        "args": [
+          "view",
+          "single-version",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          {
+            "_id": "single-version",
+            "name": "single-version",
+            "dist-tags": {
+              "latest": "1.0.0"
+            },
+            "versions": [
+              "1.0.0"
+            ],
+            "version": "1.0.0",
+            "dist": {
+              "shasum": "123",
+              "tarball": "http://hm.single-version.com/1.0.0.tgz",
+              "fileCount": 1
+            }
+          }
+        ]
+      }
+    ],
+    "653": [
+      {
+        "args": [
+          "view",
+          "single-version",
+          "versions",
+          "--color=always",
+          "--json"
+        ],
+        "expected": [
+          "1.0.0"
+        ]
+      }
+    ],
+    "660": [
+      {
+        "args": [
+          "view",
+          "single-version",
+          "versions",
+          "--color=always"
+        ],
+        "expected": "1.0.0"
+      }
+    ],
+    "675": [
+      {
+        "fixture": "675",
+        "args": [
+          "view",
+          ".@1.0.0",
+          "--color=always"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mblue@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.blue.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\u001b[34mz\u001b[39m: 1.0.0\n\u001b[34my\u001b[39m: 1.0.0\n\u001b[34mv1\u001b[39m: 1.0.0\n\u001b[34mprev\u001b[39m: 1.0.0\n\u001b[2m(...and 10 more.)\u001b[22m\n\npublished {TIME} ago\u001b[39m"
+      }
+    ],
+    "681": [
+      {
+        "fixture": "675",
+        "args": [
+          "view",
+          ".",
+          "--color=always"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mblue@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.blue.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\u001b[34mz\u001b[39m: 1.0.0\n\u001b[34my\u001b[39m: 1.0.0\n\u001b[34mv1\u001b[39m: 1.0.0\n\u001b[34mprev\u001b[39m: 1.0.0\n\u001b[2m(...and 10 more.)\u001b[22m\n\npublished {TIME} ago\u001b[39m"
+      }
+    ],
+    "698": [
+      {
+        "args": [
+          "view",
+          "yellow@1.0.0",
+          "readme",
+          "--color=false"
+        ],
+        "expected": "a very useful readme"
+      }
+    ],
+    "703": [
+      {
+        "args": [
+          "view",
+          "yellow@1.0.0",
+          "name",
+          "version",
+          "foo[bar]",
+          "--color=false"
+        ],
+        "expected": "name = 'yellow'\nversion = '1.0.0'"
+      }
+    ],
+    "708": [
+      {
+        "args": [
+          "view",
+          "yellow@1.x.x",
+          "author",
+          "--color=false"
+        ],
+        "expected": "yellow@1.0.0 'claudia'\nyellow@1.0.1 'claudia'\nyellow@1.0.2 'claudia'"
+      }
+    ],
+    "713": [
+      {
+        "args": [
+          "view",
+          "orange@1.0.0",
+          "dist[shasum]",
+          "--color=false"
+        ],
+        "expected": "123"
+      }
+    ],
+    "718": [
+      {
+        "args": [
+          "view",
+          "yellow@1.0.0",
+          "maintainers",
+          "name",
+          "--color=false"
+        ],
+        "expected": "maintainers = [\n  { name: 'claudia', email: 'c@yellow.com', twitter: 'cyellow' },\n  { name: 'isaacs', email: 'i@yellow.com', twitter: 'iyellow' }\n]\nname = 'yellow'"
+      }
+    ],
+    "723": [
+      {
+        "args": [
+          "view",
+          "pink@1.0.0",
+          "maintainers",
+          "--color=false"
+        ],
+        "expected": "[ 'claudia (http://c.pink.com)', 'isaacs (http://i.pink.com)' ]"
+      }
+    ],
+    "728": [
+      {
+        "args": [
+          "view",
+          "yellow@1.0.0",
+          "dist.foobar",
+          "--color=false"
+        ],
+        "expected": ""
+      }
+    ],
+    "733": [
+      {
+        "args": [
+          "view",
+          "purple@1.0.0",
+          "maintainers.name",
+          "--color=false"
+        ],
+        "expected": "claudia"
+      }
+    ],
+    "738": [
+      {
+        "args": [
+          "view",
+          "yellow@1.x.x",
+          "maintainers.name",
+          "--color=false"
+        ],
+        "expected": "maintainers[0].name = 'claudia'\nmaintainers[1].name = 'isaacs'"
+      }
+    ],
+    "743": [
+      {
+        "args": [
+          "view",
+          "yellow",
+          "empty",
+          "--color=false"
+        ],
+        "expected": ""
+      }
+    ],
+    "749": [
+      {
+        "args": [
+          "view",
+          "--color=always",
+          "--global"
+        ],
+        "errors": [
+          "Cannot use view command in global mode."
+        ]
+      }
+    ],
+    "757": [
+      {
+        "args": [
+          "view",
+          "--color=always"
+        ],
+        "errors": [
+          "ENOENT"
+        ]
+      }
+    ],
+    "765": [
+      {
+        "fixture": "765",
+        "args": [
+          "view",
+          "--color=always"
+        ],
+        "errors": [
+          "Invalid package.json, no \"name\" field"
+        ]
+      }
+    ],
+    "777": [
+      {
+        "args": [
+          "view",
+          "red",
+          "--color=always"
+        ],
+        "errors": [
+          "E404",
+          "red@1.0.1",
+          "Unpublished on 2012-12-20T00:00:00.000Z"
+        ]
+      }
+    ],
+    "785": [
+      {
+        "args": [
+          "view",
+          "blue@2.0.0",
+          "--color=always"
+        ],
+        "errors": [
+          "E404",
+          "blue@2.0.0",
+          "No match found for version 2.0.0"
+        ]
+      }
+    ],
+    "841": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mgreen@1.0.0\u001b[39m\u001b[24m | \u001b[32mACME\u001b[39m | deps: \u001b[36m2\u001b[39m | versions: \u001b[36m2\u001b[39m\ngreen is a very important color\n\n\u001b[91mDEPRECATED\u001b[39m!! - true\n\nkeywords: \u001b[36mcolors\u001b[39m, \u001b[36mgreen\u001b[39m, \u001b[36mcrayola\u001b[39m\n\nbin: \u001b[36mgreen\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.green.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 GB\u001b[39m\n\ndependencies:\n\u001b[34mred\u001b[39m: 1.0.0, \u001b[34myellow\u001b[39m: 1.0.0\n\nmaintainers:\n- \u001b[34mclaudia\u001b[39m <\u001b[2mc@yellow.com\u001b[22m>\n- \u001b[34misaacs\u001b[39m <\u001b[2mi@yellow.com\u001b[22m>\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\n\u001b[4m\u001b[36morange@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\u001b[34mhttp://hm.orange.com\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.orange.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1 B\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0"
+      }
+    ],
+    "850": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          "--color=always",
+          "--unicode=false",
+          "--workspace=green"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mgreen@1.0.0\u001b[39m\u001b[24m | \u001b[32mACME\u001b[39m | deps: \u001b[36m2\u001b[39m | versions: \u001b[36m2\u001b[39m\ngreen is a very important color\n\n\u001b[91mDEPRECATED\u001b[39m!! - true\n\nkeywords: \u001b[36mcolors\u001b[39m, \u001b[36mgreen\u001b[39m, \u001b[36mcrayola\u001b[39m\n\nbin: \u001b[36mgreen\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.green.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 GB\u001b[39m\n\ndependencies:\n\u001b[34mred\u001b[39m: 1.0.0, \u001b[34myellow\u001b[39m: 1.0.0\n\nmaintainers:\n- \u001b[34mclaudia\u001b[39m <\u001b[2mc@yellow.com\u001b[22m>\n- \u001b[34misaacs\u001b[39m <\u001b[2mi@yellow.com\u001b[22m>\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0"
+      }
+    ],
+    "859": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces",
+          "--json"
+        ],
+        "expected": {
+          "green": [
+            {
+              "_id": "green",
+              "name": "green",
+              "dist-tags": {
+                "latest": "1.0.0"
+              },
+              "maintainers": [
+                {
+                  "name": "claudia",
+                  "email": "c@yellow.com",
+                  "twitter": "cyellow"
+                },
+                {
+                  "name": "isaacs",
+                  "email": "i@yellow.com",
+                  "twitter": "iyellow"
+                }
+              ],
+              "keywords": [
+                "colors",
+                "green",
+                "crayola"
+              ],
+              "versions": [
+                "1.0.0",
+                "1.0.1"
+              ],
+              "version": "1.0.0",
+              "description": "green is a very important color",
+              "bugs": {
+                "url": "http://bugs.green.com"
+              },
+              "deprecated": true,
+              "repository": {
+                "url": "http://repository.green.com"
+              },
+              "license": {
+                "type": "ACME"
+              },
+              "bin": {
+                "green": "bin/green.js"
+              },
+              "dependencies": {
+                "red": "1.0.0",
+                "yellow": "1.0.0"
+              },
+              "dist": {
+                "shasum": "123",
+                "tarball": "http://hm.green.com/1.0.0.tgz",
+                "integrity": "---",
+                "fileCount": 1,
+                "unpackedSize": 1000000000
+              }
+            }
+          ],
+          "orange": [
+            {
+              "name": "orange",
+              "dist-tags": {
+                "latest": "1.0.0"
+              },
+              "versions": [
+                "1.0.0",
+                "1.0.1"
+              ],
+              "version": "1.0.0",
+              "homepage": "http://hm.orange.com",
+              "license": {},
+              "dist": {
+                "shasum": "123",
+                "tarball": "http://hm.orange.com/1.0.0.tgz",
+                "integrity": "---",
+                "fileCount": 1,
+                "unpackedSize": 1
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "868": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          ".",
+          "name",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces"
+        ],
+        "expected": "green:\ngreen\norange:\norange"
+      }
+    ],
+    "877": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          ".",
+          "foo",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces"
+        ],
+        "expected": "green:\norange:"
+      }
+    ],
+    "886": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          ".",
+          "foo",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces",
+          "--json"
+        ],
+        "expected": ""
+      }
+    ],
+    "895": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          ".",
+          "name",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces",
+          "--json"
+        ],
+        "expected": {
+          "green": [
+            "green"
+          ],
+          "orange": [
+            "orange"
+          ]
+        }
+      }
+    ],
+    "904": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          ".",
+          "versions",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces",
+          "--json"
+        ],
+        "expected": {
+          "green": [
+            "1.0.0",
+            "1.0.1"
+          ],
+          "orange": [
+            "1.0.0",
+            "1.0.1"
+          ]
+        }
+      }
+    ],
+    "916": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          "--color=always",
+          "--unicode=false",
+          "--workspace=green",
+          "--json"
+        ],
+        "expected": {
+          "green": [
+            {
+              "_id": "green",
+              "name": "green",
+              "dist-tags": {
+                "latest": "1.0.0"
+              },
+              "maintainers": [
+                {
+                  "name": "claudia",
+                  "email": "c@yellow.com",
+                  "twitter": "cyellow"
+                },
+                {
+                  "name": "isaacs",
+                  "email": "i@yellow.com",
+                  "twitter": "iyellow"
+                }
+              ],
+              "keywords": [
+                "colors",
+                "green",
+                "crayola"
+              ],
+              "versions": [
+                "1.0.0",
+                "1.0.1"
+              ],
+              "version": "1.0.0",
+              "description": "green is a very important color",
+              "bugs": {
+                "url": "http://bugs.green.com"
+              },
+              "deprecated": true,
+              "repository": {
+                "url": "http://repository.green.com"
+              },
+              "license": {
+                "type": "ACME"
+              },
+              "bin": {
+                "green": "bin/green.js"
+              },
+              "dependencies": {
+                "red": "1.0.0",
+                "yellow": "1.0.0"
+              },
+              "dist": {
+                "shasum": "123",
+                "tarball": "http://hm.green.com/1.0.0.tgz",
+                "integrity": "---",
+                "fileCount": 1,
+                "unpackedSize": 1000000000
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "925": [
+      {
+        "fixture": "841",
+        "args": [
+          "view",
+          "pink",
+          "--color=always",
+          "--unicode=false",
+          "--workspaces"
+        ],
+        "expected": "\n\u001b[4m\u001b[36mpink@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.pink.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1 B\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0",
+        "warn": "Ignoring workspaces for specified package(s)"
+      }
+    ],
+    "986": [
+      {
+        "args": [
+          "completion",
+          "--",
+          "mod",
+          "view",
+          "green@1.0.0",
+          ""
+        ],
+        "contains": "dist.tarball"
+      }
+    ],
+    "994": [
+      {
+        "args": [
+          "completion",
+          "--",
+          "mod",
+          "view",
+          ""
+        ],
+        "expected": ""
+      }
+    ],
+    "1007": [
+      {
+        "args": [
+          "view",
+          "npm/npm",
+          "--color=always",
+          "--allow-git=none"
+        ],
+        "errors": [
+          "EALLOWGIT",
+          "github:npm/npm",
+          "Fetching packages of type \"git\" have been disabled"
+        ]
+      }
+    ]
+  }
+}

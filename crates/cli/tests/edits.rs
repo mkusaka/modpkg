@@ -497,3 +497,70 @@ fn global_npm_engine_check() {
         );
     }
 }
+
+// npm/cli test/lib/commands/{dedupe,find-dupes}.js
+#[test]
+fn promote_duplicates_and_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(
+        root,
+        json!({"name":"test-top","version":"1.0.0","dependencies":{"test-dep-a":"*","test-dep-b":"*"}}),
+    );
+    for (name, version) in [("test-dep-a", "1.0.1"), ("test-dep-b", "1.0.0")] {
+        let dir = root.join("node_modules").join(name);
+        manifest(
+            &dir,
+            json!({"name":name,"version":version,"dependencies":{"test-sub":"*"}}),
+        );
+        manifest(
+            &dir.join("node_modules/test-sub"),
+            json!({"name":"test-sub","version":"1.0.0"}),
+        );
+    }
+    registry(root, "test-sub");
+    let check = |installed: bool| {
+        assert_eq!(
+            root.join("node_modules/test-sub/package.json").exists(),
+            installed
+        );
+        assert_eq!(root.join("package-lock.json").exists(), installed);
+        for parent in ["test-dep-a", "test-dep-b"] {
+            assert_ne!(
+                root.join("node_modules")
+                    .join(parent)
+                    .join("node_modules/test-sub")
+                    .exists(),
+                installed
+            );
+        }
+    };
+    for cmd in ["find-dupes", "dedupe"] {
+        let out = run(root, &[cmd], true);
+        assert!(
+            String::from_utf8_lossy(&out.stdout)
+                .contains("added 1 package, and removed 2 packages"),
+            "{out:?}"
+        );
+        check(cmd == "dedupe");
+    }
+    assert_eq!(
+        read(root, "node_modules/test-sub/package.json")["version"],
+        "1.0.0"
+    );
+    let out = run(root, &["dedupe", "--json"], true);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        json!({"added":0,"changed":0,"removed":0})
+    );
+}
+
+#[test]
+fn dedupe_is_local() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(tmp.path(), &["dedupe", "-g"], false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EDEDUPEGLOBAL"),
+        "{out:?}"
+    );
+}

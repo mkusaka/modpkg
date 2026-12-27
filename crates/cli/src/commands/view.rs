@@ -29,10 +29,16 @@ fn cleanup(v: &mut Value) {
         }
     }
 }
-fn select(mut pack: Value, spec: &str, fields: &[String]) -> Result<Vec<(String, Value)>, String> {
+fn select(
+    mut pack: Value,
+    spec: &str,
+    fields: &[String],
+    pretty: bool,
+) -> Result<Vec<(String, Value)>, String> {
     if let Some(u) = pack["time"].get("unpublished") {
         return Err(format!(
-            "E404: Unpublished on {}",
+            "E404: {}: Unpublished on {}",
+            pack["_id"].as_str().unwrap_or("unknown"),
             u["time"].as_str().unwrap_or("unknown date")
         ));
     }
@@ -87,14 +93,19 @@ fn select(mut pack: Value, spec: &str, fields: &[String]) -> Result<Vec<(String,
             if obj.is_empty() {
                 continue;
             }
-            for item in obj.values_mut() {
-                cleanup(item);
+            if !pretty {
+                for item in obj.values_mut() {
+                    cleanup(item);
+                }
             }
         }
         rows.push((key.clone(), result));
     }
     if !matched && want != "latest" {
-        return Err(format!("E404: No match found for version {want}"));
+        return Err(format!(
+            "E404: {}@{want}: No match found for version {want}",
+            pack["_id"].as_str().unwrap_or("unknown")
+        ));
     }
     Ok(rows)
 }
@@ -140,113 +151,7 @@ fn format_bytes(n: u64) -> String {
     };
     format!("{:.1} {unit}", n as f64 / divisor)
 }
-fn summary(name: &str, version: &str, row: &Value) {
-    let deps = row["dependencies"].as_object().map(Map::len).unwrap_or(0);
-    let count = row["versions"].as_array().map(Vec::len).unwrap_or(0);
-    let license = row["license"]
-        .as_str()
-        .or_else(|| row["license"]["type"].as_str())
-        .unwrap_or("Proprietary");
-    let dep_count = if deps == 0 {
-        "none".into()
-    } else {
-        deps.to_string()
-    };
-    println!(
-        "\n{name}@{version} | {} | deps: {dep_count} | versions: {count}",
-        printable(license)
-    );
-    for key in ["description", "homepage"] {
-        if let Some(s) = row[key].as_str().or_else(|| row[key]["url"].as_str()) {
-            println!("{}", printable(s));
-        }
-    }
-    if let Some(s) = row["deprecated"].as_str() {
-        println!("\nDEPRECATED!! - {}", printable(s));
-    }
-    if let Some(keywords) = row["keywords"].as_array().filter(|a| !a.is_empty()) {
-        println!(
-            "\nkeywords: {}",
-            keywords
-                .iter()
-                .filter_map(Value::as_str)
-                .map(printable)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
-    if let Some(bin) = row["bin"].as_object().filter(|m| !m.is_empty()) {
-        println!(
-            "\nbin: {}",
-            bin.keys()
-                .map(|s| printable(s))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
-    if let Some(dist) = row["dist"].as_object() {
-        println!("\ndist");
-        for key in ["tarball", "shasum", "integrity"] {
-            if let Some(s) = dist.get(key).and_then(Value::as_str) {
-                println!(".{key}: {}", printable(s));
-            }
-        }
-        if let Some(size) = dist
-            .get("unpackedSize")
-            .and_then(Value::as_u64)
-            .filter(|s| *s > 0)
-        {
-            println!(".unpackedSize: {}", format_bytes(size));
-        }
-    }
-    if let Some(deps) = row["dependencies"].as_object().filter(|m| !m.is_empty()) {
-        println!("\ndependencies:");
-        let lines = deps
-            .iter()
-            .take(24)
-            .filter_map(|(k, v)| Some(printable(&format!("{k}: {}", v.as_str()?))))
-            .collect::<Vec<_>>();
-        println!("{}", lines.join(", "));
-        if deps.len() > 24 {
-            println!("(...and {} more.)", deps.len() - 24);
-        }
-    }
-    if let Some(maintainers) = row["maintainers"]
-        .as_array()
-        .filter(|items| !items.is_empty())
-    {
-        println!("\nmaintainers:");
-        for person in maintainers.iter().filter_map(Value::as_str) {
-            println!("- {}", printable(person));
-        }
-    }
-    if let Some(tags) = row["dist-tags"].as_object().filter(|m| !m.is_empty()) {
-        let mut entries = tags
-            .iter()
-            .filter_map(|(tag, v)| Some((tag, v.as_str()?)))
-            .collect::<Vec<_>>();
-        entries.sort_by_key(|(tag, v)| {
-            std::cmp::Reverse((
-                tag.as_str() == "latest",
-                row["time"][*v]
-                    .as_str()
-                    .and_then(modpkg_npm_pick_manifest::timestamp)
-                    .unwrap_or(0),
-                tag.to_string(),
-            ))
-        });
-        println!("\ndist-tags:");
-        for (tag, v) in entries.iter().take(5) {
-            println!("{}: {}", printable(tag), printable(v));
-        }
-        if entries.len() > 5 {
-            println!("(...and {} more.)", entries.len() - 5);
-        }
-    }
-    if let Some(publisher) = row["_npmUser"].as_str() {
-        println!("\npublished by {}", printable(publisher));
-    }
-}
+mod display;
 pub fn view(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select(args)?;
     let (cfg, mut fields) = super::config::parse_options(&selection.args)?;
@@ -275,7 +180,7 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
                     Err(e) => failure = Some(e),
                 }
             }
-            if json {
+            if json && !values.is_empty() {
                 println!("{}", serde_json::to_string_pretty(&values).unwrap());
             }
             return failure.map_or(Ok(()), Err);
@@ -286,6 +191,9 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
             .filter(|s| !s.is_empty())
             .ok_or("Invalid package.json, no \"name\" field")?;
         pkg = format!("{name}{}", &pkg[1..]);
+    }
+    if selection.workspace_prefix.is_some() {
+        eprintln!("mod warn Ignoring workspaces for specified package(s)");
     }
     if let Some(result) = render(&cfg, &pkg, &fields, json)? {
         println!("{}", serde_json::to_string_pretty(&result).unwrap());
@@ -300,6 +208,12 @@ fn render(
 ) -> Result<Option<Value>, String> {
     let n = npa(pkg, Path::new(".")).map_err(|e| e.to_string())?;
     let n = n.sub_spec.as_deref().unwrap_or(&n);
+    if n.kind == Kind::Git && cfg.get("allow-git") == Some("none") {
+        return Err(format!(
+            "EALLOWGIT: {}: Fetching packages of type \"git\" have been disabled",
+            n.save_spec.as_deref().unwrap_or(pkg)
+        ));
+    }
     if !matches!(n.kind, Kind::Version | Kind::Range | Kind::Tag) {
         return Err("ENOTSUP: expected a registry package".into());
     }
@@ -317,7 +231,15 @@ fn render(
     } else {
         &n.raw_spec
     };
-    let rows = select(pack, wanted, fields)?;
+    let pretty = !json && fields.is_empty();
+    let metadata = if pretty {
+        let mut common = pack.clone();
+        common.as_object_mut().unwrap().shift_remove("versions");
+        common
+    } else {
+        Value::Null
+    };
+    let rows = select(pack, wanted, fields, pretty)?;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -326,7 +248,7 @@ fn render(
     }
     for (v, row) in &rows {
         if fields.is_empty() {
-            summary(name, v, row);
+            display::summary(cfg, name, v, row, &metadata);
             continue;
         }
         if let Some(obj) = row.as_object() {
@@ -341,18 +263,68 @@ fn render(
                 } else {
                     String::new()
                 };
-                let value = if let Some(s) = val.as_str() {
-                    if version.is_empty() && field.is_empty() {
-                        s.into()
-                    } else {
-                        format!("'{s}'")
-                    }
+                let val = val
+                    .as_array()
+                    .filter(|a| a.len() == 1)
+                    .map_or(val, |a| &a[0]);
+                let value = if let Some(s) = val.as_str()
+                    && version.is_empty()
+                    && field.is_empty()
+                {
+                    printable(s)
                 } else {
-                    val.to_string()
+                    display::inspect(val, matches!(cfg.get("color"), Some("always" | "true")))
                 };
-                println!("{}", printable(&format!("{version}{field}{value}")));
+                println!("{}{value}", printable(&format!("{version}{field}")));
             }
         }
     }
     Ok(None)
+}
+
+// Completion never fetches on shell input. Enumerate fields only when the
+// packument is already available in the registry cache.
+pub(super) fn completion(raw: &str) -> Option<Vec<String>> {
+    let spec = npa(raw, Path::new(".")).ok()?;
+    let name = spec.name.as_deref()?;
+    let (cfg, _) = super::config::parse_options(&["--offline".into()]).ok()?;
+    let url = super::ping::endpoint(cfg.registry_for(name), spec.escaped_name.as_deref()?).ok()?;
+    let mut doc = modpkg_pacote::registry::packument(url.as_str(), &cfg).ok()?;
+    let version = doc["dist-tags"][cfg.get("tag").unwrap_or("latest")].as_str()?;
+    let latest = doc["versions"][version].clone();
+    let mut versions = doc["versions"]
+        .as_object()?
+        .keys()
+        .filter_map(|v| SemVer::parse(v).ok())
+        .collect::<Vec<_>>();
+    versions.sort();
+    doc["versions"] = Value::Array(versions.into_iter().map(|v| v.to_string().into()).collect());
+    fn fields(data: &Value, base: &str, out: &mut Vec<String>) {
+        for (key, v) in data.as_object().into_iter().flatten() {
+            if key.starts_with('_') || key.contains('.') {
+                continue;
+            }
+            let name = if base.is_empty() {
+                key.clone()
+            } else {
+                format!("{base}.{key}")
+            };
+            out.push(name.clone());
+            if let Some(items) = v.as_array() {
+                for (i, val) in items.iter().enumerate() {
+                    if val.is_object() {
+                        fields(val, &name, out);
+                    } else {
+                        out.push(format!("{name}[{i}]"));
+                    }
+                }
+            } else if v.is_object() {
+                fields(v, &name, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    fields(&doc, "", &mut out);
+    fields(&latest, "", &mut out);
+    Some(out)
 }

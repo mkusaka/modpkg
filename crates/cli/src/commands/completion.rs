@@ -47,6 +47,15 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         );
     } else if index == 1 {
         candidates.extend(super::help::COMMANDS.iter().map(|e| e.0.to_owned()));
+    } else if index >= 3
+        && previous
+            .get(1)
+            .and_then(|s| crate::utils::cmd_list::deref(s))
+            == Some("view")
+    {
+        if let Some(fields) = super::view::completion(&previous[2]) {
+            candidates.extend(fields);
+        }
     } else if index == 2 {
         let cmd = previous
             .get(1)

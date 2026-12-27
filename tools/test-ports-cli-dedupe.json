@@ -1,0 +1,6 @@
+[
+  ["cli", "test/lib/commands/dedupe.js", 8, "should throw in global mode", "tests/edits.rs::dedupe_is_local"],
+  ["cli", "test/lib/commands/dedupe.js", 64, "dedupe", "tests/edits.rs::promote_duplicates_and_preview"],
+  ["cli", "test/lib/commands/find-dupes.js", 51, "should run dedupe in dryRun mode", "tests/edits.rs::promote_duplicates_and_preview"],
+  ["cli", "test/lib/commands/prune.js", 4, "should prune using Arborist", "tests/prune.rs::dry_run_preserves_files"]
+]

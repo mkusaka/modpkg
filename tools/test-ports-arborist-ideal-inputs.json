@@ -1,0 +1,12 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1066, "should allow adding a workspace as a dep to a workspace", "tests/ideal_inputs.rs::workspace_edits_and_stale_dependencies"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1104, "should allow cyclic peer dependencies between workspaces and packages from a repository", "tests/ideal_inputs.rs::workspace_peer_cycle"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1137, "workspace nodes are used instead of fetching manifests when they are valid", "tests/ideal_inputs.rs::workspace_edits_and_stale_dependencies"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4484, "store files with a custom indenting", "tests/ideal_inputs.rs::tab_indented_manifest"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5225, "does not fetch packuments for peerOptional deps that will not be installed", "tests/ideal_inputs.rs::optional_peer_presence_and_reuse"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5254, "resolves peerOptional deps installed by another dependent", "tests/ideal_inputs.rs::optional_peer_presence_and_reuse"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5294, "does not fetch packuments for peerOptional deps satisfied by the actual tree", "tests/ideal_inputs.rs::optional_peer_presence_and_reuse"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5338, "peerOptional prefers existing tree node over registry fetch (#9249)", "tests/ideal_inputs.rs::optional_peer_prefers_existing_matching_version"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5702, "unresolvable dep that is also a peer target reports the load failure, not ERESOLVE", "tests/ideal_inputs.rs::load_error_precedes_peer_conflict"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5723, "unresolvable dep already placed in a peer set reports the load failure, not ERESOLVE", "tests/ideal_inputs.rs::load_error_precedes_peer_conflict"]
+]

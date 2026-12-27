@@ -30,6 +30,12 @@ on 252d368 built actions/checkout and passed its 128 tests. The lowdb
 checkout passed all 27 tests. Both installed from the pinned locks with
 mod ci --ignore-scripts and ran tests through mod test.
 
+The projects workflow now installs the same Git revision in separate
+checkouts using npm and mod with lifecycle scripts enabled and HUSKY=0.
+It compares the complete module trees and checks for tracked manifest or
+lock changes before building and testing the native installation. These
+checks are separate from the 87-repository corpus.
+
 ## CLI backlog
 
 Verify each command against the pinned npm CLI with success and failure
@@ -44,7 +50,7 @@ options and workspace behavior. Use isolated registries for writes.
 ## Compatibility backlog
 
 Checked items have a repeatable test for the stated scope. They do not certify
-all npm inputs. At [ee40af2](https://github.com/mkusaka/modpkg/actions/runs/52101571138)
+all npm inputs. At [8e7d059](https://github.com/mkusaka/modpkg/actions/runs/52103694003)
 all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden
 locks and five production installations created no module tree on either side.
 The 87 projects contributed 1,279,575 entries for ci, 1,278,580 for install
@@ -153,8 +159,8 @@ TLS and mixed-origin measurements are still open.
 
 ## Upstream inventory
 
-After the ls, publish metadata, config and linked store batches the reviewed
-literal count is 1,782 of 4,727, leaving 2,945 unmapped.
+After the engine, view and dedupe batches the reviewed literal count is
+1,938 of 4,727, leaving 2,789 unmapped.
 Four dynamic sites have 32 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
