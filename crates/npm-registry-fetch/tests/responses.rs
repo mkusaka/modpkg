@@ -569,3 +569,22 @@ fn stream_ends_before_first_member() {
         assert!(result.is_err());
     }
 }
+
+#[test]
+fn rejected_post_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/hello", listener.local_addr().unwrap());
+    let error = json_stream::post(
+        &url,
+        &Config::default(),
+        || Err(io::Error::other("no body for you")),
+        true,
+        &[Selector::Any],
+        |_, _| panic!("unexpected item"),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "no body for you");
+    let kind = listener.accept().unwrap_err().kind();
+    assert_eq!(kind, io::ErrorKind::WouldBlock);
+}

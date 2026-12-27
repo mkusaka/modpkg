@@ -13,7 +13,10 @@ tools = Path(__file__).resolve().parent
 root = tools.parent
 parser = argparse.ArgumentParser()
 parser.add_argument("--upstream", type=Path, default=root.parent / "upstream")
-parser.add_argument("--json", action="store_true")
+output = parser.add_mutually_exclusive_group()
+output.add_argument("--json", action="store_true")
+output.add_argument("--pending", action="store_true",
+                    help="List outstanding upstream sites as JSON lines")
 args = parser.parse_args()
 
 
@@ -147,7 +150,14 @@ if dynamic:
 if ports:
     raise ValueError(f"Stale mappings: {ports}")
 total = {k: sum(row[k] for row in summary.values()) for k in next(iter(summary.values()))}
-if args.json:
+if args.pending:
+    for file in files:
+        for record in file["records"] or [dict(status="no_sites")]:
+            if record["status"] not in ("unmapped", "dynamic", "no_sites") or "cases" in record:
+                continue
+            print(json.dumps([file["crate"], file["file"], record.get("line"),
+                              record.get("name"), record["status"]]))
+elif args.json:
     print(json.dumps(dict(total=total, summary=summary, files=files,
                           dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases)), indent=2))
 else:

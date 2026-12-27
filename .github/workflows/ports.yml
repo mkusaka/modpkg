@@ -35,6 +35,8 @@ jobs:
           python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" | tee -a "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: List outstanding literal and dynamic tests and unclassified files
+        run: python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" --pending
       - name: Validate SBOM snapshots against the pinned npm schemas
         run: |
           python3 -m venv "$RUNNER_TEMP/schema-venv"

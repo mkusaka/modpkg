@@ -212,6 +212,13 @@ enum Submission<'a> {
     Delete,
 }
 fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> {
+    submit_body(raw, c, method)?
+        .with_config()
+        .limit(64 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|_| Error::other("failed to read registry response"))
+}
+fn submit_body(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<ureq::Body> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
@@ -303,12 +310,7 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
     if !response.status().is_success() {
         return Err(Error::other("denied registry redirect"));
     }
-    response
-        .body_mut()
-        .with_config()
-        .limit(64 * 1024 * 1024)
-        .read_to_vec()
-        .map_err(|_| Error::other("failed to read registry response"))
+    Ok(response.into_body())
 }
 /// Return whether an anonymous response can be indexed under the requested URL.
 pub fn get_with_cacheability(raw: &str, c: &Config) -> io::Result<(Vec<u8>, bool)> {

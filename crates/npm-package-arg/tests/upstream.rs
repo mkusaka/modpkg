@@ -238,3 +238,22 @@ fn invalid_file_url() {
     assert_eq!(err.code, "EINVALIDFILE");
     assert_eq!(err.message, "Invalid file: URL, must comply with RFC 8089");
 }
+
+#[test]
+fn reuse_parsed_spec() {
+    use std::borrow::Cow;
+    let here = Path::new("./here");
+    let there = Path::new("./there");
+    let spec = npa("./foo", here).unwrap();
+    for base in [None, Some(here)] {
+        let parsed = spec.reparse(base).unwrap();
+        assert!(matches!(parsed, Cow::Borrowed(s) if std::ptr::eq(&spec, s)));
+    }
+    let moved = spec.reparse(Some(there)).unwrap();
+    assert!(matches!(moved, Cow::Owned(_)));
+    assert_eq!(moved.as_ref(), &npa("./foo", there).unwrap());
+    assert_ne!(spec.fetch_spec, moved.fetch_spec);
+    let named = resolve(Some("foo"), "1.2.3", here).unwrap();
+    assert_eq!(named.reparse(None).unwrap().to_string(), "foo@1.2.3");
+    assert_eq!(named.reparse(Some(there)).unwrap().to_string(), "foo@1.2.3");
+}

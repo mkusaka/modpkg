@@ -59,6 +59,21 @@ impl fmt::Display for Error {
     }
 }
 
+impl PackageSpec {
+    /// npm-package-arg accepts previously parsed requests. A changed working
+    /// directory can affect file specs, so resolve again against the new base.
+    pub fn reparse(&self, base: Option<&Path>) -> Result<std::borrow::Cow<'_, Self>, Error> {
+        let Some(base) = base.filter(|p| Some(*p) != self.base.as_deref()) else {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        };
+        let spec = match self.name.as_deref() {
+            Some(name) if !self.raw_spec.is_empty() => resolve(Some(name), &self.raw_spec, base),
+            _ => npa(&self.raw, base),
+        }?;
+        Ok(std::borrow::Cow::Owned(spec))
+    }
+}
+
 impl fmt::Display for PackageSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let spec = self

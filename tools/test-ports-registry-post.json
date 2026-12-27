@@ -1,0 +1,3 @@
+[
+  ["npm-registry-fetch", "test/stream.js", 82, "fetch.json.stream gets fetch error on stream", "tests/responses.rs::rejected_post_body"]
+]

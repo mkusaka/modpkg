@@ -314,3 +314,26 @@ pub fn filter_map<T>(
         }
     })
 }
+
+/// Prepare the request before compression and stream matching response values.
+/// A rejected producer never opens a connection or emits a partial result.
+pub fn post(
+    raw: &str,
+    c: &Config,
+    prepare: impl FnOnce() -> io::Result<Vec<u8>>,
+    gzip: bool,
+    path: &[Selector<'_>],
+    emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    use super::Submission;
+    let bytes = prepare()?;
+    let mut input = bytes.as_slice();
+    let method = if gzip {
+        Submission::Stream(&mut input, "application/json", true)
+    } else {
+        Submission::Post(&bytes, "application/json")
+    };
+    let mut body = super::submit_body(raw, c, method)?;
+    let reader = body.with_config().limit(64 * 1024 * 1024).reader();
+    select_reader(reader, path, emit)
+}

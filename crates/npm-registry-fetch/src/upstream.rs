@@ -558,3 +558,34 @@ fn global_auth() {
         "Basic deadbeef"
     );
 }
+
+#[test]
+fn json_post_selects_values_with_and_without_gzip() {
+    use json_stream::Selector::{Any, Key};
+    let (base, worker) = server(2);
+    let cfg = settings(&[("registry", &base)]);
+    let url = format!("{base}hello");
+    let body = br#"{"items":[1,2],"ignored":3}"#;
+    for gzip in [false, true] {
+        let mut items = Vec::new();
+        json_stream::post(
+            &url,
+            &cfg,
+            || Ok(body.to_vec()),
+            gzip,
+            &[Key("items"), Any],
+            |keys, value| items.push((keys.join("."), value)),
+        )
+        .unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0], ("items.0".to_owned(), json!(1)));
+        assert_eq!(items[1], ("items.1".to_owned(), json!(2)));
+    }
+    for (req, gzip) in worker.join().unwrap().into_iter().zip([false, true]) {
+        assert!(req.line.starts_with("POST /here/hello "));
+        assert_eq!(req.headers["content-type"], "application/json");
+        let encoding = req.headers.get("content-encoding").map(String::as_str);
+        assert_eq!(encoding, gzip.then_some("gzip"));
+        assert_eq!(req.body, body.as_slice());
+    }
+}

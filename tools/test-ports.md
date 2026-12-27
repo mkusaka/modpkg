@@ -96,3 +96,13 @@ additional Rust tests needed to cover typed objects alongside string inputs.
 The CLI change-summary snapshots share an empty TAP title. The report lists
 the four counts, JSON flag and command as the case identity. The validator
 checks all 162 install combinations and the two additional audit rows.
+
+### Review queue
+
+Run `python3 tools/test-ports.py --upstream ../upstream --pending` for
+one JSON array per outstanding registration or unclassified file. Each row
+lists the crate, path, line, title or expression, and category. A file with
+no recognized sites has null line and title. The inventory workflow prints
+these records in a separate step. Suites are reported in the summary only.
+A reviewed dynamic registration is excluded from this queue even when the
+same file has other unreviewed registrations.

@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/utils/reify-output.js", 388, "has added pkg in inventory", "tests/reify_linked.rs::added_in_inventory"],
+  ["cli", "test/lib/utils/reify-output.js", 406, "missing added pkg in inventory", "tests/reify_linked.rs::absent_in_inventory"],
+  ["cli", "test/lib/utils/reify-output.js", 424, "linked store package counted though absent from actualTree", "tests/reify_linked.rs::linked_store_counted_once"]
+]

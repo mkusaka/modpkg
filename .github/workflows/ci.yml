@@ -3,13 +3,14 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-concurrency:
-  group: rust-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
   test:
+    # A queued macOS runner must not block Linux checks on later commits.
+    concurrency:
+      group: rust-${{ github.workflow }}-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:

@@ -219,3 +219,87 @@ fn global_reinstall_rejects_mismatched_manifests_and_unowned_bins() {
         );
     }
 }
+
+fn inventory_summary(root: &Path, flags: &[&str], expected: &str) {
+    run(root, &["install", "--package-lock-only", "--ignore-scripts"]);
+    let path = root.join("package-lock.json");
+    let lock = fs::read(&path).unwrap();
+    let value: Value = serde_json::from_slice(&lock).unwrap();
+    assert_eq!(value["packages"]["node_modules/baz"]["version"], "1.0.0");
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["ci", "--no-audit", "--offline", "--no-fund"])
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read(path).unwrap(), lock);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let raw = stdout.strip_suffix('\n').unwrap();
+    let (summary, time) = raw.rsplit_once(" in ").unwrap();
+    assert_eq!(summary, expected);
+    let number = time.trim_end_matches(['m', 's', 'h', 'd']);
+    assert!(number.parse::<u64>().is_ok(), "{time}");
+    assert!(matches!(&time[number.len()..], "ms" | "s" | "m" | "h" | "d"));
+}
+
+fn baz_project(root: &Path) {
+    let pkg = json!({"name":"foo","dependencies":{"baz":"file:baz-1.0.0.tgz"}});
+    write(root, pkg);
+    pack(root, "baz", "1.0.0");
+}
+
+#[test]
+fn added_in_inventory() {
+    let tmp = tempfile::tempdir().unwrap();
+    baz_project(tmp.path());
+    inventory_summary(tmp.path(), &["--ignore-scripts"], "\nadded 1 package");
+    assert!(tmp.path().join("node_modules/baz/package.json").is_file());
+}
+
+#[test]
+fn absent_in_inventory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"foo",
+        "optionalDependencies":{"baz":"file:baz-1.0.0.tgz"},
+        "allowScripts":{"file:baz-1.0.0.tgz":true}
+    });
+    write(root, pkg);
+    let src = root.join("src");
+    let dep = json!({
+        "name":"baz","version":"1.0.0","scripts":{"postinstall":"node hook.cjs"}
+    });
+    write(&src, dep);
+    let marker = root.join("attempted");
+    let path = json!(marker);
+    let hook = format!("require('node:fs').writeFileSync({path}, 'ran');process.exit(3)");
+    fs::write(src.join("hook.cjs"), hook).unwrap();
+    run(root, &["pack", "./src", "--ignore-scripts"]);
+    assert!(!marker.exists());
+    inventory_summary(root, &["--include=optional"], "\nup to date");
+    assert_eq!(fs::read(marker).unwrap(), b"ran");
+    let baz = root.join("node_modules/baz");
+    let missing = baz.symlink_metadata().unwrap_err();
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+    let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(hidden["packages"].get("node_modules/baz").is_none());
+}
+
+#[test]
+fn linked_store_counted_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    baz_project(root);
+    let flags = ["--ignore-scripts", "--install-strategy=linked"];
+    inventory_summary(root, &flags, "\nadded 1 package");
+    let link = root.join("node_modules/baz");
+    assert!(link.is_symlink());
+    let store = root.join("node_modules/.store").canonicalize().unwrap();
+    assert!(link.canonicalize().unwrap().starts_with(store));
+    assert!(link.join("package.json").is_file());
+}
