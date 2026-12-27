@@ -65,6 +65,7 @@ cargo nextest run -p modpkg-cli --test install_lifecycle --test rebuild --test r
 cargo nextest run -p modpkg-run-script --test upstream
 ```
 
-Run the **Upstream test inventory** workflow manually to verify the mappings
-on a fresh checkout. GitHub Actions displays the per-crate table in the job
-summary. Unmapped sites remain visible and do not fail this workflow.
+The **Upstream test inventory** workflow checks mappings on pushes to main
+that touch crates, inventory tooling or the workflow. It also supports manual
+runs. GitHub Actions displays the per-crate table in the job summary. Unmapped
+sites remain visible and do not fail this workflow.
