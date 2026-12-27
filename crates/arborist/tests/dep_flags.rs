@@ -129,3 +129,39 @@ fn overlap_propagates_through_shared_children_and_links() {
     );
     assert!(flags["node_modules/peerdep"].peer);
 }
+
+// test/calc-dep-flags.js: set parents to not extraneous when visiting.
+#[test]
+fn linked_descendant_keeps_physical_and_filesystem_parents() {
+    let tree = graph(json!({
+        "":{"dependencies":{"baz":"file:node_modules/asdf/node_modules/baz","foo":"file:bar/foo"}},
+        "bar":{},
+        "bar/foo":{"name":"foo","version":"1.2.3"},
+        "node_modules/asdf":{"version":"1.2.3"},
+        "node_modules/asdf/node_modules/baz":{"version":"1.2.3"},
+        "node_modules/foo":{"link":true,"resolved":"bar/foo"},
+        "node_modules/baz":{"link":true,"resolved":"node_modules/asdf/node_modules/baz"}
+    }));
+    for (location, flags) in tree.calc_dep_flags(Flags::default()) {
+        assert!(!flags.extraneous, "{location}");
+    }
+}
+
+// test/calc-dep-flags.js: multiple links to one target keep the most permissive flags.
+#[test]
+fn multiple_links_to_one_workspace_only_unset_flags() {
+    for order in [["app", "tools"], ["tools", "app"]] {
+        let tree = graph(json!({
+            "":{"name":"root","workspaces":order},
+            "app":{"name":"app","version":"1.0.0","devDependencies":{"tools":"*"}},
+            "tools":{"name":"tools","version":"1.0.0"},
+            "node_modules/app":{"link":true,"resolved":"app"},
+            "node_modules/tools":{"link":true,"resolved":"tools"},
+            "app/node_modules/tools":{"link":true,"resolved":"tools"}
+        }));
+        let flags = tree.calc_dep_flags(Flags::default());
+        assert_eq!(flags["tools"], Flags::default());
+        assert_eq!(flags["app"], Flags::default());
+        assert!(flags["app/node_modules/tools"].dev);
+    }
+}

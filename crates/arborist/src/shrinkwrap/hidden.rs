@@ -61,6 +61,18 @@ impl Shrinkwrap {
             }) {
                 return Err(stale(format!("invalid location: {loc}")));
             }
+            // npm assertNoNewer ignores dangling links without a lock entry.
+            // A missing target named by the lock must still invalidate it.
+            if !lock.packages.contains_key(loc)
+                && node.errors.iter().any(|error| error.code == "ENOENT")
+                && root.join(loc).is_symlink()
+                && root
+                    .join(loc)
+                    .metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                continue;
+            }
             let entry = lock
                 .packages
                 .get(loc)

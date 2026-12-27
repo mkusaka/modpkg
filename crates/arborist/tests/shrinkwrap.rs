@@ -174,3 +174,166 @@ fn english_order_for_package_names_and_bin_keys() {
         .collect();
     assert_eq!(bins, ["r_js", "r.js", "R.js"]);
 }
+
+// Port of workspaces/arborist/test/shrinkwrap.js, "load a hidden lockfile".
+#[test]
+fn hidden_commit_discards_root_and_legacy_dependencies() {
+    let lock=Shrinkwrap::from_json(json!({
+        "name":"hidden-lockfile","lockfileVersion":2,"requires":true,
+        "packages":{"":{"dependencies":{"abbrev":"^1.1.1"}},"node_modules/abbrev":{"version":"1.1.1"}},
+        "dependencies":{"abbrev":{"version":"1.1.1"}}
+    })).unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let data = tree.hidden_lockfile().unwrap();
+    assert_eq!(data["lockfileVersion"], 3);
+    assert!(data["packages"].get("").is_none());
+    assert!(data.get("dependencies").is_none());
+    assert_eq!(data["packages"]["node_modules/abbrev"]["version"], "1.1.1");
+}
+
+// Port of "hidden lockfile understands symlinks". A dangling link with no
+// lock entry is irrelevant. An existing target must match the cached tree.
+#[cfg(unix)]
+#[test]
+fn hidden_lockfile_understands_symlinks() {
+    use std::{
+        fs,
+        os::unix::fs::symlink,
+        time::{Duration, SystemTime},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let modules = path.join("node_modules");
+    let target = path.join("abbrev");
+    let hidden = modules.join(".package-lock.json");
+    fs::create_dir(&modules).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(
+        path.join("package.json"),
+        r#"{"dependencies":{"abbrev":"file:abbrev"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        target.join("package.json"),
+        r#"{"name":"abbrev","version":"1.1.1"}"#,
+    )
+    .unwrap();
+    symlink("../abbrev", modules.join("abbrev")).unwrap();
+    symlink("../missing", modules.join("missing")).unwrap();
+    fs::write(
+        &hidden,
+        json!({"lockfileVersion":2,"requires":true,"packages":{
+            "abbrev":{"version":"1.1.1"},
+            "node_modules/abbrev":{"resolved":"abbrev","link":true}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let future = SystemTime::now() + Duration::from_secs(10);
+    fs::File::open(&hidden)
+        .unwrap()
+        .set_modified(future)
+        .unwrap();
+    let arb = Arborist::new(path);
+    let load = || Shrinkwrap::load_hidden(path, &arb.load_actual().unwrap());
+    load().unwrap();
+    fs::File::open(&target)
+        .unwrap()
+        .set_modified(future + Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(load().unwrap_err().message, "out of date, updated: abbrev");
+    fs::create_dir(path.join("missing")).unwrap();
+    fs::write(
+        path.join("missing/package.json"),
+        r#"{"name":"missing","version":"1.2.3"}"#,
+    )
+    .unwrap();
+    fs::File::open(&hidden)
+        .unwrap()
+        .set_modified(future + Duration::from_secs(20))
+        .unwrap();
+    assert_eq!(load().unwrap_err().code, "ESTALE");
+}
+
+// Same ordering as json-stringify-nice's localeCompare('en') on Node.
+#[test]
+fn unicode_workspace_location_order() {
+    let mut packages = serde_json::Map::new();
+    for name in [
+        "étude",
+        "étage",
+        "Étude",
+        "etch",
+        "Æther",
+        "zulu",
+        "Öl",
+        "東京",
+        "α",
+        "🙂",
+        "éclair",
+        "eclair",
+        "Ångström",
+    ] {
+        packages.insert(format!("packages/{name}"), json!({"version":"1.0.0"}));
+    }
+    let rendered = Shrinkwrap::render(&json!({"packages":packages}), b"{}").unwrap();
+    let result: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+    let names: Vec<_> = result["packages"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|key| key.strip_prefix("packages/").unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "🙂",
+            "Æther",
+            "Ångström",
+            "eclair",
+            "éclair",
+            "étage",
+            "etch",
+            "étude",
+            "Étude",
+            "Öl",
+            "zulu",
+            "α",
+            "東京"
+        ]
+    );
+}
+
+#[test]
+fn shrinkwrap_key_order() {
+    let data = json!({"dependencies":{},"requires":true,"resolved":"source","version":"1.0.0","packages":{},"integrity":"sha512-example","name":"pkg","lockfileVersion":3});
+    assert_eq!(
+        Shrinkwrap::render(&data, b"{}").unwrap(),
+        r#"{
+  "name": "pkg",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "resolved": "source",
+  "integrity": "sha512-example",
+  "requires": true,
+  "packages": {},
+  "dependencies": {}
+}
+"#
+    );
+}
+
+// Reduced from Azure/login. Only the header of this v3 lock has a version.
+#[test]
+fn preserve_header_version_without_inventing_manifest_version() {
+    let lock=Shrinkwrap::from_json(json!({"name":"login","version":"3.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"login"}}})).unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock.clone(), None).unwrap();
+    assert_eq!(tree.hidden_lockfile().unwrap()["version"], "3.0.0");
+    assert!(tree.lockfile().unwrap()["packages"][""]
+        .get("version")
+        .is_none());
+    let updated =
+        Arborist::load_from_shrinkwrap(lock, Some(json!({"name":"login","version":"4.0.0"})))
+            .unwrap();
+    assert_eq!(updated.lockfile().unwrap()["version"], "4.0.0");
+}

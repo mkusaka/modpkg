@@ -172,9 +172,13 @@ impl Shrinkwrap {
         ] {
             extra.shift_remove(field);
         }
-        if let Some(name) = data.get("name").filter(|v| v.is_string()) {
-            if packages.get("").is_none_or(|pkg| pkg["name"].is_null()) {
-                extra.insert("name".into(), name.clone());
+        // A header may outlive the corresponding root manifest field.
+        // Shrinkwrap.commit preserves it when writing the hidden lockfile.
+        for key in ["name", "version"] {
+            if let Some(value) = data.get(key).filter(|v| v.is_string()) {
+                if packages.get("").is_none_or(|pkg| pkg[key].is_null()) {
+                    extra.insert(key.into(), value.clone());
+                }
             }
         }
         Ok(Self {

@@ -15,7 +15,7 @@ const PREFERRED: [&str; 8] = [
 
 // json-stringify-nice uses localeCompare('en'). For printable ASCII keys,
 // punctuation precedes digits and letters. Case breaks primary-order ties.
-// Keep other UTF-8 bytes in byte order without consulting the host locale.
+// Non-ASCII objects use ICU4X to match Node independently of the host locale.
 const PRIMARY: [u8; 256] = {
     let mut weights = [0; 256];
     let mut i = 0;
@@ -40,11 +40,20 @@ fn compare_keys(a: &str, b: &str) -> std::cmp::Ordering {
         .then_with(|| b.cmp(a))
 }
 
+static ENGLISH: std::sync::LazyLock<icu_collator::CollatorBorrowed<'static>> =
+    std::sync::LazyLock::new(|| {
+        icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
+            .expect("compiled English collation data")
+    });
+
 fn sort(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(sort),
         Value::Object(map) => {
             let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
+            // Use one comparator throughout the object, including mixed
+            // ASCII and Unicode workspace names.
+            let unicode = entries.iter().any(|(key, _)| !key.is_ascii());
             entries.sort_by(|(a, x), (b, y)| {
                 let rank = |name: &str| {
                     PREFERRED
@@ -55,7 +64,13 @@ fn sort(value: &mut Value) {
                 x.is_object()
                     .cmp(&y.is_object())
                     .then_with(|| rank(a).cmp(&rank(b)))
-                    .then_with(|| compare_keys(a, b))
+                    .then_with(|| {
+                        if unicode {
+                            ENGLISH.compare(a, b)
+                        } else {
+                            compare_keys(a, b)
+                        }
+                    })
             });
             for (key, mut item) in entries {
                 sort(&mut item);
