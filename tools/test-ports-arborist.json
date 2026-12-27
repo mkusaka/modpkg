@@ -29,5 +29,19 @@
   ["arborist", "test/arborist/load-virtual.js", 185, "load installed from registry on version not satisfied", "tests/virtual_workspaces.rs::use_registry_when_workspace_version_does_not_satisfy"],
   ["arborist", "test/arborist/load-virtual.js", 191, "load linked top level nested workspaces", "tests/virtual_workspaces.rs::linked_top_level_workspace"],
   ["arborist", "test/arborist/load-virtual.js", 197, "load installed workspace with transitive dependencies", "tests/virtual_workspaces.rs::transitive_dependencies"],
-  ["arborist", "test/arborist/load-virtual.js", 203, "load installed tree with ignored nested node_modules folders", "tests/virtual_workspaces.rs::ignore_nested_modules"]
+  ["arborist", "test/arborist/load-virtual.js", 203, "load installed tree with ignored nested node_modules folders", "tests/virtual_workspaces.rs::ignore_nested_modules"],
+  ["bin-links", "test/check-bin.js", 4, "always ok when forced ", "tests/linking.rs::global_conflict_checks"],
+  ["bin-links", "test/check-bin.js", 88, "not windows", "tests/linking.rs::package_ownership"],
+  ["bin-links", "test/check-bins.js", 14, "gets normalized", "tests/linking.rs::global_bin_formats"],
+  ["bin-links", "test/check-bins.js", 17, "ok if all ok", "tests/linking.rs::global_bin_formats"],
+  ["bin-links", "test/check-bins.js", 20, "no bin is fine", "tests/linking.rs::global_bin_formats"],
+  ["bin-links", "test/check-bins.js", 23, "always ok if forced", "tests/linking.rs::global_conflict_checks"],
+  ["bin-links", "test/check-bins.js", 27, "always ok if not global", "tests/linking.rs::global_conflict_checks"],
+  ["bin-links", "test/check-bins.js", 31, "always ok if not top", "tests/linking.rs::global_conflict_checks"],
+  ["bin-links", "test/check-bins.js", 34, "fail if any fail", "tests/linking.rs::global_conflict_checks"],
+  ["bin-links", "test/index.js", 76, "the resetSeen() method calls appropriate resets", "tests/linking.rs::only_fix_linked_bin"],
+  ["bin-links", "test/link-bin.js", 9, "if not linked, dont fix bin", "tests/linking.rs::only_fix_linked_bin"],
+  ["bin-links", "test/link-bin.js", 12, "if linked, fix bin", "tests/linking.rs::only_fix_linked_bin"],
+  ["bin-links", "test/link-gently.js", 7, "make links gently", "tests/linking.rs::package_ownership"],
+  ["bin-links", "test/shim-bin.js", 7, "basic shim bin", "tests/linking.rs::package_ownership"]
 ]
