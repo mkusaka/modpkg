@@ -204,3 +204,28 @@ fn posix() {
         r"./path\backslash"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn non_uri_directory_components() {
+    for arg in ["/test%dir", "file:/test%dir"] {
+        let spec = npa(arg, Path::new("/test/a/b")).unwrap();
+        assert_eq!(spec.kind, Kind::Directory);
+        assert_eq!(spec.name, None);
+        assert_eq!(spec.raw_spec, arg);
+        assert_eq!(spec.fetch_spec.as_deref(), Some("/test%dir"));
+        assert_eq!(spec.save_spec.as_deref(), Some("file:/test%dir"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_uri_directory_cwd() {
+    let cwd = r#"/tmp/ !"$%&'()*+,-.0123456789:;<=>@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~"#;
+    let spec = npa("./", Path::new(cwd)).unwrap();
+    assert_eq!(spec.kind, Kind::Directory);
+    assert_eq!(spec.base.as_deref(), Some(Path::new(cwd)));
+    assert_eq!(spec.name, None);
+    assert_eq!(spec.raw_spec, "./");
+    assert_eq!(spec.fetch_spec.as_deref(), Some(cwd));
+}

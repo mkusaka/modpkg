@@ -1,0 +1,10 @@
+[
+  {"name":"no workspaces content, no originalContent","content":{"name":"foo","version":"1.1.1"},"expected":{}},
+  {"name":"no workspaces content, some originalContent","content":{},"originalContent":{"name":"foo","version":"1.1.1"},"expected":{"name":"foo","version":"1.1.1"}},
+  {"name":"new workspaces content, no originalContent","content":{"workspaces":["/foo/bar"]},"expected":{"workspaces":["/foo/bar"]}},
+  {"name":"new workspaces content, some originalContent but no ws","content":{"workspaces":["./packages/*"]},"originalContent":{"name":"foo","version":"1.1.1"},"expected":{"name":"foo","version":"1.1.1","workspaces":["./packages/*"]}},
+  {"name":"new workspaces content, some originalContent WITH ws","content":{"workspaces":["./a","./b"]},"originalContent":{"name":"foo","version":"1.1.1","workspaces":["./a"]},"expected":{"name":"foo","version":"1.1.1","workspaces":["./a","./b"]}},
+  {"name":"add new workspace, remove some other one","content":{"workspaces":["foo","bar"]},"originalContent":{"name":"foo","version":"1.1.1","workspaces":["bar","baz"]},"expected":{"name":"foo","version":"1.1.1","workspaces":["foo","bar"]}},
+  {"name":"new INVALID workspaces content, some originalContent","content":{"workspaces":1234},"originalContent":{"name":"foo","version":"1.1.1"},"code":"EWORKSPACESINVALID"},
+  {"name":"new INVALID workspaces content, some originalContent","content":{"workspaces":["a","b",1234]},"originalContent":{"name":"foo","version":"1.1.1"},"code":"EWORKSPACESINVALID"}
+]

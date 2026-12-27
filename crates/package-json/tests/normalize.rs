@@ -181,3 +181,144 @@ fn fix_repository_and_dependencies() {
         assert!(pkg.content.get("dependencies").is_none());
     }
 }
+
+#[test]
+fn fix_name_legacy_case_and_reserved_names() {
+    // npm/package-json test/fix-name.js, with allowLegacyCase enabled.
+    for name in ["@npmcli/test-package", "fs", "@NPMCLI/Test-Package"] {
+        let mut pkg = fixture(json!({"name":name,"version":"1.0.0"}));
+        pkg.fix().unwrap();
+        assert_eq!(pkg.content["name"], name);
+    }
+    for name in [
+        ".npmcli-test-package",
+        "@npmcli/test/package/extra",
+        "node_modules",
+        "favicon.ico",
+    ] {
+        let mut pkg = fixture(json!({"name":name,"version":"1.0.0"}));
+        assert!(pkg.fix().unwrap_err().contains("Invalid name"));
+    }
+    let mut pkg = fixture(json!({"name":["@npmcli/invalid-test-package"],"version":"1.0.0"}));
+    assert!(
+        pkg.fix()
+            .unwrap_err()
+            .contains("name field must be a string")
+    );
+}
+
+#[test]
+fn cannot_normalize_without_content() {
+    let mut pkg = fixture(Value::Null);
+    assert!(
+        pkg.normalize()
+            .unwrap_err()
+            .contains("Can not normalize without content")
+    );
+}
+
+#[test]
+fn preserve_indentation_and_line_endings() {
+    // test/normalize.js, "preserve indentation". Verify the saved text
+    // because formatting metadata is private to the Rust manifest.
+    let tmp = tempfile::tempdir().unwrap();
+    for newline in ["\n", "\r\n", "\n\n", "\r\n\r\n"] {
+        for indent in ["", "  ", "\t", " \t \t "] {
+            let nl = if indent.is_empty() { "" } else { newline };
+            let space = if indent.is_empty() { "" } else { " " };
+            let input = format!(
+                "{{{nl}{indent}\"name\":{space}\"object\",{nl}{indent}\"version\":{space}\"1.2.3\"{nl}}}"
+            );
+            let expected = format!(
+                "{{{nl}{indent}\"name\":{space}\"object\",{nl}{indent}\"version\":{space}\"1.2.3\",{nl}{indent}\"_id\":{space}\"object@1.2.3\"{nl}}}{nl}"
+            );
+            let path = tmp.path().join("package.json");
+            std::fs::write(&path, input).unwrap();
+            let mut pkg = PackageJson::load(tmp.path()).unwrap();
+            pkg.normalize().unwrap();
+            pkg.save().unwrap();
+            assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn normalize_optional_only_and_strip_internal_keys() {
+    let mut pkg = fixture(json!({
+        "name":"underscore","version":"1.2.3","_lodash":true,
+        "optionalDependencies":{"a":"1.2.3"},"bin":false
+    }));
+    pkg.normalize().unwrap();
+    assert_eq!(
+        pkg.content,
+        json!({
+            "name":"underscore","version":"1.2.3","_id":"underscore@1.2.3",
+            "optionalDependencies":{"a":"1.2.3"}
+        })
+    );
+}
+
+#[test]
+fn fix_scripts_and_bundle_metadata() {
+    for input in [
+        json!({}),
+        json!({"scripts":"@npmcli/test-package"}),
+        json!({"scripts":0}),
+        json!({"bundleDependencies":null}),
+    ] {
+        let mut pkg = fixture(input);
+        pkg.fix().unwrap();
+        assert!(pkg.content.get("scripts").is_none());
+        assert!(pkg.content.get("bundleDependencies").is_none());
+        assert_eq!(pkg.content["version"], "");
+    }
+    for (scripts, expected) in [
+        (json!({"test":["asdf"]}), json!({})),
+        (
+            json!({"test":"./node_modules/.bin/test-script"}),
+            json!({"test":"test-script"}),
+        ),
+    ] {
+        let mut pkg = fixture(json!({"scripts":scripts}));
+        pkg.fix().unwrap();
+        assert_eq!(pkg.content["scripts"], expected);
+    }
+}
+
+#[test]
+fn fix_bin_refs() {
+    for bin in [
+        json!("@npmcli/test-package"),
+        json!(["@npmcli/test-package"]),
+    ] {
+        let mut pkg = fixture(json!({"name":"@npmcli/test-package","bin":bin}));
+        pkg.fix().unwrap();
+        assert_eq!(
+            pkg.content["bin"],
+            json!({"test-package":"@npmcli/test-package"})
+        );
+    }
+    for bin in [json!({"test-package":"/"}), json!({"/":"test-slash"})] {
+        let mut pkg = fixture(json!({"name":"@npmcli/test-package","bin":bin}));
+        pkg.fix().unwrap();
+        assert!(pkg.content.get("bin").is_none());
+    }
+}
+
+#[test]
+fn fix_repository_array_and_missing_url() {
+    for (data, expected) in [
+        (
+            json!({"repositories":["github.com/npm/cli"]}),
+            json!({"type":"git","url":"github.com/npm/cli"}),
+        ),
+        (
+            json!({"repository":{"shortcut":"github/npm"}}),
+            json!({"shortcut":"github/npm"}),
+        ),
+    ] {
+        let mut pkg = fixture(data);
+        pkg.fix().unwrap();
+        assert_eq!(pkg.content["repository"], expected);
+    }
+}

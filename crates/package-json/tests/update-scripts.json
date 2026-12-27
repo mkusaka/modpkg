@@ -1,0 +1,9 @@
+[
+  {"name":"no scripts content, no originalContent","content":{"name":"foo","version":"1.1.1"},"expected":{}},
+  {"name":"no scripts content, some originalContent","content":{},"originalContent":{"name":"foo","version":"1.1.1"},"expected":{"name":"foo","version":"1.1.1"}},
+  {"name":"new scripts content, no originalContent","content":{"scripts":{"new-script":"foo"}},"originalContent":{},"expected":{"scripts":{"new-script":"foo"}}},
+  {"name":"new scripts content, some originalContent but no scripts","content":{"scripts":{"new-script":"foo"}},"originalContent":{"name":"foo","version":"1.0.0"},"expected":{"name":"foo","version":"1.0.0","scripts":{"new-script":"foo"}}},
+  {"name":"modify existing scripts","content":{"scripts":{"foo":"touch foo","bar":"touch bar"}},"originalContent":{"name":"foo","version":"1.0.0","scripts":{"foo":"touch NOTFOO","bar":"bar"}},"expected":{"name":"foo","version":"1.0.0","scripts":{"foo":"touch foo","bar":"touch bar"}}},
+  {"name":"remove existing scripts","content":{"scripts":{"foo":"touch foo"}},"originalContent":{"name":"foo","version":"1.0.0","scripts":{"foo":"touch foo","bar":"bar"}},"expected":{"name":"foo","version":"1.0.0","scripts":{"foo":"touch foo"}}},
+  {"name":"new INVALID scripts content, some originalContent","content":{"scripts":{"foo":1234}},"originalContent":{},"code":"ESCRIPTSINVALID"}
+]
