@@ -29,8 +29,9 @@ fn list_and_update_lockfile() {
     fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
     let listed: Value = serde_json::from_str(&run(root, &["--json"], true)).unwrap();
     assert_eq!(listed["fixture"], "1.2.0");
-    assert_eq!(listed["mod"], env!("CARGO_PKG_VERSION"));
-    assert!(run(root, &[], true).contains("fixture: 1.2.0"));
+    assert_eq!(listed["npm"], "12.2.3");
+    assert!(listed["node"].is_string());
+    assert!(run(root, &[], true).contains("fixture: '1.2.0'"));
     for (request, want) in [
         ("major", "2.0.0"),
         ("minor", "2.1.0"),
@@ -234,4 +235,117 @@ fn version_config_and_lifecycle_failures() {
     assert_eq!(run(root, &["preminor"], true), "release-1.3.0-beta.0");
     run(root, &["minor", "--no-ignore-scripts"], false);
     assert_eq!(read(root, "package.json")["version"], "1.3.0");
+}
+
+#[test]
+fn workspace_preflight_before_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","workspaces":["packages/a"]}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("packages/a")).unwrap();
+    let file = root.join("packages/a/package.json");
+    let before = r#"{"name":"a","version":"1.0.0"}"#;
+    fs::write(&file, before).unwrap();
+    let invoke = |update: bool| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_strict_allow_scripts", "true")
+            .env("npm_config_allow_scripts", "native")
+            .args([
+                "version",
+                "patch",
+                "--workspaces",
+                if update {
+                    "--workspaces-update"
+                } else {
+                    "--no-workspaces-update"
+                },
+            ])
+            .output()
+            .unwrap()
+    };
+    let err = invoke(true);
+    assert!(!err.status.success());
+    assert!(
+        String::from_utf8_lossy(&err.stderr).contains("EALLOWSCRIPTS"),
+        "{err:?}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    let success = invoke(false);
+    assert!(success.status.success(), "{success:?}");
+    assert_eq!(read(root, "packages/a/package.json")["version"], "1.0.1");
+}
+
+#[test]
+fn workspace_reports_and_updates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","version":"1.0.0","workspaces":["workspace-*"]}"#,
+    )
+    .unwrap();
+    for name in ["workspace-a", "workspace-b", "workspace-c"] {
+        let path = root.join(name);
+        fs::create_dir_all(&path).unwrap();
+        let mut pkg = json!({"name":name,"version":"1.0.0"});
+        if name == "workspace-b" {
+            pkg.as_object_mut().unwrap().remove("version");
+        }
+        if name == "workspace-c" {
+            pkg.as_object_mut().unwrap().remove("name");
+        }
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+    }
+    let listed: Value =
+        serde_json::from_str(&run(root, &["--workspaces", "--json"], true)).unwrap();
+    assert_eq!(listed["workspace-a"], "1.0.0");
+    assert_eq!(listed["project"], "1.0.0");
+    for name in ["workspace-b", "workspace-c"] {
+        assert!(listed.get(name).is_none());
+        fs::write(
+            root.join(name).join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    let single: Value =
+        serde_json::from_str(&run(root, &["--json", "-w", "workspace-b"], true)).unwrap();
+    assert_eq!(single["workspace-b"], "1.0.0");
+    assert_eq!(single["project"], "1.0.0");
+    assert!(single.get("workspace-a").is_none());
+    run(root, &["--workspaces", "foo", "bar"], false);
+    let lock = json!({"name":"project","version":"1.0.0","lockfileVersion":3,"packages":{
+        "":{"name":"project","version":"1.0.0"},"workspace-a":{"version":"1.0.0"},"workspace-b":{"version":"1.0.0"},"workspace-c":{"version":"1.0.0"}}});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let out = run(root, &["--workspaces", "major", "--save"], true);
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "workspace-a\nv2.0.0\nworkspace-b\nv2.0.0\nworkspace-c\nv2.0.0"
+    );
+    let after = read(root, "package-lock.json");
+    for name in ["workspace-a", "workspace-b", "workspace-c"] {
+        assert_eq!(after["packages"][name]["version"], "2.0.0");
+    }
+    run(
+        root,
+        &["--workspaces", "minor", "--no-workspaces-update", "--save"],
+        true,
+    );
+    assert_eq!(read(root, "package-lock.json"), after);
+    assert_eq!(read(root, "workspace-a/package.json")["version"], "2.1.0");
+}
+#[test]
+fn missing_manifest_still_reports_runtime() {
+    let tmp = tempfile::tempdir().unwrap();
+    let report: Value = serde_json::from_str(&run(tmp.path(), &["--json"], true)).unwrap();
+    assert_eq!(report["npm"], "12.2.3");
+    assert!(report["node"].is_string());
+    assert!(report.get("undefined").is_none());
 }

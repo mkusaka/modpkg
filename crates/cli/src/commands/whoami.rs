@@ -6,16 +6,26 @@ pub fn whoami(args: &[String], json: bool) -> Result<(), String> {
     if !rest.is_empty() {
         return Err("EUSAGE: mod whoami".into());
     }
-    let username = identity(&cfg)?;
-    if json {
-        println!("{}", Value::String(username));
-    } else {
-        println!("{username}");
-    }
+    println!("{}", display(identity(&cfg)?, json));
     Ok(())
 }
 
 pub(super) fn identity(cfg: &modpkg_config::Config) -> Result<String, String> {
+    identity_with(cfg, get_with_config)
+}
+
+fn display(username: String, json: bool) -> String {
+    if json {
+        Value::String(username).to_string()
+    } else {
+        username
+    }
+}
+
+fn identity_with(
+    cfg: &modpkg_config::Config,
+    fetch: impl FnOnce(&str, &modpkg_config::Config) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
     let url = super::ping::endpoint(cfg.get("registry").ok_or("Invalid registry")?, "-/whoami")?;
     let raw = url.as_str();
     let no_auth = "ENEEDAUTH: This command requires you to be logged in.";
@@ -25,7 +35,7 @@ pub(super) fn identity(cfg: &modpkg_config::Config) -> Result<String, String> {
         if public_metadata(raw, cfg).map_err(|e| e.to_string())? {
             return Err(no_auth.into());
         }
-        let bytes = get_with_config(raw, cfg).map_err(|e| e.to_string())?;
+        let bytes = fetch(raw, cfg).map_err(|e| e.to_string())?;
         let response: Value =
             serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid identity response")?;
         response["username"].as_str().ok_or(no_auth)?.to_string()
@@ -34,4 +44,51 @@ pub(super) fn identity(cfg: &modpkg_config::Config) -> Result<String, String> {
         return Err("invalid registry username".into());
     }
     Ok(username)
+}
+
+// npm/cli test/lib/commands/whoami.js. Inject the HTTP response so the
+// registry token is never transmitted and the HTTPS requirement stays intact.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request(body: &str) -> Result<String, String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = modpkg_config::Config::load_from(
+            tmp.path(),
+            &Default::default(),
+            &[
+                ("registry".into(), "https://registry.invalid/".into()),
+                ("//registry.invalid/:_authToken".into(), "test-only".into()),
+                (
+                    "userconfig".into(),
+                    tmp.path().join("user.npmrc").display().to_string(),
+                ),
+            ]
+            .into(),
+            None,
+        )
+        .unwrap();
+        let mut called = false;
+        let response = identity_with(&cfg, |url, _| {
+            assert_eq!(url, "https://registry.invalid/-/whoami");
+            called = true;
+            Ok(body.as_bytes().to_owned())
+        });
+        assert!(called);
+        response
+    }
+    #[test]
+    fn username() {
+        let user = request(r#"{"username":"foo"}"#).unwrap();
+        assert_eq!(display(user.clone(), false), "foo");
+        assert_eq!(display(user, true), r#""foo""#);
+    }
+    #[test]
+    fn non_string() {
+        assert!(
+            request(r#"{"username":null}"#)
+                .unwrap_err()
+                .starts_with("ENEEDAUTH")
+        );
+    }
 }

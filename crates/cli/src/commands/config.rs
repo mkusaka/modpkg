@@ -258,7 +258,7 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
     {
         return Err("EUSAGE: invalid config location".into());
     }
-    let usage = "EUSAGE: mod config get | set | delete | list";
+    let usage = "EUSAGE: Usage: mod config get | set | delete | list";
     let [command, keys @ ..] = fields.as_slice() else {
         return Err(usage.into());
     };

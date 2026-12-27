@@ -1,0 +1,10 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 4873, "re-queue already-seen nodes when placed dep invalidates peerOptional (save=true, #8726)", "tests/load_peer_set.rs::requeue_optional_peer_after_later_placement"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4921, "re-queue already-seen nodes when save=false update invalidates peerOptional", "tests/peer_repair.rs::update_requeues_an_already_seen_optional_peer"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4964, "skip invalid peerOptional edges when save=false and not mutating (#8726)", "tests/load_peer_set.rs::requeue_optional_peer_after_later_placement"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5017, "save=false non-mutating build ignores invalid peerOptional problem edges", "tests/peer_repair.rs::no_save_resolves_missing_dependency_but_keeps_optional_peer"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5067, "update does not leave invalid peerOptional edges when save=false", "tests/peer_repair.rs::update_rejects_incompatible_optional_peer"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5127, "add does not leave invalid peerOptional edges when save=false", "tests/peer_repair.rs::add_rejects_incompatible_optional_peer"],
+  ["cli", "test/lib/commands/install.js", 1394, "issue-8726: npm install re-resolves to satisfy peerOptional constraint", "tests/ci.rs::locked_install_replaces_optional_peer_provider"],
+  ["cli", "test/lib/commands/install.js", 1543, "issue-8726: fresh install re-queues scanner when dep placed later", "tests/ci.rs::fresh_install_requeues_scanner"]
+]

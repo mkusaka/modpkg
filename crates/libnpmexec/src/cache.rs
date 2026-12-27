@@ -1,0 +1,217 @@
+//! Registry-only npm exec cache. Resolution and verified extraction use the
+//! caller's transport. This module never launches the selected executable.
+use crate::{
+    strict_allow_scripts_preflight::{self, Candidate, GraphFacts, Policy},
+    with_lock,
+};
+use modpkg_arborist::{Arborist, Edge, Error, Node, ReifyOptions};
+use modpkg_npm_package_arg::{Kind, npa};
+use modpkg_package_json::PackageJson;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha512};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
+
+/// npm's first sixteen hexadecimal SHA-512 digits over sorted requests.
+pub fn cache_key(packages: &[String]) -> String {
+    let mut sorted = packages.to_vec();
+    sorted.sort_by_cached_key(|s| s.to_ascii_lowercase());
+    let digest = Sha512::digest(sorted.join("\n").as_bytes());
+    format!("{digest:x}")[..16].to_owned()
+}
+
+#[derive(Default)]
+pub struct Prompt {
+    pub yes: Option<bool>,
+    pub ci: bool,
+    pub tty: bool,
+}
+impl Prompt {
+    fn confirm(
+        &self,
+        packages: &[String],
+        ask: impl FnOnce(&str, &str) -> Result<String, String>,
+        warn: impl FnOnce(&str, &str),
+    ) -> Result<(), String> {
+        match self.yes {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                return Err(format!(
+                    "npx canceled due to missing packages and no YES option: {}",
+                    json!(packages)
+                ));
+            }
+            None => {}
+        }
+        if !self.tty || self.ci {
+            let suffix = if packages.len() == 1 {
+                " was"
+            } else {
+                "s were"
+            };
+            warn(
+                "exec",
+                &format!(
+                    "The following package{suffix} not found and will be installed: {}",
+                    packages.join(", ")
+                ),
+            );
+        } else {
+            let answer = ask(
+                &format!(
+                    "Need to install the following packages:\n{}\nOk to proceed? ",
+                    packages.join("\n")
+                ),
+                "y",
+            )?;
+            if !answer.trim().to_ascii_lowercase().starts_with('y') {
+                return Err("canceled".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct RegistryCache<'a> {
+    pub path: Option<&'a Path>,
+    pub prompt: Prompt,
+    pub policy: Policy,
+    pub reify: ReifyOptions,
+}
+impl RegistryCache<'_> {
+    /// Install a registry request set into its own npm-compatible directory.
+    /// The cache path must be supplied by the application, not the package.
+    pub fn prepare(
+        &self,
+        packages: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        ask: impl FnOnce(&str, &str) -> Result<String, String>,
+        warn: impl FnOnce(&str, &str),
+    ) -> Result<PathBuf, String> {
+        self.with_install(packages, fetch, extract, ask, warn, |dir, _| {
+            Ok(dir.to_owned())
+        })
+    }
+
+    /// Keep the lease until the consumer exits. Concurrent exec invocations
+    /// cannot change a package's scripts or replace the active executable.
+    pub fn with_install<T>(
+        &self,
+        packages: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        ask: impl FnOnce(&str, &str) -> Result<String, String>,
+        warn: impl FnOnce(&str, &str),
+        consume: impl FnOnce(&Path, &[String]) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let cache = self
+            .path
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or("Must provide a valid npxCache path")?;
+        if packages.is_empty() {
+            return Err("No registry packages supplied".into());
+        }
+        let mut root = json!({"private":true,"dependencies":{},"_npx":{"packages":packages}});
+        if self.policy.allow_scripts.is_object() {
+            root["allowScripts"] = self.policy.allow_scripts.clone();
+        }
+        let mut names = Vec::new();
+        for raw in packages {
+            let spec = npa(raw, cache).map_err(|e| e.to_string())?;
+            let name = spec
+                .name
+                .filter(|_| matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag))
+                .ok_or("Expected a registry package")?;
+            if names.contains(&name) || raw.chars().any(char::is_control) {
+                return Err("Invalid registry package request".into());
+            }
+            root["dependencies"][&name] = spec.raw_spec.into();
+            names.push(name);
+        }
+        let install = cache.join(cache_key(packages));
+        fs::create_dir_all(cache).map_err(|e| e.to_string())?;
+        if !cache.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err("Expected an ordinary npm exec cache directory".into());
+        }
+        match fs::create_dir(&install) {
+            Ok(()) => {}
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && install.symlink_metadata().is_ok_and(|m| m.is_dir()) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        let install = std::path::absolute(&install).map_err(|e| e.to_string())?;
+        let arb = Arborist::new(&install);
+        let tree = arb
+            .build_ideal_tree_with_bundles(root.clone(), None, &[], fetch, &mut extract)
+            .map_err(|e| e.to_string())?;
+        let ids = names
+            .iter()
+            .map(|name| {
+                let node = tree
+                    .inventory
+                    .get(&format!("node_modules/{name}"))
+                    .ok_or("Missing ideal package")?;
+                let version = node
+                    .version
+                    .as_deref()
+                    .and_then(modpkg_node_semver::valid)
+                    .ok_or("Invalid registry version")?;
+                Ok(format!("{name}@{version}"))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        self.prompt.confirm(&ids, ask, warn)?;
+        with_lock(&install.join("concurrency.lock"), |lost| {
+            let opts = ReifyOptions {
+                strict_allow_scripts: self.policy.strict_allow_scripts,
+                ignore_scripts: self.policy.ignore_scripts
+                    || (!self.policy.strict_allow_scripts
+                        && !self.policy.allow_scripts.is_object()),
+                run_root_scripts: false,
+                ..self.reify
+            };
+            let mut candidates = Some(
+                tree.inventory
+                    .iter()
+                    .map(|(_, node)| Candidate {
+                        node,
+                        facts: GraphFacts {
+                            registry: Some(!node.registry_names.is_empty()),
+                            resolved: node.package["resolved"].as_str(),
+                            ..Default::default()
+                        },
+                    })
+                    .collect(),
+            );
+            strict_allow_scripts_preflight::check(&self.policy, &mut candidates, || unreachable!())
+                .map_err(io::Error::other)?;
+            let file = install.join("package.json");
+            let mut manifest = match file.symlink_metadata() {
+                Ok(m) if m.is_file() => PackageJson::load(&install).map_err(io::Error::other)?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => PackageJson::create(&install),
+                _ => return Err(io::Error::other("Expected ordinary cache manifest")),
+            };
+            manifest.content = root;
+            if lost.load(Ordering::Acquire) {
+                return Err(io::Error::other("ECOMPROMISED"));
+            }
+            manifest.save()?;
+            arb.reify_tree(tree, opts, |node, path| {
+                if lost.load(Ordering::Acquire) {
+                    return Err(Error::new("ECOMPROMISED", "Lock compromised"));
+                }
+                extract(node, path)
+            })
+            .map_err(io::Error::other)?;
+            if lost.load(Ordering::Acquire) {
+                return Err(io::Error::other("ECOMPROMISED"));
+            }
+            consume(&install, &names).map_err(io::Error::other)
+        })
+        .map_err(|e| e.to_string())
+    }
+}

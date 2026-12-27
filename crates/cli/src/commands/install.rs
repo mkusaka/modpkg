@@ -261,6 +261,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         Default::default()
     };
     let mut arb = Arborist::new(".")
+        .with_save(persist || !run_root)
         .with_install_strategy(super::ci::strategy(&cfg)?)
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let previous = if !use_lock {

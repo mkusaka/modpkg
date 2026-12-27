@@ -1457,5 +1457,106 @@
         ]
       }
     ]
+  },
+  "mocked": {
+    "419": {
+      "config": {
+        "color": "always",
+        "unicode": false,
+        "allow-git": "all"
+      },
+      "expected": "\n\u001b[4m\u001b[36mgreen@1.0.0\u001b[39m\u001b[24m | \u001b[32mACME\u001b[39m | deps: \u001b[36m2\u001b[39m | versions: \u001b[36m2\u001b[39m\ngreen is a very important color\n\n\u001b[91mDEPRECATED\u001b[39m!! - true\n\nkeywords: \u001b[36mcolors\u001b[39m, \u001b[36mgreen\u001b[39m, \u001b[36mcrayola\u001b[39m\n\nbin: \u001b[36mgreen\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.green.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 GB\u001b[39m\n\ndependencies:\n\u001b[34mred\u001b[39m: 1.0.0, \u001b[34myellow\u001b[39m: 1.0.0\n\nmaintainers:\n- \u001b[34mclaudia\u001b[39m <\u001b[2mc@yellow.com\u001b[22m>\n- \u001b[34misaacs\u001b[39m <\u001b[2mi@yellow.com\u001b[22m>\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0",
+      "pkg": "https://github.com/npm/green"
+    },
+    "1001": {
+      "config": {
+        "color": "always",
+        "unicode": false,
+        "allow-git": "root"
+      },
+      "expected": "\n\u001b[4m\u001b[36mgray@1.1.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m1\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://gray/1.1.0.tgz\u001b[39m\n.shasum: \u001b[32mb\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.1.0\n\u001b[34mstable\u001b[39m: 1.1.0\n\u001b[34mold\u001b[39m: 1.0.0\n\u001b[34mbeta\u001b[39m: 1.2.0-beta\n\u001b[34malpha\u001b[39m: 1.2.0-alpha",
+      "pkg": "https://github.com/npm/gray"
+    },
+    "687": {
+      "config": {
+        "color": "always"
+      },
+      "expected": "\n\u001b[4m\u001b[36mblue@1.0.0\u001b[39m\u001b[24m | \u001b[31mProprietary\u001b[39m | deps: \u001b[36mnone\u001b[39m | versions: \u001b[36m2\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.blue.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\n\u001b[34mz\u001b[39m: 1.0.0\n\u001b[34my\u001b[39m: 1.0.0\n\u001b[34mv1\u001b[39m: 1.0.0\n\u001b[34mprev\u001b[39m: 1.0.0\n\u001b[2m(...and 10 more.)\u001b[22m\n\npublished {TIME} ago\u001b[39m",
+      "pkg": "./blue"
+    },
+    "936": {
+      "config": {
+        "color": "always",
+        "workspaces": true,
+        "loglevel": "error"
+      },
+      "expected": "\n\u001b[4m\u001b[36mgreen@1.0.0\u001b[39m\u001b[24m | \u001b[32mACME\u001b[39m | deps: \u001b[36m2\u001b[39m | versions: \u001b[36m2\u001b[39m\ngreen is a very important color\n\n\u001b[91mDEPRECATED\u001b[39m!! - true\n\nkeywords: \u001b[36mcolors\u001b[39m, \u001b[36mgreen\u001b[39m, \u001b[36mcrayola\u001b[39m\n\nbin: \u001b[36mgreen\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.green.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 GB\u001b[39m\n\ndependencies:\n\u001b[34mred\u001b[39m: 1.0.0, \u001b[34myellow\u001b[39m: 1.0.0\n\nmaintainers:\n- \u001b[34mclaudia\u001b[39m <\u001b[2mc@yellow.com\u001b[22m>\n- \u001b[34misaacs\u001b[39m <\u001b[2mi@yellow.com\u001b[22m>\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\nerror \u001b[94mcode\u001b[39m E404\nerror \u001b[94m404\u001b[39m 404",
+      "names": [
+        "green",
+        "missing-package"
+      ],
+      "fields": [],
+      "reject": false
+    },
+    "946": {
+      "config": {
+        "color": "always",
+        "workspaces": true,
+        "json": true,
+        "loglevel": "error"
+      },
+      "expected": "{\n  \"green\": [\n    {\n      \"_id\": \"green\",\n      \"name\": \"green\",\n      \"dist-tags\": {\n        \"latest\": \"1.0.0\"\n      },\n      \"maintainers\": [\n        {\n          \"name\": \"claudia\",\n          \"email\": \"c@yellow.com\",\n          \"twitter\": \"cyellow\"\n        },\n        {\n          \"name\": \"isaacs\",\n          \"email\": \"i@yellow.com\",\n          \"twitter\": \"iyellow\"\n        }\n      ],\n      \"keywords\": [\n        \"colors\",\n        \"green\",\n        \"crayola\"\n      ],\n      \"versions\": [\n        \"1.0.0\",\n        \"1.0.1\"\n      ],\n      \"version\": \"1.0.0\",\n      \"description\": \"green is a very important color\",\n      \"bugs\": {\n        \"url\": \"http://bugs.green.com\"\n      },\n      \"deprecated\": true,\n      \"repository\": {\n        \"url\": \"http://repository.green.com\"\n      },\n      \"license\": {\n        \"type\": \"ACME\"\n      },\n      \"bin\": {\n        \"green\": \"bin/green.js\"\n      },\n      \"dependencies\": {\n        \"red\": \"1.0.0\",\n        \"yellow\": \"1.0.0\"\n      },\n      \"dist\": {\n        \"shasum\": \"123\",\n        \"tarball\": \"http://hm.green.com/1.0.0.tgz\",\n        \"integrity\": \"---\",\n        \"fileCount\": 1,\n        \"unpackedSize\": 1000000000\n      }\n    }\n  ],\n  \"error\": {\n    \"missing-package\": {\n      \"code\": \"E404\",\n      \"summary\": \"404\",\n      \"detail\": \"\"\n    }\n  }\n}",
+      "names": [
+        "green",
+        "missing-package"
+      ],
+      "fields": [],
+      "reject": false
+    },
+    "956": {
+      "config": {
+        "color": "always",
+        "workspaces": true,
+        "json": true,
+        "loglevel": "warn"
+      },
+      "expected": "warn overwriting existing error on json output\n{\n  \"error\": {\n    \"missing-package\": {\n      \"code\": \"E404\",\n      \"summary\": \"404\",\n      \"detail\": \"\"\n    }\n  }\n}",
+      "names": [
+        "error",
+        "missing-package"
+      ],
+      "fields": [],
+      "reject": false
+    },
+    "966": {
+      "config": {
+        "color": "always",
+        "workspaces": true,
+        "loglevel": "error"
+      },
+      "expected": "\n\u001b[4m\u001b[36mgreen@1.0.0\u001b[39m\u001b[24m | \u001b[32mACME\u001b[39m | deps: \u001b[36m2\u001b[39m | versions: \u001b[36m2\u001b[39m\ngreen is a very important color\n\n\u001b[91mDEPRECATED\u001b[39m!! - true\n\nkeywords: \u001b[36mcolors\u001b[39m, \u001b[36mgreen\u001b[39m, \u001b[36mcrayola\u001b[39m\n\nbin: \u001b[36mgreen\u001b[39m\n\ndist\n.tarball: \u001b[34mhttp://hm.green.com/1.0.0.tgz\u001b[39m\n.shasum: \u001b[32m123\u001b[39m\n.integrity: \u001b[32m---\u001b[39m\n.unpackedSize: \u001b[34m1.0 GB\u001b[39m\n\ndependencies:\n\u001b[34mred\u001b[39m: 1.0.0, \u001b[34myellow\u001b[39m: 1.0.0\n\nmaintainers:\n- \u001b[34mclaudia\u001b[39m <\u001b[2mc@yellow.com\u001b[22m>\n- \u001b[34misaacs\u001b[39m <\u001b[2mi@yellow.com\u001b[22m>\n\ndist-tags:\n\u001b[34mlatest\u001b[39m: 1.0.0\nerror Unknown error",
+      "names": [
+        "green",
+        "unknown-error"
+      ],
+      "fields": [],
+      "reject": true
+    },
+    "975": {
+      "config": {
+        "color": "always",
+        "workspaces": true,
+        "loglevel": "error"
+      },
+      "expected": "green:\n1.0.0\nunknown-error:\nerror Unknown error",
+      "names": [
+        "green",
+        "unknown-error"
+      ],
+      "fields": [
+        "version"
+      ],
+      "reject": true
+    }
   }
 }

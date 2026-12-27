@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 5178, "circular peer back-off does not crash when node is detached mid-resolution (#5222)", "tests/ideal_inputs.rs::circular_optional_peer_can_back_off_an_added_plugin"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5414, "peerOptional skips dedupe shortcut when update.names includes the dep", "tests/ideal_inputs.rs::optional_peer_named_update_skips_reuse"]
+]

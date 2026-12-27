@@ -60,6 +60,33 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let cmd = previous
             .get(1)
             .and_then(|s| crate::utils::cmd_list::deref(s));
+        if cmd == Some("version") {
+            for name in [
+                "major",
+                "minor",
+                "patch",
+                "premajor",
+                "preminor",
+                "prepatch",
+                "prerelease",
+                "from-git",
+            ] {
+                if name.starts_with(prefix) {
+                    println!("{name}");
+                }
+            }
+            return Ok(());
+        }
+        if matches!(cmd, Some("get" | "set")) {
+            // Only complete definition names, never registry-scoped settings
+            // or names collected from a user or project configuration.
+            if let Some(defaults) = modpkg_config::Config::default()
+                .display_layers()
+                .remove(&modpkg_config::Source::Default)
+            {
+                candidates.extend(defaults.into_keys().filter(|key| !key.starts_with('_')));
+            }
+        }
         if cmd == Some("install")
             && let Some(package) = install_folder(prefix)
         {

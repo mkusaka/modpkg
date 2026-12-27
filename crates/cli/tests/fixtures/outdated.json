@@ -1,0 +1,853 @@
+{
+  "packs": {
+    "cat": {
+      "name": "cat",
+      "dist-tags": {
+        "latest": "1.0.1"
+      },
+      "versions": {
+        "1.0.1": {
+          "version": "1.0.1",
+          "dependencies": {
+            "dog": "2.0.0"
+          }
+        }
+      }
+    },
+    "chai": {
+      "name": "chai",
+      "dist-tags": {
+        "latest": "1.0.1"
+      },
+      "versions": {
+        "1.0.1": {
+          "version": "1.0.1"
+        }
+      }
+    },
+    "dog": {
+      "name": "dog",
+      "dist-tags": {
+        "latest": "2.0.0"
+      },
+      "versions": {
+        "1.0.1": {
+          "version": "1.0.1"
+        },
+        "2.0.0": {
+          "version": "2.0.0"
+        }
+      }
+    },
+    "theta": {
+      "name": "theta",
+      "dist-tags": {
+        "latest": "1.0.1"
+      },
+      "versions": {
+        "1.0.1": {
+          "version": "1.0.1"
+        }
+      }
+    },
+    "timed": {
+      "name": "timed",
+      "dist-tags": {
+        "latest": "2.0.0"
+      },
+      "versions": {
+        "1.0.0": {
+          "version": "1.0.0"
+        },
+        "2.0.0": {
+          "version": "2.0.0"
+        }
+      },
+      "time": {
+        "1.0.0": "2020-01-01T00:00:00.000Z",
+        "2.0.0": "2020-06-01T00:00:00.000Z"
+      }
+    }
+  },
+  "fixtures": {
+    "301": {
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "311": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": "^1.0.0",
+          "dog": "^1.0.0",
+          "theta": "^1.0.0"
+        },
+        "devDependencies": {
+          "zeta": "^1.0.0"
+        },
+        "optionalDependencies": {
+          "lorem": "^1.0.0"
+        },
+        "peerDependencies": {
+          "chai": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.0",
+            "dependencies": {
+              "dog": "2.0.0"
+            }
+          },
+          "node_modules": {
+            "dog": {
+              "package.json": {
+                "name": "dog",
+                "version": "2.0.0"
+              }
+            }
+          }
+        },
+        "chai": {
+          "package.json": {
+            "name": "chai",
+            "version": "1.0.0"
+          }
+        },
+        "dog": {
+          "package.json": {
+            "name": "dog",
+            "version": "1.0.1"
+          }
+        },
+        "zeta": {
+          "package.json": {
+            "name": "zeta",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "446": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.1"
+          }
+        }
+      }
+    },
+    "473": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "dependencies": {
+          "eta": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "eta": {
+          "package.json": {
+            "name": "eta",
+            "version": "1.0.1"
+          }
+        }
+      }
+    },
+    "499": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "devDependencies": {
+          "chai": "^1.0.0"
+        }
+      },
+      "node_modules": {}
+    },
+    "520": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": ">=^2"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "546": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": "github:username/foo"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "585": {
+      "package.json": {
+        "name": "workspaces-project",
+        "version": "1.0.0",
+        "workspaces": [
+          "packages/*"
+        ],
+        "dependencies": {
+          "dog": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "a": {
+          "symlink": "../packages/a"
+        },
+        "b": {
+          "symlink": "../packages/b"
+        },
+        "c": {
+          "symlink": "../packages/c"
+        },
+        "d": {
+          "symlink": "../packages/d"
+        },
+        "e": {
+          "symlink": "../packages/e"
+        },
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.0",
+            "dependencies": {
+              "dog": "2.0.0"
+            }
+          },
+          "node_modules": {
+            "dog": {
+              "package.json": {
+                "name": "dog",
+                "version": "2.0.0"
+              }
+            }
+          }
+        },
+        "chai": {
+          "package.json": {
+            "name": "chai",
+            "version": "1.0.0"
+          }
+        },
+        "dog": {
+          "package.json": {
+            "name": "dog",
+            "version": "1.0.1"
+          }
+        },
+        "foo": {
+          "package.json": {
+            "name": "foo",
+            "version": "1.0.0",
+            "dependencies": {
+              "chai": "^1.0.0"
+            }
+          }
+        },
+        "zeta": {
+          "package.json": {
+            "name": "zeta",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "packages": {
+        "a": {
+          "package.json": {
+            "name": "a",
+            "version": "1.0.0",
+            "dependencies": {
+              "b": "^1.0.0",
+              "cat": "^1.0.0",
+              "foo": "^1.0.0"
+            }
+          }
+        },
+        "b": {
+          "package.json": {
+            "name": "b",
+            "version": "1.0.0",
+            "dependencies": {
+              "zeta": "^1.0.0"
+            }
+          }
+        },
+        "c": {
+          "package.json": {
+            "name": "c",
+            "version": "1.0.0",
+            "dependencies": {
+              "theta": "^1.0.0"
+            }
+          }
+        },
+        "d": {
+          "package.json": {
+            "name": "d",
+            "version": "1.0.0",
+            "dependencies": {
+              "theta": "^1.0.0"
+            }
+          }
+        },
+        "e": {
+          "package.json": {
+            "name": "e",
+            "version": "1.0.0",
+            "dependencies": {
+              "theta": "^1.0.0"
+            }
+          }
+        }
+      }
+    },
+    "625": {
+      "package.json": {
+        "name": "display-aliases",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": "npm:dog@latest"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "dog",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "653": {
+      "package.json": {
+        "name": "display-aliases",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": "npm:dog@^1.0.0"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "dog",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "723": {
+      "package.json": {
+        "name": "similar-name",
+        "version": "1.0.0",
+        "workspaces": [
+          "a",
+          "nest/a"
+        ]
+      },
+      "a": {
+        "package.json": {
+          "name": "a",
+          "version": "1.0.0",
+          "dependencies": {
+            "dog": "^1.0.0"
+          }
+        }
+      },
+      "nest": {
+        "a": {
+          "package.json": {
+            "name": "nest-a",
+            "version": "1.0.0",
+            "dependencies": {
+              "dog": "^1.0.0"
+            }
+          }
+        }
+      },
+      "node_modules": {
+        "dog": {
+          "package.json": {
+            "name": "dog",
+            "version": "1.0.0"
+          }
+        },
+        "a": {
+          "symlink": "../a"
+        },
+        "nest-a": {
+          "symlink": "../nest/a"
+        }
+      }
+    },
+    "772": {
+      "package.json": {
+        "name": "project",
+        "version": "1.0.0",
+        "dependencies": {
+          "timed": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "timed": {
+          "package.json": {
+            "name": "timed",
+            "version": "1.0.0"
+          }
+        }
+      }
+    }
+  },
+  "cases": {
+    "301": {
+      "fixture": "301",
+      "args": [
+        "outdated",
+        "--global"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location          Depended by\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat  global"
+    },
+    "311": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--color=always"
+      ],
+      "expected": "\u001b[1m\u001b[4mPackage\u001b[24m\u001b[22m  \u001b[1m\u001b[4mCurrent\u001b[24m\u001b[22m  \u001b[1m\u001b[4mWanted\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLatest\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLocation\u001b[24m\u001b[22m           \u001b[1m\u001b[4mDepended by\u001b[24m\u001b[22m\n\u001b[31mcat\u001b[39m        1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/cat   prefix\n\u001b[31mchai\u001b[39m       1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/chai  prefix\n\u001b[33mdog\u001b[39m        1.0.1   \u001b[36m1.0.1\u001b[39m   \u001b[34m2.0.0\u001b[39m  node_modules/dog   prefix\n\u001b[31mtheta\u001b[39m    MISSING   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  -                  prefix"
+    },
+    "323": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--omit=dev",
+        "--color=always"
+      ],
+      "expected": "\u001b[1m\u001b[4mPackage\u001b[24m\u001b[22m  \u001b[1m\u001b[4mCurrent\u001b[24m\u001b[22m  \u001b[1m\u001b[4mWanted\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLatest\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLocation\u001b[24m\u001b[22m           \u001b[1m\u001b[4mDepended by\u001b[24m\u001b[22m\n\u001b[31mcat\u001b[39m        1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/cat   prefix\n\u001b[31mchai\u001b[39m       1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/chai  prefix\n\u001b[33mdog\u001b[39m        1.0.1   \u001b[36m1.0.1\u001b[39m   \u001b[34m2.0.0\u001b[39m  node_modules/dog   prefix\n\u001b[31mtheta\u001b[39m    MISSING   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  -                  prefix"
+    },
+    "336": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--omit=dev",
+        "--omit=peer",
+        "--color=always"
+      ],
+      "expected": "\u001b[1m\u001b[4mPackage\u001b[24m\u001b[22m  \u001b[1m\u001b[4mCurrent\u001b[24m\u001b[22m  \u001b[1m\u001b[4mWanted\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLatest\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLocation\u001b[24m\u001b[22m          \u001b[1m\u001b[4mDepended by\u001b[24m\u001b[22m\n\u001b[31mcat\u001b[39m        1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/cat  prefix\n\u001b[33mdog\u001b[39m        1.0.1   \u001b[36m1.0.1\u001b[39m   \u001b[34m2.0.0\u001b[39m  node_modules/dog  prefix\n\u001b[31mtheta\u001b[39m    MISSING   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  -                 prefix"
+    },
+    "349": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--omit=prod",
+        "--color=always"
+      ],
+      "expected": "\u001b[1m\u001b[4mPackage\u001b[24m\u001b[22m  \u001b[1m\u001b[4mCurrent\u001b[24m\u001b[22m  \u001b[1m\u001b[4mWanted\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLatest\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLocation\u001b[24m\u001b[22m           \u001b[1m\u001b[4mDepended by\u001b[24m\u001b[22m\n\u001b[31mcat\u001b[39m        1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/cat   prefix\n\u001b[31mchai\u001b[39m       1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/chai  prefix\n\u001b[33mdog\u001b[39m        1.0.1   \u001b[36m1.0.1\u001b[39m   \u001b[34m2.0.0\u001b[39m  node_modules/dog   prefix"
+    },
+    "362": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--long"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location           Depended by  Package Type      Homepage  Depended By Location\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat   prefix       dependencies\nchai       1.0.0   1.0.1   1.0.1  node_modules/chai  prefix       peerDependencies\ndog        1.0.1   1.0.1   2.0.0  node_modules/dog   prefix       dependencies\ntheta    MISSING   1.0.1   1.0.1  -                  prefix       dependencies"
+    },
+    "374": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--json"
+      ],
+      "expected": {
+        "cat": {
+          "current": "1.0.0",
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "prefix",
+          "location": "{CWD}/prefix/node_modules/cat"
+        },
+        "chai": {
+          "current": "1.0.0",
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "prefix",
+          "location": "{CWD}/prefix/node_modules/chai"
+        },
+        "dog": {
+          "current": "1.0.1",
+          "wanted": "1.0.1",
+          "latest": "2.0.0",
+          "dependent": "prefix",
+          "location": "{CWD}/prefix/node_modules/dog"
+        },
+        "theta": {
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "prefix"
+        }
+      }
+    },
+    "386": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--json",
+        "--long"
+      ],
+      "expected": {
+        "cat": {
+          "current": "1.0.0",
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "prefix",
+          "location": "{CWD}/prefix/node_modules/cat",
+          "type": "dependencies",
+          "dependedByLocation": ""
+        },
+        "chai": {
+          "current": "1.0.0",
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "prefix",
+          "location": "{CWD}/prefix/node_modules/chai",
+          "type": "peerDependencies",
+          "dependedByLocation": ""
+        },
+        "dog": {
+          "current": "1.0.1",
+          "wanted": "1.0.1",
+          "latest": "2.0.0",
+          "dependent": "prefix",
+          "location": "{CWD}/prefix/node_modules/dog",
+          "type": "dependencies",
+          "dependedByLocation": ""
+        },
+        "theta": {
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "prefix",
+          "type": "dependencies",
+          "dependedByLocation": ""
+        }
+      }
+    },
+    "399": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--parseable"
+      ],
+      "expected": "{CWD}/prefix/node_modules/cat:cat@1.0.1:cat@1.0.0:cat@1.0.1:prefix\n{CWD}/prefix/node_modules/chai:chai@1.0.1:chai@1.0.0:chai@1.0.1:prefix\n{CWD}/prefix/node_modules/dog:dog@1.0.1:dog@1.0.1:dog@2.0.0:prefix\n:theta@1.0.1:MISSING:theta@1.0.1:prefix"
+    },
+    "411": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--parseable",
+        "--long"
+      ],
+      "expected": "{CWD}/prefix/node_modules/cat:cat@1.0.1:cat@1.0.0:cat@1.0.1:prefix:dependencies::\n{CWD}/prefix/node_modules/chai:chai@1.0.1:chai@1.0.0:chai@1.0.1:prefix:peerDependencies::\n{CWD}/prefix/node_modules/dog:dog@1.0.1:dog@1.0.1:dog@2.0.0:prefix:dependencies::\n:theta@1.0.1:MISSING:theta@1.0.1:prefix:dependencies::"
+    },
+    "424": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "--all"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location           Depended by\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat   prefix\nchai       1.0.0   1.0.1   1.0.1  node_modules/chai  prefix\ndog        1.0.1   1.0.1   2.0.0  node_modules/dog   prefix\ntheta    MISSING   1.0.1   1.0.1  -                  prefix"
+    },
+    "436": {
+      "fixture": "311",
+      "args": [
+        "outdated",
+        "cat"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location          Depended by\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat  prefix"
+    },
+    "446": {
+      "fixture": "446",
+      "args": [
+        "outdated"
+      ],
+      "expected": ""
+    },
+    "473": {
+      "fixture": "473",
+      "args": [
+        "outdated"
+      ],
+      "expected": ""
+    },
+    "499": {
+      "fixture": "499",
+      "args": [
+        "outdated"
+      ],
+      "expected": ""
+    },
+    "520": {
+      "fixture": "520",
+      "args": [
+        "outdated"
+      ],
+      "expected": ""
+    },
+    "546": {
+      "fixture": "546",
+      "args": [
+        "outdated"
+      ],
+      "expected": ""
+    },
+    "585": {
+      "fixture": "585",
+      "args": [
+        "outdated"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location          Depended by\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat  a@1.0.0\ndog        1.0.1   1.0.1   2.0.0  node_modules/dog  prefix\ntheta    MISSING   1.0.1   1.0.1  -                 c@1.0.0\ntheta    MISSING   1.0.1   1.0.1  -                 d@1.0.0\ntheta    MISSING   1.0.1   1.0.1  -                 e@1.0.0"
+    },
+    "591": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--no-workspaces"
+      ],
+      "expected": ""
+    },
+    "594": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--json"
+      ],
+      "expected": {
+        "cat": {
+          "current": "1.0.0",
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "a",
+          "location": "{CWD}/prefix/node_modules/cat"
+        },
+        "dog": {
+          "current": "1.0.1",
+          "wanted": "1.0.1",
+          "latest": "2.0.0",
+          "dependent": "prefix",
+          "location": "{CWD}/prefix/node_modules/dog"
+        },
+        "theta": [
+          {
+            "wanted": "1.0.1",
+            "latest": "1.0.1",
+            "dependent": "c"
+          },
+          {
+            "wanted": "1.0.1",
+            "latest": "1.0.1",
+            "dependent": "d"
+          },
+          {
+            "wanted": "1.0.1",
+            "latest": "1.0.1",
+            "dependent": "e"
+          }
+        ]
+      }
+    },
+    "597": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--parseable"
+      ],
+      "expected": "{CWD}/prefix/node_modules/cat:cat@1.0.1:cat@1.0.0:cat@1.0.1:a\n{CWD}/prefix/node_modules/dog:dog@1.0.1:dog@1.0.1:dog@2.0.0:prefix\n:theta@1.0.1:MISSING:theta@1.0.1:c\n:theta@1.0.1:MISSING:theta@1.0.1:d\n:theta@1.0.1:MISSING:theta@1.0.1:e"
+    },
+    "600": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--all"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location           Depended by\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat   a@1.0.0\nchai       1.0.0   1.0.1   1.0.1  node_modules/chai  foo\ndog        1.0.1   1.0.1   2.0.0  node_modules/dog   prefix\ntheta    MISSING   1.0.1   1.0.1  -                  c@1.0.0\ntheta    MISSING   1.0.1   1.0.1  -                  d@1.0.0\ntheta    MISSING   1.0.1   1.0.1  -                  e@1.0.0"
+    },
+    "603": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--color=always"
+      ],
+      "expected": "\u001b[1m\u001b[4mPackage\u001b[24m\u001b[22m  \u001b[1m\u001b[4mCurrent\u001b[24m\u001b[22m  \u001b[1m\u001b[4mWanted\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLatest\u001b[24m\u001b[22m  \u001b[1m\u001b[4mLocation\u001b[24m\u001b[22m          \u001b[1m\u001b[4mDepended by\u001b[24m\u001b[22m\n\u001b[31mcat\u001b[39m        1.0.0   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  node_modules/cat  \u001b[34ma@1.0.0\u001b[39m\n\u001b[33mdog\u001b[39m        1.0.1   \u001b[36m1.0.1\u001b[39m   \u001b[34m2.0.0\u001b[39m  node_modules/dog  prefix\n\u001b[31mtheta\u001b[39m    MISSING   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  -                 \u001b[34mc@1.0.0\u001b[39m\n\u001b[31mtheta\u001b[39m    MISSING   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  -                 \u001b[34md@1.0.0\u001b[39m\n\u001b[31mtheta\u001b[39m    MISSING   \u001b[36m1.0.1\u001b[39m   \u001b[34m1.0.1\u001b[39m  -                 \u001b[34me@1.0.0\u001b[39m"
+    },
+    "606": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--workspace=a"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location          Depended by\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat  a@1.0.0"
+    },
+    "609": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--json",
+        "--workspace=a"
+      ],
+      "expected": {
+        "cat": {
+          "current": "1.0.0",
+          "wanted": "1.0.1",
+          "latest": "1.0.1",
+          "dependent": "a",
+          "location": "{CWD}/prefix/node_modules/cat"
+        }
+      }
+    },
+    "612": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--parseable",
+        "--workspace=a"
+      ],
+      "expected": "{CWD}/prefix/node_modules/cat:cat@1.0.1:cat@1.0.0:cat@1.0.1:a"
+    },
+    "615": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--all",
+        "--workspace=a"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location           Depended by\ncat        1.0.0   1.0.1   1.0.1  node_modules/cat   a@1.0.0\nchai       1.0.0   1.0.1   1.0.1  node_modules/chai  foo"
+    },
+    "618": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--workspace=b"
+      ],
+      "expected": ""
+    },
+    "621": {
+      "fixture": "585",
+      "args": [
+        "outdated",
+        "--workspace=c"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location  Depended by\ntheta    MISSING   1.0.1   1.0.1  -         c@1.0.0"
+    },
+    "625": {
+      "fixture": "625",
+      "args": [
+        "outdated"
+      ],
+      "expected": "Package         Current  Wanted  Latest  Location          Depended by\ncat:dog@latest    1.0.0   2.0.0   2.0.0  node_modules/cat  prefix"
+    },
+    "653": {
+      "fixture": "653",
+      "args": [
+        "outdated"
+      ],
+      "expected": "Package         Current  Wanted  Latest  Location          Depended by\ncat:dog@^1.0.0    1.0.0   1.0.1   2.0.0  node_modules/cat  prefix"
+    },
+    "723": {
+      "fixture": "723",
+      "args": [
+        "outdated",
+        "--long"
+      ],
+      "expected": "Package  Current  Wanted  Latest  Location          Depended by         Package Type  Homepage  Depended By Location\ndog        1.0.0   1.0.1   2.0.0  node_modules/dog  a@1.0.0             dependencies            a\ndog        1.0.0   1.0.1   2.0.0  node_modules/dog  a@npm:nest-a@1.0.0  dependencies            nest/a"
+    },
+    "737": {
+      "fixture": "723",
+      "args": [
+        "outdated",
+        "--long",
+        "--json"
+      ],
+      "expected": {
+        "dog": [
+          {
+            "current": "1.0.0",
+            "wanted": "1.0.1",
+            "latest": "2.0.0",
+            "dependent": "a",
+            "location": "{CWD}/prefix/node_modules/dog",
+            "type": "dependencies",
+            "dependedByLocation": "a"
+          },
+          {
+            "current": "1.0.0",
+            "wanted": "1.0.1",
+            "latest": "2.0.0",
+            "dependent": "a",
+            "location": "{CWD}/prefix/node_modules/dog",
+            "type": "dependencies",
+            "dependedByLocation": "nest/a"
+          }
+        ]
+      }
+    },
+    "772": {
+      "fixture": "772",
+      "args": [
+        "outdated",
+        "--before=2020-03-01T00:00:00.000Z"
+      ],
+      "expected": ""
+    },
+    "781": {
+      "fixture": "772",
+      "args": [
+        "outdated",
+        "--before=2020-03-01T00:00:00.000Z",
+        "--min-release-age-exclude=timed"
+      ],
+      "expected": ""
+    },
+    "794": {
+      "fixture": "772",
+      "args": [
+        "outdated",
+        "--before=2020-03-01T00:00:00.000Z",
+        "--min-release-age-exclude=tim*"
+      ],
+      "expected": ""
+    }
+  }
+}

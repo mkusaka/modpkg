@@ -102,6 +102,45 @@ pub(super) fn command(
     invocation(shell, name, node, &mut opts.args)
 }
 
+/// The interactive entry point is opt-in. Embedders decide where terminal
+/// messages go and use their existing foreground runner for the shell.
+pub fn interactive(
+    mut opts: RunOptions,
+    tty: bool,
+    ci: bool,
+    color: bool,
+    mut output: impl FnMut(&str),
+    run: impl FnOnce(&RunOptions) -> Result<i32, String>,
+) -> Result<i32, String> {
+    defaults(&mut opts);
+    if tty {
+        if ci {
+            output("warn exec Interactive mode disabled in CI environment");
+            return Ok(0);
+        }
+        let path = opts.path.to_string_lossy().replace(char::is_control, " ");
+        let prompt = if color {
+            format!(
+                "\x1b[0m\x1b[0m\n\x1b[0mEntering npm script environment\x1b[0m\x1b[0m at location:\x1b[0m\n\x1b[0m\x1b[2m{path}\x1b[22m\x1b[0m\x1b[1m\x1b[22m\n\x1b[1mType 'exit' or ^D when finished\x1b[22m\n\x1b[1m\x1b[22m"
+            )
+        } else {
+            format!(
+                "\nEntering npm script environment at location:\n{path}\nType 'exit' or ^D when finished\n"
+            )
+        };
+        output(&prompt);
+    }
+    let shell = opts.script_shell.as_ref().unwrap().clone();
+    opts.cmd = Some(command(&shell, false, &mut opts)?);
+    opts.args.clear();
+    run(&opts)
+}
+
+pub(super) fn call_script(script: &str, args: &[String], opts: &mut RunOptions) -> String {
+    opts.args = args.to_vec();
+    script.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +251,122 @@ mod tests {
             r#"& 'tool' 'O''Brien' 'left‘‘quote' 'right’’quote' 'low‚‚quote' 'reversed‛‛quote' '' 'literal$argument; & ` "' 'C:\trailing\'"#
         );
         assert!(args.is_empty());
+    }
+    #[test]
+    fn interactive_output() {
+        let mut messages = vec![];
+        for color in [true, false] {
+            let code = interactive(
+                RunOptions::new(Path::new("/foo/"), "npx"),
+                true,
+                false,
+                color,
+                |message| messages.push(message.to_string()),
+                |opts| {
+                    assert!(opts.args.is_empty());
+                    assert!(opts.inherit);
+                    assert!(opts.cmd.is_some());
+                    Ok(7)
+                },
+            )
+            .unwrap();
+            assert_eq!(code, 7);
+        }
+        let expected: Vec<String> =
+            serde_json::from_str(include_str!("../tests/interactive.json")).unwrap();
+        assert_eq!(messages, expected);
+    }
+
+    #[test]
+    fn tty_and_ci() {
+        let mut opts = RunOptions::new(Path::new("/foo/"), "npx");
+        opts.script_shell = Some("sh".into());
+        assert_eq!(
+            interactive(
+                opts,
+                false,
+                false,
+                false,
+                |_| panic!(),
+                |opts| {
+                    assert!(opts.args.is_empty());
+                    Ok(5)
+                }
+            )
+            .unwrap(),
+            5
+        );
+        let mut log = String::new();
+        let code = interactive(
+            RunOptions::new(Path::new("/foo/"), "npx"),
+            true,
+            true,
+            false,
+            |s| log = s.into(),
+            |_| panic!(),
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(log, "warn exec Interactive mode disabled in CI environment");
+    }
+
+    #[test]
+    fn explicit_call() {
+        for shell in ["sh", "cmd.exe", "powershell", "pwsh.exe"] {
+            let mut opts = RunOptions::new(Path::new("."), "npx");
+            opts.script_shell = Some(shell.into());
+            let args = vec!["an argument".into(), "%literal%".into()];
+            assert_eq!(
+                call_script("echo first && echo second", &args, &mut opts),
+                "echo first && echo second"
+            );
+            assert_eq!(opts.args, args);
+        }
+    }
+
+    #[test]
+    fn platform_shell_dispatch() {
+        // Drive the Windows and POSIX branches with explicit shell values.
+        // Keep the process runner mocked, including the no-argument case.
+        for windows in [true, false] {
+            let mut opts = RunOptions::new(Path::new("."), "npx");
+            opts.script_shell = Some(default_shell(windows, None).into());
+            let script = command(Path::new("test"), false, &mut opts).unwrap();
+            assert_eq!(script, if windows { r#"^"test^""# } else { "'test'" });
+            let mut warned = false;
+            let result = interactive(
+                opts,
+                true,
+                true,
+                false,
+                |s| {
+                    warned = true;
+                    assert_eq!(s, "warn exec Interactive mode disabled in CI environment");
+                },
+                |_| panic!("interactive shell must not start in CI"),
+            )
+            .unwrap();
+            assert_eq!(result, 0);
+            assert!(warned);
+        }
+    }
+
+    #[test]
+    fn no_arguments() {
+        let status = interactive(
+            RunOptions::new(Path::new("."), "npx"),
+            false,
+            false,
+            false,
+            |_| panic!("unexpected banner"),
+            |opts| {
+                assert!(opts.args.is_empty());
+                assert_eq!(opts.event, "npx");
+                assert_eq!(opts.env["npm_command"], "exec");
+                Ok(3)
+            },
+        )
+        .unwrap();
+        assert_eq!(status, 3);
     }
 }

@@ -1,7 +1,7 @@
 //! Registry selection and field projection from npm/cli lib/commands/view.js.
 use crate::utils::queryable;
 use modpkg_node_semver::{Options, Range, SemVer};
-use modpkg_npm_package_arg::{Kind, npa};
+use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use modpkg_package_json::PackageJson;
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -165,25 +165,30 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
             return Err("Cannot use view command in global mode.".into());
         }
         if selection.workspace_prefix.is_some() {
-            let mut values = Map::new();
-            let mut failure = None;
-            for (name, _) in selection.targets {
-                let label = format!("{}{}", name.ok_or("Missing workspace name")?, &pkg[1..]);
-                if !json && !fields.is_empty() {
-                    println!("{}:", label.escape_default());
-                }
-                match render(&cfg, &label, &fields, json) {
-                    Ok(Some(result)) => {
-                        values.insert(label, result);
+            let names = selection
+                .targets
+                .into_iter()
+                .map(|(name, _)| name.ok_or("Missing workspace name"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let failed = workspace(
+                &cfg,
+                names,
+                &pkg[1..],
+                &fields,
+                json,
+                fetch_packument,
+                |diagnostic, s| {
+                    if diagnostic {
+                        eprintln!("mod {s}");
+                    } else {
+                        println!("{s}");
                     }
-                    Ok(None) => {}
-                    Err(e) => failure = Some(e),
-                }
+                },
+            )?;
+            if failed {
+                std::process::exit(1);
             }
-            if json && !values.is_empty() {
-                println!("{}", serde_json::to_string_pretty(&values).unwrap());
-            }
-            return failure.map_or(Ok(()), Err);
+            return Ok(());
         }
         let data = PackageJson::load(&super::prefix::local_prefix()?)?;
         let name = data.content["name"]
@@ -195,47 +200,162 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
     if selection.workspace_prefix.is_some() {
         eprintln!("mod warn Ignoring workspaces for specified package(s)");
     }
-    if let Some(result) = render(&cfg, &pkg, &fields, json)? {
+    if let Some(result) = render(&cfg, &pkg, &fields, json, fetch_packument, |s| {
+        println!("{s}")
+    })? {
         println!("{}", serde_json::to_string_pretty(&result).unwrap());
     }
     Ok(())
 }
+fn workspace(
+    cfg: &modpkg_config::Config,
+    names: impl IntoIterator<Item = String>,
+    suffix: &str,
+    fields: &[String],
+    json: bool,
+    fetch: impl Fn(&modpkg_config::Config, &PackageSpec) -> Result<Value, String>,
+    mut emit: impl FnMut(bool, String),
+) -> Result<bool, String> {
+    let mut values = Map::new();
+    let mut errors = Map::new();
+    for name in names {
+        let label = format!("{name}{suffix}");
+        if !json && !fields.is_empty() {
+            emit(false, format!("{}:", label.escape_default()));
+        }
+        match render(cfg, &label, fields, json, &fetch, |s| emit(false, s)) {
+            Ok(Some(result)) => {
+                values.insert(label, result);
+            }
+            Ok(None) => {}
+            Err(e) if e.starts_with("E404:") => {
+                let summary = e
+                    .trim_start_matches("E404: ")
+                    .rsplit_once(": ")
+                    .map_or_else(|| e.trim_start_matches("E404: "), |(_, s)| s);
+                let summary = if summary == "registry request failed" {
+                    "404"
+                } else {
+                    summary
+                };
+                errors.insert(
+                    name,
+                    serde_json::json!({"code":"E404","summary":summary,"detail":""}),
+                );
+                if !json {
+                    let key = |s: &str| {
+                        if matches!(cfg.get("color"), Some("true" | "always")) {
+                            format!("\x1b[94m{s}\x1b[39m")
+                        } else {
+                            s.to_string()
+                        }
+                    };
+                    emit(true, format!("error {} E404", key("code")));
+                    emit(true, format!("error {} {}", key("404"), printable(summary)));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let failed = !errors.is_empty();
+    if json {
+        if failed
+            && values
+                .insert("error".into(), Value::Object(errors))
+                .is_some()
+        {
+            emit(
+                true,
+                "warn overwriting existing error on json output".into(),
+            );
+        }
+        if !values.is_empty() {
+            emit(false, serde_json::to_string_pretty(&values).unwrap());
+        }
+    }
+    Ok(failed)
+}
+fn fetch_packument(cfg: &modpkg_config::Config, n: &PackageSpec) -> Result<Value, String> {
+    let (mut manifest, resolved) = match n.kind {
+        Kind::Git => {
+            let doc = modpkg_pacote::git::manifest(cfg, n)?;
+            let resolved = doc["resolved"]
+                .as_str()
+                .ok_or("Invalid Git manifest")?
+                .to_string();
+            (doc, resolved)
+        }
+        Kind::Directory => {
+            let dir = Path::new(n.fetch_spec.as_deref().ok_or("Missing directory")?);
+            if !dir
+                .join("package.json")
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file())
+            {
+                return Err("ENOENT: expected a regular package.json".into());
+            }
+            (PackageJson::load(dir)?.content, dir.display().to_string())
+        }
+        Kind::Version | Kind::Tag | Kind::Range => {
+            let name = n.name.as_deref().ok_or("EUSAGE: expected package name")?;
+            let url = super::ping::endpoint(
+                cfg.registry_for(name),
+                n.escaped_name.as_deref().ok_or("invalid registry name")?,
+            )?;
+            return modpkg_pacote::registry::packument(url.as_str(), cfg);
+        }
+        _ => return Err("ENOTSUP: expected a registry, directory or Git package".into()),
+    };
+    let version = manifest["version"]
+        .as_str()
+        .ok_or("Missing package version")?
+        .to_string();
+    manifest["dist"] = serde_json::json!({"tarball":format!("file:{resolved}")});
+    let tag = cfg.get("tag").unwrap_or("latest");
+    Ok(
+        serde_json::json!({"name":manifest["name"],"dist-tags":{(tag):version},"versions":{(version):manifest}}),
+    )
+}
+
 fn render(
     cfg: &modpkg_config::Config,
     pkg: &str,
     fields: &[String],
     json: bool,
+    fetch: impl FnOnce(&modpkg_config::Config, &PackageSpec) -> Result<Value, String>,
+    mut emit: impl FnMut(String),
 ) -> Result<Option<Value>, String> {
     let n = npa(pkg, Path::new(".")).map_err(|e| e.to_string())?;
     let n = n.sub_spec.as_deref().unwrap_or(&n);
-    if n.kind == Kind::Git && cfg.get("allow-git") == Some("none") {
+    if n.kind == Kind::Git && !matches!(cfg.get("allow-git"), Some("all" | "root")) {
         return Err(format!(
             "EALLOWGIT: {}: Fetching packages of type \"git\" have been disabled",
             n.save_spec.as_deref().unwrap_or(pkg)
         ));
     }
-    if !matches!(n.kind, Kind::Version | Kind::Range | Kind::Tag) {
-        return Err("ENOTSUP: expected a registry package".into());
+    if n.kind == Kind::Directory && cfg.get("allow-directory") == Some("none") {
+        return Err(
+            "EALLOWDIRECTORY: Fetching packages of type \"directory\" have been disabled".into(),
+        );
     }
-    let name = n.name.as_deref().ok_or("EUSAGE: expected package name")?;
-    let url = super::ping::endpoint(
-        cfg.registry_for(name),
-        n.escaped_name.as_deref().ok_or("invalid registry name")?,
-    )?;
-    let pack = modpkg_pacote::registry::packument(url.as_str(), cfg)?;
+    let pack = fetch(cfg, n)?;
     if !pack.is_object() {
         return Err("EJSONPARSE: expected registry metadata".into());
     }
-    let wanted = if n.raw_spec == "*" {
+    let name = n
+        .name
+        .as_deref()
+        .or_else(|| pack["name"].as_str())
+        .ok_or("Missing package name")?
+        .to_string();
+    let wanted = if n.raw_spec == "*" || matches!(n.kind, Kind::Directory | Kind::Git) {
         cfg.get("tag").unwrap_or("latest")
     } else {
         &n.raw_spec
     };
     let pretty = !json && fields.is_empty();
     let metadata = if pretty {
-        let mut common = pack.clone();
-        common.as_object_mut().unwrap().shift_remove("versions");
-        common
+        serde_json::json!({"keywords":pack["keywords"],"maintainers":pack["maintainers"],"time":pack["time"],"dist-tags":pack["dist-tags"]})
     } else {
         Value::Null
     };
@@ -248,7 +368,7 @@ fn render(
     }
     for (v, row) in &rows {
         if fields.is_empty() {
-            display::summary(cfg, name, v, row, &metadata);
+            display::summary(cfg, &name, v, row, &metadata, &mut emit);
             continue;
         }
         if let Some(obj) = row.as_object() {
@@ -275,7 +395,10 @@ fn render(
                 } else {
                     display::inspect(val, matches!(cfg.get("color"), Some("always" | "true")))
                 };
-                println!("{}{value}", printable(&format!("{version}{field}")));
+                emit(format!(
+                    "{}{value}",
+                    printable(&format!("{version}{field}"))
+                ));
             }
         }
     }
@@ -328,3 +451,6 @@ pub(super) fn completion(raw: &str) -> Option<Vec<String>> {
     fields(&latest, "", &mut out);
     Some(out)
 }
+
+#[cfg(test)]
+mod tests;

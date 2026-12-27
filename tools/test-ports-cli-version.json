@@ -1,0 +1,14 @@
+[
+  ["cli", "test/lib/commands/version.js", 25, "no args", "src/commands/version.rs::short_version_output"],
+  ["cli", "test/lib/commands/version.js", 44, "too many args", "tests/shortcuts.rs::versions"],
+  ["cli", "test/lib/commands/version.js", 67, "failure reading package.json", "tests/version.rs::missing_manifest_still_reports_runtime"],
+  ["cli", "test/lib/commands/version.js", 80, "workspace version rejects invalid strict policy before changing versions", "tests/version.rs::workspace_preflight_before_writes"],
+  ["cli", "test/lib/commands/version.js", 105, "workspace version does not validate update policy when workspace updates are disabled", "tests/version.rs::workspace_preflight_before_writes"],
+  ["cli", "test/lib/commands/version.js", 127, "--json option", "tests/version.rs::missing_manifest_still_reports_runtime"],
+  ["cli", "test/lib/commands/version.js", 189, "no args, single workspaces", "tests/version.rs::workspace_reports_and_updates"],
+  ["cli", "test/lib/commands/version.js", 227, "no args, all workspaces, workspace with missing name or version", "tests/version.rs::workspace_reports_and_updates"],
+  ["cli", "test/lib/commands/version.js", 267, "with one arg, all workspaces", "tests/version.rs::workspace_reports_and_updates"],
+  ["cli", "test/lib/commands/version.js", 305, "with one arg, all workspaces, saves package.json", "tests/version.rs::workspace_reports_and_updates"],
+  ["cli", "test/lib/commands/version.js", 350, "too many args", "tests/version.rs::workspace_reports_and_updates"],
+  ["cli", "test/lib/commands/version.js", 360, "no workspaces-update", "tests/version.rs::workspace_reports_and_updates"]
+]

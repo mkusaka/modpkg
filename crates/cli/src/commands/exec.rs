@@ -24,7 +24,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             "--" => break,
             "--no" | "--no-install" | "--yes=false" => yes = Some(false),
             "--yes" | "-y" | "--yes=true" => yes = Some(true),
-            // npm exec always materializes the temporary tree, even with dry-run.
+            // npm exec always materializes the execution tree, even with dry-run.
             "--dry-run" | "--dry-run=true" | "--dry-run=false" | "--no-dry-run" => (),
             "--ignore-scripts" | "--prefer-offline" | "--strict-allow-scripts" => {
                 cli.insert(arg[2..].into(), "true".into());
@@ -116,12 +116,38 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         }
         let code = if missing {
             let implicit = packages.is_empty();
-            if fetched.is_none() {
-                let specs = if implicit { &rest[..1] } else { &packages };
-                fetched = Some(install(&cfg, specs)?);
+            let specs = if implicit { &rest[..1] } else { &packages };
+            if specs.iter().all(|raw| {
+                use modpkg_npm_package_arg::{Kind, npa};
+                npa(raw, &path)
+                    .is_ok_and(|s| matches!(s.kind, Kind::Version | Kind::Range | Kind::Tag))
+            }) {
+                // A command may recursively run mod exec. Never wait for an
+                // execution lease held by this process's own parent command.
+                let key = modpkg_libnpmexec::cache::cache_key(specs);
+                let active = format!("MODPKG_EXEC_LOCK_{key}");
+                if std::env::var_os(&active).is_some() {
+                    return Err("ELOCKED: recursive exec of the same registry package set".into());
+                }
+                opts.env.insert(active, "1".into());
+                cached(&cfg, specs, |dir, names| {
+                    modpkg_libnpmexec::exec_installed(&path, opts, dir, names, implicit, call, rest)
+                })?
+            } else {
+                if fetched.is_none() {
+                    fetched = Some(install(&cfg, specs)?);
+                }
+                let (dir, names) = fetched.as_ref().unwrap();
+                modpkg_libnpmexec::exec_installed(
+                    &path,
+                    opts,
+                    dir.path(),
+                    names,
+                    implicit,
+                    call,
+                    rest,
+                )?
             }
-            let (dir, names) = fetched.as_ref().unwrap();
-            modpkg_libnpmexec::exec_installed(&path, opts, dir.path(), names, implicit, call, rest)?
         } else {
             modpkg_libnpmexec::exec_with_options(&path, opts, &packages, call, rest)?
         };
@@ -130,6 +156,71 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         }
     }
     Ok(0)
+}
+
+fn approvals(cfg: &modpkg_config::Config) -> serde_json::Value {
+    // Never inherit project manifest approvals for the separate exec tree.
+    let mut policy = serde_json::Value::Null;
+    for spec in cfg
+        .get_all("allow-scripts")
+        .iter()
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        policy[spec] = true.into();
+    }
+    policy
+}
+
+/// Called only after a missing registry command and explicit CLI --yes.
+fn cached(
+    cfg: &modpkg_config::Config,
+    specs: &[String],
+    run: impl FnOnce(&std::path::Path, &[String]) -> Result<i32, String>,
+) -> Result<i32, String> {
+    use modpkg_arborist::Error;
+    use modpkg_libnpmexec::{
+        cache::{Prompt, RegistryCache},
+        strict_allow_scripts_preflight::Policy,
+    };
+    let dir = cfg.cache().with_file_name("_npx");
+    let reify = super::ci::options(cfg, false);
+    let cache = RegistryCache {
+        path: Some(&dir),
+        prompt: Prompt {
+            yes: Some(true),
+            ..Default::default()
+        },
+        policy: Policy {
+            strict_allow_scripts: reify.strict_allow_scripts,
+            ignore_scripts: reify.ignore_scripts,
+            allow_scripts: approvals(cfg),
+            ..Default::default()
+        },
+        reify,
+    };
+    cache.with_install(
+        specs,
+        |edge| {
+            modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(&edge.name))
+                .map_err(|e| Error::new("EREGISTRY", e.to_string()))?;
+            modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                .map_err(|e| Error::new("EFETCH", e))
+        },
+        |node, dest| {
+            let url = node.package["resolved"]
+                .as_str()
+                .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+            modpkg_npm_registry_fetch::validate_remote_url(url)
+                .map_err(|e| Error::new("ERESOLVED", e.to_string()))?;
+            // No direct git, file or remote declarations in this registry-only tree.
+            super::ci::extract_node(cfg, &serde_json::Value::Null, node, dest)
+        },
+        |_, _| Err("EUSAGE: explicit --yes required".into()),
+        |_, _| {},
+        run,
+    )
 }
 
 /// Build an isolated tree with the install resolver, without editing the
@@ -144,16 +235,9 @@ pub(super) fn install(
     use std::path::Path;
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut root = json!({"private":true,"dependencies":{}});
-    // npm exec skips the project manifest policy. Only named approvals in
-    // configuration apply to the disposable dependency tree.
-    for spec in cfg
-        .get_all("allow-scripts")
-        .iter()
-        .flat_map(|s| s.split(','))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        root["allowScripts"][spec] = true.into();
+    let policy = approvals(cfg);
+    if policy.is_object() {
+        root["allowScripts"] = policy;
     }
     let mut names = vec![];
     let mut git = std::collections::BTreeMap::new();

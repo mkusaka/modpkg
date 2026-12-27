@@ -101,16 +101,22 @@ impl Tree {
                 // A nested optional peer may be the only thing preventing its
                 // consumer from resolving an incompatible ancestor provider.
                 // An optional peer without that conflict remains extraneous.
-                let nested_provider = keep_optional_peers
+                // Explicitly selected peer versions also survive placement
+                // when other consumers had to nest their own versions.
+                let keep_provider = keep_optional_peers
                     && edge.kind == EdgeType::PeerOptional
-                    && to.rsplit_once("/node_modules/").is_some_and(|(parent, _)| {
-                        let ancestor = parent
-                            .rsplit_once("/node_modules/")
-                            .map_or("", |(prefix, _)| prefix);
-                        self.resolve(ancestor, &edge.name)
-                            .and_then(|key| self.inventory.get(&key))
-                            .is_some_and(|other| !other.dep_valid(&edge.spec))
-                    });
+                    && (self
+                        .inventory
+                        .get(to)
+                        .is_some_and(|n| n.requested_optional_peer)
+                        || to.rsplit_once("/node_modules/").is_some_and(|(parent, _)| {
+                            let ancestor = parent
+                                .rsplit_once("/node_modules/")
+                                .map_or("", |(prefix, _)| prefix);
+                            self.resolve(ancestor, &edge.name)
+                                .and_then(|key| self.inventory.get(&key))
+                                .is_some_and(|other| !other.dep_valid(&edge.spec))
+                        }));
                 let Some(child_flags) = flags.get_mut(to) else {
                     continue;
                 };
@@ -119,7 +125,7 @@ impl Tree {
                     optional,
                     dev_optional: current.dev_optional || dev || optional,
                     extraneous: current.extraneous
-                        || edge.kind == EdgeType::PeerOptional && !nested_provider,
+                        || edge.kind == EdgeType::PeerOptional && !keep_provider,
                     peer: current.peer || edge.peer(),
                 }) {
                     queue.push(to);

@@ -13,7 +13,11 @@ fn seed(root: &Path, files: &Value) {
             #[cfg(unix)]
             std::os::unix::fs::symlink(target, &path).unwrap();
             #[cfg(windows)]
-            std::os::windows::fs::symlink_dir(target, &path).unwrap();
+            {
+                // Use native separators before passing the relative target to
+                // CreateSymbolicLinkW. Some targets are created later in seed().
+                std::os::windows::fs::symlink_dir(target.replace('/', "\\"), &path).unwrap();
+            }
         } else if let Some(text) = value.as_str() {
             fs::write(path, text).unwrap();
         } else if key.ends_with(".json") {

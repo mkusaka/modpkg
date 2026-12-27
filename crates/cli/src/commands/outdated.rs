@@ -8,13 +8,95 @@ use std::{collections::HashMap, path::Path};
 
 struct Entry {
     name: String,
+    workspace: Option<String>,
     location: String,
     data: Value,
 }
 fn text<'a>(d: &'a Value, k: &str) -> &'a str {
     d[k].as_str().unwrap_or("")
 }
-fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool) {
+fn table(rows: &[Entry], long: bool, color: bool) {
+    let mut header = vec![
+        "Package",
+        "Current",
+        "Wanted",
+        "Latest",
+        "Location",
+        "Depended by",
+    ];
+    if long {
+        header.extend(["Package Type", "Homepage", "Depended By Location"]);
+    }
+    let mut lines = vec![header.into_iter().map(|s| (s, 1)).collect::<Vec<_>>()];
+    for row in rows {
+        let d = &row.data;
+        let current = text(d, "current");
+        let wanted = text(d, "wanted");
+        let mut line = vec![
+            (row.name.as_str(), if current == wanted { 33 } else { 31 }),
+            (
+                if current.is_empty() {
+                    "MISSING"
+                } else {
+                    current
+                },
+                0,
+            ),
+            (wanted, 36),
+            (text(d, "latest"), 34),
+            (row.location.as_str(), 0),
+            row.workspace
+                .as_deref()
+                .map_or((text(d, "dependent"), 0), |id| (id, 34)),
+        ];
+        if long {
+            line.extend([
+                (text(d, "type"), 0),
+                (text(d, "homepage"), 34),
+                (text(d, "dependedByLocation"), 0),
+            ]);
+        }
+        lines.push(line);
+    }
+    let width = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .map(char::len_utf16)
+            .sum::<usize>()
+    };
+    let mut widths = vec![0; lines[0].len()];
+    for row in &lines {
+        for (w, (s, _)) in widths.iter_mut().zip(row) {
+            *w = (*w).max(width(s));
+        }
+    }
+    for row in lines {
+        let mut line = String::new();
+        for (i, (s, style)) in row.into_iter().enumerate() {
+            let pad = " ".repeat(widths[i] - width(s));
+            let right = (1..=3).contains(&i);
+            if right {
+                line.push_str(&pad);
+            }
+            let safe = s.chars().filter(|c| !c.is_control()).collect::<String>();
+            match style {
+                1 if color => line.push_str(&format!("\x1b[1m\x1b[4m{safe}\x1b[24m\x1b[22m")),
+                0 => line.push_str(&safe),
+                _ if color && !safe.is_empty() => {
+                    line.push_str(&format!("\x1b[{style}m{safe}\x1b[39m"))
+                }
+                _ => line.push_str(&safe),
+            }
+            if !right {
+                line.push_str(&pad);
+            }
+            line.push_str("  ");
+        }
+        println!("{}", line.trim_end());
+    }
+}
+
+fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool) {
     if json {
         let mut result = Map::new();
         for row in rows {
@@ -34,11 +116,7 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool) {
         return;
     }
     if !parseable {
-        print!("Package  Current  Wanted  Latest  Location  Depended by");
-        if long {
-            print!("  Package Type  Homepage  Depended By Location");
-        }
-        println!();
+        return table(&rows, long, color);
     }
     for row in rows {
         let d = &row.data;
@@ -47,31 +125,18 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool) {
         let wanted = text(d, "wanted");
         let latest = text(d, "latest");
         let dependent = text(d, "dependent");
-        let sep = if parseable { ":" } else { "  " };
-        if parseable {
-            let current = if current.is_empty() {
-                "MISSING".into()
-            } else {
-                format!("{name}@{current}")
-            };
-            print!(
-                "{}:{name}@{wanted}:{current}:{name}@{latest}:{dependent}",
-                text(d, "location")
-            );
+        let current = if current.is_empty() {
+            "MISSING".into()
         } else {
-            let current = if current.is_empty() {
-                "MISSING"
-            } else {
-                current
-            };
-            print!(
-                "{name}  {current}  {wanted}  {latest}  {}  {dependent}",
-                row.location
-            );
-        }
+            format!("{name}@{current}")
+        };
+        print!(
+            "{}:{name}@{wanted}:{current}:{name}@{latest}:{dependent}",
+            text(d, "location")
+        );
         if long {
             for k in ["type", "homepage", "dependedByLocation"] {
-                print!("{sep}{}", text(d, k));
+                print!(":{}", text(d, k));
             }
         }
         println!();
@@ -81,26 +146,72 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool) {
 pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
     let mut rest = vec![];
     let (mut long, mut parseable, mut all) = (false, false, false);
-    for arg in args {
+    let selection = super::workspaces::select_implicit(args)?;
+    let scope = selection.scope(args);
+    let mut omit = vec![];
+    let mut iter = selection.args.iter();
+    while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--long" | "-l" => long = true,
             "--parseable" | "-p" => parseable = true,
             "--all" | "-a" => all = true,
+            "--omit" => omit.push(iter.next().ok_or("EUSAGE: missing omit type")?.as_str()),
+            s if s.starts_with("--omit=") => omit.push(&s[7..]),
+            "-g" | "--location=global" => rest.push("--global".into()),
             _ => rest.push(arg.clone()),
         }
     }
     let (cfg, names) = super::config::parse_options(&rest)?;
-    if cfg.get("global") == Some("true") {
-        return Err("ENOTSUP: global outdated".into());
+    let global = cfg.get("global") == Some("true");
+    let color = matches!(cfg.get("color"), Some("true" | "always"));
+    if omit.is_empty() {
+        omit.extend(cfg.get_all("omit").iter().map(String::as_str));
     }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let tree = Arborist::new(&cwd)
+    let cwd = if global {
+        if selection.workspace_prefix.is_some() {
+            return Err("EUSAGE: Workspaces not supported for global packages".into());
+        }
+        let prefix = std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(cfg.get("prefix").ok_or("EUSAGE: missing global prefix")?);
+        if cfg!(windows) {
+            prefix
+        } else {
+            prefix.join("lib")
+        }
+    } else if let Some(root) = selection.workspace_prefix {
+        root
+    } else {
+        super::prefix::local_prefix()?
+    };
+    let mut tree = Arborist::new(&cwd)
         .load_actual()
         .map_err(|e| e.to_string())?;
+    if global {
+        super::query::global_edges(&mut tree)?;
+    }
+    let selected = scope.dependencies(&tree);
+    let flags = tree.calc_dep_flags(Default::default());
+    let root_name = cwd
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
     let mut docs = HashMap::new();
     let mut rows = vec![];
     for (_, source) in tree.inventory.iter() {
         if !all && names.is_empty() && !source.is_top() {
+            continue;
+        }
+        // npm filters the dependent, not the dependency, for scoped lookups.
+        if selected.as_ref().is_some_and(|set| {
+            !set.is_empty()
+                && !set.contains(source.location.as_str())
+                && !(source.location.is_empty()
+                    && selection
+                        .targets
+                        .iter()
+                        .any(|(name, path)| name.is_some() && path == &cwd))
+        }) {
             continue;
         }
         for edge in source.edges_out.values() {
@@ -123,7 +234,17 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             } else {
                 "prod"
             };
-            if cfg.get_all("omit").iter().any(|s| s == kind) {
+            if omit.iter().any(
+                |value| match node.and_then(|n| flags.get(n.location.as_str())) {
+                    None => *value == kind,
+                    Some(f) => match *value {
+                        "dev" => f.dev,
+                        "optional" => f.optional,
+                        "peer" => f.peer,
+                        _ => false,
+                    },
+                },
+            ) {
                 continue;
             }
             let Ok(spec) = resolve(Some(&edge.name), &edge.spec, Path::new(".")) else {
@@ -172,8 +293,10 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             {
                 continue;
             }
-            let dependent = if source.name.is_empty() {
+            let dependent = if global && source.location.is_empty() {
                 "global"
+            } else if source.location.is_empty() {
+                root_name
             } else {
                 &source.name
             };
@@ -193,7 +316,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
                 if let Some(h) = pack.get("homepage") {
                     data["homepage"] = h.clone();
                 }
-                data["dependedByLocation"] = if source.name.is_empty() {
+                data["dependedByLocation"] = if global && source.location.is_empty() {
                     "global"
                 } else {
                     &source.location
@@ -202,6 +325,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             }
             rows.push(Entry {
                 name: label,
+                workspace: (source.is_top() && !source.location.is_empty()).then(|| source.pkgid()),
                 location: node.map_or_else(|| "-".into(), |n| n.location.clone()),
                 data,
             });
@@ -213,7 +337,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             .then_with(|| text(&a.data, "dependent").cmp(text(&b.data, "dependent")))
     });
     let has_updates = !rows.is_empty();
-    output(rows, json, long, parseable);
+    output(rows, json, long, parseable, color);
     if has_updates {
         std::process::exit(1)
     }

@@ -175,7 +175,10 @@ fn outdated() {
     assert_eq!(data["example"]["wanted"], "1.1.0");
     assert_eq!(data["example"]["latest"], "2.0.0");
     assert_eq!(data["example"]["type"], "dependencies");
-    assert_eq!(data["example"]["dependent"], "root");
+    assert_eq!(
+        data["example"]["dependent"],
+        d.file_name().unwrap().to_str().unwrap()
+    );
     assert_eq!(data.as_object().unwrap().len(), 1);
     let out = invoke(
         d,

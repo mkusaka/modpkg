@@ -952,3 +952,131 @@ fs.appendFileSync('events', 'preinstall')
     assert!(!root.join("node_modules/abbrev").exists());
     assert!(!root.join("node_modules/test-file").exists());
 }
+
+// npm/cli test/lib/commands/install.js, issue #8726. Keep the offline
+// packuments separate from the tarballs to exercise actual version selection.
+fn seed_peer_packument(root: &Path, name: &str, entries: &[serde_json::Value]) {
+    let mut data = json!({"name":name,"dist-tags":{"latest":entries.last().unwrap()["version"]},"versions":{}});
+    for entry in entries {
+        let version = entry["version"].as_str().unwrap();
+        let mut pkg = entry.clone();
+        pkg["name"] = json!(name);
+        pkg["dist"] = json!({"tarball":entry["resolved"],"integrity":entry["integrity"]});
+        data["versions"][version] = pkg;
+    }
+    let bytes = data.to_string();
+    let cache = root.join("cache/_cacache");
+    let sri = modpkg_ssri::from_data(bytes.as_bytes(), "sha512").unwrap();
+    let digest = modpkg_ssri::Integrity::parse(&sri.to_string()).unwrap();
+    modpkg_cacache::write(&cache, &digest, bytes.as_bytes()).unwrap();
+    modpkg_cacache::entry_index::record(
+        &cache,
+        &format!("https://registry.npmjs.org/{name}"),
+        &digest,
+        bytes.len(),
+    )
+    .unwrap();
+}
+
+fn install_8726(locked: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (linter, scanner, hint, fetcher) = if locked {
+        ("linter", "scanner", "hint", "fetcher")
+    } else {
+        (
+            "addons-linter",
+            "addons-scanner",
+            "htmlhint",
+            "node-fetcher",
+        )
+    };
+    let pkg = json!({"name":"test-package","version":"1.0.0","devDependencies":{(linter):"1.0.0",(hint):"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"name":"test-package","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":pkg}});
+    for (name, meta) in [
+        (
+            linter,
+            json!({"version":"1.0.0","dependencies":{(scanner):"1.0.0"}}),
+        ),
+        (
+            scanner,
+            json!({"version":"1.0.0","peerDependencies":{(fetcher):"1.0.0"},"peerDependenciesMeta":{(fetcher):{"optional":true}}}),
+        ),
+        (
+            hint,
+            json!({"version":"1.0.0","dependencies":{(fetcher):"^1.0.0"}}),
+        ),
+        (fetcher, json!({"version":"1.1.0"})),
+    ] {
+        let mut entry = cached_package(root, name, meta);
+        if name == fetcher {
+            seed_peer_packument(
+                root,
+                name,
+                &[
+                    cached_package(root, name, json!({"version":"1.0.0"})),
+                    entry.clone(),
+                ],
+            );
+        } else if !locked {
+            seed_peer_packument(root, name, std::slice::from_ref(&entry));
+        }
+        entry["dev"] = json!(true);
+        lock["packages"][format!("node_modules/{name}")] = entry;
+    }
+    if locked {
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    }
+    for command in ["install", "ci", "install"] {
+        invoke(
+            root,
+            &[
+                command,
+                "--no-audit",
+                "--registry=https://registry.npmjs.org/",
+            ],
+        );
+        assert_eq!(
+            read(root, "package-lock.json")["packages"][format!("node_modules/{fetcher}")]["version"],
+            "1.0.0"
+        );
+        assert_eq!(
+            read(root, &format!("node_modules/{fetcher}/package.json"))["version"],
+            "1.0.0"
+        );
+    }
+}
+
+#[test]
+fn locked_install_replaces_optional_peer_provider() {
+    install_8726(true);
+}
+#[test]
+fn fresh_install_requeues_scanner() {
+    install_8726(false);
+}
+
+#[test]
+fn no_save_install_preserves_invalid_optional_peer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"app","dependencies":{"alpha":"1.0.0","beta":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let lock=json!({"lockfileVersion":3,"packages":{
+        "":pkg,
+        "node_modules/alpha":cached_package(root,"alpha",json!({"version":"1.0.0","peerDependencies":{"shared":"1.0.0"},"peerDependenciesMeta":{"shared":{"optional":true}}})),
+        "node_modules/beta":cached_package(root,"beta",json!({"version":"1.0.0","dependencies":{"shared":"^1.0.0"}})),
+        "node_modules/shared":cached_package(root,"shared",json!({"version":"1.1.0"}))
+    }}).to_string();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    invoke(root, &["install", "--no-save", "--no-audit"]);
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock
+    );
+    assert_eq!(
+        read(root, "node_modules/shared/package.json")["version"],
+        "1.1.0"
+    );
+}

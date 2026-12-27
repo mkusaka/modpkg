@@ -337,3 +337,56 @@ fn exec_script_approval_flags() {
         );
     }
 }
+
+#[test]
+fn warm_exec_rechecks_scripts_and_cached_files() {
+    let t = fixture("canvas");
+    let root = t.path();
+    let marker = root.join("npm-exec-test-success");
+    let install = root.join("cache/_npx/ccea74b6ff49e91f");
+    let module = install.join("node_modules/canvas");
+    let executable = module.join("index.js");
+    let args = ["exec", "--yes", "--offline", "canvas"];
+    run(root, &args, true);
+    let original = fs::read(&executable).unwrap();
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "[false]");
+    fs::remove_file(&marker).unwrap();
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(install.join("package.json")).unwrap()).unwrap();
+    assert_eq!(metadata["_npx"]["packages"], json!(["canvas"]));
+    assert!(!install.join("concurrency.lock").exists());
+    fs::write(&executable, "invalid cached executable").unwrap();
+    let denied = run(
+        root,
+        &["exec", "--yes", "--strict-allow-scripts", "canvas"],
+        false,
+    );
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("ESTRICTALLOWSCRIPTS"));
+    assert!(!marker.exists());
+    run(root, &args, true);
+    assert_eq!(fs::read(&executable).unwrap(), original);
+    assert_eq!(fs::read_to_string(marker).unwrap(), "[false]");
+    assert!(!install.join("concurrency.lock").exists());
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+#[test]
+fn recursive_exec_never_waits_for_parent_lease() {
+    let fixture = fixture("canvas");
+    let root = fixture.path();
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["exec", "--offline", "--yes", "canvas"])
+        .env("npm_config_registry", "https://registry.invalid/")
+        .env("npm_config_cache", root.join("cache"))
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("MODPKG_EXEC_LOCK_ccea74b6ff49e91f", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ELOCKED"));
+    assert!(!root.join("npm-exec-test-success").exists());
+    assert!(!root.join("cache/_npx").exists());
+}

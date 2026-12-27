@@ -1,4 +1,5 @@
 [
+  ["cli", "test/lib/commands/view.js", 419, "package from git", "src/commands/view/tests.rs::view_419_package_from_git"],
   ["cli", "test/lib/commands/view.js", 427, "deprecated package with license, bugs, repository and other fields", "tests/view_upstream.rs::view_427_deprecated_package_with_license_bugs_repository_and_other_fields"],
   ["cli", "test/lib/commands/view.js", 433, "deprecated package with unicode", "tests/view_upstream.rs::view_433_deprecated_package_with_unicode"],
   ["cli", "test/lib/commands/view.js", 439, "package with more than 25 deps", "tests/view_upstream.rs::view_439_package_with_more_than_25_deps"],
@@ -22,6 +23,7 @@
   ["cli", "test/lib/commands/view.js", 660, "no json and versions arg", "tests/view_upstream.rs::view_660_no_json_and_versions_arg"],
   ["cli", "test/lib/commands/view.js", 675, "specific version", "tests/view_upstream.rs::view_675_specific_version"],
   ["cli", "test/lib/commands/view.js", 681, "non-specific version", "tests/view_upstream.rs::view_681_non_specific_version"],
+  ["cli", "test/lib/commands/view.js", 687, "directory", "src/commands/view/tests.rs::view_687_directory"],
   ["cli", "test/lib/commands/view.js", 698, "readme", "tests/view_upstream.rs::view_698_readme"],
   ["cli", "test/lib/commands/view.js", 703, "several fields", "tests/view_upstream.rs::view_703_several_fields"],
   ["cli", "test/lib/commands/view.js", 708, "several fields with several versions", "tests/view_upstream.rs::view_708_several_fields_with_several_versions"],
@@ -47,7 +49,13 @@
   ["cli", "test/lib/commands/view.js", 904, "all workspaces array field --json", "tests/view_upstream.rs::view_904_all_workspaces_array_field_json"],
   ["cli", "test/lib/commands/view.js", 916, "single workspace --json", "tests/view_upstream.rs::view_916_single_workspace_json"],
   ["cli", "test/lib/commands/view.js", 925, "remote package name", "tests/view_upstream.rs::view_925_remote_package_name"],
+  ["cli", "test/lib/commands/view.js", 936, "basic", "src/commands/view/tests.rs::view_936_basic"],
+  ["cli", "test/lib/commands/view.js", 946, "json", "src/commands/view/tests.rs::view_946_json"],
+  ["cli", "test/lib/commands/view.js", 956, "json with package named error", "src/commands/view/tests.rs::view_956_json_with_package_named_error"],
+  ["cli", "test/lib/commands/view.js", 966, "non-404 error rejects", "src/commands/view/tests.rs::view_966_non_404_error_rejects"],
+  ["cli", "test/lib/commands/view.js", 975, "non-404 error rejects with single arg", "src/commands/view/tests.rs::view_975_non_404_error_rejects_with_single_arg"],
   ["cli", "test/lib/commands/view.js", 986, "completion", "tests/view_upstream.rs::view_986_completion"],
   ["cli", "test/lib/commands/view.js", 994, "no package completion", "tests/view_upstream.rs::view_994_no_package_completion"],
+  ["cli", "test/lib/commands/view.js", 1001, "allow-git=root, package with multiple dist‑tags and no time", "src/commands/view/tests.rs::view_1001_allow_git_root_package_with_multiple_dist_tags_and_no_time"],
   ["cli", "test/lib/commands/view.js", 1007, "allow-git=none", "tests/view_upstream.rs::view_1007_allow_git_none"]
 ]

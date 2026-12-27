@@ -57,6 +57,7 @@ pub struct Arborist {
     install_strategy: InstallStrategy,
     pub path: PathBuf,
     pub(crate) removals: std::collections::HashSet<String>,
+    save: bool,
     legacy_peer_deps: bool,
     frozen_locations: Option<std::collections::HashSet<String>>,
     overlays: Overlays,
@@ -112,6 +113,13 @@ impl Arborist {
         self
     }
 
+    /// Model npm's save option for non-mutating ideal-tree builds. Explicit
+    /// add, remove and update requests still check invalid optional peers.
+    pub fn with_save(mut self, save: bool) -> Self {
+        self.save = save;
+        self
+    }
+
     /// Ignore peer edges when building a tree, without modifying the manifest.
     pub fn with_legacy_peer_deps(mut self, enabled: bool) -> Self {
         self.legacy_peer_deps = enabled;
@@ -130,6 +138,7 @@ impl Arborist {
             install_strategy: InstallStrategy::default(),
             removals: Default::default(),
             frozen_locations: None,
+            save: true,
             legacy_peer_deps: false,
             overlays: Overlays::new(),
         }
@@ -138,6 +147,7 @@ impl Arborist {
 
 #[derive(Debug)]
 pub struct Tree {
+    trust_optional_peers: bool,
     pub(crate) legacy_peer_deps: bool,
     overlays: Overlays,
     pub(crate) original: Option<std::sync::Arc<crate::Shrinkwrap>>,

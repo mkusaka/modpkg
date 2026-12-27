@@ -1,0 +1,20 @@
+[
+  ["cli", "test/lib/commands/get.js", 4, "completion", "tests/shortcuts.rs::config_completions"],
+  ["cli", "test/lib/commands/get.js", 10, "should retrieve values from config", "tests/shortcuts.rs::config_shortcuts"],
+  ["cli", "test/lib/commands/ll.js", 4, "ll", "tests/shortcuts.rs::module_root_and_long_list"],
+  ["cli", "test/lib/commands/ping.js", 7, "no details", "tests/ping.rs::no_details"],
+  ["cli", "test/lib/commands/ping.js", 22, "with details", "tests/ping.rs::details"],
+  ["cli", "test/lib/commands/ping.js", 38, "valid json", "tests/ping.rs::valid_json"],
+  ["cli", "test/lib/commands/ping.js", 59, "invalid json", "tests/ping.rs::invalid_json"],
+  ["cli", "test/lib/commands/ping.js", 79, "fail when registry is unreachable even if request is cached", "tests/ping.rs::stale_cache_never_reports_reachability"],
+  ["cli", "test/lib/commands/root.js", 4, "prefix", "tests/shortcuts.rs::module_root_and_long_list"],
+  ["cli", "test/lib/commands/set.js", 7, "completion", "tests/shortcuts.rs::config_completions"],
+  ["cli", "test/lib/commands/set.js", 13, "no args", "tests/shortcuts.rs::config_shortcuts"],
+  ["cli", "test/lib/commands/set.js", 18, "test-config-item", "tests/shortcuts.rs::config_shortcuts"],
+  ["cli", "test/lib/commands/version.js", 53, "completion", "tests/shortcuts.rs::versions"],
+  ["cli", "test/lib/commands/whoami.js", 9, "npm whoami", "src/commands/whoami.rs::username"],
+  ["cli", "test/lib/commands/whoami.js", 21, "npm whoami --json", "src/commands/whoami.rs::username"],
+  ["cli", "test/lib/commands/whoami.js", 52, "credentials from token", "tests/view.rs::local_whoami"],
+  ["cli", "test/lib/commands/whoami.js", 63, "not logged in", "tests/view.rs::local_whoami"],
+  ["cli", "test/lib/commands/whoami.js", 72, "non-string username in response", "src/commands/whoami.rs::non_string"]
+]

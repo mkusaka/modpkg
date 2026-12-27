@@ -234,6 +234,7 @@ impl Arborist {
         }
         let original = None;
         let mut tree = Tree {
+            trust_optional_peers: false,
             legacy_peer_deps: self.legacy_peer_deps,
             overlays: Default::default(),
             inventory,

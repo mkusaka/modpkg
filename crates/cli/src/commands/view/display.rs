@@ -40,6 +40,7 @@ pub(super) fn summary(
     version: &str,
     row: &Value,
     pack: &Value,
+    mut emit: impl FnMut(String),
 ) {
     let color = matches!(cfg.get("color"), Some("always" | "true"));
     let style = |n, s: &str| paint(color, n, s);
@@ -63,7 +64,7 @@ pub(super) fn summary(
     let deps = row["dependencies"].as_object().filter(|m| !m.is_empty());
     let count = deps.map_or_else(|| "none".to_owned(), |m| m.len().to_string());
     let versions = row["versions"].as_array().map_or(0, Vec::len);
-    println!(
+    emit(format!(
         "\n{id} | {} | deps: {} | versions: {}",
         style(
             if license.trim().eq_ignore_ascii_case("proprietary") {
@@ -75,15 +76,15 @@ pub(super) fn summary(
         ),
         cyan(&count),
         cyan(&versions.to_string())
-    );
+    ));
     if let Some(text) = row["description"].as_str() {
-        println!("{}", printable(text));
+        emit(printable(text));
     }
     if let Some(site) = row["homepage"]["url"]
         .as_str()
         .or_else(|| row["homepage"].as_str())
     {
-        println!("{}", blue(site));
+        emit(blue(site));
     }
     if row["deprecated"] == true || row["deprecated"].as_str().is_some_and(|v| !v.is_empty()) {
         let warning = if cfg.get("unicode") == Some("true") {
@@ -91,14 +92,18 @@ pub(super) fn summary(
         } else {
             "!!"
         };
-        println!(
+        emit(format!(
             "\n{}{warning} - {}",
             style(91, "DEPRECATED"),
             printable(row["deprecated"].as_str().unwrap_or("true"))
-        );
+        ));
     }
-    if let Some(words) = pack["keywords"].as_array().filter(|m| !m.is_empty()) {
-        println!(
+    if let Some(words) = pack["keywords"]
+        .as_array()
+        .filter(|m| !m.is_empty())
+        .or_else(|| row["keywords"].as_array().filter(|m| !m.is_empty()))
+    {
+        emit(format!(
             "\nkeywords: {}",
             words
                 .iter()
@@ -106,20 +111,10 @@ pub(super) fn summary(
                 .map(cyan)
                 .collect::<Vec<_>>()
                 .join(", ")
-        );
-    } else if let Some(words) = row["keywords"].as_array().filter(|m| !m.is_empty()) {
-        println!(
-            "\nkeywords: {}",
-            words
-                .iter()
-                .filter_map(Value::as_str)
-                .map(cyan)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        ));
     }
     if let Some(bin) = row["bin"].as_object().filter(|m| !m.is_empty()) {
-        println!(
+        emit(format!(
             "\nbin: {}",
             cyan(
                 &bin.keys()
@@ -127,16 +122,16 @@ pub(super) fn summary(
                     .collect::<Vec<_>>()
                     .join(", ")
             )
-        );
+        ));
     }
     if let Some(dist) = row["dist"].as_object() {
-        println!("\ndist");
+        emit("\ndist".to_string());
         for key in ["tarball", "shasum", "integrity"] {
             if let Some(s) = dist.get(key).and_then(Value::as_str) {
-                println!(
+                emit(format!(
                     ".{key}: {}",
                     style(if key == "tarball" { 34 } else { 32 }, s)
-                );
+                ));
             }
         }
         if let Some(size) = dist
@@ -144,34 +139,31 @@ pub(super) fn summary(
             .and_then(Value::as_u64)
             .filter(|s| *s > 0)
         {
-            println!(".unpackedSize: {}", blue(&format_bytes(size)));
+            emit(format!(".unpackedSize: {}", blue(&format_bytes(size))));
         }
     }
-    let more = |count: usize, limit: usize| {
+    let more = |count: usize, limit: usize, emit: &mut dyn FnMut(String)| {
         if count > limit {
-            println!("{}", style(2, &format!("(...and {} more.)", count - limit)));
+            emit(style(2, &format!("(...and {} more.)", count - limit)));
         }
     };
     if let Some(deps) = deps {
-        println!("\ndependencies:");
-        println!(
-            "{}",
+        emit("\ndependencies:".to_string());
+        emit(
             deps.iter()
                 .take(24)
-                .filter_map(|(key, val)| Some(format!(
-                    "{}: {}",
-                    blue(key),
-                    printable(val.as_str()?)
-                )))
+                .filter_map(|(key, val)| {
+                    Some(format!("{}: {}", blue(key), printable(val.as_str()?)))
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
         );
-        more(deps.len(), 24);
+        more(deps.len(), 24, &mut emit);
     }
     if let Some(people) = pack["maintainers"].as_array().filter(|p| !p.is_empty()) {
-        println!("\nmaintainers:");
+        emit("\nmaintainers:".to_string());
         for p in people {
-            println!("- {}", person(p));
+            emit(format!("- {}", person(p)));
         }
     }
     let time = |version: &str| {
@@ -191,11 +183,11 @@ pub(super) fn summary(
                 tag.to_string(),
             ))
         });
-        println!("\ndist-tags:");
+        emit("\ndist-tags:".to_string());
         for (tag, v) in entries.iter().take(5) {
-            println!("{}: {}", blue(tag), printable(v));
+            emit(format!("{}: {}", blue(tag), printable(v)));
         }
-        more(entries.len(), 5);
+        more(entries.len(), 5, &mut emit);
     }
     if row["_npmUser"].is_object() || pack["time"].is_object() {
         let mut line = String::from("published");
@@ -205,7 +197,7 @@ pub(super) fn summary(
         if row["_npmUser"].is_object() {
             line.push_str(&format!(" by {}", person(&row["_npmUser"])));
         }
-        println!("\n{line}");
+        emit(format!("\n{line}"));
     }
 }
 

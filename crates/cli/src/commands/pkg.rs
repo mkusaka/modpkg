@@ -78,7 +78,7 @@ fn workspace_value(value: &Value) -> String {
         _ => value.to_string(),
     }
 }
-fn inspect(v: &Value) -> String {
+pub(super) fn inspect(v: &Value) -> String {
     match v {
         Value::String(s) => format!(
             "'{}'",

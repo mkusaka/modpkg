@@ -143,28 +143,61 @@ fn optional_peer_presence_and_reuse() {
 
 #[test]
 fn optional_peer_prefers_existing_matching_version() {
+    optional_peer_resolution(&[], "29.0.0");
+}
+
+#[test]
+fn optional_peer_named_update_skips_reuse() {
+    optional_peer_resolution(&["jest-util".into()], "30.0.0");
+}
+
+fn optional_peer_resolution(updates: &[String], expected: &str) {
     let root =
         json!({"dependencies":{"jest":"^29.0.0","ts-jest":"^29.0.0","@types/jest":"^28.0.0"}});
     let mut count = 0;
-    let tree=Arborist::build_ideal_tree(root,|edge|{
- let pkg=match edge.name.as_str(){
- "jest"=>json!({"name":"jest","version":"29.0.0","dependencies":{"jest-util":"^29.0.0"}}),
- "ts-jest"=>json!({"name":"ts-jest","version":"29.0.0","peerDependencies":{"jest":"^29.0.0","jest-util":"^29.0.0 || ^30.0.0"},"peerDependenciesMeta":{"jest-util":{"optional":true}}}),
- "@types/jest"=>json!({"name":"@types/jest","version":"28.0.0","dependencies":{"expect":"^28.0.0"}}),
- "expect"=>json!({"name":"expect","version":"28.0.0","dependencies":{"jest-util":"^28.0.0"}}),
- "jest-util"=>{
- count+=1;
- let version=["30.0.0","29.0.0","28.0.0"].into_iter().find(|v|modpkg_node_semver::satisfies(v,&edge.spec)).unwrap();
- json!({"name":"jest-util","version":version})
- }
- _=>panic!("unexpected request for {}",edge.name)
- };Ok(pkg)
- }).unwrap();
-    assert_eq!(count, 2);
+    let tree = Arborist::build_ideal_tree_with_updates(root, None, updates, |edge| {
+        Ok(match edge.name.as_str() {
+            "jest" => {
+                json!({"name":"jest","version":"29.0.0","dependencies":{"jest-util":"^29.0.0"}})
+            }
+            "ts-jest" => json!({
+                "name":"ts-jest","version":"29.0.0",
+                "peerDependencies":{"jest":"^29.0.0","jest-util":"^29.0.0 || ^30.0.0"},
+                "peerDependenciesMeta":{"jest-util":{"optional":true}}
+            }),
+            "@types/jest" => {
+                json!({"name":"@types/jest","version":"28.0.0","dependencies":{"expect":"^28.0.0"}})
+            }
+            "expect" => {
+                json!({"name":"expect","version":"28.0.0","dependencies":{"jest-util":"^28.0.0"}})
+            }
+            "jest-util" => {
+                count += 1;
+                let version = ["30.0.0", "29.0.0", "28.0.0"]
+                    .into_iter()
+                    .find(|v| modpkg_node_semver::satisfies(v, &edge.spec))
+                    .unwrap();
+                json!({"name":"jest-util","version":version})
+            }
+            _ => panic!("unexpected request for {}", edge.name),
+        })
+    })
+    .unwrap();
+    assert_eq!(count, 2 + updates.len());
+    if !updates.is_empty() {
+        assert_eq!(
+            tree.inventory
+                .get("node_modules/jest/node_modules/jest-util")
+                .unwrap()
+                .version
+                .as_deref(),
+            Some("29.0.0")
+        );
+    }
     let loc = "node_modules/jest-util";
     assert_eq!(
         tree.inventory.get(loc).unwrap().version.as_deref(),
-        Some("29.0.0")
+        Some(expected)
     );
     assert_eq!(
         tree.inventory
@@ -218,4 +251,58 @@ fn tab_indented_manifest() {
     let bytes = Shrinkwrap::render(&lock, text.as_bytes()).unwrap();
     assert!(bytes.contains("\n\t\"packages\":"));
     assert!(bytes.contains("\n\t\t\"node_modules/abbrev\":"));
+}
+
+#[test]
+fn named_update_does_not_create_an_unrequested_optional_peer() {
+    let root = json!({"dependencies":{"host":"^1.0.0"}});
+    let tree = Arborist::build_ideal_tree_with_updates(root, None, &["plugin".into()], |edge| {
+        assert_eq!(edge.name, "host");
+        Ok(json!({
+            "name":"host","version":"1.0.0",
+            "peerDependencies":{"plugin":"^1.0.0"},
+            "peerDependenciesMeta":{"plugin":{"optional":true}}
+        }))
+    })
+    .unwrap();
+    assert!(tree.inventory.get("node_modules/plugin").is_none());
+}
+
+// npm/cli #5222. The new plugin points back at its already installed
+// consumer. Resolving that peer can detach the plugin being processed.
+#[test]
+fn circular_optional_peer_can_back_off_an_added_plugin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let mut root =
+        json!({"name":"test-5222","version":"1.0.0","devDependencies":{"host":"^1.0.0"}});
+    let host = json!({
+        "name":"host","version":"1.0.0",
+        "peerDependencies":{"plugin":"^1.0.0"},
+        "peerDependenciesMeta":{"plugin":{"optional":true}}
+    });
+    write(tmp.path(), "", &root);
+    write(tmp.path(), "node_modules/host", &host);
+    let actual = arb.load_actual().unwrap();
+    root["devDependencies"]["plugin"] = json!("*");
+    let mut versions = Vec::new();
+    let tree = arb
+        .build_ideal_tree_at(root, Some(&actual), &["plugin".into()], |edge| {
+            if edge.name == "host" {
+                return Ok(host.clone());
+            }
+            assert_eq!(edge.name, "plugin");
+            let version = if edge.spec == "*" { "2.0.0" } else { "1.0.0" };
+            versions.push(version);
+            Ok(json!({"name":"plugin","version":version,"peerDependencies":{"host":"*"}}))
+        })
+        .unwrap();
+    assert_eq!(versions, ["2.0.0", "1.0.0"]);
+    let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+    assert_eq!(plugin.version.as_deref(), Some("1.0.0"));
+    assert_eq!(
+        plugin.edges_out["host"].to.as_deref(),
+        Some("node_modules/host")
+    );
+    assert!(tree.edge_valid(&tree.inventory.get("node_modules/host").unwrap().edges_out["plugin"]));
 }

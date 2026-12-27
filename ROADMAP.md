@@ -36,6 +36,12 @@ It compares the complete module trees and checks for tracked manifest or
 lock changes before building and testing the native installation. These
 checks are separate from the 87-repository corpus.
 
+[Run 52104680613](https://github.com/mkusaka/modpkg/actions/runs/52104680613)
+on d95e7aa matched all 16,734 entries for actions/checkout and 819 for
+typicode/lowdb with lifecycle scripts enabled. The build and all 128 tests
+passed for actions/checkout. All 27 lowdb tests passed. Husky was disabled
+in both checkouts, so these runs do not verify Git hook installation.
+
 ## CLI backlog
 
 Verify each command against the pinned npm CLI with success and failure
@@ -159,8 +165,8 @@ TLS and mixed-origin measurements are still open.
 
 ## Upstream inventory
 
-After the engine, view and dedupe batches the reviewed literal count is
-1,938 of 4,727, leaving 2,789 unmapped.
+After the peer repair, exec, version and outdated batches the reviewed
+literal count is 2,077 of 4,727, leaving 2,650 unmapped.
 Four dynamic sites have 32 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

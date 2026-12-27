@@ -40,7 +40,7 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
 
 // Global installations belong to a synthetic root. Populate its direct edges
 // before matching selectors so descendants and incoming links agree.
-fn global_edges(tree: &mut Tree) -> Result<(), String> {
+pub(super) fn global_edges(tree: &mut Tree) -> Result<(), String> {
     let mut deps = json!({});
     for (location, node) in tree.inventory.iter() {
         if location.strip_prefix("node_modules/") == Some(&node.name) {

@@ -1,12 +1,19 @@
 //! Local execution paths from npm/cli workspaces/libnpmexec. See LICENSE.
+pub mod cache;
+mod global;
 mod local;
+pub use global::exec_global;
 mod run_script;
+pub use run_script::interactive;
+pub mod strict_allow_scripts_preflight;
+mod with_lock;
 use modpkg_bin_links::bins;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+pub use with_lock::with_lock;
 
 fn get_bin_from_manifest(pkg: &Value) -> Result<String, String> {
     let entries = bins(pkg);
@@ -134,7 +141,9 @@ pub fn exec_with_options(
         }
     }
     opts.cmd = Some(match (call, args) {
-        (Some(command), []) if !command.is_empty() => command.to_owned(),
+        (Some(command), _) if !command.is_empty() => {
+            run_script::call_script(command, args, &mut opts)
+        }
         (None, [command, tail @ ..]) => {
             opts.args = tail.to_vec();
             if packages.is_empty()
@@ -207,7 +216,7 @@ pub fn exec_installed(
     let modules = prefix.join("node_modules");
     opts.bin_paths.insert(0, modules.join(".bin"));
     opts.cmd = Some(match (call, args) {
-        (Some(cmd), []) if !cmd.is_empty() => cmd.into(),
+        (Some(cmd), _) if !cmd.is_empty() => run_script::call_script(cmd, args, &mut opts),
         (None, [command, tail @ ..]) => {
             let mut target = None;
             for name in names {

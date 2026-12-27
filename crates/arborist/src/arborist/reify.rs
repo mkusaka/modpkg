@@ -859,7 +859,7 @@ impl Arborist {
         };
         self.validate_lock(&lock, options, &tree.overlays, false, false)?;
         self.verify_patches(tree)?;
-        Self::validate_graph(tree, false)
+        Self::validate_graph(tree, tree.trust_optional_peers)
     }
 
     fn root_script(&self, tree: &Tree, event: &str, options: ReifyOptions) -> Result<(), Error> {

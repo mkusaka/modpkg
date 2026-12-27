@@ -106,6 +106,7 @@ impl Arborist {
                     }
                 }
                 let mut retained = node.clone();
+                retained.requested_optional_peer = false;
                 for edge in retained.edges_out.values_mut() {
                     edge.reset_override(&retained.package);
                 }
@@ -117,6 +118,7 @@ impl Arborist {
         }
         let original = lock.and_then(|tree| tree.original.clone());
         let mut tree = Tree {
+            trust_optional_peers: !self.save && update_names.is_empty() && self.removals.is_empty(),
             legacy_peer_deps: self.legacy_peer_deps,
             overlays: self.overlays.clone(),
             inventory,
@@ -230,7 +232,17 @@ impl Arborist {
                 } else {
                     self.overlays.contains_key(&from)
                 };
-                let explicit = selected && update_names.contains(&name) && !directory;
+                // A named update should resolve the optional peer's own
+                // range before a pending ordinary dependency can narrow it
+                // (#9249). A missing peer alone never requests installation.
+                let explicit = !directory
+                    && update_names.contains(&name)
+                    && (selected
+                        || (peer_only
+                            && self.overlays.is_empty()
+                            && edge.kind == crate::EdgeType::PeerOptional
+                            && edge.to.is_none()
+                            && tree.has_pending_request(&edge)));
                 if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_valid(&edge) {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
@@ -238,11 +250,17 @@ impl Arborist {
                     }
                     continue;
                 }
+                if tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional {
+                    continue;
+                }
                 if !explicit
                     && !edge.from.contains("/node_modules/")
                     && tree.locked_optional_peer(&edge)
+                    && !tree.can_refine_provider(&edge)
                 {
                     // A hoisted transitive peer cannot nest its provider.
+                    // Only repair a stale lock when its other consumers can
+                    // accept a shared version satisfying this peer (#8726).
                     continue;
                 }
                 if directory
@@ -298,6 +316,9 @@ impl Arborist {
                     &constraints,
                     self.install_strategy,
                 )?;
+                if explicit && edge.kind == crate::EdgeType::PeerOptional {
+                    tree.inventory.nodes[&placed].requested_optional_peer = true;
+                }
                 mutated = true;
                 if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
                     tree.load_bundle(&placed, &mut extract)?;
@@ -346,11 +367,11 @@ impl Arborist {
                     format!("Nested external directory dependency at {loc}"),
                 ));
             }
-            if let Some(edge) = node
-                .edges_out
-                .values()
-                .find(|edge| !tree.edge_valid(edge) && !tree.locked_optional_peer(edge))
-            {
+            if let Some(edge) = node.edges_out.values().find(|edge| {
+                !(tree.edge_valid(edge)
+                    || tree.locked_optional_peer(edge)
+                    || tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional)
+            }) {
                 return Err(Error::new(
                     "ERESOLVE",
                     format!("Unresolved {} from {}", edge.name, node.location),
@@ -364,6 +385,29 @@ impl Arborist {
 }
 
 impl Tree {
+    fn has_pending_request(&self, peer: &Edge) -> bool {
+        self.inventory.iter().any(|(_, node)| {
+            node.edges_out.get(&peer.name).is_some_and(|other| {
+                !other.peer()
+                    && !other.optional()
+                    && other.to.is_none()
+                    && modpkg_node_semver::intersects(&other.spec, &peer.spec).unwrap_or(false)
+            })
+        })
+    }
+
+    fn can_refine_provider(&self, edge: &Edge) -> bool {
+        edge.to
+            .as_deref()
+            .and_then(|to| self.inventory.get(to))
+            .is_some_and(|provider| {
+                provider.edges_in.iter().all(|(from, name)| {
+                    let constraint = &self.inventory.nodes[from].edges_out[name].spec;
+                    modpkg_node_semver::intersects(constraint, &edge.spec).unwrap_or(false)
+                })
+            })
+    }
+
     // npm tolerates a preexisting transitive peerOptional conflict when an
     // offline registry cannot provide a nested replacement or a newly placed
     // provider was pruned as extraneous. Keep edge_valid accurate for diagnostics.

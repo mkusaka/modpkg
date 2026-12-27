@@ -144,7 +144,7 @@ fn script_shell_precedence() {
 }
 
 #[test]
-fn registry_requires_yes_and_uses_disposable_prefix() {
+fn registry_requires_yes_and_uses_persistent_cache() {
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Write},
@@ -256,7 +256,17 @@ fn registry_requires_yes_and_uses_disposable_prefix() {
         assert!(output.status.success(), "{output:?}");
         let data: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(data[0], "app");
-        assert!(!Path::new(data[1].as_str().unwrap()).exists());
+        let hash = if args.contains(&"demo@1") {
+            "9381359718393ae9"
+        } else {
+            "26c669cd0814ac40"
+        };
+        let cached = root.join("cache/_npx").join(hash).join("node_modules/demo");
+        assert_eq!(
+            Path::new(data[1].as_str().unwrap()).canonicalize().unwrap(),
+            cached.canonicalize().unwrap()
+        );
+        assert!(cached.join("package.json").is_file());
         assert_eq!(
             fs::canonicalize(data[2].as_str().unwrap()).unwrap(),
             project.canonicalize().unwrap()

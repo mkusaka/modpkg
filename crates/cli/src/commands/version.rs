@@ -17,6 +17,11 @@ pub fn version(args: &[String], json: bool) -> Result<(), String> {
         ..Default::default()
     };
     let mut update = cfg.get("workspaces-update") != Some("false");
+    let mut strict = cfg.get("strict-allow-scripts") == Some("true");
+    let mut transient_policy = matches!(
+        cfg.source("allow-scripts"),
+        Some(modpkg_config::Source::Cli | modpkg_config::Source::Environment)
+    ) && cfg.get("allow-scripts").is_some_and(|v| !v.is_empty());
     let mut save = false;
     let mut requested = None;
     let mut iter = selection.args.iter();
@@ -32,6 +37,17 @@ pub fn version(args: &[String], json: bool) -> Result<(), String> {
             "--sign-git-commit" => options.sign_git_commit = true,
             "--no-sign-git-tag" => options.sign_git_tag = false,
             "--no-sign-git-commit" => options.sign_git_commit = false,
+            "--strict-allow-scripts" | "--strict-allow-scripts=true" => strict = true,
+            "--no-strict-allow-scripts" | "--strict-allow-scripts=false" => strict = false,
+            "--allow-scripts" => {
+                transient_policy = !iter
+                    .next()
+                    .ok_or("EUSAGE: missing --allow-scripts value")?
+                    .is_empty()
+            }
+            s if s.starts_with("--allow-scripts=") => {
+                transient_policy = s.len() > "--allow-scripts=".len()
+            }
             "--save" => save = true,
             "--no-save" => save = false,
             "--workspaces-update" => update = true,
@@ -58,12 +74,15 @@ pub fn version(args: &[String], json: bool) -> Result<(), String> {
                 return Err(format!("EUSAGE: unsupported version option {s}"));
             }
             s if requested.is_none() => requested = Some(s),
-            _ => return Err("EUSAGE: expected one version".into()),
+            _ => return Err("EUSAGE: Usage: mod version [<newversion>]".into()),
         }
     }
     if let Some(requested) = requested {
         // npm does not commit or tag individual workspace updates.
         if workspace.is_some() {
+            if update && strict && !options.ignore_scripts && transient_policy {
+                return Err("EALLOWSCRIPTS: --allow-scripts is not allowed in project-scoped installs. Use package.json or .npmrc instead.".into());
+            }
             options.git_tag_version = false;
         }
         let mut changed = vec![];
@@ -120,14 +139,62 @@ pub fn version(args: &[String], json: bool) -> Result<(), String> {
                 result[name] = version.into();
             }
         }
-        result["mod"] = env!("CARGO_PKG_VERSION").into();
+        // Match npm's version report. The npm field is the compatibility
+        // target, while mod --version identifies the native executable.
+        result["npm"] = super::script_env::NPM_VERSION.into();
+        if let Some(versions) = runtime_versions() {
+            result.as_object_mut().unwrap().extend(versions);
+        }
         if json {
-            println!("{result:#}")
+            println!("{result:#}");
         } else {
-            for (name, version) in result.as_object().unwrap() {
-                println!("{name}: {}", version.as_str().unwrap_or_default());
-            }
+            println!("{}", format_versions(&result));
         }
     }
     Ok(())
+}
+
+fn runtime_versions() -> Option<serde_json::Map<String, serde_json::Value>> {
+    let output = std::process::Command::new("node")
+        .env_remove("NODE_OPTIONS")
+        .args(["--print", "JSON.stringify(process.versions)"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+fn format_versions(versions: &serde_json::Value) -> String {
+    let compact = super::pkg::inspect(versions);
+    if compact.chars().count() <= 80 {
+        return compact;
+    }
+    let fields = versions
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, value)| {
+            let field = super::pkg::inspect(&json!({(name):value}));
+            format!("  {}", &field[2..field.len() - 2])
+        })
+        .collect::<Vec<_>>();
+    format!("{{\n{}\n}}", fields.join(",\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn short_version_output() {
+        assert_eq!(
+            format_versions(&json!({"test-version-no-args":"3.2.1","npm":"1.0.0","node":"1.0.0"})),
+            "{ 'test-version-no-args': '3.2.1', npm: '1.0.0', node: '1.0.0' }"
+        );
+        assert_eq!(
+            format_versions(&json!({"npm":"1.0.0","node":"1.0.0"})),
+            "{ npm: '1.0.0', node: '1.0.0' }"
+        );
+    }
 }

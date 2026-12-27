@@ -711,12 +711,14 @@ dependencies = [
 name = "modpkg-libnpmexec"
 version = "0.1.0"
 dependencies = [
+ "modpkg-arborist",
  "modpkg-bin-links",
  "modpkg-node-semver",
  "modpkg-npm-package-arg",
  "modpkg-package-json",
  "modpkg-run-script",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
