@@ -1,0 +1,10 @@
+[
+  ["cli","test/lib/utils/read-user-info.js",49,"otp","tests/read_user_info.rs::otp"],
+  ["cli","test/lib/utils/read-user-info.js",59,"password","tests/read_user_info.rs::password"],
+  ["cli","test/lib/utils/read-user-info.js",72,"username","tests/read_user_info.rs::username"],
+  ["cli","test/lib/utils/read-user-info.js",82,"username - invalid warns and retries","tests/read_user_info.rs::invalid_username"],
+  ["cli","test/lib/utils/read-user-info.js",98,"email","tests/read_user_info.rs::email"],
+  ["cli","test/lib/utils/read-user-info.js",108,"email - invalid warns and retries","tests/read_user_info.rs::invalid_email"],
+  ["cli","test/lib/utils/read-user-info.js",122,"read-user-info integration works","tests/read_user_info.rs::integration"],
+  ["cli","test/lib/utils/read-user-info.js",139,"silent metadata is passed correctly by read-user-info","tests/read_user_info.rs::silent_metadata"]
+]

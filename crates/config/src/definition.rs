@@ -191,6 +191,10 @@ impl Definition {
         })
     }
 
+    pub fn deprecation(&self) -> Option<&str> {
+        (!self.deprecated.is_empty()).then_some(self.deprecated.as_str())
+    }
+
     pub fn exclusive_keys(&self) -> &[String] {
         &self.exclusive
     }

@@ -63,6 +63,12 @@ impl ConfigLoader {
         self.config.layers.contains_key(&Source::Default)
     }
 
+    /// The effective global prefix is not known until npmrc and environment
+    /// precedence have been applied.
+    pub fn global_prefix(&self) -> Option<&Path> {
+        self.config.get("prefix").map(Path::new)
+    }
+
     fn before_load(&self) -> io::Result<()> {
         if self.loaded() {
             let message = "attempting to load npm config multiple times";

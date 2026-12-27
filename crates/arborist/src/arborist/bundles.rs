@@ -253,10 +253,10 @@ impl Tree {
         Ok(reached)
     }
 
-    // Some v2 locks lack the peer declarations that Arborist discovers
-    // when unpacking bundled dependencies. Only complete missing peer maps;
+    // Legacy locks lack peer declarations that Arborist discovers when
+    // unpacking dependencies. Only complete missing peer maps;
     // never replace existing edges or trigger resolution of new packages.
-    pub(super) fn restore_archive_peers(
+    pub(super) fn restore_payload_peers(
         &mut self,
         peers: Vec<(String, Value, Value)>,
     ) -> Result<(), Error> {
@@ -273,7 +273,7 @@ impl Tree {
                     continue;
                 }
                 if modpkg_node_semver::Range::parse(&edge.spec).is_err() {
-                    return Err(invalid(location));
+                    return Err(Error::new("EINVALIDPACKAGEDATA", location));
                 }
                 added.push((location.clone(), name.clone()));
                 node.edges_out.insert(name, edge);
@@ -283,7 +283,12 @@ impl Tree {
         for (location, name) in added {
             let edge = &self.inventory.nodes[&location].edges_out[&name];
             if !(edge.optional() && edge.to.is_none() || self.edge_valid(edge)) {
-                return Err(invalid(location));
+                let node = &self.inventory.nodes[&location];
+                return Err(if self.is_archive_member(node) {
+                    invalid(location)
+                } else {
+                    Error::new("EINVALIDPACKAGEDATA", location)
+                });
             }
         }
         Ok(())
@@ -292,7 +297,7 @@ impl Tree {
     // npm v1 sometimes retained the original registry tarball metadata on
     // embedded packages. It describes an identity, never a source to fetch.
     // Only accept unmodified pins at the same location in the input lock.
-    fn legacy_archive_pin(&self, node: &Node) -> bool {
+    pub(super) fn legacy_registry_pin(&self, node: &Node) -> bool {
         let Some(pin) = self
             .original
             .as_ref()
@@ -327,7 +332,7 @@ impl Tree {
         };
         if roots.is_empty()
             || owner.package.get("bundleDependencies").is_some()
-            || !self.legacy_archive_pin(owner)
+            || !self.legacy_registry_pin(owner)
         {
             return;
         }
@@ -349,7 +354,7 @@ impl Tree {
                 continue;
             }
             let child = &self.inventory.nodes[&key];
-            if child.target.is_some() || !self.legacy_archive_pin(child) {
+            if child.target.is_some() || !self.legacy_registry_pin(child) {
                 return;
             }
             for edge in child.edges_out.values().filter(|edge| !edge.peer()) {
@@ -397,7 +402,7 @@ impl Tree {
                 || child.version.is_none()
                 || !child.package["patched"].is_null()
                 || ((!child.package["integrity"].is_null() || !child.package["resolved"].is_null())
-                    && !self.legacy_archive_pin(child))
+                    && !self.legacy_registry_pin(child))
             {
                 return Err(invalid(key));
             }

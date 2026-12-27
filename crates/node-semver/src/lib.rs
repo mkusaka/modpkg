@@ -5,6 +5,10 @@ pub use internal::constants::SEMVER_SPEC_VERSION;
 pub use internal::debug::debug;
 pub use internal::identifiers::{compare_identifiers, rcompare_identifiers};
 pub use internal::parse_options::ParsedOptions;
+pub use internal::re::{
+    CARET_TRIM_REPLACE, COMPARATOR_TRIM_REPLACE, Pattern, RE, SAFE_RE, SAFE_SRC, SRC,
+    TILDE_TRIM_REPLACE, TOKENS,
+};
 pub use internal::trim_comparator_whitespace::trim_comparator_whitespace;
 mod internal {
     pub(crate) mod constants;
@@ -12,6 +16,7 @@ mod internal {
     pub(crate) mod identifiers;
     pub(crate) mod lrucache;
     pub(crate) mod parse_options;
+    pub(crate) mod re;
     pub(crate) mod trim_comparator_whitespace;
 }
 pub mod classes {

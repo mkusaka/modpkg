@@ -1,0 +1,3 @@
+[
+  ["node-semver", "test/internal/re.js", 30, "comparator trim regexes stay exported but are not used by range parsing", "src/internal/re.rs::comparator_trim_exports"]
+]

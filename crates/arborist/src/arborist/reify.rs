@@ -1216,10 +1216,8 @@ impl Arborist {
             return Ok((tree, true));
         }
         let mut staged = Vec::new();
-        let mut archive_peers = Vec::new();
-        let recover_peers = mode != InstallMode::Frozen
-            && !tree.legacy_peer_deps
-            && tree.original.as_ref().is_some_and(|lock| lock.version == 2);
+        let mut payload_peers = Vec::new();
+        let old_version = tree.original.as_ref().map(|lock| lock.version);
 
         let path = self
             .path
@@ -1370,13 +1368,17 @@ impl Arborist {
                         None
                     };
                     let effective = extended.as_ref().unwrap_or(transformed);
-                    let missing_peers = recover_peers
+                    let missing_peers = mode != InstallMode::Frozen
                         && effective["peerDependencies"].is_object()
                         && node.package.get("peerDependencies").is_none()
                         && node.package.get("peerDependenciesMeta").is_none()
-                        && tree.is_archive_member(node);
-                    if missing_peers {
-                        archive_peers.push((
+                        && match old_version {
+                            Some(1) => tree.legacy_registry_pin(node),
+                            Some(2) => tree.is_archive_member(node),
+                            _ => false,
+                        };
+                    if missing_peers && !tree.legacy_peer_deps {
+                        payload_peers.push((
                             location.to_owned(),
                             effective["peerDependencies"].clone(),
                             effective["peerDependenciesMeta"].clone(),
@@ -1489,10 +1491,10 @@ impl Arborist {
         }
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
-        let mut hidden = if archive_peers.is_empty() {
+        let mut hidden = if payload_peers.is_empty() {
             tree.hidden_lockfile_for(&flags, &inert)?
         } else {
-            tree.restore_archive_peers(archive_peers)?;
+            tree.restore_payload_peers(payload_peers)?;
             self.validate_graph(&tree, false)?;
             let updated = tree.calc_dep_flags(Flags::default());
             for task in &staged {

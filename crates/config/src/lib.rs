@@ -18,6 +18,7 @@ pub mod type_defs;
 pub mod type_description;
 pub mod typed_field;
 mod user_agent;
+pub mod validation;
 mod workspace;
 pub use save::valid_option;
 pub use set_envs::Executables;
