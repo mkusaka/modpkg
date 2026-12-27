@@ -191,10 +191,24 @@ Median cold time rose from 7,438 to 8,580 ms and warm time fell from
 requests with matching trees and locks. Two runs under contention
 are insufficient to establish a speed improvement.
 
+### PERF-010 worker limits
+
+On Linux, Ohm development builds of fcedda2 and the same tree with adaptive
+scheduling were compared using tools/bench.py. With 32 packages delayed
+50 ms each, three runs reached 8/8/8 versus 11/16/15 concurrent requests.
+An explicit --maxsockets=1 held the peak to one in all three runs.
+Cold median time changed from 443 to 376 ms and warm from 71 to 128 ms.
+For 160 packages with --keep-alive --delay-ms 25 --delay-every 5 --runs 2
+--resources, cold median time changed from 987 to 1,026 ms and warm from
+979 to 317 ms. Cold peak RSS grew from 22,084 to 26,052 KiB and warm
+from 17,928 to 19,072 KiB. Request totals and trees matched. Concurrent
+builds added noise. The adaptive limit trades memory for parallelism and
+does not consistently improve elapsed time on these workloads.
+
 ## Upstream inventory
 
 After the script policy, release age, peer and registry command batches the reviewed
-literal count is 2,756 of 4,727, leaving 1,971 unmapped.
+literal count is 2,801 of 4,727, leaving 1,926 unmapped.
 Eight dynamic sites have 46 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

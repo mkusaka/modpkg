@@ -48,9 +48,27 @@ fn competing(spec: &str, workspace: bool, strict: bool) -> Result<Tree, Error> {
     fs::write(path.join("package.json"), root.to_string()).unwrap();
     let arb = Arborist::new(path).with_strict_peer_deps(strict);
     let tree = arb.build_ideal_tree_at(root.clone(), None, &[], registry)?;
-    let replay =
-        arb.build_ideal_tree_at(root, Some(&tree), &[], |e| panic!("unexpected fetch {e:?}"))?;
-    assert_eq!(tree.lockfile_v3().unwrap(), replay.lockfile_v3().unwrap());
+    let lock = tree.lockfile_v3().unwrap();
+    fs::write(path.join("package-lock.json"), lock.to_string()).unwrap();
+    let frozen = arb.frozen_tree().unwrap();
+    let replay = arb.build_ideal_tree_at(root, Some(&frozen), &[], |e| {
+        panic!("unexpected fetch {e:?}")
+    })?;
+    let warnings = if spec == "2.0.1" && !workspace { 2 } else { 0 };
+    for previous in [&frozen, &replay] {
+        assert_eq!(lock, previous.lockfile_v3().unwrap());
+        assert_eq!(previous.peer_overrides().count(), warnings);
+    }
+    let strict_replay = Arborist::new(path)
+        .with_strict_peer_deps(true)
+        .frozen_tree();
+    // npm's workspace lock retains the transitive selection on replay,
+    // even though strict fresh resolution rejects the competing ranges.
+    if warnings > 0 {
+        assert_eq!(strict_replay.unwrap_err().code, "ERESOLVE");
+    } else {
+        assert_eq!(strict_replay.unwrap().lockfile_v3().unwrap(), lock);
+    }
     Ok(tree)
 }
 
@@ -70,5 +88,28 @@ fn overlapping_peer_sets_choose_the_compatible_providers() {
             assert_eq!(tree.peer_overrides().count(), 1);
             assert_eq!(tree.inventory.iter().len(), if workspace { 7 } else { 5 });
         }
+    }
+}
+
+#[test]
+fn conflicting_peer_sets_warn_and_preserve_project_precedence() {
+    for workspace in [false, true] {
+        let tree = competing("2.0.1", workspace, false).unwrap();
+        for (suffix, version) in [
+            ("a", "2.0.1"),
+            ("b", "1.0.0"),
+            ("c", if workspace { "1.0.0" } else { "2.0.0" }),
+            ("d", if workspace { "1.0.0" } else { "2.0.0" }),
+        ] {
+            let loc = format!("node_modules/{}", name(suffix));
+            let node = tree.inventory.get(&loc).unwrap();
+            assert_eq!(node.version.as_deref(), Some(version));
+        }
+        assert_eq!(tree.peer_overrides().count(), if workspace { 3 } else { 2 });
+        assert_eq!(tree.inventory.iter().len(), if workspace { 7 } else { 5 });
+        assert_eq!(
+            competing("2.0.1", workspace, true).unwrap_err().code,
+            "ERESOLVE"
+        );
     }
 }

@@ -78,44 +78,186 @@ fn git_match(key: &str, resolved: &str) -> bool {
     })
 }
 
-/// Some(false) is an explicit denial. None indicates no reviewed entry.
-pub fn is_script_allowed(policy: &Value, resolved: &str, registry: bool) -> Option<bool> {
-    let identity = registry.then(|| version_from_tgz(resolved)).flatten();
-    let mut result = None;
-    for (key, value) in policy.as_object()? {
-        let Some(allow) = value.as_bool() else {
-            continue;
-        };
-        let Ok(spec) = npa(key, Path::new(".")) else {
-            continue;
-        };
-        let matched = match spec.kind {
-            Kind::File | Kind::Directory => spec.save_spec.as_deref() == Some(resolved),
-            Kind::Remote => key == resolved,
-            Kind::Git => git_match(key, resolved),
-            Kind::Range | Kind::Version => {
-                let Some((name, version)) = &identity else {
-                    continue;
-                };
-                if spec.name.as_deref() != Some(name.as_str()) {
-                    continue;
-                }
-                let range = spec.fetch_spec.as_deref().unwrap_or("");
-                let mut versions = range.split("||").map(str::trim);
-                matches!(range, "*" | "")
-                    || (versions.clone().all(|v| SemVer::parse(v).is_ok())
-                        && versions.any(|v| v == *version))
-            }
-            _ => false,
-        };
-        if matched {
-            if !allow {
-                return Some(false);
-            }
-            result = Some(true);
+/// Compare both npm's portable saveSpec and its native absolute fetchSpec.
+pub fn matches_file(source: &str, save: Option<&str>, fetch: Option<&str>) -> bool {
+    save == Some(source)
+        || fetch == Some(source)
+        || fetch.is_some_and(|path| source.strip_prefix("file:") == Some(path))
+}
+
+/// Policy evaluation receives trusted dependency metadata separately from
+/// manifest values. This also accepts the serialized Arborist node shape.
+pub struct PolicySource<'a> {
+    root: &'a Path,
+    sources: Vec<&'a str>,
+    identity: Option<(String, Option<&'a str>)>,
+    registry: bool,
+    bundled: bool,
+}
+
+fn edge_name(edges: &Value) -> Option<String> {
+    edges.as_array()?.iter().find_map(|edge| {
+        let spec = modpkg_npm_package_arg::resolve(
+            edge["name"].as_str(),
+            edge["spec"].as_str()?,
+            Path::new("."),
+        )
+        .ok()?;
+        let target = spec.sub_spec.as_deref().unwrap_or(&spec);
+        matches!(target.kind, Kind::Tag | Kind::Version | Kind::Range)
+            .then(|| target.name.clone())?
+    })
+}
+
+impl<'a> PolicySource<'a> {
+    pub fn from_node(node: &'a Value) -> Self {
+        let resolved = node["resolved"].as_str().filter(|s| !s.is_empty());
+        let root = node["root"]["path"]
+            .as_str()
+            .map(Path::new)
+            .unwrap_or(Path::new("."));
+        let store = node["isInStore"] == true
+            || ["path", "realpath"].iter().any(|key| {
+                node["root"][key].as_str().is_some_and(|r| {
+                    let dir = Path::new(r).join("node_modules/.store");
+                    ["path", "realpath"]
+                        .iter()
+                        .filter_map(|k| node[k].as_str())
+                        .any(|p| {
+                            Path::new(p)
+                                .strip_prefix(&dir)
+                                .is_ok_and(|s| !s.as_os_str().is_empty())
+                        })
+                })
+            });
+        let links = node["linksIn"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let delegate = store
+            && node["edgesIn"].as_array().is_some_and(Vec::is_empty)
+            && !links.is_empty()
+            && links
+                .iter()
+                .all(|link| link["isRegistryDependency"] == true);
+        let registry = node["isRegistryDependency"].as_bool().map_or_else(
+            || {
+                resolved.map_or_else(
+                    || node["version"].as_str().is_some_and(|s| !s.is_empty()),
+                    |url| version_from_tgz(url).is_some(),
+                )
+            },
+            |v| v || delegate,
+        );
+        let identity = resolved
+            .and_then(version_from_tgz)
+            .map(|(name, v)| (name, Some(v)))
+            .or_else(|| {
+                let name = edge_name(&node["edgesIn"]).or_else(|| {
+                    if !delegate {
+                        return None;
+                    }
+                    let first = edge_name(&links[0]["edgesIn"])?;
+                    links[1..]
+                        .iter()
+                        .all(|link| edge_name(&link["edgesIn"]).as_ref() == Some(&first))
+                        .then_some(first)
+                })?;
+                Some((name, None))
+            });
+        let mut sources: Vec<_> = resolved.into_iter().collect();
+        if resolved.is_none() && !store && !links.is_empty() {
+            sources.extend(links.iter().filter_map(|link| link["resolved"].as_str()));
+            sources.extend(node["realpath"].as_str());
+            sources.extend(node["path"].as_str());
+        }
+        Self {
+            root,
+            sources,
+            identity,
+            registry,
+            bundled: node["inBundle"] == true,
         }
     }
-    result
+
+    pub fn trusted_identity(&self) -> Option<(&str, Option<&str>)> {
+        self.identity.as_ref().map(|(n, v)| (n.as_str(), *v))
+    }
+
+    pub fn trusted_display(&self, node: &Value) -> Value {
+        let id = self.trusted_identity();
+        serde_json::json!({"name":id.map(|i|i.0).or(node["name"].as_str()),"version":id.and_then(|i|i.1).or(node["version"].as_str())})
+    }
+
+    pub fn decision(&self, policy: &Value) -> Option<bool> {
+        if self.bundled {
+            return None;
+        }
+        let mut result = None;
+        for (key, value) in policy.as_object()? {
+            let Some(allow) = value.as_bool() else {
+                continue;
+            };
+            let Ok(spec) = npa(key, self.root) else {
+                continue;
+            };
+            let matched = match spec.kind {
+                Kind::File | Kind::Directory => self.sources.iter().any(|s| {
+                    matches_file(s, spec.save_spec.as_deref(), spec.fetch_spec.as_deref())
+                }),
+                Kind::Remote => self.sources.iter().any(|s| {
+                    spec.fetch_spec.as_deref() == Some(*s) || spec.save_spec.as_deref() == Some(*s)
+                }),
+                Kind::Git => self.sources.first().is_some_and(|s| git_match(key, s)),
+                Kind::Range | Kind::Version if self.registry => {
+                    let Some((name, version)) = self.trusted_identity() else {
+                        continue;
+                    };
+                    if spec.name.as_deref() != Some(name) {
+                        continue;
+                    }
+                    let range = spec.fetch_spec.as_deref().unwrap_or("");
+                    let mut versions = range.split("||").map(str::trim);
+                    matches!(range, "*" | "")
+                        || (versions.clone().all(|v| SemVer::parse(v).is_ok())
+                            && version.map_or(!allow, |v| versions.any(|other| other == v)))
+                }
+                _ => false,
+            };
+            if matched {
+                if !allow {
+                    return Some(false);
+                }
+                result = Some(true)
+            }
+        }
+        result
+    }
+}
+
+pub fn is_script_allowed(policy: &Value, resolved: &str, registry: bool) -> Option<bool> {
+    PolicySource {
+        root: Path::new("."),
+        sources: vec![resolved],
+        identity: registry
+            .then(|| version_from_tgz(resolved))
+            .flatten()
+            .map(|(name, v)| (name, Some(v))),
+        registry,
+        bundled: false,
+    }
+    .decision(policy)
+}
+
+pub(crate) fn omitted_decision(policy: &Value, name: &str) -> Option<bool> {
+    PolicySource {
+        root: Path::new("."),
+        sources: vec![],
+        identity: Some((name.to_owned(), None)),
+        registry: true,
+        bundled: false,
+    }
+    .decision(policy)
 }
 
 #[cfg(test)]

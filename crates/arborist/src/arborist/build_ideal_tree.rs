@@ -360,11 +360,11 @@ impl Arborist {
                 }
                 let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
                 if self.install_strategy == crate::InstallStrategy::Hoisted
-                    && peers.refine_group(&mut tree, &from, &dep)?
+                    && peers.refine_group(&mut tree, &from, &dep, self.strict_peer_deps)?
                 {
                     requests = crate::place_dep::Requests::default();
                 }
-                let placed = tree.place_dep_request(
+                let mut placed = tree.place_dep_request(
                     &edge,
                     &dep,
                     crate::CanPlaceDep {
@@ -375,6 +375,12 @@ impl Arborist {
                     &constraints,
                     self.install_strategy,
                 )?;
+                if !self.strict_peer_deps
+                    && self.install_strategy == crate::InstallStrategy::Hoisted
+                    && tree.hoist_competing_consumer(&mut placed, &mut peer_queue, &mut pending)
+                {
+                    requests = crate::place_dep::Requests::default();
+                }
                 if explicit && edge.kind == crate::EdgeType::PeerOptional {
                     tree.inventory.nodes[&placed].requested_optional_peer = true;
                 }
@@ -437,6 +443,7 @@ impl Arborist {
             }
             if let Some(edge) = node.edges_out.values().find(|edge| {
                 !(tree.edge_valid(edge)
+                    || tree.workspace_peer_won(edge)
                     || !self.strict_peer_deps && tree.overridden_peer(edge)
                     || tree.locked_optional_peer(edge)
                     || tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional)

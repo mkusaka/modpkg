@@ -1,4 +1,5 @@
 //! Frozen registry subset of reify. Stage a clean tree before replacing the old one.
+mod scheduler;
 use super::workspace_modules as workspace;
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use indexmap::IndexSet;
@@ -801,50 +802,9 @@ impl Arborist {
                 .is_some_and(|pin| repeated.contains(pin));
             extract(node, dest, reuse)
         };
-        let workers = limit.clamp(1, 16);
-        // Keep the serial path incremental. Parallel batches can queue several
-        // jobs per worker without staging an entire level before validation.
-        let batch_size = if workers == 1 { 1 } else { workers * 8 };
-        self.install_tree(tree, options, incremental, batch_size, |jobs| {
-            if jobs.len() == 1 {
-                return vec![extract(jobs[0].0, &jobs[0].1)];
-            }
-            use std::sync::{
-                atomic::{AtomicUsize, Ordering},
-                OnceLock,
-            };
-            let next = AtomicUsize::new(0);
-            let results: Vec<_> = (0..jobs.len()).map(|_| OnceLock::new()).collect();
-            // Each sibling has its own directory. Publish results in lock
-            // order after every thread has joined, including on error.
-            let run = || loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some((node, path)) = jobs.get(index) else {
-                    break;
-                };
-                let _ = results[index].set(extract(node, path));
-            };
-            std::thread::scope(|scope| {
-                let mut handles = Vec::new();
-                for _ in 1..workers.min(jobs.len()) {
-                    if let Ok(handle) = std::thread::Builder::new().spawn_scoped(scope, run) {
-                        handles.push(handle);
-                    } else {
-                        break;
-                    }
-                }
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
-                for handle in handles {
-                    let _ = handle.join();
-                }
-            });
-            results
-                .into_iter()
-                .map(|slot| {
-                    slot.into_inner()
-                        .unwrap_or_else(|| Err(Error::new("EIO", "Extraction worker failed")))
-                })
-                .collect()
+        let mut scheduler = scheduler::Scheduler::new(limit);
+        self.install_tree(tree, options, incremental, scheduler.batch_size(), |jobs| {
+            scheduler.run(jobs, &extract)
         })
     }
 

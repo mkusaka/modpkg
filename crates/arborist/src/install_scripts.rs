@@ -4,7 +4,7 @@ use crate::{
     script_allowed::{is_script_allowed, version_from_tgz},
     Arborist, EdgeType, Error, Flags, Shrinkwrap,
 };
-use modpkg_npm_package_arg::{npa, resolve, Kind};
+use modpkg_npm_package_arg::{resolve, Kind};
 use modpkg_run_script::{script_command, RunOptions};
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -45,27 +45,7 @@ impl InstallScripts {
     }
 }
 
-pub(crate) fn omitted_decision(policy: &Value, name: &str) -> Option<bool> {
-    // No resolved URL means the incoming edge can identify only a name.
-    // Unknown versions must not turn an exact deny into an approval.
-    let mut result = None;
-    for (key, value) in policy.as_object()? {
-        let Ok(entry) = npa(key, Path::new(".")) else {
-            continue;
-        };
-        if entry.name.as_deref() != Some(name) || !matches!(entry.kind, Kind::Range | Kind::Version)
-        {
-            continue;
-        }
-        if value == false {
-            return Some(false);
-        }
-        if value == true && entry.fetch_spec.as_deref() == Some("*") {
-            result = Some(true);
-        }
-    }
-    result
-}
+pub(crate) use crate::script_allowed::omitted_decision;
 
 impl Arborist {
     pub fn install_scripts(&self) -> Result<Vec<InstallScripts>, Error> {

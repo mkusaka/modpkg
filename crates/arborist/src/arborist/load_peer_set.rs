@@ -1,5 +1,6 @@
 //! Peer-set lookahead from build-ideal-tree.js. Resolve a peer's own peers
 //! before hoisting the entry package beyond their deepest compatible ancestor.
+mod competing;
 use crate::{Edge, Error, Node, Tree};
 use modpkg_node_semver::Range;
 use serde_json::Value;
@@ -269,7 +270,7 @@ impl Tree {
             return false;
         }
         let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
-            return false;
+            return self.project_peer_wins(edge);
         };
         if !parent.starts_with("node_modules/") {
             return false;
@@ -327,6 +328,9 @@ impl Tree {
 
 impl crate::Arborist {
     pub(super) fn check_peer_override(&self, tree: &Tree, edge: &Edge) -> Result<bool, Error> {
+        if tree.workspace_peer_won(edge) {
+            return Ok(true);
+        }
         if !tree.overridden_peer(edge) {
             return Ok(false);
         }
@@ -353,6 +357,7 @@ impl PeerSet {
         tree: &mut Tree,
         from: &str,
         dep: &Node,
+        strict: bool,
     ) -> Result<bool, Error> {
         if from.is_empty()
             || dep.edges_out.is_empty()
@@ -362,6 +367,7 @@ impl PeerSet {
             return Ok(false);
         }
         let owner = &tree.inventory.nodes[from];
+        let workspace = !strict && tree.workspace_entry(owner);
         let mut replacements = BTreeMap::new();
         for edge in dep.edges_out.values().filter(|e| e.peer() && !e.optional()) {
             let Some(parent) = owner.edges_out.get(&edge.name).filter(|e| e.peer()) else {
@@ -384,6 +390,8 @@ impl PeerSet {
                 || candidate.package_name() != current.package_name()
                 || !candidate.dep_valid(&edge.spec)
                 || !candidate.dep_valid(&parent.spec)
+                    && !(workspace
+                        && modpkg_node_semver::intersects(&parent.spec, &edge.spec) == Ok(false))
                 || !super::bundles::names(pkg)?.is_empty()
             {
                 return Ok(false);
@@ -409,7 +417,9 @@ impl PeerSet {
                 if new.dep_valid(&request.spec) {
                     continue;
                 }
-                if !replacements.contains_key(from) {
+                if !replacements.contains_key(from)
+                    && !(workspace && from == &owner.location && request.peer())
+                {
                     return Ok(false);
                 }
                 warnings.push(request.clone());

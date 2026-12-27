@@ -40,6 +40,8 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128
     requests = 0
     connections = 0
+    pending = 0
+    peak_pending = 0
 
     def get_request(self):
         sock, address = super().get_request()
@@ -63,9 +65,17 @@ class Registry(BaseHTTPRequestHandler):
             return
         with self.server.guard:
             self.server.requests += 1
-        body = payload[self.path]
-        if args.delay_ms and int(self.path.removeprefix("/fixture-").removesuffix(".tgz")) % args.delay_every == 0:
-            time.sleep(args.delay_ms / 1000)
+            self.server.pending += 1
+            self.server.peak_pending = max(self.server.peak_pending, self.server.pending)
+        try:
+            body = payload[self.path]
+            if args.delay_ms and int(self.path.removeprefix("/fixture-").removesuffix(".tgz")) % args.delay_every == 0:
+                time.sleep(args.delay_ms / 1000)
+        finally:
+            # Count requests awaiting headers, not lingering response threads
+            # or pooled connections. The client can advance after this point.
+            with self.server.guard:
+                self.server.pending -= 1
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -88,6 +98,8 @@ def trial(command, base, warm, resources):
     if warm:
         args.append("--offline")
     lock = (base / "package-lock.json").read_bytes()
+    with server.guard:
+        server.peak_pending = 0
     before = server.requests
     accepted = server.connections
     if resources:
@@ -113,7 +125,7 @@ def trial(command, base, warm, resources):
         if tree != reference:
             changes = [key for key in reference.keys() | tree.keys() if tree.get(key) != reference.get(key)]
             raise RuntimeError(f"{base.name} installation differs at {sorted(changes)[:5]}")
-    return elapsed, server.requests - before, server.connections - accepted, sample
+    return elapsed, server.requests - before, server.connections - accepted, sample, server.peak_pending
 
 
 parser = argparse.ArgumentParser()
@@ -187,14 +199,18 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
             for warm in (False, True):
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
     for (label, warm), observations in samples.items():
-        times, requests, connections, resources = zip(*observations)
+        times, requests, connections, resources, peaks = zip(*observations)
+        if label in ("mod", "mod-serial"):
+            bound = 1 if label == "mod-serial" else 16
+            if any(n > bound for n in peaks):
+                raise RuntimeError(f"{label} more than {bound} concurrent requests: {peaks}")
         if args.keep_alive and label == "mod-serial" and any(n != int(not warm) for n in connections):
             raise RuntimeError(f"serial connection pool did not reuse one socket: {connections}")
         if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               extra_files=args.extra_files, file_bytes=args.file_bytes,
-                              connections=connections, keep_alive=args.keep_alive,
+                              connections=connections, peak_pending=peaks, keep_alive=args.keep_alive,
                               unique=unique, requests=requests, delay_every=args.delay_every,
                               resources=resources if args.resources else None,
                               median_ms=statistics.median(times), samples_ms=times)))

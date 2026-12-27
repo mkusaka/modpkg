@@ -67,7 +67,11 @@ impl Task {
             .get(&self.location)
             .and_then(|n| n.target.as_deref())
             .unwrap_or(&self.location);
-        serde_json::json!({"name":self.manifest["name"],"version":self.manifest["version"],"path":target,"scripts":scripts})
+        let source = crate::script_allowed::PolicySource::from_node(&self.metadata);
+        let mut details = source.trusted_display(&self.manifest);
+        details["path"] = target.into();
+        details["scripts"] = scripts.into();
+        details
     }
 
     fn run(&self, arb: &Arborist, event: &str, options: ReifyOptions) -> Result<(), Error> {

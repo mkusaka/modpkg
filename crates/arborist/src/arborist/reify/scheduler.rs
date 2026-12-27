@@ -1,0 +1,172 @@
+//! Bounded sibling extraction. Only the worker budget adapts; result indexes,
+//! validation batches and lifecycle ordering never depend on wall-clock time.
+use crate::{Error, Node};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    },
+    time::{Duration, Instant},
+};
+
+pub(super) struct Scheduler {
+    ceiling: usize,
+    workers: usize,
+}
+
+impl Scheduler {
+    pub(super) fn new(limit: usize) -> Self {
+        let ceiling = limit.clamp(1, 16);
+        Self {
+            ceiling,
+            workers: ceiling,
+        }
+    }
+
+    pub(super) fn batch_size(&self) -> usize {
+        if self.ceiling == 1 {
+            1
+        } else {
+            self.ceiling * 8
+        }
+    }
+
+    fn observe(&mut self, jobs: usize, launching: Duration, total: Duration) {
+        // A short final batch or a narrow nested level doesn't measure
+        // saturation. Learn from sustained queues only. The gap between
+        // thresholds avoids oscillation when launch and useful work overlap.
+        if jobs < 2 * self.workers || self.ceiling < 3 || launching.is_zero() {
+            return;
+        }
+        if total <= launching.saturating_mul(2) {
+            self.workers = self.workers.div_ceil(2).max(2);
+        } else if total >= launching.saturating_mul(4) {
+            self.workers = (self.workers * 2).min(self.ceiling);
+        }
+    }
+
+    pub(super) fn run(
+        &mut self,
+        jobs: &[(&Node, PathBuf)],
+        extract: &(impl Fn(&Node, &Path) -> Result<(), Error> + Sync),
+    ) -> Vec<Result<(), Error>> {
+        if jobs.len() <= 1 || self.ceiling == 1 {
+            return jobs
+                .iter()
+                .map(|(node, path)| extract(node, path))
+                .collect();
+        }
+        let next = AtomicUsize::new(0);
+        let results: Vec<_> = (0..jobs.len()).map(|_| OnceLock::new()).collect();
+        let run = || loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some((node, path)) = jobs.get(index) else {
+                break;
+            };
+            let _ = results[index].set(extract(node, path));
+        };
+        let started = Instant::now();
+        let launching = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for _ in 1..self.workers.min(jobs.len()) {
+                // The caller also drains the queue. Earlier workers may
+                // have already processed most of a fast cache-hit batch.
+                if next.load(Ordering::Relaxed) >= jobs.len() - 1 {
+                    break;
+                }
+                let Ok(handle) = std::thread::Builder::new().spawn_scoped(scope, run) else {
+                    break;
+                };
+                handles.push(handle);
+            }
+            let launching = started.elapsed();
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+            for handle in handles {
+                let _ = handle.join();
+            }
+            launching
+        });
+        self.observe(jobs.len(), launching, started.elapsed());
+        results
+            .into_iter()
+            .map(|slot| {
+                slot.into_inner()
+                    .unwrap_or_else(|| Err(Error::new("EIO", "Extraction worker failed")))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_and_slow_batches_adapt_within_the_requested_ceiling() {
+        let mut scheduler = Scheduler::new(7);
+        let ms = Duration::from_millis;
+        for (jobs, total, expected) in [
+            (2, 1, 7),
+            (56, 2, 4),
+            (56, 2, 2),
+            (56, 1, 2),
+            (56, 3, 2),
+            (56, 4, 4),
+            (56, 40, 7),
+            (56, 40, 7),
+        ] {
+            scheduler.observe(jobs, ms(1), ms(total));
+            assert_eq!(scheduler.workers, expected);
+            assert_eq!(scheduler.batch_size(), 56);
+        }
+        assert_eq!(Scheduler::new(usize::MAX).batch_size(), 128);
+        assert_eq!(Scheduler::new(0).batch_size(), 1);
+    }
+
+    #[test]
+    fn serial_limit_never_spawns_or_reorders_extractions() {
+        let node = Node::new("node_modules/example", serde_json::json!({})).unwrap();
+        let jobs: Vec<_> = (0..10)
+            .map(|i| (&node, PathBuf::from(i.to_string())))
+            .collect();
+        let owner = std::thread::current().id();
+        let expected = AtomicUsize::new(0);
+        for result in Scheduler::new(1).run(&jobs, &|_, path| {
+            assert_eq!(std::thread::current().id(), owner);
+            assert_eq!(
+                path,
+                PathBuf::from(expected.fetch_add(1, Ordering::Relaxed).to_string())
+            );
+            Ok(())
+        }) {
+            result.unwrap();
+        }
+        assert_eq!(expected.load(Ordering::Relaxed), jobs.len());
+    }
+
+    #[test]
+    fn out_of_order_failures_are_returned_in_lock_order() {
+        let node = Node::new("node_modules/example", serde_json::json!({})).unwrap();
+        let jobs: Vec<_> = (0..30)
+            .map(|i| (&node, PathBuf::from(i.to_string())))
+            .collect();
+        let mut scheduler = Scheduler::new(3);
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let results = scheduler.run(&jobs, &|_, path| {
+            peak.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            if path == Path::new("0") {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            active.fetch_sub(1, Ordering::SeqCst);
+            Err(Error::new("EFETCH", path.display().to_string()))
+        });
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert!(peak.load(Ordering::SeqCst) <= 3);
+        assert_eq!(results.len(), jobs.len());
+        for (i, result) in results.into_iter().enumerate() {
+            assert_eq!(result.unwrap_err().message, i.to_string());
+        }
+    }
+}

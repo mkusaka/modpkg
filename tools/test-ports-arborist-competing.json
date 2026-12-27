@@ -1,3 +1,4 @@
 [
-  ["arborist", "test/arborist/build-ideal-tree.js", 3656, "overlapping peerSets do not warn", "tests/competing_peers.rs::overlapping_peer_sets_choose_the_compatible_providers"]
+  ["arborist", "test/arborist/build-ideal-tree.js", 3656, "overlapping peerSets do not warn", "tests/competing_peers.rs::overlapping_peer_sets_choose_the_compatible_providers"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3711, "conflicting peerSets do warn", "tests/competing_peers.rs::conflicting_peer_sets_warn_and_preserve_project_precedence"]
 ]

@@ -456,9 +456,17 @@ pub(super) fn reify_selected(
         (tree, false) => {
             let limit = cfg
                 .get("maxsockets")
-                .unwrap_or(if cfg.offline() { "1" } else { "8" })
-                .parse::<usize>()
-                .map_err(|_| "Invalid maxsockets")?;
+                .map(str::parse::<usize>)
+                .transpose()
+                .map_err(|_| "Invalid maxsockets")?
+                .unwrap_or_else(|| {
+                    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+                    if cfg.offline() {
+                        cpus.min(4)
+                    } else {
+                        cpus.saturating_mul(2).clamp(8, 16)
+                    }
+                });
             arb.reify_parallel_with_reuse(tree, options, limit, extract, |edge| {
                 // Arborist only requests verified v1 registry identities and
                 // direct file declarations, never a URL taken from the lock.

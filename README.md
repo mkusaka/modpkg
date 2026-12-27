@@ -117,8 +117,11 @@ compares package queries, installed payload files, lock mismatch rejection,
 offline replay, range and alias edits, audit repair and multi-workspace edits.
 It also checks the global install, update and removal cycle in a temporary prefix. The payload comparison includes the hidden lockfile. The benchmark uses small generated packages, disables
 scripts and npm audit, removes installed modules before each sample and reports
-wall-clock times. Tool order rotates on every round. The default extraction
-limit is eight online and one offline. Use `--maxsockets=1` for the serial
+wall-clock times. Tool order rotates on every round. By default the extraction limit is
+twice the available CPU count (8–16) online and one per CPU (up to four)
+offline. Across sustained batches, the worker count drops when launching
+threads takes at least half of the batch time and grows when it takes at
+most a quarter. The hard limit is 16 workers. Use `--maxsockets=1` for the serial
 baseline. Add `--delay-ms 20` to delay each loopback archive response by
 20 milliseconds. Set `--delay-every 8` to delay only every eighth response,
 starting with fixture zero. Use `--baseline path/to/mod` for a previous build.
