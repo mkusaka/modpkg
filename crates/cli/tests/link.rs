@@ -247,3 +247,48 @@ fn global_lock_only() {
         assert!(!dir.path().join("package-lock.json").exists());
     }
 }
+
+#[test]
+fn link_resolves_final_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("my-project");
+    let package = tmp.path().join("linked-pkg");
+    let prefix = tmp.path().join("global-prefix");
+    let modules = prefix.join(if cfg!(windows) {
+        "node_modules"
+    } else {
+        "lib/node_modules"
+    });
+    fs::create_dir_all(&modules).unwrap();
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&package).unwrap();
+    fs::write(project.join("package.json"), "{}").unwrap();
+    let manifest = r#"{"name":"a","version":"1.0.0"}"#;
+    fs::write(package.join("package.json"), manifest).unwrap();
+    let global = modules.join("a");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../../../linked-pkg", &global).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(r"..\..\linked-pkg", &global).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&project)
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .args(["link", "--offline", "--ignore-scripts", "--save", "--prefix"])
+        .arg(&prefix)
+        .arg("a")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let local = project.join("node_modules/a");
+    assert!(local.is_symlink());
+    // The saved link must survive removal of the global registration.
+    fs::rename(&global, modules.join("old-a")).unwrap();
+    let destination = package.canonicalize().unwrap();
+    assert_eq!(local.canonicalize().unwrap(), destination);
+    let saved = fs::read_to_string(local.join("package.json")).unwrap();
+    assert_eq!(saved, manifest);
+    let bytes = fs::read(project.join("package.json")).unwrap();
+    let root: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(root["dependencies"]["a"], "file:../linked-pkg");
+}

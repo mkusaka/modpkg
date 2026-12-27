@@ -592,3 +592,102 @@ impl PeerSet {
         Ok(true)
     }
 }
+
+impl Tree {
+    // npm/cli #9249: search existing providers before fetching a fresh peer.
+    // Move only independent leaves. Check both destinations and all owners
+    // before changing either index, so a rejected move leaves the graph intact.
+    pub(super) fn promote_optional_peer(&mut self, peer: &Edge) -> Option<()> {
+        use crate::EdgeType::Prod;
+        let root = self.root()?;
+        let slot = format!("node_modules/{}", peer.name);
+        let top = |loc: &str| loc.starts_with("node_modules/") && !loc.contains("/node_modules/");
+        if peer.to.as_deref() != Some(slot.as_str())
+            || !top(&peer.from)
+            || root.edges_out.contains_key(&peer.name)
+            || !root.package["overrides"].is_null()
+            || Range::parse(&peer.spec).is_err()
+        {
+            return None;
+        }
+        let plain = |node: &Node| {
+            node.target.is_none()
+                && !node.inert()
+                && node.errors.is_empty()
+                && node.package["inBundle"] != true
+                && node.override_context.is_none()
+        };
+        let leaf = |node: &Node| {
+            plain(node)
+                && node.name == peer.name
+                && node.package_name() == peer.name
+                && node.edges_out.is_empty()
+                && !node.requested_optional_peer
+        };
+        let old = self.inventory.get(&slot)?;
+        if !leaf(old) || !plain(self.inventory.get(&peer.from)?) {
+            return None;
+        }
+        let mut owner = None;
+        for (from, name) in &old.edges_in {
+            if from == &peer.from {
+                continue;
+            }
+            let source = self.inventory.get(from)?;
+            let request = source.edges_out.get(name)?;
+            if !top(from)
+                || !plain(source)
+                || request.kind != Prod
+                || Range::parse(&request.spec).is_err()
+            {
+                return None;
+            }
+            // An invalid ordinary request may still be waiting on the queue.
+            if self.edge_valid(request) && owner.replace(request).is_some() {
+                return None;
+            }
+        }
+        let owner = owner?;
+        let dest = format!("{}/{slot}", owner.from);
+        if self.inventory.get(&dest).is_some() {
+            return None;
+        }
+        let (nested, _) = self.inventory.iter().find(|(_, node)| {
+            let [(from, name)] = node.edges_in.as_slice() else {
+                return false;
+            };
+            if !leaf(node)
+                || !top(from)
+                || node.location != format!("{from}/{slot}")
+                || !node.dep_valid(&peer.spec)
+                || node.dep_valid(&owner.spec)
+            {
+                return false;
+            }
+            let source = &self.inventory.nodes[from];
+            let request = &source.edges_out[name];
+            plain(source)
+                && request.kind == Prod
+                && self.edge_valid(request)
+                && Range::parse(&request.spec).is_ok()
+        })?;
+        for loc in [slot.as_str(), nested, dest.as_str()] {
+            let prefix = format!("{loc}/node_modules/");
+            for (path, node) in self.inventory.iter() {
+                if path.starts_with(&prefix) || node.target.as_deref() == Some(loc) {
+                    return None;
+                }
+            }
+        }
+        // Both leaves have already been resolved and have no outgoing work.
+        let nested = nested.to_owned();
+        let mut prior = self.inventory.delete(&slot).unwrap();
+        let mut winner = self.inventory.delete(&nested).unwrap();
+        prior.location = dest;
+        winner.location = slot;
+        self.inventory.add(prior);
+        self.inventory.add(winner);
+        self.resolve_edges();
+        Some(())
+    }
+}

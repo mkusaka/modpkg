@@ -65,3 +65,23 @@ fn long_prefix() {
     assert_eq!(trim(&format!("> {prefix}1")), format!(">{prefix}1"));
     assert_eq!(trim(&format!("{prefix}< 1.2.3")), format!("{prefix}<1.2.3"));
 }
+
+#[test]
+fn comparator_range_options() {
+    use modpkg_node_semver::{Options, Range, satisfies_with};
+    assert_eq!(trim("> 1.2.3"), ">1.2.3");
+    let raw = ">= 1.2.3 < 2.0.0";
+    for loose in [false, true] {
+        for include_prerelease in [false, true] {
+            let opts = Options {
+                loose,
+                include_prerelease,
+            };
+            let range = Range::parse_with(raw, opts).unwrap();
+            assert_eq!(range.format(), ">=1.2.3 <2.0.0");
+            assert!(satisfies_with("1.5.0", raw, opts));
+            let matches = satisfies_with("1.5.0-beta.1", raw, opts);
+            assert_eq!(matches, include_prerelease);
+        }
+    }
+}

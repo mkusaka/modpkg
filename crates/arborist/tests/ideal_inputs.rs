@@ -306,3 +306,49 @@ fn circular_optional_peer_can_back_off_an_added_plugin() {
     );
     assert!(tree.edge_valid(&tree.inventory.get("node_modules/host").unwrap().edges_out["plugin"]));
 }
+
+#[test]
+fn optional_peer_reuses_a_concrete_provider_with_other_requests_pending() {
+    let root = json!({"dependencies":{"a":"1","b":"1","plugin":"1","z":"1"}});
+    let mut fetched = Vec::new();
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+        match edge.name.as_str() {
+            "a" => pkg["dependencies"] = json!({"util":"^28 || ^30"}),
+            "b" => pkg["dependencies"] = json!({"util":"^29"}),
+            "z" => pkg["dependencies"] = json!({"util":"^27"}),
+            "plugin" => {
+                pkg["peerDependencies"] = json!({"util":"^29 || ^30"});
+                pkg["peerDependenciesMeta"] = json!({"util":{"optional":true}});
+            }
+            "util" => {
+                fetched.push(edge.spec.clone());
+                pkg["version"] = match edge.spec.as_str() {
+                    "^28 || ^30" => "28.0.0",
+                    "^29" => "29.0.0",
+                    "^27" => "27.0.0",
+                    other => panic!("unexpected peer fetch {other}"),
+                }
+                .into();
+            }
+            other => panic!("unexpected package {other}"),
+        }
+        Ok(pkg)
+    })
+    .unwrap();
+    assert_eq!(fetched, ["^28 || ^30", "^29", "^27"]);
+    for (owner, path, version) in [
+        ("a", "node_modules/a/node_modules/util", "28.0.0"),
+        ("b", "node_modules/util", "29.0.0"),
+        ("plugin", "node_modules/util", "29.0.0"),
+        ("z", "node_modules/z/node_modules/util", "27.0.0"),
+    ] {
+        let node = tree.inventory.get(&format!("node_modules/{owner}")).unwrap();
+        let edge = &node.edges_out["util"];
+        assert!(tree.edge_valid(edge));
+        assert_eq!(edge.to.as_deref(), Some(path));
+        assert_eq!(tree.inventory.get(path).unwrap().version(), version);
+    }
+    let duplicate = "node_modules/b/node_modules/util";
+    assert!(tree.inventory.get(duplicate).is_none());
+}

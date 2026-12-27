@@ -183,6 +183,23 @@ pub fn trim_comparator_whitespace(input: &str) -> Cow<'_, str> {
 mod tests {
     use super::*;
     #[test]
+    fn independent_scan_state() {
+        let mut active = Scanner {
+            input: ">= 123.4.5",
+            runs: [0..0, 0..0],
+            reads: 0,
+        };
+        assert_eq!(active.digits(3, MAX_LENGTH), 6);
+        let runs = active.runs.clone();
+        let reads = active.reads;
+        assert_eq!(trim_comparator_whitespace("> 1.2.3"), ">1.2.3");
+        assert_eq!(active.runs, runs);
+        assert_eq!(active.reads, reads);
+        assert_eq!(trim_comparator_whitespace("< 2.0.0"), "<2.0.0");
+        assert_eq!(active.digits(4, MAX_LENGTH), 6);
+    }
+
+    #[test]
     fn digit_lookahead_is_linear() {
         let failed = format!("{}.1.x ", "0".repeat(MAX_LENGTH));
         for input in ["0".repeat(4096), format!("{}< 1.2.3", failed.repeat(16))] {
