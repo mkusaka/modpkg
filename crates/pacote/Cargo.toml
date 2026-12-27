@@ -25,6 +25,10 @@ globset = "0.4"
 
 tempfile = "3"
 
+[dev-dependencies]
+modpkg-npm-packlist = { path = "../npm-packlist" }
+modpkg-run-script = { path = "../run-script" }
+
 [package.metadata.upstream]
 name = "pacote"
 repository = "https://github.com/npm/pacote"

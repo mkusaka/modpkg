@@ -88,12 +88,25 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
     Ok(format!("git+{remote}#{}", doc.sha))
 }
 
-fn fetch(c: &Config, resolved: &str, subdir: Option<&str>) -> io::Result<(Vec<u8>, Value)> {
+pub type Runner<'a> = dyn Fn(&Path, &Value) -> io::Result<()> + 'a;
+
+#[derive(Clone, Copy)]
+struct Preparation<'a> {
+    run: &'a Runner<'a>,
+    list: &'a super::dir::Packlist<'a>,
+}
+
+fn fetch(
+    c: &Config,
+    resolved: &str,
+    subdir: Option<&str>,
+    preparation: Option<Preparation<'_>>,
+) -> io::Result<(Vec<u8>, Value)> {
     let (repo, sha) = pinned(resolved)?;
     let data = archive_tree(&repo, sha, c.offline(), subdir)?;
     let mut writer = GzEncoder::new(Vec::new(), Compression::default());
     writer.write_all(&data)?;
-    let bytes = writer.finish()?;
+    let mut bytes = writer.finish()?;
     let dir = tempfile::tempdir()?;
     super::extract(&bytes, dir.path())?;
     let mut pkg: Value = serde_json::from_slice(&fs::read(dir.path().join("package.json"))?)?;
@@ -122,9 +135,28 @@ fn fetch(c: &Config, resolved: &str, subdir: Option<&str>) -> io::Result<(Vec<u8
         })
         || dir.path().join("binding.gyp").exists();
     if requires_prepare && c.get("ignore-scripts") != Some("true") {
-        return Err(Error::other(
-            "ENOTSUP: git source requires unsupported package preparation",
-        ));
+        let approved = preparation.ok_or_else(|| {
+            Error::other("ENOTSUP: git source requires unsupported package preparation")
+        })?;
+        (approved.run)(dir.path(), &pkg)?;
+        bytes = super::dir::DirFetcher::open(
+            dir.path(),
+            resolved,
+            super::dir::Options {
+                packlist: Some(approved.list),
+                ignore_scripts: true,
+                ..Default::default()
+            },
+        )?
+        .tarball()?;
+        let checked = tempfile::tempdir()?;
+        super::extract(&bytes, checked.path())?;
+        let manifest = fs::read(checked.path().join("package.json"))?;
+        let prepared: Value = serde_json::from_slice(&manifest)?;
+        if prepared["name"] != name || prepared["version"] != version {
+            return Err(invalid());
+        }
+        pkg = prepared;
     }
     let map = pkg.as_object_mut().ok_or_else(invalid)?;
     for k in [
@@ -147,13 +179,13 @@ fn fetch(c: &Config, resolved: &str, subdir: Option<&str>) -> io::Result<(Vec<u8
 /// Callers must gate local URLs on an explicit root dependency before fetching.
 pub fn manifest(c: &Config, spec: &PackageSpec) -> Result<Value, String> {
     let resolved = resolve(c, spec)?;
-    fetch(c, &resolved, None)
+    fetch(c, &resolved, None, None)
         .map(|(_, pkg)| pkg)
         .map_err(|e| e.to_string())
 }
 /// The caller must check the lock origin against the requested package.
 pub fn tarball(c: &Config, resolved: &str) -> io::Result<Vec<u8>> {
-    fetch(c, resolved, None).map(|(bytes, _)| bytes)
+    fetch(c, resolved, None, None).map(|(bytes, _)| bytes)
 }
 
 /// Format a hosted URL as pacote does when recording a Git reference. This is
@@ -226,6 +258,7 @@ pub struct GitFetcher<'a> {
     request: PackageSpec,
     subdir: Option<String>,
     resolved: Option<String>,
+    preparation: Option<Preparation<'a>>,
     package: Option<(Vec<u8>, Value)>,
 }
 
@@ -259,6 +292,7 @@ impl<'a> GitFetcher<'a> {
             request,
             subdir,
             resolved,
+            preparation: None,
             package: None,
         })
     }
@@ -270,6 +304,17 @@ impl<'a> GitFetcher<'a> {
         }
         self
     }
+    /// The caller authorizes and runs hooks in the extracted copy.
+    pub fn with_preparer(
+        mut self,
+        run: &'a Runner<'a>,
+        list: &'a super::dir::Packlist<'a>,
+    ) -> Self {
+        self.preparation = Some(Preparation { run, list });
+        self.package = None;
+        self
+    }
+
     pub fn resolved_sha(&self) -> Option<&str> {
         self.resolved
             .as_deref()?
@@ -285,8 +330,13 @@ impl<'a> GitFetcher<'a> {
     fn load(&mut self) -> Result<&(Vec<u8>, Value), String> {
         if self.package.is_none() {
             let resolved = self.resolve()?.to_string();
-            let (data, mut pkg) =
-                fetch(self.config, &resolved, self.subdir.as_deref()).map_err(|e| e.to_string())?;
+            let (data, mut pkg) = fetch(
+                self.config,
+                &resolved,
+                self.subdir.as_deref(),
+                self.preparation,
+            )
+            .map_err(|e| e.to_string())?;
             pkg["_id"] = format!(
                 "{}@{}",
                 pkg["name"].as_str().unwrap(),

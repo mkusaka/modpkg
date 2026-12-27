@@ -206,6 +206,37 @@ def workspace_conflict(root, command, registry):
     return results
 
 
+def filtered_update(base, command, registry):
+    results = {}
+    for named in (False, True):
+        for flags in [("-w", "a"), ("--no-workspaces",)]:
+            root = base / f"{named}-{flags[0]}" / "fixture"
+            for loc in ("", "a", "b"):
+                target = root / loc
+                target.mkdir(parents=True)
+                pkg = {"dependencies": {"multi": "^1.0.0"}}
+                if loc:
+                    pkg.update(name=loc, version="1.0.0")
+                else:
+                    pkg["workspaces"] = ["a", "b"]
+                    if named:
+                        pkg["name"] = "host"
+                (target / "package.json").write_text(json.dumps(pkg))
+            env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                       npm_config_update_notifier="false", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+            subprocess.check_output(command + [
+                "update", "--save", *flags, "--registry", registry, "--cache", str(root / "cache"),
+                "--ignore-scripts", "--no-audit", "--no-fund"
+            ], cwd=root, env=env, timeout=40)
+            packages = json.loads((root / "package-lock.json").read_text())["packages"]
+            assert packages["node_modules/multi"]["version"] == "1.0.1"
+            results[named, flags] = {loc: (
+                json.loads((root / loc / "package.json").read_text())["dependencies"]["multi"],
+                packages.get(loc, {}).get("dependencies", {}).get("multi")
+            ) for loc in ("", "a", "b")}
+    return results
+
+
 def repair(root, command, registry):
     root.mkdir()
     manifest = {"name": "app", "version": "1.0.0", "dependencies": {"multi": "^1.0.0"}}
@@ -276,6 +307,9 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     expected = repair(Path(d) / "npm-repair", oracle, registry)
     found = repair(Path(d) / "mod-repair", [binary], registry)
     assert found == expected, (found, expected)
+    for label, command in [("npm", oracle), ("mod", [binary])]:
+        ranges = filtered_update(Path(d) / (label + "-filtered"), command, registry)
+        print("Filtered update ranges", label, ranges, flush=True)
     for label, command in [("npm", oracle), ("mod", [binary])]:
         project = Path(d) / (label + "-omit-resolved")
         project.mkdir()

@@ -1,0 +1,4 @@
+[
+  ["pacote", "test/git.js", 819, "simple repo with workspaces", "tests/git.rs::git_preparation_fixtures_require_a_preparer"],
+  ["pacote", "test/git.js", 831, "simple repo with only a prepack script", "tests/git.rs::git_preparation_fixtures_require_a_preparer"]
+]

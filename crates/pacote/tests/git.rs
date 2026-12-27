@@ -440,6 +440,52 @@ fn git_preparation_fixtures_require_a_preparer() {
         };
         assert!(checked.join("package.json").is_file());
         assert!(!checked.join("foo").exists());
+
+        #[cfg(unix)]
+        if hook != Some("install") {
+            use modpkg_npm_packlist::packlist_with_global;
+            use modpkg_run_script::{RunOptions, run_script_pkg};
+            use serde_json::Value;
+            use std::{cell::Cell, io};
+
+            let calls = Cell::new(0);
+            let run = |root: &Path, pkg: &Value| -> io::Result<()> {
+                calls.set(calls.get() + 1);
+                assert_ne!(root, repo);
+                assert_eq!(pkg["name"], name);
+                let cwd = if hook.is_none() {
+                    assert_eq!(pkg["workspaces"], json!(["a"]));
+                    root.join("a")
+                } else {
+                    root.to_owned()
+                };
+                assert!(!cwd.join("foo").exists());
+                let manifest = fs::read(cwd.join("package.json"))?;
+                let member: Value = serde_json::from_slice(&manifest)?;
+                assert_eq!(member["scripts"]["prepare"], script);
+                let mut opts = RunOptions::new(&cwd, "prepare");
+                opts.cmd = Some(script.into());
+                opts.script_shell = Some("/bin/sh".into());
+                let result = run_script_pkg(&opts, &member)?;
+                assert_eq!(result.code, 0);
+                Ok(())
+            };
+            let target = tempfile::tempdir().unwrap();
+            let mut approved = GitFetcher::new(&config, &request)
+                .unwrap()
+                .with_preparer(&run, &packlist_with_global);
+            assert_eq!(approved.manifest().unwrap()["name"], name);
+            approved.extract(target.path()).unwrap();
+            let marker = if hook.is_none() { "a/foo" } else { "foo" };
+            let generated = fs::read_to_string(target.path().join(marker)).unwrap();
+            assert_eq!(generated, "prepared\n");
+            assert!(!repo.join(marker).exists());
+            let mut ignored = GitFetcher::new(&ignore, &request)
+                .unwrap()
+                .with_preparer(&run, &packlist_with_global);
+            ignored.tarball().unwrap();
+            assert_eq!(calls.get(), 1);
+        }
     }
 }
 
