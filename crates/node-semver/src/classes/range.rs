@@ -35,7 +35,7 @@ fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
 
 // Preserve npm's ECMAScript trim + whitespace collapse. A normalized
 // comparator or comparator list can borrow the input, even after trimming.
-fn normalize(input: &str) -> Cow<'_, str> {
+pub(super) fn normalize(input: &str) -> Cow<'_, str> {
     let s = input.trim_matches(whitespace);
     let mut space = false;
     for c in s.chars() {

@@ -596,8 +596,13 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
     let mut subcommand = None;
     while let Some(arg) = args.get_mut(index) {
         match arg.as_str() {
-            "--" => break,
-            "--workspace" | "-w" | "--logs-dir" | "--logs-max" => index += 1,
+            "--" => {
+                if subcommand.is_none() && index + 1 < args.len() {
+                    subcommand = Some(index + 1);
+                }
+                break;
+            }
+            "--workspace" | "-w" | "--logs-dir" | "--logs-max" | "--loglevel" => index += 1,
             "-g" | "--global" | "--global=true" | "--location=global" => {
                 return Err(
                     "EPKGGLOBAL: There's no package.json file to manage on global mode".into(),

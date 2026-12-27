@@ -630,9 +630,14 @@ fn registry_host_modes_do_not_reinterpret_non_http_sources() {
 
     let registry = "http://127.0.0.1:12345/";
     let git = "git+ssh://git@github.com:a/b/c.git#lkjadflkjasdf";
+    let custom = "git+ssh://git@customgit.com:a/b/c.git#lkjadflkjasdf";
     let invalid = "hey been trying to break this test";
     for mode in ["never", "npmjs", "always"] {
-        for (name, raw, expected) in [("gitssh", git, Some(git)), ("notaurl", invalid, None)] {
+        for (name, raw, expected) in [
+            ("gitssh", git, Some(git)),
+            ("gitssh", custom, Some(custom)),
+            ("notaurl", invalid, None),
+        ] {
             assert_eq!(registry_resolved(raw, registry, mode).as_deref(), expected);
             let doc = json!({
                 "name":name,"dist-tags":{"latest":"1.1.1"},"versions":{
@@ -737,5 +742,127 @@ fn registry_host_modes_preserve_lock_pins() {
     for mode in ["never", "npmjs", "always"] {
         pinned_reify(mode, false);
         pinned_reify(mode, true);
+    }
+}
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:3642,3682,3722.
+// This exercises the ordinary registry portion from a fresh packument. The
+// installer requires a digest even though the upstream mock omits it.
+fn serve_abbrev(
+    registry: TcpListener,
+    archive: TcpListener,
+    dist: Value,
+) -> std::thread::JoinHandle<()> {
+    let doc = json!({
+        "name":"abbrev","dist-tags":{"latest":"1.1.1"},
+        "versions":{"1.1.1":{"name":"abbrev","version":"1.1.1","dist":dist}}
+    });
+    std::thread::spawn(move || {
+        serve(registry, "/abbrev", doc.to_string().into_bytes())
+            .join()
+            .unwrap();
+        serve(archive, ABBREV_PATH, ABBREV_111.to_vec())
+            .join()
+            .unwrap();
+    })
+}
+
+#[test]
+fn fresh_host_replacement_preserves_source_through_offline_replay() {
+    let pin = from_data(ABBREV_111, "sha512").unwrap().to_string();
+    for mode in ["never", "npmjs", "always"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let registry = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mirror = registry.local_addr().unwrap();
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = if mode == "npmjs" {
+            format!("https://registry.npmjs.org{ABBREV_PATH}")
+        } else {
+            format!("http://{}{ABBREV_PATH}", origin.local_addr().unwrap())
+        };
+        let (archive, policy) = if mode == "never" {
+            (origin, "--allow-remote=all")
+        } else {
+            (registry.try_clone().unwrap(), "--allow-remote=none")
+        };
+        let dist = json!({"tarball":url,"integrity":pin});
+        let worker = serve_abbrev(registry, archive, dist);
+        let project = r#"{"name":"myproject","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}}"#;
+        fs::write(root.join("package.json"), project).unwrap();
+        let config = format!(
+            "registry=http://{mirror}/\nreplace-registry-host={mode}\n\
+             fetch-retries=0\nfetch-timeout=3000\n"
+        );
+        fs::write(root.join(".npmrc"), config).unwrap();
+        let install = ["install", "--no-audit", "--ignore-scripts", policy];
+        run(root, &install, true);
+        worker.join().unwrap();
+
+        let path = root.join("package-lock.json");
+        let saved = fs::read(&path).unwrap();
+        let public: Value = serde_json::from_slice(&saved).unwrap();
+        let record = &public["packages"]["node_modules/abbrev"];
+        assert_eq!(record["version"], "1.1.1");
+        assert_eq!(record["resolved"], url);
+        assert_eq!(record["integrity"], pin);
+        let check = || {
+            let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+            let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+            let entry = &hidden["packages"]["node_modules/abbrev"];
+            assert_eq!(entry["resolved"], url);
+            assert_eq!(entry["integrity"], pin);
+            let file = root.join("node_modules/abbrev/package.json");
+            let pkg: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+            assert_eq!(pkg["name"], "abbrev");
+            assert_eq!(pkg["version"], "1.1.1");
+        };
+        check();
+        fs::remove_dir_all(root.join("node_modules")).unwrap();
+        let replay = ["ci", "--offline", "--no-audit", "--ignore-scripts", policy];
+        run(root, &replay, true);
+        check();
+        assert_eq!(fs::read(&path).unwrap(), saved);
+    }
+}
+
+#[test]
+fn missing_digest_is_computed_only_by_the_standalone_registry_fetcher() {
+    use modpkg_config::Config;
+    use modpkg_pacote::registry::{RegistryFetcher, from_packument};
+    use std::collections::BTreeMap;
+
+    for (mode, host) in [
+        ("npmjs", "registry.npmjs.org"),
+        ("always", "registry.garbage.org"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let registry = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mirror = format!("http://{}/", registry.local_addr().unwrap());
+        let settings = BTreeMap::from([
+            ("cache".into(), root.join("cache").display().to_string()),
+            ("registry".into(), mirror),
+            ("replace-registry-host".into(), mode.into()),
+            ("allow-remote".into(), "none".into()),
+            ("fetch-retries".into(), "0".into()),
+            ("fetch-timeout".into(), "3000".into()),
+        ]);
+        let config = Config::load_from(root, &BTreeMap::new(), &settings, None).unwrap();
+        let url = format!("https://{host}{ABBREV_PATH}");
+        let dest = tempfile::tempdir().unwrap();
+        let archive = registry.try_clone().unwrap();
+        let worker = serve_abbrev(registry, archive, json!({"tarball":url}));
+        let mut fetch = RegistryFetcher::new(&config, "abbrev", "1.1.1", None).unwrap();
+        let doc = fetch.packument().unwrap();
+        let error = from_packument(doc, "abbrev", "1.1.1", &Default::default()).unwrap_err();
+        assert!(error.contains("EINTEGRITY"), "{error}");
+        assert!(fetch.manifest().unwrap().get("integrity").is_none());
+        let result = fetch.extract(dest.path()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(result["resolved"], url);
+        let pin = from_data(ABBREV_111, "sha512").unwrap().to_string();
+        assert_eq!(result["integrity"], pin);
+        assert!(dest.path().join("package.json").is_file());
     }
 }

@@ -586,6 +586,29 @@ pub(super) fn reify_selected(
             omit_registry_resolved: cfg.get("omit-lockfile-registry-resolved") == Some("true"),
         });
     }
+    // npm's diff checks executables before reify repairs them. Preserve only
+    // missing locations for the summary, even when both versions are equal.
+    let mut missing_bins = std::collections::HashSet::new();
+    if !dry
+        && !quiet
+        && strategy(cfg)? != modpkg_arborist::InstallStrategy::Linked
+        && let (Some(before), Some(after)) = (&actual, &ideal)
+    {
+        for (loc, node) in after.inventory.iter() {
+            if (node.target.is_none() && node.package.get("bin").is_none())
+                || before.inventory.get(loc).is_none()
+                || arb.outside_selection(loc)
+            {
+                continue;
+            }
+            if after
+                .bin_paths(node, Path::new("."), false)
+                .is_ok_and(|paths| paths.iter().any(|path| !path.exists()))
+            {
+                missing_bins.insert(loc.to_owned());
+            }
+        }
+    }
     let (mut tree, unchanged) = match (ideal, dry) {
         (Some(t), true) => arb.preview_ideal(&t, options).map(|_| (t, false)),
         (None, true) => arb.preview_frozen_tree(options).map(|t| (t, false)),
@@ -779,6 +802,7 @@ pub(super) fn reify_selected(
                         if old.version != n.version
                             || old.package_name() != n.package_name()
                             || old.target != n.target
+                            || missing_bins.contains(loc)
                             || (dry
                                 && modpkg_arborist::FilteredDiff::changes_at(
                                     before, &tree, loc, &cwd,

@@ -19,11 +19,12 @@ pub fn merge_error(
         }
     }
     let code = code.or_else(|| modpkg_cli::entry::error_code(summary));
-    let mut error =
-        json!({"summary":error_message::redact(summary),"detail":error_message::redact(detail)});
+    let mut error = json!({});
     if let Some(code) = code {
         error["code"] = code.into();
     }
+    error["summary"] = json!(error_message::redact(summary));
+    error["detail"] = json!(error_message::redact(detail));
     output.insert("error".into(), error);
     Value::Object(output)
 }

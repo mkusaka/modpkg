@@ -22,17 +22,35 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
     }
     let mut json = json || config.get("json") == Some("true");
     let mut force = config.get("force") == Some("true");
+    let mut literal = false;
+    let mut loglevel = false;
+    let mut unknown_option = false;
     selection.args.retain(|arg| {
+        if literal {
+            return true;
+        }
+        if std::mem::take(&mut loglevel) {
+            return false;
+        }
         match arg.as_str() {
-            "--json=true" | "--no-json=false" => json = true,
+            "--" => literal = true,
+            "--json" | "--json=true" | "--no-json=false" => json = true,
             "--json=false" | "--no-json" | "--no-json=true" => json = false,
             "--force=true" | "-f" | "--force" | "--no-force=false" => force = true,
             "--force=false" | "--no-force" | "--no-force=true" => force = false,
-            "--global=false" | "--no-global" => (),
-            _ => return true,
+            "--global=false" | "--no-global" | "--silent" | "-s" => (),
+            "--loglevel" => loglevel = true,
+            flag if flag.starts_with("--loglevel=") => (),
+            _ => {
+                unknown_option |= arg.starts_with('-');
+                return true;
+            }
         }
         false
     });
+    if unknown_option {
+        return Err(super::help::usage_error("pkg", "Unsupported pkg option"));
+    }
     Ok(Options {
         selection,
         json,
@@ -146,9 +164,6 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
         selection, json, ..
     } = options(args, json)?;
     let fields = &selection.args;
-    if fields.iter().any(|arg| arg.starts_with('-')) {
-        return Err("EUSAGE: unsupported pkg get option".into());
-    }
     let mut aggregate = serde_json::json!({});
     for (name, path) in selection.targets {
         let pkg = PackageJson::load(&path)?.content;
@@ -202,25 +217,36 @@ fn normalize_numbers(value: &mut Value) {
     }
 }
 
+pub fn execute(args: &[String], json: bool) -> Result<(), String> {
+    match args.split_first() {
+        Some((cmd, rest)) if cmd == "get" => get(rest, json),
+        Some((cmd, rest)) if cmd == "set" => set(rest, json),
+        Some((cmd, rest)) if cmd == "delete" => delete(rest, json),
+        Some((cmd, rest)) if cmd == "fix" => fix(rest, json),
+        _ => {
+            options(args, json)?;
+            Err(super::help::usage_error("pkg", ""))
+        }
+    }
+}
+
 pub fn set(args: &[String], json: bool) -> Result<(), String> {
     let Options {
         selection,
         force,
         json,
     } = options(args, json)?;
+    let usage = || super::help::usage_error("pkg", "npm pkg set expects a key=value pair of args.");
+    if selection.args.is_empty() {
+        return Err(usage());
+    }
     edit(selection, |pkg, args| {
-        let usage = "EUSAGE: npm pkg set expects a key=value pair of args.";
-        if args.is_empty() {
-            return Err(usage.into());
-        }
         let mut content = pkg.content.clone();
         for arg in args {
             let (key, raw) = arg
                 .split_once('=')
-                .filter(|(key, value)| {
-                    !key.is_empty() && !value.is_empty() && !key.starts_with('-')
-                })
-                .ok_or(usage)?;
+                .filter(|(key, value)| !key.is_empty() && !value.is_empty())
+                .ok_or_else(usage)?;
             let value = if json {
                 let mut v = serde_json::from_str(raw).map_err(|e| format!("EJSONPARSE: {e}"))?;
                 normalize_numbers(&mut v);
@@ -235,14 +261,12 @@ pub fn set(args: &[String], json: bool) -> Result<(), String> {
 }
 
 pub fn delete(args: &[String], json: bool) -> Result<(), String> {
-    edit(options(args, json)?.selection, |pkg, args| {
-        if args.is_empty()
-            || args
-                .iter()
-                .any(|key| key.is_empty() || key.starts_with('-'))
-        {
-            return Err("EUSAGE: npm pkg delete expects key args.".into());
-        }
+    let selection = options(args, json)?.selection;
+    if selection.args.is_empty() || selection.args.iter().any(String::is_empty) {
+        let message = "npm pkg delete expects key args.";
+        return Err(super::help::usage_error("pkg", message));
+    }
+    edit(selection, |pkg, args| {
         let mut content = pkg.content.clone();
         for key in args {
             queryable::setter(&mut content, key, None, false)?;

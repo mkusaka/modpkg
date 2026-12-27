@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{cmp::Ordering, fmt};
 
-use crate::internal::constants::{MAX_LENGTH, MAX_SAFE_INTEGER};
+use crate::internal::constants::{MAX_LENGTH, MAX_SAFE_INTEGER, whitespace};
 #[derive(Debug, Clone)]
 pub struct SemVer {
     pub options: Options,
@@ -64,9 +64,9 @@ impl SemVer {
         {
             return Err(InvalidVersion);
         }
-        let s = s.trim_matches(crate::internal::constants::whitespace);
+        let s = s.trim_matches(whitespace);
         let s = if o.loose {
-            s.trim_start_matches(['v', '=', ' '])
+            s.trim_start_matches(|c| matches!(c, 'v' | '=') || whitespace(c))
         } else {
             s.strip_prefix('v').unwrap_or(s)
         };

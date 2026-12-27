@@ -363,3 +363,19 @@ establishes filesystem capability. Individual clone attempts can still
 fall back to a streamed copy. Compare a previous binary with
 `--baseline /path/to/previous/mod` on the same filesystem before
 attributing a timing difference to cloning.
+
+[Linux job 161353933355](https://github.com/mkusaka/modpkg/actions/runs/52179694286/job/161353933355)
+at b2740b9 used streamed copies. All twelve installations matched,
+including the hidden lock, with one cold request and zero warm requests
+per run for a 7,166,842-byte compressed archive.
+
+| CLI | Cache | Samples (ms) | Median (ms) | Median peak RSS (MiB) | Block outputs |
+| --- | --- | --- | ---: | ---: | ---: |
+| npm | Cold | 270.67, 264.36, 263.42 | 264.36 | 125.34 | 38624 |
+| npm | Warm | 244.40, 238.02, 238.85 | 238.85 | 113.73 | 24608 |
+| mod | Cold | 71.95, 71.35, 72.09 | 71.95 | 12.40 | 52608 |
+| mod | Warm | 93.02, 84.46, 84.24 | 84.46 | 12.25 | 38600 |
+
+Warm mod installs took longer than cold ones on this fixture and wrote
+13,992 more blocks than warm npm. The elapsed times compare two complete
+CLIs. They do not measure the effect of reflinks.

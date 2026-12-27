@@ -116,7 +116,17 @@ def exercise(root, command, url):
         return result.stdout
 
     result = [run("pkg", "get", *fields) for fields in
-              [[], ["version"], ["--json", "dependencies.demo"], ["--json", "absent"]]]
+              [[], ["version"], ["--json", "dependencies.demo"], ["--json", "absent"],
+               ["--loglevel", "silent", "name"], ["-s", "version"]]]
+    for operands in ([], ["unknown"], ["set"], ["set", "missing"], ["delete"]):
+        report = json.loads(run("pkg", *operands, "--silent", "--json", ok=False))
+        error = report["error"]
+        assert error["code"] == "EUSAGE" and error["detail"] == ""
+        # Only executable names in rendered usage differ between CLIs.
+        error["summary"] = error["summary"].replace("\nmod pkg ", "\nnpm pkg ").replace(
+            'Run "mod help pkg"', 'Run "npm help pkg"')
+        result.append(report)
+        assert (root / "package.json").read_text() == files["package.json"]
     modules = root / "node_modules"
     preview = json.loads(run("ci", "--offline", "--dry-run", "--json"))
     assert not modules.exists()
@@ -221,6 +231,9 @@ def pkg_edits(root, command, registry):
         ["get", "contributors.name", "keywords", "--workspaces", "--json"],
         ["set", r'notes="one\r\ntwo\tend"', 'title="Ada\'s"', "--json"],
         ["get", "notes", "title"],
+        ["set", "--", "--json=plain", "--force=true", "-a=2"],
+        ["get", "--json", "--", "--force", "--json", "-a"],
+        ["delete", "--", "--json", "--force", "-a"],
         ["delete", "scripts[test.unit]", "contributors[0].roles[0]", "-w", "@scope/a"],
         ["get", "name", "contributors", "scripts", "--workspaces",
          "--include-workspace-root", "--json"],

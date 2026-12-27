@@ -314,3 +314,62 @@ fn incremental_install_preserves_archive_relative_edges_when_leaf_becomes_direct
         );
     }
 }
+
+#[test]
+fn missing_bin_is_a_change_despite_matching_locks_and_manifests() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("source")).unwrap();
+    fs::write(
+        root.join("source/package.json"),
+        r#"{"name":"tool","version":"1.0.0","bin":{"tool":"cli.js"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("source/cli.js"), "#!/usr/bin/env node\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","dependencies":{"tool":"file:tool-1.0.0.tgz"}}"#,
+    )
+    .unwrap();
+    run(root, &["pack", "./source", "--ignore-scripts"], true);
+    let install = |flags: &[&str]| {
+        let mut args = vec![
+            "install",
+            "--json",
+            "--offline",
+            "--ignore-scripts",
+            "--no-audit",
+        ];
+        args.extend_from_slice(flags);
+        let output = run(root, &args, true);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(install(&[])["added"], 1);
+    let locks = || {
+        ["package-lock.json", "node_modules/.package-lock.json"]
+            .map(|path| fs::read(root.join(path)).unwrap())
+    };
+    let original = locks();
+    let extra = root.join("node_modules/tool/extra");
+    fs::write(&extra, "unchanged").unwrap();
+    assert_eq!(install(&[])["changed"], 0);
+    let bin = root.join("node_modules/.bin/tool");
+    assert_eq!(install(&["--no-bin-links"])["changed"], 0);
+    assert!(extra.is_file() && bin.is_file());
+
+    fs::remove_file(&bin).unwrap();
+    let preview = install(&["--dry-run"]);
+    assert_eq!(preview["changed"], 1);
+    assert!(extra.is_file() && !bin.exists());
+    let report = install(&[]);
+    assert_eq!(report["changed"], 1);
+    assert_eq!(report["change"], preview["change"]);
+    assert_eq!(report["change"][0]["from"], report["change"][0]["to"]);
+    assert!(!extra.exists() && bin.is_file());
+    assert_eq!(locks(), original);
+
+    fs::remove_file(&bin).unwrap();
+    assert_eq!(install(&["--no-bin-links"])["changed"], 1);
+    assert!(!bin.exists());
+    assert_eq!(locks(), original);
+}

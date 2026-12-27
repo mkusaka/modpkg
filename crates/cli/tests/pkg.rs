@@ -163,3 +163,78 @@ fn pkg_boolean_operands_and_numeric_array_keys() {
     assert!(String::from_utf8_lossy(&error.stderr).contains("EOVERRIDEVALUE"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
 }
+
+#[test]
+fn usage_errors_include_the_pkg_reference_before_loading_a_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    for (args, prefix) in [
+        (vec![], ""),
+        (vec!["unknown"], ""),
+        (vec!["set"], "npm pkg set expects a key=value pair of args.\n\n"),
+        (vec!["delete"], "npm pkg delete expects key args.\n\n"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .arg("pkg")
+            .args(args)
+            .args(["--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert!(report.starts_with("{\n  \"error\": {\n    \"code\": \"EUSAGE\","));
+        let result: serde_json::Value = serde_json::from_str(&report).unwrap();
+        let error = &result["error"];
+        assert_eq!(error["code"], "EUSAGE");
+        assert_eq!(error["detail"], "");
+        let summary = error["summary"].as_str().unwrap();
+        let header = format!("{prefix}Manages your package.json\n\nUsage:\nmod pkg set ");
+        assert!(summary.starts_with(&header), "{summary}");
+        assert!(summary.contains("\nmod pkg fix\n\nOptions:"));
+        assert!(summary.ends_with("Run \"mod help pkg\" for more info"));
+        assert!(!dir.path().join("package.json").exists());
+    }
+}
+
+#[test]
+fn logging_flags_are_not_pkg_fields() {
+    for args in [
+        vec!["pkg", "--loglevel", "silent", "get", "name"],
+        vec!["pkg", "--loglevel=silent", "get", "name"],
+        vec!["pkg", "get", "-s", "name"],
+    ] {
+        let result = run(&args);
+        assert!(result.status.success(), "{args:?}: {result:?}");
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "foo");
+        assert!(result.stderr.is_empty());
+    }
+}
+
+#[test]
+fn end_of_options_keeps_literal_fields_for_reads_and_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("package.json");
+    std::fs::write(&path, r#"{"name":"literal"}"#).unwrap();
+    let invoke = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .arg("pkg")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    invoke(&["set", "--", "--json=plain", "--force=true", "-a=2"]);
+    assert_eq!(invoke(&["get", "--", "--json"]).trim(), "plain");
+    assert_eq!(invoke(&["--", "get", "--force"]).trim(), "true");
+    let out = invoke(&["get", "--json", "--", "--force", "-a"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+        serde_json::json!({"--force":"true","-a":"2"})
+    );
+    invoke(&["delete", "--", "--json", "--force", "-a"]);
+    let restored = std::fs::read_to_string(path).unwrap();
+    assert_eq!(restored, r#"{"name":"literal"}"#);
+}

@@ -327,6 +327,15 @@ pub fn subcommand_usage(name: &str, action: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn usage_error(name: &str, prefix: &str) -> String {
+    match reference::render(name, None, true) {
+        Ok(Some(text)) if prefix.is_empty() => format!("EUSAGE: {text}"),
+        Ok(Some(text)) => format!("EUSAGE: {prefix}\n\n{text}"),
+        Ok(None) => format!("EUSAGE: Missing command reference for {name}"),
+        Err(error) => error,
+    }
+}
+
 /// --usage always renders the pinned command definition in the terminal.
 /// The shorter native help and installed manuals remain available via help.
 pub fn command_usage(name: &str) -> Result<(), String> {

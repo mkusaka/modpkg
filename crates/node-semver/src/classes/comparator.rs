@@ -1,5 +1,6 @@
+use crate::internal::constants::{MAX_LENGTH, whitespace};
 use crate::{Error, Options, SemVer};
-use std::fmt;
+use std::{borrow::Cow, fmt};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comparator {
     pub operator: &'static str,
@@ -16,15 +17,20 @@ pub(crate) fn split_operator(s: &str) -> (&'static str, &str) {
 }
 impl Comparator {
     pub fn parse_with(s: &str, o: Options) -> Result<Self, Error> {
-        let s = s.trim_matches(crate::internal::constants::whitespace);
+        let s = s.trim_matches(whitespace);
         let (operator, v) = split_operator(s);
         let semver = if s.is_empty() {
             None
         } else {
-            Some(SemVer::parse_with(
-                v.trim_matches(crate::internal::constants::whitespace),
-                o,
-            )?)
+            // Comparator collapses whitespace before SemVer checks length.
+            // Short loose prefixes already consume the same whitespace.
+            let v = v.trim_matches(whitespace);
+            let version = if o.loose && v.len() > MAX_LENGTH {
+                super::range::normalize(v)
+            } else {
+                Cow::Borrowed(v)
+            };
+            Some(SemVer::parse_with(&version, o)?)
         };
         Ok(Self { operator, semver })
     }

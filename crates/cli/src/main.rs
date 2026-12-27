@@ -171,6 +171,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = code;
             return Ok(());
         }
+        if cmd == "pkg" {
+            return commands::pkg::execute(tail, exit.json);
+        }
         if cmd == "completion" {
             return commands::completion::completion(tail);
         }
@@ -246,7 +249,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if a == "edit" => commands::edit::edit(rest)?,
         [a, rest @ ..] if a == "link" => commands::link::link(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
-        [a, b, rest @ ..] if a == "pkg" && b == "fix" => commands::pkg::fix(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
             commands::rebuild::rebuild(rest, json)?
         }
@@ -287,12 +289,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             commands::view::view(rest, json)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "config") => commands::config::config(rest, json)?,
-        [a, b, rest @ ..] if a == "pkg" && b == "set" => commands::pkg::set(rest, json)?,
-        [a, b, rest @ ..] if a == "pkg" && b == "delete" => commands::pkg::delete(rest, json)?,
         [a] if matches!(a.as_str(), "-v" | "--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"))
         }
-        [a, b, fields @ ..] if a == "pkg" && b == "get" => commands::pkg::get(fields, json)?,
         _ => return Err("EUSAGE: unsupported command or option. See mod --help".into()),
     }
     Ok(())

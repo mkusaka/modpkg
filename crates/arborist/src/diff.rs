@@ -256,7 +256,9 @@ impl Arborist {
             {
                 return None;
             }
-            if options.no_bin_links || node.is_top() {
+            // bin-links controls creation. npm still checks for missing
+            // executables and preserves valid existing links on a no-op.
+            if node.is_top() {
                 continue;
             }
             let dir = bin_target(&path, false).ok()?;

@@ -229,7 +229,14 @@ fn resolve_inner(
         } else if slash(spec) || file_type(spec) {
             from_file(&mut res, base)?;
         } else {
-            from_registry(&mut res, spec.trim())?;
+            // npm trims only the registry selector with ECMAScript String.trim().
+            // A pasted BOM is whitespace there, but NEXT LINE is not.
+            let selector = spec.trim_matches(|c: char| match c {
+                '\u{feff}' => true,
+                '\u{85}' => false,
+                _ => c.is_whitespace(),
+            });
+            from_registry(&mut res, selector)?;
         }
     }
     Ok(res)

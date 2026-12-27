@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux corpus 52178662340](https://github.com/mkusaka/modpkg/actions/runs/52178662340)
+on dda345b matched 87 projects in each of three modes. All 261 tree digests
+also matched b2b495e. There were 256 identical hidden locks and five cases
+without a node_modules directory on either side. The [Windows Rust job](https://github.com/mkusaka/modpkg/actions/runs/52178662354/job/161350618674)
+passed all 3,772 Nextest tests, including the formerly failing linked
+global prefix archive. That revision failed formatting.
+
+[Platform comparison 52177913789](https://github.com/mkusaka/modpkg/actions/runs/52177913789)
+on 91f1e3d matched npm 12.2.3 in nine Windows and nine macOS arm64 runs.
+Each platform installed lowdb, actions/checkout and jquery with ci, install
+and ci --omit=dev, with scripts disabled. Each had seven identical hidden
+locks and two matching absences. This covers the seven earlier Windows
+launcher mismatches. The [Linux Rust job](https://github.com/mkusaka/modpkg/actions/runs/52177913830/job/161348260554)
+on the same commit passed all 3,890 Nextest tests without skips.
+
 [Linux job 161345542519](https://github.com/mkusaka/modpkg/actions/runs/52177077545/job/161345542519)
 on b2b495e passed all 3,879 Nextest tests without skips, Clippy, doctests,
 the gzip extraction matrix, npm CLI comparisons, the frozen monorepo plan,
