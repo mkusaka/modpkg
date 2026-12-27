@@ -1431,3 +1431,25 @@ fn extraction_panic_fails_the_install_without_replacing_modules() {
     assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
     project.assert_preserved();
 }
+
+#[test]
+fn frozen_optional_edges_override_duplicate_production_entries() {
+    let p = Project::new("optional-duplicate");
+    let mut lock = lockfile();
+    lock["packages"][""]["optionalDependencies"] = json!({"a":"^1"});
+    lock["packages"]["node_modules/a"]["optional"] = json!(true);
+    p.write(&lock);
+    fs::write(
+        p.0.path.join("package.json"),
+        r#"{"optionalDependencies":{"a":"^1"}}"#,
+    )
+    .unwrap();
+    let tree = p.0.frozen_tree().unwrap();
+    assert_eq!(
+        tree.root().unwrap().edges_out["a"].kind,
+        modpkg_arborist::EdgeType::Optional
+    );
+    lock["packages"][""]["dependencies"]["b"] = json!("1");
+    p.write(&lock);
+    assert_eq!(p.0.frozen_tree().unwrap_err().code, "EUSAGE");
+}

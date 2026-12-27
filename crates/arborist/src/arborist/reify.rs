@@ -19,6 +19,29 @@ pub(super) fn read_manifest(dir: &Path) -> Result<Value, Error> {
         .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
 }
 
+// Older npm locks can repeat optional dependencies in dependencies.
+// Arborist loads optional edges first and ignores those production edges.
+fn same_field(locked: &Value, manifest: &Value, key: &str) -> bool {
+    if locked[key] == manifest[key] {
+        return true;
+    }
+    if key != "dependencies" {
+        return false;
+    }
+    let Some(optional) = manifest["optionalDependencies"].as_object() else {
+        return false;
+    };
+    let required = |pkg: &Value| {
+        if !pkg[key].is_null() && !pkg[key].is_object() {
+            return None;
+        }
+        let mut deps = pkg[key].as_object().cloned().unwrap_or_default();
+        deps.retain(|name, _| !optional.contains_key(name));
+        Some(deps)
+    };
+    required(locked).is_some_and(|deps| Some(deps) == required(manifest))
+}
+
 fn valid_part(part: &str) -> bool {
     !part.is_empty()
         && !part.starts_with('.')
@@ -178,7 +201,7 @@ impl Arborist {
             "peerDependencies",
             "peerDependenciesMeta",
         ] {
-            if root[key] != pkg[key] {
+            if !same_field(root, &pkg, key) {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }
         }
@@ -254,7 +277,7 @@ impl Arborist {
                     "peerDependenciesMeta",
                     "optionalDependencies",
                 ] {
-                    if meta[field] != node.package[field] {
+                    if !same_field(meta, &node.package, field) {
                         return Err(Error::new("EUSAGE", format!("Stale {field} in {location}")));
                     }
                 }
