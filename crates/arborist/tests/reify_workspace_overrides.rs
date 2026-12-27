@@ -64,4 +64,18 @@ fn root_file_overrides_are_visible_to_workspaces() {
     arb.reify(|_, _| panic!("unexpected extract")).unwrap();
     check();
     assert!(!path.join("nested/print").exists());
+
+    // A genuine registry removal validates the prior graph first. Its
+    // lock metadata also lacks the root's workspace override rules.
+    let mut old = lock;
+    old["packages"][""]["dependencies"] = json!({"unused":"^1.0.0"});
+    old["packages"]["node_modules/unused"] = json!({
+        "version":"1.0.0",
+        "resolved":"https://registry.example/unused/-/unused-1.0.0.tgz",
+        "integrity":"sha512-fixture"
+    });
+    fs::write(path.join("package-lock.json"), old.to_string()).unwrap();
+    let replay = arb.reify(|_, _| panic!("removed package")).unwrap();
+    assert!(replay.inventory.get("node_modules/unused").is_none());
+    check();
 }

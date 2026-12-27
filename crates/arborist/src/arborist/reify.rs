@@ -21,10 +21,30 @@ pub(super) fn read_manifest(dir: &Path) -> Result<Value, Error> {
         .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
 }
 
+// The lock does not carry overrides. Use the live rules even when
+// validating the old dependency set before accepting registry edits.
+fn restore_overrides(root: &mut Value, manifest: &Value) {
+    if let Some(fields) = root.as_object_mut() {
+        fields.remove("overrides");
+        if let Some(rules) = manifest.get("overrides") {
+            fields.insert("overrides".into(), rules.clone());
+        }
+    }
+}
+
 // Older npm locks can repeat optional dependencies in dependencies.
 // Arborist loads optional edges first and ignores those production edges.
 fn same_field(locked: &Value, manifest: &Value, key: &str) -> bool {
-    if locked[key] == manifest[key] {
+    if locked[key] == manifest[key]
+        || (matches!(
+            key,
+            "dependencies"
+                | "devDependencies"
+                | "peerDependencies"
+                | "optionalDependencies"
+                | "peerDependenciesMeta"
+        ) && crate::diff::same_declarations(&locked[key], &manifest[key]))
+    {
         return true;
     }
     if key != "dependencies" {
@@ -337,7 +357,9 @@ impl Arborist {
     // registry edges are possible without new resolutions when every new
     // requirement is satisfied by a reachable package at the root.
     fn frozen_registry_edits(&self, lock: &Shrinkwrap, pkg: &Value) -> Result<bool, Error> {
-        let previous = self.read_virtual(lock.clone(), None)?;
+        let mut original = lock.packages[""].clone();
+        restore_overrides(&mut original, pkg);
+        let previous = self.read_virtual(lock.clone(), Some(original))?;
         self.validate_graph(&previous, true)?;
         let flags = previous.calc_dep_flags(Flags::default());
         let empty = serde_json::Map::new();
@@ -513,12 +535,7 @@ impl Arborist {
         // can authorize a workspace to redirect a local directory request.
         let frozen = frozen_manifest.is_some();
         if let Some(pkg) = frozen_manifest {
-            if let Some(fields) = root.package.as_object_mut() {
-                fields.remove("overrides");
-                if let Some(rules) = pkg.get("overrides") {
-                    fields.insert("overrides".into(), rules.clone());
-                }
-            }
+            restore_overrides(&mut root.package, pkg);
         }
         let locals = self.load_local_nodes(&mut root, overlays)?;
         let workspaces = workspace::workspace_paths(&root);

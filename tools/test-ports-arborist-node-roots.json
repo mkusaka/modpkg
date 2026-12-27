@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/node.js", 2088, "clear inventory when changing root", "tests/node_roots.rs::clear_inventory_when_changing_root"],
+  ["arborist", "test/node.js", 2308, "virtual references to root node has devDep edges", "tests/node_roots.rs::virtual_reference_to_project_keeps_dev_edges"]
+]

@@ -275,3 +275,71 @@ impl Inventory {
         Ok(true)
     }
 }
+
+impl Inventory {
+    /// Change the root of a detached inventory. Rebase logical locations,
+    /// including sibling references, without accessing the filesystem.
+    /// An identical physical child can belong to both input graphs. Reject
+    /// incompatible collisions before changing either inventory.
+    pub fn adopt_root(&mut self, source: &mut Inventory) -> Result<(), crate::Error> {
+        let invalid = || crate::Error::new("EINVALIDLOCATION", "Invalid inventory root");
+        let root = self.owner().as_path();
+        let child = source.owner().as_path();
+        if self.get("").is_none()
+            || source.get("").is_none()
+            || root.as_os_str().is_empty()
+            || child == root
+        {
+            return Err(invalid());
+        }
+        let prefix = child.strip_prefix(root).map_err(|_| invalid())?;
+        let prefix = prefix.to_str().ok_or_else(invalid)?.replace('\\', "/");
+        if prefix.split('/').any(|s| matches!(s, "" | "." | "..")) {
+            return Err(invalid());
+        }
+        let rebase = |location: &str| {
+            let mut parts = prefix.split('/').collect::<Vec<_>>();
+            if !location.is_empty() {
+                for part in location.split('/') {
+                    match part {
+                        "" | "." => return Err(invalid()),
+                        ".." => {
+                            parts.pop().ok_or_else(invalid)?;
+                        }
+                        _ if part.contains(['\\', ':', '\0']) => return Err(invalid()),
+                        _ => parts.push(part),
+                    }
+                }
+            }
+            if parts.is_empty() {
+                return Err(invalid());
+            }
+            Ok(parts.join("/"))
+        };
+        let mut staged = IndexMap::new();
+        for (location, node) in source.iter() {
+            let mut next = node.clone();
+            next.location = rebase(location)?;
+            next.target = node.target.as_deref().map(rebase).transpose()?;
+            for edge in next.edges_out.values_mut() {
+                edge.from.clone_from(&next.location);
+                edge.to = edge.to.as_deref().map(rebase).transpose()?;
+            }
+            for (from, _) in &mut next.edges_in {
+                *from = rebase(from)?;
+            }
+            let key = next.location.clone();
+            if let Some(existing) = self.get(&key).or_else(|| staged.get(&key)) {
+                if existing != &next {
+                    return Err(crate::Error::new("EEXIST", key));
+                }
+            }
+            staged.insert(key, next);
+        }
+        for node in staged.into_values() {
+            self.add(node);
+        }
+        *source = Self::default();
+        Ok(())
+    }
+}

@@ -511,9 +511,9 @@ fn private_plugin(tree: &Tree, old: &Node, new: &Node) -> Option<String> {
         || location.contains("/node_modules/")
         || plugin.target.is_some()
         || plugin.name != plugin.package_name()
-        || plugin.package["resolved"].as_str().is_some_and(|url| {
-            !url.starts_with("https://") && !url.starts_with("http://")
-        })
+        || plugin.package["resolved"]
+            .as_str()
+            .is_some_and(|url| !url.starts_with("https://") && !url.starts_with("http://"))
         || plugin.package["inBundle"] == true
         || plugin.edges_in.len() != 1
         || plugin.edges_in[0].0 != old.location

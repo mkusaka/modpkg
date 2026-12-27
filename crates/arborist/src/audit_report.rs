@@ -241,6 +241,7 @@ pub fn release_age_warning(name: &str, version: &str, cutoff: &str) -> String {
     let cutoff = cutoff.escape_default();
     format!(
         "A fix for {name} is available ({name}@{version}) but was published after the configured \
-         release-age cutoff ({cutoff}), so {name} was left at a vulnerable version."
+         release-age cutoff ({cutoff}), so {name} was left at a vulnerable version.\n\
+         To install it, add \"{name}\" to min-release-age-exclude, or relax min-release-age or before."
     )
 }

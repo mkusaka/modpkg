@@ -1,0 +1,16 @@
+[
+  [
+    "cli",
+    "test/lib/docs.js",
+    33,
+    "flat options",
+    "tests/docs_session.rs::flat_options"
+  ],
+  [
+    "cli",
+    "test/lib/docs.js",
+    72,
+    "basic usage",
+    "src/commands/help/usage.rs::basic_usage"
+  ]
+]

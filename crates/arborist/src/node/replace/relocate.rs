@@ -111,6 +111,15 @@ impl Move {
             if moving {
                 next.location = format!("{to}{}", &loc[from.len()..]);
                 check_location(&next.location)?;
+                if node.in_node_modules().is_none()
+                    && next.in_node_modules().is_some()
+                    && next.target.is_none()
+                {
+                    // A former top may have development edges, including
+                    // dev specs shadowing ordinary production declarations.
+                    next.edges_out.clear();
+                    next.load_deps()?;
+                }
                 for edge in next.edges_out.values_mut() {
                     edge.from.clone_from(&next.location);
                     edge.reset_override(&next.package);
@@ -160,7 +169,9 @@ impl Tree {
         if parent == location {
             return Ok(location.into());
         }
-        if node.in_node_modules().is_none() {
+        if node.in_node_modules().is_none()
+            && (self.links_in(location).is_empty() || self.fs_parent_of(location).is_none())
+        {
             return Err(Error::new("EINVALIDLOCATION", location));
         }
         let relative = format!("node_modules/{}", node.name);
@@ -173,6 +184,9 @@ impl Tree {
 
     pub fn reparent_fs(&mut self, location: &str, parent: &str) -> Result<String, Error> {
         node_at(self, location)?;
+        if !location.is_empty() && parent == location {
+            return Err(Error::new("EINVALIDLOCATION", "setting node to its own fsParent"));
+        }
         if parent == location {
             return Ok(location.into());
         }

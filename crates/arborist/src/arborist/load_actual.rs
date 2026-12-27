@@ -485,7 +485,13 @@ impl Arborist {
                 };
                 deps.insert(node.name.clone(), spec.into());
             }
-            inventory.add(Node::new("", json!({"dependencies":deps}))?);
+            // Node::new infers names for packages. The synthetic global
+            // root has only dependencies, even when the prefix has a manifest.
+            let mut container = Node::new("", json!({"dependencies":deps}))?;
+            if let Some(fields) = container.package.as_object_mut() {
+                fields.shift_remove("name");
+            }
+            inventory.add(container);
         }
         let original = None;
         let mut tree = Tree {

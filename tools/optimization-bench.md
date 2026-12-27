@@ -139,8 +139,17 @@ On Linux, the allocator trials above recorded median child resource
 counters of 0 block inputs and 3,488 block outputs cold, then 0 and 2,328
 warm for both allocators. These counts reflect OS accounting and page
 cache effects. They cannot establish the number of filesystem calls.
-The resource helper uses POSIX getrusage. macOS measurements and an
-equivalent Windows harness are still needed for platform comparisons.
+The resource helper uses POSIX getrusage on Linux and macOS. On Windows
+it samples the CPython child process handle after exit for peak working set,
+user and kernel times and I/O counts. The Windows operation and byte counters
+include non-file handles. Do not equate them with POSIX block counts.
+
+Run the native-only smoke comparison on each platform with
+`python3 tools/bench.py target/debug/mod --compare-serial --resources --count 12 --unique 3 --runs 2 --extra-files 4`
+(use `mod.exe` on Windows). It compares the complete trees across serial and
+default runs, checks request counts and reports counters per process. Supply
+the npm CLI path after the binary for the independent oracle comparison.
+Release measurements and repeatable platform profiles remain open.
 
 After collecting results, unset `CARGO_TARGET_DIR` to restore the usual
 build location if you started with the default.

@@ -353,6 +353,9 @@ fn release_age_blocks_repair_once() {
     let message = "A fix for mkdirp is available (mkdirp@0.5.5) but was published after";
     assert_eq!(stderr.matches(message).count(), 1, "{stderr}");
     assert!(stderr.contains("release-age cutoff (2020-01-01)"));
+    assert!(stderr.contains("To install it, add \"mkdirp\" to min-release-age-exclude"));
+    assert_eq!(stderr.matches("1 package(s) left at").count(), 1);
+    assert!(stderr.contains("newer than the release-age cutoff: mkdirp."));
     let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(summary["changed"], 0);
     let detail = &summary["audit"]["vulnerabilities"]["mkdirp"];

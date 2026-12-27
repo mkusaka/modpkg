@@ -53,6 +53,7 @@ fn linked_peer_satisfies_cycle_before_and_after_install() {
             let peer_only = matches!(suffix, "b" | "c" | "d" | "e");
             assert_eq!(flags[location.as_str()].peer, peer_only);
             if suffix == "v" {
+                assert_eq!(node.name, name);
                 assert_eq!(node.target.as_deref(), Some("v2"));
                 assert_eq!(node.edges_in.len(), 2);
                 continue;
@@ -65,7 +66,9 @@ fn linked_peer_satisfies_cycle_before_and_after_install() {
                 assert_eq!(peer.to, Some(format!("node_modules/{}", peer.name)));
             }
         }
-        assert_eq!(tree.inventory.get("v2").unwrap().name, name);
+        let provider = tree.inventory.get("v2").unwrap();
+        assert_eq!(provider.location, "v2");
+        assert_eq!(provider.package_name(), name);
         assert_eq!(tree.root().unwrap().edges_out.len(), 3);
         assert_eq!(link.is_symlink(), installed);
     }

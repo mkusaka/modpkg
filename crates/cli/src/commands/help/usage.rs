@@ -36,36 +36,110 @@ pub(super) fn render(viewer: &str, long: bool, columns: usize) -> String {
             text.push('\n');
         }
     } else {
-        let limit = if columns == 0 {
-            60
-        } else {
-            columns.saturating_sub(16).clamp(24, 60)
-        };
-        // npm counts the first separator while wrapping, then strips it.
-        let mut used = 0;
-        for (name, _, _) in commands {
-            if used == 0 {
-                text.push_str("    ");
-                used = 2;
-            } else if used + name.len() + 2 < limit {
-                text.push_str(", ");
-                used += 2;
-            } else {
-                text.push_str(",\n    ");
-                used = 0;
-            }
-            text.push_str(name);
-            used += name.len();
-        }
+        let names = commands.iter().map(|item| item.0);
+        text.push_str(&command_names(names, columns));
         text.push_str("\n\n");
     }
     text.push_str("Compatibility is partial. Check command help for supported options.");
     text
 }
 
+fn command_names<'a>(commands: impl IntoIterator<Item = &'a str>, columns: usize) -> String {
+    let mut text = String::new();
+    let limit = if columns == 0 {
+        60
+    } else {
+        columns.saturating_sub(16).clamp(24, 60)
+    };
+    // npm counts the first separator while wrapping, then strips it.
+    let mut used = 0;
+    for name in commands {
+        if used == 0 {
+            text.push_str("    ");
+            used = 2;
+        } else if used + name.len() + 2 < limit {
+            text.push_str(", ");
+            used += 2;
+        } else {
+            text.push_str(",\n    ");
+            used = 0;
+        }
+        text.push_str(name);
+        used += name.len();
+    }
+    if text.is_empty() {
+        text.push_str("    ");
+    }
+    text
+}
+
+/// npm reference page only. Keep the native command guide and version separate.
+pub(super) fn reference(
+    commands: &[&str],
+    viewer: &str,
+    columns: usize,
+    userconfig: &str,
+    version: &str,
+    base: &str,
+) -> String {
+    let browser = if viewer == "browser" {
+        " (in a browser)"
+    } else {
+        ""
+    };
+    let names = command_names(commands.iter().copied(), columns);
+    let mut text = String::from("npm <command>\n\nUsage:\n\n");
+    for (example, description) in [
+        ("install", "install all the dependencies in your project"),
+        ("install <foo>", "add the <foo> dependency to your project"),
+        ("test", "run this project's tests"),
+        ("run <foo>", "run the script named <foo>"),
+        ("<command> -h", "quick help on <command>"),
+        ("-l", "display usage info for all commands"),
+        ("help <term>", "search for help on <term>"),
+        ("help npm", "more involved overview"),
+    ] {
+        let suffix = if example.starts_with("help ") {
+            browser
+        } else {
+            ""
+        };
+        writeln!(text, "npm {example:15}{description}{suffix}").unwrap();
+    }
+    writeln!(text, "\nAll commands:\n\n{names}").unwrap();
+    writeln!(text, "\nSpecify configs in the ini-formatted file:").unwrap();
+    writeln!(text, "    {userconfig}").unwrap();
+    writeln!(text, "or on the command line via: npm <command> --key=value").unwrap();
+    writeln!(text, "\nMore configuration info: npm help config").unwrap();
+    writeln!(text, "Configuration fields: npm help 7 config").unwrap();
+    write!(text, "\nnpm@{version} {base}").unwrap();
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn basic_usage() {
+        let source = include_str!("../../../tests/fixtures/docs-basic-usage.json");
+        let expected: String = serde_json::from_str(source).unwrap();
+        let result = reference(
+            &[],
+            "man",
+            0,
+            "/some/config/file/.npmrc",
+            "12.2.3",
+            "/npm/root",
+        );
+        assert_eq!(
+            result
+                .replace("/some/config/file/.npmrc", "{USERCONFIG}")
+                .replace("/npm/root", "{BASEDIR}")
+                .replace("12.2.3", "{VERSION}"),
+            expected
+        );
+    }
 
     #[test]
     fn with_browser() {

@@ -552,6 +552,7 @@ pub(super) fn preserve_unselected(
     }
     let actual = arb.load_actual()?;
     let flags = actual.calc_dep_flags(Default::default());
+    let declared = actual.root().map(workspace_paths).unwrap_or_default();
     let mut kept = BTreeSet::new();
     for (loc, node) in actual.inventory.iter() {
         if !arb.outside_selection(loc) || loc != format!("node_modules/{}", node.name) {
@@ -578,7 +579,14 @@ pub(super) fn preserve_unselected(
                 arb.local_package(target)?;
             }
             super::local::link_directory(loc, target, stage, false)?;
-            kept.insert(target.clone());
+            // A renamed, unselected workspace may still be installed at
+            // its former path. Preserve a separate alias to its new path
+            // without publishing the not-yet-installed workspace record.
+            if !declared.contains(target)
+                || !flags.get(target.as_str()).is_some_and(|f| f.extraneous)
+            {
+                kept.insert(target.clone());
+            }
         } else {
             if !directory(&source)? {
                 continue;

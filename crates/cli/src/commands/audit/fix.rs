@@ -238,6 +238,20 @@ pub(super) fn plan(
             item["fixAvailable"] = true.into();
         }
     }
+    let remaining = report["vulnerabilities"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, item)| !item["fixBlockedByReleaseAge"].is_null())
+        .map(|(name, _)| name.escape_default().to_string())
+        .collect::<Vec<_>>();
+    if !remaining.is_empty() {
+        eprintln!(
+            "mod warn audit {} package(s) left at a vulnerable version because a fix is newer than the release-age cutoff: {}.\nAdd the package to min-release-age-exclude, or relax min-release-age or before, to install the fix.",
+            remaining.len(),
+            remaining.join(", ")
+        );
+    }
     let funding = if cfg.get("fund") == Some("false") {
         json!(0)
     } else {

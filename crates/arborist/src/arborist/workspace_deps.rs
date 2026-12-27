@@ -59,7 +59,11 @@ impl Tree {
     /// Collect root module entries owned by explicitly selected workspaces
     /// that disappeared from the new project manifest. An old lock alone does
     /// not prove ownership: the actual link and target must still match it.
-    pub fn removed_workspace_packages(&self, actual: &Tree, filters: &[String]) -> IndexSet<String> {
+    pub fn removed_workspace_packages(
+        &self,
+        actual: &Tree,
+        filters: &[String],
+    ) -> IndexSet<String> {
         let mut removed = IndexSet::new();
         let (Some(root), Some(lock)) = (self.root(), &self.original) else {
             return removed;

@@ -130,9 +130,9 @@ def trial(command, base, warm, resources):
 
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=Path)
-parser.add_argument("oracle", type=Path)
+parser.add_argument("oracle", type=Path, nargs="?", help="npm CLI script for parity checks")
 parser.add_argument("--bun", type=Path, help="Also compare Bun importing the npm lock")
-parser.add_argument("--resources", action="store_true", help="Collect per-child RSS, CPU and block I/O on Linux or macOS")
+parser.add_argument("--resources", action="store_true", help="Collect per-child RSS, CPU and platform-specific I/O counters")
 parser.add_argument("--keep-alive", action="store_true", help="Use persistent HTTP/1.1 registry connections")
 parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--extra-files", type=int, default=0, help="Additional files per package")
@@ -148,8 +148,10 @@ parser.add_argument("--delay-ms", type=int, default=0, help="Loopback response d
 args = parser.parse_args()
 if args.keep_alive:
     Registry.protocol_version = "HTTP/1.1"
-if args.resources and sys.platform not in ("linux", "darwin"):
-    parser.error("--resources requires Linux or macOS")
+if args.resources and sys.platform not in ("linux", "darwin", "win32"):
+    parser.error("--resources requires Linux, macOS or Windows")
+if not args.oracle and not args.compare_serial:
+    parser.error("supply an npm oracle or use --compare-serial")
 if args.extra_files < 0 or args.file_bytes < 1:
     parser.error("extra files must be nonnegative and file size positive")
 if args.delay_ms < 0:
@@ -183,7 +185,9 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
         if targets[name] != name:
             packages["node_modules/" + name]["name"] = targets[name]
     binary = str(args.binary.resolve())
-    cases = [("npm", ["node", str(args.oracle.resolve())]), ("mod", [binary])]
+    cases = [("mod", [binary])]
+    if args.oracle:
+        cases.insert(0, ("npm", ["node", str(args.oracle.resolve())]))
     if args.baseline:
         cases.append(("baseline", [str(args.baseline.resolve())]))
     if args.bun:
@@ -213,7 +217,7 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
             raise RuntimeError(f"serial connection pool did not reuse one socket: {connections}")
         if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
-        print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
+        print(json.dumps(dict(platform=sys.platform, cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               extra_files=args.extra_files, file_bytes=args.file_bytes,
                               connections=connections, peak_pending=peaks, keep_alive=args.keep_alive,
                               unique=unique, mixed_integrity=args.mixed_integrity,

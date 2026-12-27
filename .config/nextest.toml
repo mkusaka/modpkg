@@ -1,0 +1,3 @@
+# Bound each test independently so a stalled fixture cannot consume a runner.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }

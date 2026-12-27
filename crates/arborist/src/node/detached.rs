@@ -65,6 +65,19 @@ impl DetachedNode {
         })
     }
 
+    /// Create a virtual root using the original node's loaded declarations.
+    /// Project dev edges survive, while a dependency cannot gain dev edges
+    /// merely by becoming the temporary root of a peer group.
+    pub fn from_reference(path: &Path, source: &Node) -> Result<Self, Error> {
+        let mut root = Self::new(Some(path), None, source.package.clone())?;
+        root.node.edges_out.clone_from(&source.edges_out);
+        for edge in root.node.edges_out.values_mut() {
+            edge.from.clear();
+            edge.to = None;
+        }
+        Ok(root)
+    }
+
     pub fn dummy(path: &Path) -> Result<Self, Error> {
         let mut node = Self::new(Some(path), None, json!({}))?;
         node.dummy = true;

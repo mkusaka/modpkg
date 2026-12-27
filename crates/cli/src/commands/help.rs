@@ -370,6 +370,24 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
             if manual::show(key, section, viewer)? {
                 return Ok(());
             }
+            if name == "npm" && section == Some(7) {
+                let mut names: Vec<_> = COMMANDS.iter().map(|item| item.0).collect();
+                names.sort_unstable();
+                let columns = std::env::var("COLUMNS")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+                let text = usage::reference(
+                    &names,
+                    viewer,
+                    columns,
+                    "~/.npmrc",
+                    super::script_env::NPM_VERSION,
+                    "https://github.com/npm/cli",
+                );
+                println!("{text}");
+                return Ok(());
+            }
             if key == "shorthands" && section.is_none_or(|n| n == 7) {
                 println!("{}", modpkg_cli::npx::shorthands());
                 return Ok(());

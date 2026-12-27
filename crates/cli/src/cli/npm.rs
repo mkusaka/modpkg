@@ -117,6 +117,39 @@ impl Npm {
         Ok(self.config.config()?.flat_at(now_millis))
     }
 
+    /// Runtime-aware npm.flatOptions. The config version in the user agent
+    /// and the running CLI's package version can differ. Like flat_options,
+    /// the resulting map may contain credentials and must never be logged.
+    pub fn flat_options_with_runtime(
+        &self,
+        now_millis: i64,
+        runtime: modpkg_config::Runtime<'_>,
+        npm_root: &Path,
+    ) -> io::Result<Map<String, Value>> {
+        let cfg = self.config.config()?;
+        let mut env = BTreeMap::new();
+        for key in ["GITHUB_SERVER_URL", "RUNNER_ENVIRONMENT"] {
+            if let Some(value) = self.config.env.get(key) {
+                env.insert(key.to_owned(), value.clone());
+            }
+        }
+        let mut flat = cfg.flat_with_runtime(now_millis, runtime, &mut env);
+        if flat.get("cafile").is_some_and(Value::is_null) {
+            flat.remove("cafile");
+        }
+        flat.insert("nodeVersion".into(), runtime.node_version.into());
+        flat.insert("npmVersion".into(), self.version.into());
+        flat.insert("nodeBin".into(), serde_json::json!(self.config.exec_path));
+        let npm_bin = npm_root.join("bin/npm-cli.js");
+        flat.insert("npmBin".into(), serde_json::json!(npm_bin));
+        let tuf_cache = self.cache()?.join("_tuf");
+        flat.insert("tufCache".into(), serde_json::json!(tuf_cache));
+        if let Some(command) = &self.command {
+            flat.insert("npmCommand".into(), command.as_str().into());
+        }
+        Ok(flat)
+    }
+
     pub fn paths(&self) -> io::Result<Paths> {
         let global = self.config.get("global")? == Some("true")
             || self.config.get("location")? == Some("global");

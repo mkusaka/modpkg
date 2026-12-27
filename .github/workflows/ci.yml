@@ -37,6 +37,12 @@ jobs:
       - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace
+      - name: Measure serial and default loopback installs
+        shell: bash
+        run: |
+          binary=target/debug/mod
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
+          python3 tools/bench.py "$binary" --compare-serial --resources --count 12 --unique 3 --runs 2 --extra-files 4
       - run: cargo nextest run --locked --workspace --no-fail-fast
       - run: cargo test --locked --workspace --doc
       - name: Compare native CLI with npm 12.2.3
