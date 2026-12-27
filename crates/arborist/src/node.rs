@@ -1,4 +1,5 @@
 //! Package nodes and dependency loading, corresponding to lib/node.js.
+pub mod detached;
 mod graph;
 mod replace;
 pub mod tree_check;

@@ -36,7 +36,11 @@ fn save_yarn() {
 fn ignore_parse_errors() {
     let dir = tempfile::tempdir().unwrap();
     assert!(Shrinkwrap::load_yarn(dir.path()).is_none());
-    fs::write(dir.path().join("yarn.lock"), "this is not a yarn lock file!").unwrap();
+    fs::write(
+        dir.path().join("yarn.lock"),
+        "this is not a yarn lock file!",
+    )
+    .unwrap();
     assert!(Shrinkwrap::load_yarn(dir.path()).unwrap().is_empty());
 }
 
@@ -430,13 +434,20 @@ bar@2.x:
         lock.decorate(&base, &mut tree);
         let foo_node = tree.inventory.get("node_modules/foo").unwrap();
         if foo_version == "1.2.3" {
-            assert_eq!(foo_node.package["integrity"], "sha512-freebeerisworththeprice");
+            assert_eq!(
+                foo_node.package["integrity"],
+                "sha512-freebeerisworththeprice"
+            );
             assert_eq!(foo_node.package["resolved"], "https://example.com/foo.tgz");
         } else {
             assert!(foo_node.package["integrity"].is_null());
             assert!(foo_node.package["resolved"].is_null());
         }
-        tree.inventory.get("node_modules/bar").unwrap().package.clone()
+        tree.inventory
+            .get("node_modules/bar")
+            .unwrap()
+            .package
+            .clone()
     };
     for input in [
         json!({}),

@@ -47,19 +47,40 @@ fn shell_command(shell: PathBuf, cmd: &str, args: &[String]) -> io::Result<Comma
 }
 
 pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<Command> {
-    let cwd = absolute(&opts.path)?;
     let shell = opts
         .script_shell
         .clone()
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "cmd.exe" } else { "sh" }));
     #[cfg(windows)]
-    let mut command = shell_command(shell, cmd, &opts.args)?;
+    let command = shell_command(shell, cmd, &opts.args)?;
     #[cfg(not(windows))]
-    let mut command = {
+    let command = {
         let mut command = Command::new(shell);
         command.arg("-c").arg(sh_command(cmd, &opts.args));
         command
     };
+    configure(command, opts, pkg, cmd)
+}
+
+/// Invoke a JavaScript bin without interpreting its arguments as shell text.
+/// The caller has already resolved the package entry point.
+#[cfg(windows)]
+pub fn node_bin(opts: &RunOptions, pkg: &Value, path: &std::path::Path) -> io::Result<i32> {
+    opts.validate()?;
+    let mut command = Command::new("node.exe");
+    command.arg("--").arg(path).args(&opts.args);
+    let script = format!("node \"{}\"", path.display());
+    let status = configure(command, opts, pkg, &script)?.status()?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn configure(
+    mut command: Command,
+    opts: &RunOptions,
+    pkg: &Value,
+    cmd: &str,
+) -> io::Result<Command> {
+    let cwd = absolute(&opts.path)?;
     // The launching directory can differ from the package directory.
     command.env("INIT_CWD", std::env::current_dir()?);
     if let Ok(exe) = std::env::current_exe() {

@@ -1,0 +1,13 @@
+[
+  ["arborist", "test/node.js", 33, "dep flags all set true", "tests/detached_node.rs::initial_flags"],
+  ["arborist", "test/node.js", 50, "dep flags all set false", "tests/detached_node.rs::dummy_flags"],
+  ["arborist", "test/node.js", 399, "edge cases for branch coverage", "tests/detached_node.rs::name_from_path_or_realpath"],
+  ["arborist", "test/node.js", 415, "tracks the loading error encountered", "tests/detached_node.rs::records_loading_error"],
+  ["arborist", "test/node.js", 430, "load from system-root path", "tests/detached_node.rs::nameless_system_root"],
+  ["arborist", "test/node.js", 689, "child of link target has path, like parent", "tests/detached_node.rs::child_uses_link_target_path"],
+  ["arborist", "test/node.js", 1362, "do not rely on legacy _resolved for file: nodes", "tests/detached_node.rs::obsolete_local_resolution"],
+  ["arborist", "test/node.js", 1382, "reparenting keeps children in root inventory", "tests/detached_node.rs::reparent_keeps_children"],
+  ["arborist", "test/node.js", 2066, "guard against setting package to something improper", "tests/detached_node.rs::improper_package_guard"],
+  ["arborist", "test/node.js", 2120, "create a node that doesnt get added to a root until later", "tests/detached_node.rs::attach_later"],
+  ["arborist", "test/node.js", 2131, "changing path to a node_modules folder sets name if necessary", "tests/detached_node.rs::changing_path_updates_install_name"]
+]

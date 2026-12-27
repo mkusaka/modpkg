@@ -262,6 +262,30 @@ pub fn exec_installed(
                     {
                         return Err("EINVALIDCOMMAND: unexpected executable target".into());
                     }
+                    #[cfg(windows)]
+                    if opts
+                        .script_shell
+                        .as_deref()
+                        .and_then(Path::file_stem)
+                        .is_some_and(|shell| shell.eq_ignore_ascii_case("cmd"))
+                        && let Some((_, file)) = bins(&pkg).into_iter().find(|(key, _)| key == &bin)
+                        && matches!(
+                            Path::new(&file).extension().and_then(|s| s.to_str()),
+                            Some("js" | "cjs" | "mjs")
+                        )
+                    {
+                        let script = dir.join(file).canonicalize().map_err(|e| e.to_string())?;
+                        let base = dir.canonicalize().map_err(|e| e.to_string())?;
+                        if !script.starts_with(&base) || !script.is_file() {
+                            return Err("EINVALIDCOMMAND: unexpected executable target".into());
+                        }
+                        let project = PackageJson::load(root)
+                            .map(|p| p.content)
+                            .unwrap_or_default();
+                        opts.args = tail.to_vec();
+                        return modpkg_run_script::node_bin(&opts, &project, &script)
+                            .map_err(|e| e.to_string());
+                    }
                     target = Some(shim);
                     break;
                 }

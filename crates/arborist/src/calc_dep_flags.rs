@@ -23,7 +23,7 @@ impl Flags {
             || self.dev_optional && omit.dev && omit.optional
     }
 
-    const RESET: Self = Self {
+    pub(crate) const RESET: Self = Self {
         dev: true,
         optional: true,
         dev_optional: true,

@@ -280,3 +280,24 @@ fn suppress_interpolated_cli_and_derived_paths() {
         assert!(!String::from_utf8_lossy(&output.stderr).contains("sensitive-value"));
     }
 }
+
+#[test]
+fn redacted_proxy_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let plain = "https://proxy.example.invalid/";
+    ok(root, &["set", "proxy", plain]);
+    assert_eq!(ok(root, &["get", "proxy"]).trim(), plain);
+    let proxy = "https://u:fixture-password@proxy.example.invalid/";
+    ok(root, &["set", "proxy", proxy]);
+    let out = invoke(root, &["get", "proxy"]);
+    assert!(!out.status.success());
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(error.contains("proxy option is protected"));
+    let list = ok(root, &["ls"]);
+    assert!(list.contains(r#"proxy = "https://u:***@proxy.example.invalid/""#));
+    let json = ok(root, &["ls", "--json"]);
+    for text in [list, error, json] {
+        assert!(!text.contains("fixture-password"));
+    }
+}

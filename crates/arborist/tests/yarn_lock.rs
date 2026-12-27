@@ -31,7 +31,8 @@ fn yarn_stuff() {
 
 #[test]
 fn invalid_data() {
-    let bad = YarnLock::parse("\nasdf@foo:\n  this !is not vlid\n            i mean\n").unwrap_err();
+    let bad =
+        YarnLock::parse("\nasdf@foo:\n  this !is not vlid\n            i mean\n").unwrap_err();
     assert_eq!(bad.line, 3);
     assert_eq!(bad.position, 11);
     assert_eq!(bad.content, "  this !is not vlid\n");

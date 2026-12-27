@@ -107,13 +107,14 @@ fn decorate_actual(
             resolved = Some(format!("file:{}", root.join(path).display()));
         }
         let integrity = meta["integrity"].as_str();
-        let matches = |field: &str, expected: Option<&str>| {
-            let installed = node.package[field]
-                .as_str()
-                .or_else(|| node.package[format!("_{field}")].as_str());
-            installed.zip(expected).is_none_or(|(a, b)| a == b)
-        };
-        if !matches("resolved", resolved.as_deref()) || !matches("integrity", integrity) {
+        let installed = node.package["resolved"]
+            .as_str()
+            .or_else(|| node.legacy_resolved());
+        let digest = node.package["integrity"]
+            .as_str()
+            .or_else(|| node.package["_integrity"].as_str());
+        let same_url = installed.zip(resolved.as_deref()).is_none_or(|(a, b)| a == b);
+        if !same_url || digest.zip(integrity).is_some_and(|(a, b)| a != b) {
             continue;
         }
         if let Some(url) = resolved {

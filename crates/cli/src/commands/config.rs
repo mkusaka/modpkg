@@ -4,6 +4,28 @@ mod editor;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
+/// Only display the public part of a simple password-bearing proxy URL.
+/// Query strings, paths and other private settings stay fully protected.
+fn masked_proxy(key: &str, value: &str) -> Option<String> {
+    if !matches!(key, "proxy" | "https-proxy") || value.chars().any(char::is_control) {
+        return None;
+    }
+    let mut url = url::Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.password().is_none()
+        || url.username().is_empty()
+        || url.username().len() > 64
+        || !url.username().bytes().all(|c| c.is_ascii_alphanumeric())
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    url.set_password(Some("***")).ok()?;
+    Some(url.to_string())
+}
+
 fn is_private(key: &str, value: &str) -> bool {
     let name = key.rsplit(':').next().unwrap_or(key).to_ascii_lowercase();
     if key.starts_with('_')
@@ -302,7 +324,12 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
                 }
             } else {
                 let display = if private {
-                    "(protected)".to_owned()
+                    value
+                        .as_str()
+                        .filter(|_| effective == source && source == Source::User)
+                        .and_then(|s| masked_proxy(&key, s))
+                        .map(|s| Value::String(s).to_string())
+                        .unwrap_or_else(|| "(protected)".to_owned())
                 } else {
                     value.to_string()
                 };
@@ -378,7 +405,11 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         if !delete && !valid_option(key) {
             return Err("not a valid npm option".into());
         }
-        if !value.is_empty() && !key.starts_with("//") && is_private(key, value) {
+        if !value.is_empty()
+            && !key.starts_with("//")
+            && is_private(key, value)
+            && !(source == Source::User && masked_proxy(key, value).is_some())
+        {
             return Err("protected options require registry-scoped credentials".into());
         }
         changes.insert(key.to_owned(), value.to_owned());

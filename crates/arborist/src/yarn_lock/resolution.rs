@@ -12,7 +12,10 @@ pub struct Resolution {
 }
 
 fn registry_url(url: &str) -> String {
-    for base in ["https://registry.yarnpkg.com/", "http://registry.yarnpkg.com/"] {
+    for base in [
+        "https://registry.yarnpkg.com/",
+        "http://registry.yarnpkg.com/",
+    ] {
         if let Some(path) = url.strip_prefix(base) {
             return format!("https://registry.npmjs.org/{path}");
         }
@@ -133,7 +136,10 @@ impl YarnLock {
         pinned.spec = pin.into();
         let mut result = fetch(&pinned)?;
         if result["version"] != pin {
-            return Err(Error::new("ETARGET", "Unexpected version for yarn.lock pin"));
+            return Err(Error::new(
+                "ETARGET",
+                "Unexpected version for yarn.lock pin",
+            ));
         }
         if let Some(expected) = hint.integrity {
             let actual = result["integrity"]

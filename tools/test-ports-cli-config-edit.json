@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/commands/config.js", 543, "config redacted values", "tests/config.rs::redacted_proxy_values"],
+  ["cli", "test/lib/commands/config.js", 562, "config edit", "src/commands/config/editor.rs::edit_user_config"]
+]

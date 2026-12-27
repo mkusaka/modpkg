@@ -9,6 +9,17 @@ const HEADER: &str = "; mod: configuration options shown below with default valu
 const END: &str = "; mod: end of default values";
 
 pub(super) fn edit(cfg: &Config, source: Source) -> Result<(), String> {
+    edit_with(cfg, source, |_| {}, |command| {
+        command.status().map(|status| status.code().unwrap_or(1))
+    })
+}
+
+fn edit_with(
+    cfg: &Config,
+    source: Source,
+    mut input: impl FnMut(&str),
+    run: impl FnOnce(&mut Command) -> std::io::Result<i32>,
+) -> Result<(), String> {
     let file = cfg.path(source).ok_or("Missing config file path")?;
     let editor = matches!(
         cfg.source("editor"),
@@ -68,15 +79,47 @@ pub(super) fn edit(cfg: &Config, source: Source) -> Result<(), String> {
     tmp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
     tmp.persist(file).map_err(|e| e.error.to_string())?;
-    let status = Command::new(editor)
-        .arg(file)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err(format!(
-            "editor process exited with code: {}",
-            status.code().unwrap_or(1)
-        ));
+    input("start");
+    let result = run(Command::new(editor).arg(file));
+    input("end");
+    let code = result.map_err(|e| e.to_string())?;
+    if code != 0 {
+        return Err(format!("editor process exited with code: {code}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn edit_user_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir(&home).unwrap();
+        let file = home.join(".npmrc");
+        fs::write(&file, "foo=bar\nbar=baz").unwrap();
+        let env = [("HOME".into(), home.display().to_string())].into();
+        let cli = [("editor".into(), "vim".into())].into();
+        let cfg = Config::load_from(dir.path(), &env, &cli, None).unwrap();
+        let order = RefCell::new(Vec::new());
+        edit_with(
+            &cfg,
+            Source::User,
+            |event| order.borrow_mut().push(event.to_owned()),
+            |command| {
+                assert_eq!(command.get_program(), "vim");
+                assert!(command.get_args().eq([file.as_os_str()]));
+                order.borrow_mut().push("editor".into());
+                Ok(0)
+            },
+        )
+        .unwrap();
+        assert_eq!(order.into_inner(), ["start", "editor", "end"]);
+        let text = fs::read_to_string(file).unwrap();
+        assert!(text.contains("foo=bar\nbar=baz"));
+        assert!(text.contains("shown below with default values"));
+    }
 }
