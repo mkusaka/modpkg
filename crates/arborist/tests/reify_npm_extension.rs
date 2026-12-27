@@ -295,8 +295,8 @@ fn check_strategy_edges(transform: bool) {
             json!({"packageExtensions":{"foo@1":{"dependencies":{"bar":"^1.0.0"}}}})
         };
         let (tree, _) = install_with(arb, root, "cjs", pkg, !transform, false).unwrap();
-        let foo = tree.inventory.get("node_modules/foo").unwrap();
-        let edge = &foo.edges_out["bar"];
+        let parent = tree.inventory.get("node_modules/foo").unwrap();
+        let edge = &parent.edges_out["bar"];
         assert!(tree.edge_valid(edge), "{strategy}");
         let bar = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
         assert_eq!(bar.version.as_deref(), Some("1.2.3"), "{strategy}");
