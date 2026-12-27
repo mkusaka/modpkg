@@ -1,0 +1,7 @@
+[
+  ["cli", "test/lib/commands/link.js", 565, "strict bare link reviews with the project policy and passes owner paths", "src/commands/link/review.rs::strict_bare_link"],
+  ["cli", "test/lib/commands/link.js", 595, "strict bare link retains both spellings of a symlinked owner path", "src/commands/link/review.rs::symlinked_owner"],
+  ["cli", "test/lib/commands/link.js", 624, "link threads allowScripts policy through to arborist", "src/commands/link/review.rs::local_policy"],
+  ["cli", "test/lib/commands/link.js", 655, "link threads allowScripts policy to the global install", "src/commands/link/review.rs::global_policy"],
+  ["cli", "test/lib/commands/link.js", 686, "link runs the strict-allow-scripts preflight before the global install", "tests/link_review.rs::strict_review_before_global_changes"]
+]

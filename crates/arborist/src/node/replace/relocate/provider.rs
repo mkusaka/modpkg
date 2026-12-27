@@ -113,7 +113,8 @@ impl Tree {
             if dependency && next.target.is_none() {
                 continue;
             }
-            if child.target.is_some() || !self.links_in(loc).is_empty() || self.is_workspace(child) {
+            if child.target.is_some() || !self.links_in(loc).is_empty() || self.is_workspace(child)
+            {
                 return Err(Error::new("EINVALIDREPLACEMENT", loc));
             }
             edit.before.push(child.clone());

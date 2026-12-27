@@ -72,7 +72,10 @@ fn run(metadata: bool) -> Tree {
     assert!(flags["node_modules/dev"].dev);
     assert!(flags["node_modules/optional"].optional);
     assert!(node(&tree, PROD).edges_out["peer"].peer());
-    assert_eq!(node(&tree, PROD).edges_out["meta"].to.as_deref(), Some(META));
+    assert_eq!(
+        node(&tree, PROD).edges_out["meta"].to.as_deref(),
+        Some(META)
+    );
 
     assert_eq!(tree.reparent(META, "").unwrap(), TOP);
     assert_eq!(node(&tree, TOP).version(), "1.2.3");
@@ -86,7 +89,10 @@ fn run(metadata: bool) -> Tree {
     tree.reload_edges().unwrap();
     assert_eq!(tree.ancestry(META).nth(1).unwrap().location, PROD);
     assert_eq!(tree.ancestry(META).last().unwrap().location, "");
-    assert_eq!(node(&tree, PROD).edges_out["meta"].to.as_deref(), Some(META));
+    assert_eq!(
+        node(&tree, PROD).edges_out["meta"].to.as_deref(),
+        Some(META)
+    );
     assert_eq!(node(&tree, TOP).version(), "1.2.3");
 
     let old = tree.replace_with_child(TOP, META).unwrap();
@@ -94,7 +100,9 @@ fn run(metadata: bool) -> Tree {
     assert_eq!(old.version(), "1.2.3");
     assert!(tree.inventory.get(META).is_none());
     assert_eq!(node(&tree, TOP).version(), "2.3.4");
-    let moved = tree.link("node_modules/meta/node_modules/metameta").unwrap();
+    let moved = tree
+        .link("node_modules/meta/node_modules/metameta")
+        .unwrap();
     assert_eq!(moved.target().location, TOP);
     assert_eq!(moved.node().version(), "2.3.4");
     assert_eq!(node(&tree, PROD).edges_out["meta"].to.as_deref(), Some(TOP));

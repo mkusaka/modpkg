@@ -1,11 +1,11 @@
 //! npm/cli lib/utils/log-file.js. Retention never includes npm's own files.
 #[path = "log_stream.rs"]
 mod stream;
-pub use stream::LogStream;
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+pub use stream::LogStream;
 
 pub struct LogFiles<'a> {
     directory: &'a Path,

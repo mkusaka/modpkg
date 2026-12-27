@@ -225,3 +225,69 @@ fn global_workspace_selection() {
     );
     assert_eq!(version(&modules(root).join("example")), "1.0.0");
 }
+
+#[test]
+fn update_global_with_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let nm = modules(root);
+    let target = nm.parent().unwrap().join("target");
+    let link = nm.join("once");
+    let abbrev = nm.join("abbrev");
+    write_package(&target, &json!({"name":"once","version":"1.0.0-foo"}));
+    write_package(&abbrev, &json!({"name":"abbrev","version":"1.0.0"}));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../target", &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(r"..\target", &link).unwrap();
+
+    let out = run(
+        root,
+        &json!([{"name":"abbrev","version":"1.1.1"}]),
+        &["update"],
+        true,
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(version(&abbrev), "1.1.1");
+    assert!(link.is_symlink());
+    assert_eq!(link.canonicalize().unwrap(), target.canonicalize().unwrap());
+    assert_eq!(version(&link), "1.0.0-foo");
+}
+
+#[test]
+fn resolve_global_link_from_cwd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().join("lib/my-project");
+    let dep = tmp.path().join("linked-dep");
+    fs::create_dir_all(&cwd).unwrap();
+    write_package(&dep, &json!({"name":"linked-dep","version":"1.0.0"}));
+    let spec = "file:../../linked-dep";
+    let out = run(&cwd, &json!([]), &["install", spec], true);
+    assert!(out.status.success(), "{out:?}");
+    let link = modules(&cwd).join("linked-dep");
+    assert!(link.is_symlink());
+    let target = link.canonicalize().unwrap();
+    assert_eq!(target, dep.canonicalize().unwrap());
+    let resolved = modpkg_arborist::relpath::relpath(&cwd.canonicalize().unwrap(), &target);
+    assert_eq!(format!("file:{resolved}"), spec);
+    assert_eq!(version(&link), "1.0.0");
+}
+
+#[test]
+fn global_update_rejects_non_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    for spec in [
+        "once@1.4.0",
+        "once@next",
+        "once@^1.0.0",
+        "once@>=2.0.0",
+        "once@2",
+    ] {
+        let out = run(tmp.path(), &json!([]), &["update", spec], true);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("EUPDATEARGS"),
+            "{out:?}"
+        );
+    }
+}

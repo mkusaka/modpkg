@@ -23,7 +23,12 @@ fn package(path: &Path, name: &str, bin: Value, scripts: Value) {
 fn fixture(bin: Value, scripts: Value) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir(tmp.path().join("bin")).unwrap();
-    package(&tmp.path().join("lib/node_modules/foo"), "foo", bin, scripts);
+    package(
+        &tmp.path().join("lib/node_modules/foo"),
+        "foo",
+        bin,
+        scripts,
+    );
     tmp
 }
 

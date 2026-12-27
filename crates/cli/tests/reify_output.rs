@@ -299,3 +299,45 @@ fn non_silent_audit() {
     let output = output::vulnerability_count(&audit).unwrap();
     assert!(output.ends_with("Run `mod audit` for details."));
 }
+
+fn install_audit_error(failed: bool) {
+    use modpkg_cli::audit_error::{Body, Failure, handle};
+
+    // As in mockNpm, a completed install has its own successful audit output.
+    // A later utility call must not rewrite or duplicate it.
+    let metadata = json!({"vulnerabilities":{"total":0}});
+    let summary = output::summary(0, 0, 0, 0, 42);
+    let count = output::vulnerability_count(&metadata).unwrap();
+    let mut stdout = format!("{summary}\n{count}");
+    let original = stdout.clone();
+    let headers = json!({"head":["ers"]});
+    let failure = Failure {
+        message: "message",
+        method: "POST",
+        uri: "https://example.com/not/a/registry",
+        headers: &headers,
+        status_code: "420",
+        body: Body::Bytes(b"body"),
+    };
+    let result = handle(
+        "install",
+        failed.then_some(&failure),
+        false,
+        |_, _| panic!("unexpected audit warning"),
+        |text| stdout.push_str(text),
+    );
+    assert_eq!(result, Ok(failed));
+    assert_eq!(stdout, original);
+    assert!(stdout.contains("up to date"));
+    assert!(stdout.contains("found 0 vulnerabilities"));
+}
+
+#[test]
+fn install_without_error() {
+    install_audit_error(false);
+}
+
+#[test]
+fn install_with_error() {
+    install_audit_error(true);
+}

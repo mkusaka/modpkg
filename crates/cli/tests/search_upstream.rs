@@ -158,7 +158,13 @@ fn registry_failure_preserves_status_without_response_body() {
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
         .env("NO_PROXY", "*")
-        .args(["search", "foo", "--registry", &endpoint, "--fetch-retries=0"])
+        .args([
+            "search",
+            "foo",
+            "--registry",
+            &endpoint,
+            "--fetch-retries=0",
+        ])
         .output()
         .unwrap();
     assert!(!result.status.success(), "{result:?}");

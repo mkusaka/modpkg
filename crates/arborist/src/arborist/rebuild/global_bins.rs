@@ -61,7 +61,8 @@ impl GlobalBins {
                         if cfg!(unix)
                             && meta.is_symlink()
                             && file.canonicalize().is_ok_and(|target| {
-                                path.canonicalize().is_ok_and(|root| target.starts_with(root))
+                                path.canonicalize()
+                                    .is_ok_and(|root| target.starts_with(root))
                             })
                         {
                             continue;

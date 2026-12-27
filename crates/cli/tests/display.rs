@@ -231,7 +231,10 @@ fn cleaned_values() {
         ("hello\x1b[mworld", "hello\x1b[mworld"),
         ("hello\x1b[2Aworld", "hello^[[2Aworld"),
         ("hello\u{9b}[2Aworld", "hello^[[2Aworld"),
-        ("hello\u{9d}echo goodbye\u{9c}world", "hello^]echo goodbye^\\world"),
+        (
+            "hello\u{9d}echo goodbye\u{9c}world",
+            "hello^]echo goodbye^\\world",
+        ),
         ("hello\u{c2}\u{9b}world", "hello\u{c2}^[world"),
     ] {
         d.standard(input).unwrap();
@@ -244,7 +247,10 @@ fn cleaned_values() {
         (f64::NAN.to_string(), "NaN"),
         (inspect(Some(&json!(true))), "true"),
         (inspect(None), "undefined"),
-        (inspect(Some(&json!({"test":"object"}))), "{ test: 'object' }"),
+        (
+            inspect(Some(&json!({"test":"object"}))),
+            "{ test: 'object' }",
+        ),
         (
             inspect(Some(&json!({"custom":"rend\x00ering"}))),
             "{ custom: 'rend\\x00ering' }",

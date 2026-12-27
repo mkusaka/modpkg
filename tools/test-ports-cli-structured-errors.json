@@ -1,0 +1,72 @@
+[
+  [
+    "cli",
+    "test/lib/utils/error-message.js",
+    47,
+    "just simple messages",
+    "tests/error_report.rs::simple_messages"
+  ],
+  [
+    "cli",
+    "test/lib/utils/error-message.js",
+    106,
+    "bad engine without config loaded",
+    "tests/error_report.rs::engine_before_config"
+  ],
+  [
+    "cli",
+    "test/lib/utils/error-message.js",
+    152,
+    "default message",
+    "tests/error_report.rs::default_message"
+  ],
+  [
+    "cli",
+    "test/lib/utils/error-message.js",
+    165,
+    "args are cleaned",
+    "tests/error_report.rs::sanitized_arguments"
+  ],
+  [
+    "cli",
+    "test/lib/utils/error-message.js",
+    284,
+    "one-time pass webauth challenge",
+    "tests/error_report.rs::webauth_challenge"
+  ],
+  [
+    "cli",
+    "test/lib/utils/error-message.js",
+    418,
+    "explain ERESOLVE errors",
+    "tests/error_report.rs::resolution_report"
+  ],
+  [
+    "cli",
+    "test/lib/utils/audit-error.js",
+    31,
+    "no error, not audit command",
+    "tests/reify_output.rs::install_without_error"
+  ],
+  [
+    "cli",
+    "test/lib/utils/audit-error.js",
+    42,
+    "error, not audit command",
+    "tests/reify_output.rs::install_with_error"
+  ],
+  [
+    "cli",
+    "test/lib/utils/audit-error.js",
+    64,
+    "error, audit command, not json",
+    "tests/audit_error.rs::body_text"
+  ],
+  [
+    "cli",
+    "test/lib/utils/audit-error.js",
+    86,
+    "error, audit command, json",
+    "tests/audit_error.rs::body_json"
+  ]
+]

@@ -1,0 +1,30 @@
+[
+  [
+    "arborist",
+    "test/arborist/build-ideal-tree.js",
+    1346,
+    "resolve links in global mode",
+    "cli:tests/ideal_global.rs::resolve_global_link_from_cwd"
+  ],
+  [
+    "arborist",
+    "test/arborist/build-ideal-tree.js",
+    2424,
+    "update global",
+    "tests/global_requests.rs::update_global"
+  ],
+  [
+    "arborist",
+    "test/arborist/build-ideal-tree.js",
+    2981,
+    "cannot do workspaces in global mode",
+    "tests/global_requests.rs::reject_global_workspaces"
+  ],
+  [
+    "arborist",
+    "test/arborist/build-ideal-tree.js",
+    3484,
+    "update a global space that contains a link",
+    "cli:tests/ideal_global.rs::update_global_with_link"
+  ]
+]

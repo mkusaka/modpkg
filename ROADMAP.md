@@ -296,13 +296,22 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 4,184 of 4,730, leaving 546 unmapped.
+literal count is 4,203 of 4,730, leaving 527 unmapped.
 195 dynamic sites have 2,338 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 27 exercise direct assertions,
 4 are helpers and 1 awaits review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
+
+Some ports cover library behavior before CLI integration. The notification
+renderer has no startup network hook. Signal delivery is tested through the
+event adapter, with process registration and rollback wiring still open.
+Structured error reports do not yet drive every exit path. Global update
+planning supports nested repairs in the Arborist API, while the CLI still
+updates selected top-level packages. Link preflight covers existing sources,
+not installation of missing registry packages. The Emacs viewer uses an
+escaped Lisp string and the upstream literal spelling remains unmapped.
 
 The inventory workflow separately validates 26 CycloneDX and 16 SPDX
 snapshots against the pinned schemas. The Rust tests preserve the native

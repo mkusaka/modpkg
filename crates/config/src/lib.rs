@@ -399,10 +399,10 @@ impl Config {
                 && !global_flag
                 && local_package);
         if matches!(self.source("audit"), None | Some(Source::Default)) {
-            self.layers.entry(Source::Default).or_default().insert(
-                "audit".into(),
-                vec![(project && !global).to_string()],
-            );
+            self.layers
+                .entry(Source::Default)
+                .or_default()
+                .insert("audit".into(), vec![(project && !global).to_string()]);
         } else if global && self.get("audit") == Some("true") {
             warn("config includes both --global and --audit, which is currently unsupported.");
         }

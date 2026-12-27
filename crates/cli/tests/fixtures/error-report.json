@@ -1,0 +1,357 @@
+{
+  "ENOAUDIT": {
+    "detail": [],
+    "summary": [
+      [
+        "audit",
+        "foo"
+      ]
+    ]
+  },
+  "ENOTFOUND": {
+    "detail": [
+      [
+        "network",
+        "This is a problem related to network connectivity.\nIn most cases you are behind a proxy or have bad network settings.\n\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'"
+      ]
+    ],
+    "summary": [
+      [
+        "network",
+        "foo"
+      ]
+    ]
+  },
+  "ETIMEDOUT": {
+    "detail": [
+      [
+        "network",
+        "This is a problem related to network connectivity.\nIn most cases you are behind a proxy or have bad network settings.\n\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'"
+      ]
+    ],
+    "summary": [
+      [
+        "network",
+        "foo"
+      ]
+    ]
+  },
+  "EAI_FAIL": {
+    "detail": [
+      [
+        "network",
+        "This is a problem related to network connectivity.\nIn most cases you are behind a proxy or have bad network settings.\n\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'"
+      ]
+    ],
+    "summary": [
+      [
+        "network",
+        "foo"
+      ]
+    ]
+  },
+  "EBADENGINE": {
+    "detail": [
+      [
+        "notsup",
+        "Not compatible with your version of node/npm: some@package\nRequired: undefined\nActual:   {\"node\":\"123.456.789-node\",\"npm\":\"123.456.789-npm\"}"
+      ]
+    ],
+    "summary": [
+      [
+        "engine",
+        "foo"
+      ],
+      [
+        "engine",
+        "Not compatible with your version of node/npm: some@package"
+      ]
+    ]
+  },
+  "ENOSPC": {
+    "detail": [
+      [
+        "nospc",
+        "There appears to be insufficient space on your system to finish.\nClear up some disk space and try again."
+      ]
+    ],
+    "summary": [
+      [
+        "nospc",
+        "foo"
+      ]
+    ]
+  },
+  "EROFS": {
+    "detail": [
+      [
+        "rofs",
+        "Often virtualized file systems, or other file systems that don't support symlinks, give this error."
+      ]
+    ],
+    "summary": [
+      [
+        "rofs",
+        "foo"
+      ]
+    ]
+  },
+  "ENOENT": {
+    "detail": [
+      [
+        "enoent",
+        "This is related to npm not being able to find a file.\n\nCheck if the file '/some/file' is present."
+      ]
+    ],
+    "summary": [
+      [
+        "enoent",
+        "foo"
+      ]
+    ]
+  },
+  "EMISSINGARG": {
+    "detail": [
+      [
+        "typeerror",
+        "This is an error with npm itself. Please report this error at:\nhttps://github.com/npm/cli/issues"
+      ]
+    ],
+    "summary": [
+      [
+        "typeerror",
+        "dummy stack trace"
+      ]
+    ]
+  },
+  "EUNKNOWNTYPE": {
+    "detail": [
+      [
+        "typeerror",
+        "This is an error with npm itself. Please report this error at:\nhttps://github.com/npm/cli/issues"
+      ]
+    ],
+    "summary": [
+      [
+        "typeerror",
+        "dummy stack trace"
+      ]
+    ]
+  },
+  "EINVALIDTYPE": {
+    "detail": [
+      [
+        "typeerror",
+        "This is an error with npm itself. Please report this error at:\nhttps://github.com/npm/cli/issues"
+      ]
+    ],
+    "summary": [
+      [
+        "typeerror",
+        "dummy stack trace"
+      ]
+    ]
+  },
+  "ENOLOCK": {
+    "detail": [
+      [
+        "audit",
+        "Try creating one first with: npm i --package-lock-only"
+      ],
+      [
+        "audit",
+        "Original error: foo"
+      ]
+    ],
+    "summary": [
+      [
+        "audit",
+        "This command requires an existing lockfile."
+      ]
+    ]
+  },
+  "ETOOMANYARGS": {
+    "detail": [
+      [
+        "typeerror",
+        "This is an error with npm itself. Please report this error at:\nhttps://github.com/npm/cli/issues"
+      ]
+    ],
+    "summary": [
+      [
+        "typeerror",
+        "dummy stack trace"
+      ]
+    ]
+  },
+  "ETARGET": {
+    "detail": [
+      [
+        "notarget",
+        "In most cases you or one of your dependencies are requesting a package version that doesn't exist."
+      ]
+    ],
+    "summary": [
+      [
+        "notarget",
+        "foo"
+      ]
+    ]
+  },
+  "E403": {
+    "detail": [
+      [
+        "403",
+        "In most cases, you or one of your dependencies are requesting a package version that is forbidden by your security policy, or on a server you do not have access to."
+      ]
+    ],
+    "summary": [
+      [
+        "403",
+        "foo"
+      ]
+    ]
+  },
+  "ERR_SOCKET_TIMEOUT": {
+    "detail": [
+      [
+        "network",
+        "This is a problem related to network connectivity.\nIn most cases you are behind a proxy or have bad network settings.\n\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'"
+      ]
+    ],
+    "summary": [
+      [
+        "network",
+        "foo"
+      ]
+    ]
+  },
+  "ECONNREFUSED": {
+    "detail": [
+      [
+        "",
+        "\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'"
+      ]
+    ],
+    "summary": [
+      [
+        "",
+        {
+          "message": "foo",
+          "code": "ECONNREFUSED",
+          "file": "/some/file",
+          "path": "/some/path",
+          "pkgid": "some@package"
+        }
+      ]
+    ]
+  },
+  "ENOGIT": {
+    "detail": [
+      [
+        "",
+        "\nFailed using git.\nPlease check if you have git installed and in your PATH."
+      ]
+    ],
+    "summary": [
+      [
+        "",
+        "foo"
+      ]
+    ]
+  },
+  "EPUBLISHCONFLICT": {
+    "detail": [
+      [
+        "publish fail",
+        "Update the 'version' field in package.json and try again."
+      ],
+      [
+        "publish fail",
+        ""
+      ],
+      [
+        "publish fail",
+        "To automatically increment version numbers, see:"
+      ],
+      [
+        "publish fail",
+        "  npm help version"
+      ]
+    ],
+    "summary": [
+      [
+        "publish fail",
+        "Cannot publish over existing version."
+      ]
+    ]
+  },
+  "EISGIT": {
+    "detail": [
+      [
+        "git",
+        "Refusing to remove it. Update manually, or move it out of the way first."
+      ]
+    ],
+    "summary": [
+      [
+        "git",
+        "foo"
+      ],
+      [
+        "git",
+        "  /some/path"
+      ]
+    ]
+  },
+  "EEXIST": {
+    "detail": [
+      [
+        "",
+        "Remove the existing file and try again, or run npm"
+      ],
+      [
+        "",
+        "with --force to overwrite files recklessly."
+      ]
+    ],
+    "summary": [
+      [
+        "",
+        "foo"
+      ],
+      [
+        "",
+        "File exists: /some/path"
+      ]
+    ]
+  },
+  "ENEEDAUTH": {
+    "detail": [
+      [
+        "need auth",
+        "You need to authorize this machine using `npm login`"
+      ]
+    ],
+    "summary": [
+      [
+        "need auth",
+        "foo"
+      ]
+    ]
+  },
+  "ECONNRESET": {
+    "detail": [
+      [
+        "network",
+        "This is a problem related to network connectivity.\nIn most cases you are behind a proxy or have bad network settings.\n\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'"
+      ]
+    ],
+    "summary": [
+      [
+        "network",
+        "foo"
+      ]
+    ]
+  }
+}

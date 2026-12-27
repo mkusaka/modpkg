@@ -1,7 +1,7 @@
 //! The global strategy keeps dependencies inside each installed package.
 //! Stage a complete isolated project before moving a package into the prefix.
 mod builtin;
-use modpkg_arborist::{Arborist, Error, InstallStrategy};
+use modpkg_arborist::{Arborist, Error};
 use modpkg_bin_links::{BinLinks, bin_target, get_paths};
 use modpkg_config::{Config, Source};
 use modpkg_npm_package_arg::{Kind, npa};
@@ -112,10 +112,9 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
     let root = json!({"private":true,"dependencies":{&name:request}});
     fs::write(dir.join("package.json"), root.to_string()).map_err(io_error)?;
     use crate::utils::resolve_allow_scripts::{Mode, policy};
-    let arb = Arborist::new(dir)
-        .with_global_scripts()
+    let arb = Arborist::new_global(dir, &[])
+        .map_err(|e| e.to_string())?
         .with_script_policy(policy(cfg, dir, Mode::Global)?)
-        .with_install_strategy(InstallStrategy::Shallow)
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
         if node.package["resolved"] == "file:source.tgz"

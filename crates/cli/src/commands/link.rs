@@ -1,4 +1,5 @@
 //! Local directory and existing global package branches of npm link.
+mod review;
 use modpkg_config::{Config, Source};
 use modpkg_package_json::PackageJson;
 use std::{
@@ -136,6 +137,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let mut prefix = None;
     let mut bins = cfg.get("bin-links") != Some("false");
     let mut dry = cfg.get("dry-run") == Some("true");
+    let mut strict = cfg.get("strict-allow-scripts") == Some("true");
+    let mut ignore = cfg.get("ignore-scripts") == Some("true");
+    let mut allow_all = false;
     let mut specs = vec![];
     let mut it = selected.args.iter();
     while let Some(arg) = it.next() {
@@ -145,7 +149,13 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             "--no-bin-links" => bins = false,
             "--dry-run" | "--dry-run=true" => dry = true,
             "--no-dry-run" | "--dry-run=false" => dry = false,
-            "--ignore-scripts" | "--offline" => {}
+            "--ignore-scripts" | "--ignore-scripts=true" => ignore = true,
+            "--no-ignore-scripts" | "--ignore-scripts=false" => ignore = false,
+            "--strict-allow-scripts" | "--strict-allow-scripts=true" => strict = true,
+            "--no-strict-allow-scripts" | "--strict-allow-scripts=false" => strict = false,
+            "--dangerously-allow-all-scripts" => allow_all = true,
+            "--no-dangerously-allow-all-scripts" => allow_all = false,
+            "--offline" => {}
             "--global" | "-g" | "--global=true" => is_global = true,
             "--local" | "--no-global" | "--global=false" => is_global = false,
             "--save" | "--save=true" | "-S" => save = true,
@@ -197,8 +207,19 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     if register && (prefix.is_symlink() || base.is_symlink()) {
         return Err("EINVALIDLOCATION: symlink prefix".into());
     }
+    let review = review::Review::new(
+        &cfg,
+        project,
+        &base,
+        &selected.targets,
+        specs.is_empty(),
+        strict && !ignore && !allow_all,
+    )?;
     let mut linked = vec![];
     if specs.is_empty() {
+        for (_, dir) in &selected.targets {
+            review.check(dir, true)?;
+        }
         for (_, dir) in &selected.targets {
             linked.push(place(dir, &global, true, bins, dry)?);
         }
@@ -225,6 +246,10 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 }
                 path
             };
+            if is_path {
+                review.check(&source, true)?;
+            }
+            review.check(&source, false)?;
             let name = place(&source, &local, false, bins, true)?;
             if is_path {
                 place(&source, &global, true, bins, true)?;

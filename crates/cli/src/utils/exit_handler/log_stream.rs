@@ -69,7 +69,8 @@ impl<'a> LogStream<'a> {
             let path = self.files[0].display().to_string();
             self.log("verbose", "logfile", &path)?;
         }
-        self.logs.clean(max, |path| fs::remove_file(path), |_, _| {});
+        self.logs
+            .clean(max, |path| fs::remove_file(path), |_, _| {});
         self.log("silly", "logfile", "done cleaning log files")
     }
 

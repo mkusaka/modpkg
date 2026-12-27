@@ -154,3 +154,92 @@ impl Arborist {
         Ok(Some(actual))
     }
 }
+
+impl Arborist {
+    /// Global installs model the prefix as a synthetic project. Never import
+    /// its workspace selection or use its yarn.lock to choose versions.
+    pub fn new_global(
+        path: impl AsRef<std::path::Path>,
+        workspaces: &[String],
+    ) -> Result<Self, Error> {
+        if !workspaces.is_empty() {
+            return Err(Error::new(
+                "EUSAGE",
+                "Cannot operate on workspaces in global mode",
+            ));
+        }
+        Ok(Self::new(path)
+            .with_install_strategy(crate::InstallStrategy::Shallow)
+            .with_yarn_hints(false)
+            .with_global_scripts())
+    }
+
+    /// Plan registry updates from the actual global tree without writing to
+    /// the prefix. Only direct children can be explicitly updated. A named
+    /// update reuses valid nested versions but still repairs invalid edges.
+    pub fn build_global_update(
+        &self,
+        names: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        for name in names {
+            let spec = npa(name, &self.path).map_err(|e| Error::new(e.code, e.message))?;
+            if spec.name.as_ref() != Some(name) {
+                let hint = spec.name.as_deref().unwrap_or("<pkg>");
+                return Err(Error::new(
+                    "EUPDATEARGS",
+                    format!("Update arguments must only contain package names: {hint}"),
+                ));
+            }
+        }
+
+        let mut root = json!({"dependencies":{}});
+        let mut updates = Vec::new();
+        let actual = match self.path.canonicalize() {
+            Ok(path) => Some(self.scan_actual(&path, false, None)?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(Error::new("EIO", e.to_string())),
+        };
+        if let Some(tree) = &actual {
+            for (location, node) in tree.inventory.iter() {
+                let top = format!("node_modules/{}", node.name);
+                if location != top || !node.errors.is_empty() {
+                    continue;
+                }
+                if let Some(target) = &node.target {
+                    root["dependencies"][&node.name] = format!("file:{target}").into();
+                } else {
+                    root["dependencies"][&node.name] = "*".into();
+                    if names.contains(&node.name) {
+                        updates.push(node.name.clone());
+                    }
+                }
+            }
+        }
+
+        let arb = Self::new_global(&self.path, &[])?
+            .with_locked_directories(actual.as_ref())
+            .with_legacy_peer_deps(self.legacy_peer_deps)
+            .with_strict_peer_deps(self.strict_peer_deps)
+            .with_force_peer_deps(self.force_peer_deps)
+            .with_prefer_dedupe(self.prefer_dedupe);
+        let seed = actual.as_ref().filter(|_| !names.is_empty());
+        arb.build_ideal_tree_at(root, seed, &updates, fetch)
+    }
+}
+
+#[cfg(test)]
+mod global_tests {
+    use super::*;
+    use crate::InstallStrategy::{Hoisted, Shallow};
+
+    #[test]
+    fn global_install_strategy() {
+        let global = Arborist::new_global(".", &[]).unwrap();
+        assert_eq!(global.install_strategy, Shallow);
+        let local = Arborist::new(".");
+        assert_eq!(local.install_strategy, Hoisted);
+        let explicit = local.with_install_strategy(Hoisted);
+        assert_eq!(explicit.install_strategy, Hoisted);
+    }
+}
