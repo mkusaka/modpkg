@@ -5,6 +5,7 @@ pub mod case_insensitive_map;
 pub mod consistent_resolve;
 mod diff;
 pub mod edge;
+mod from_path;
 pub mod install_scripts;
 pub mod inventory;
 pub mod node;
@@ -12,6 +13,8 @@ pub mod npm_extension;
 pub mod package_extensions;
 pub mod query_selector_all;
 pub mod registry_resolved;
+pub mod relpath;
+pub mod retire_path;
 pub mod script_allowed;
 pub mod shrinkwrap;
 

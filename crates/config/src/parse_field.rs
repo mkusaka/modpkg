@@ -15,17 +15,10 @@ pub(crate) fn parse_field(
         "cafile" if value.is_empty() => value,
         "userconfig" | "globalconfig" | "prefix" | "cache" | "cafile" | "logs-dir"
         | "init-module" | "init.module" | "global-ignore-file" | "extension-file"
-        | "provenance-file" => {
-            let path = if let Some(v) = value
-                .strip_prefix("~/")
-                .or_else(|| value.strip_prefix("~\\").filter(|_| cfg!(windows)))
-            {
-                home.join(v)
-            } else {
-                cwd.join(value)
-            };
-            path.to_string_lossy().into_owned()
-        }
+        | "provenance-file" => crate::type_defs::resolve_path(&value, home, cwd)
+            .to_string_lossy()
+            .into_owned(),
+        "init-version" | "init.version" => modpkg_node_semver::valid(&value).unwrap_or(value),
         "offline" | "prefer-offline" | "prefer-online" | "ignore-scripts" | "audit" | "fund"
         | "global"
             if value.is_empty() =>

@@ -187,6 +187,13 @@ impl FileFetcher {
         cache: &Path,
         options: &FileOptions<'_>,
     ) -> Result<Self, String> {
+        let fallback;
+        let cache = if cache.as_os_str().is_empty() {
+            fallback = crate::cache_dir::cache_dir();
+            &fallback.cacache
+        } else {
+            cache
+        };
         Self::open_with_reader(root, raw, cache, options, |path| fs::read(path))
     }
 

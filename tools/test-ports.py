@@ -121,11 +121,25 @@ def mappings():
     return ports
 
 
+def top_level_mappings():
+    reviews = {}
+    for row in json.loads((tools / "top-level-ports.json").read_text()):
+        key = (row["crate"], row["file"])
+        kind = "assertions" if row["rust"] else "helper"
+        if key in reviews or row["kind"] != kind:
+            raise ValueError(f"Invalid top-level review: {key}")
+        for target in row["rust"]:
+            validate_target(row["crate"], target)
+        reviews[key] = row
+    return reviews
+
+
 rows = json.loads(subprocess.check_output(
     [sys.executable, tools / "porting.py", "--json", "--upstream", args.upstream]))
 files = json.loads(subprocess.check_output(
     ["node", "--expose-internals", tools / "test-ports.cjs"],
     input=json.dumps([source for row in rows for source in sources(row)]).encode()))
+top_level = top_level_mappings()
 ports = mappings()
 dynamic = dynamic_mappings()
 reviewed_groups = reviewed_cases = 0
@@ -135,6 +149,9 @@ for file in files:
     counts = summary.setdefault(crate, dict(suites=0, dynamic=0, mapped=0, unmapped=0, no_sites=0))
     if not file["records"]:
         counts["no_sites"] += 1
+        review = top_level.pop((crate, file["file"]), None)
+        if review:
+            file["top_level"] = review
     for record in file["records"]:
         key = (crate, file["file"], record["line"], record["name"])
         if record["suite"]:
@@ -153,6 +170,8 @@ for file in files:
             status = "unmapped"
         record["status"] = status
         counts[status] += 1
+if top_level:
+    raise ValueError(f"Stale top-level mappings: {list(top_level)}")
 if dynamic:
     raise ValueError(f"Stale dynamic mappings: {list(dynamic)}")
 if ports:
@@ -160,6 +179,8 @@ if ports:
 total = {k: sum(row[k] for row in summary.values()) for k in next(iter(summary.values()))}
 if args.pending:
     for file in files:
+        if "top_level" in file:
+            continue
         for record in file["records"] or [dict(status="no_sites")]:
             if record["status"] not in ("unmapped", "dynamic", "no_sites") or "cases" in record:
                 continue
@@ -171,5 +192,8 @@ elif args.json:
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
+    for kind in ("assertions", "helper"):
+        count = sum(f.get("top_level", {}).get("kind") == kind for f in files)
+        print(f"Reviewed top-level {kind} files: {count}")
     for crate, counts in [*summary.items(), ("TOTAL", total)]:
         print(f"{crate:28}", *(f"{n:9}" for n in counts.values()))

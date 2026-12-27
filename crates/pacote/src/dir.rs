@@ -34,6 +34,29 @@ pub struct TarCreateOptions<'a> {
     pub mtime: u64,
 }
 
+/// Match the declared bin after stripping one tar root.
+pub fn is_package_bin(package: &Value, path: &str) -> bool {
+    let relative = path
+        .split_once('/')
+        .filter(|(prefix, _)| !prefix.contains('\\'))
+        .map_or(path, |(_, rest)| rest);
+    match &package["bin"] {
+        Value::String(bin) => bin == relative,
+        Value::Object(bins) => bins.values().any(|bin| bin.as_str() == Some(relative)),
+        _ => false,
+    }
+}
+
+impl TarCreateOptions<'_> {
+    /// Packlist selects the entries. The tar filter adds executable bits.
+    pub fn filter(&self, manifest: &Value, path: &str, mode: &mut u32) -> bool {
+        if is_package_bin(manifest, path) {
+            *mode |= 0o111;
+        }
+        true
+    }
+}
+
 pub struct DirFetcher<'a> {
     root: PathBuf,
     package: Value,
@@ -124,7 +147,6 @@ impl<'a> DirFetcher<'a> {
             Vec::new(),
             Compression::new(tar_options.gzip_level),
         ));
-        let bins = self.package["bin"].as_object();
         let mut total = 0u64;
         for path in files {
             if path.contains(['\\', ':'])
@@ -155,18 +177,15 @@ impl<'a> DirFetcher<'a> {
                 use std::os::unix::fs::PermissionsExt;
                 mode |= meta.permissions().mode() & 0o111;
             }
-            if bins.is_some_and(|bins| bins.values().any(|bin| bin.as_str() == Some(&path))) {
-                mode |= 0o111;
+            let entry = format!("{}{path}", tar_options.prefix);
+            if !tar_options.filter(&self.package, &entry, &mut mode) {
+                continue;
             }
             let mut header = Header::new_ustar();
             header.set_mode(mode);
             header.set_mtime(tar_options.mtime);
             header.set_size(data.len() as u64);
-            tar.append_data(
-                &mut header,
-                format!("{}{path}", tar_options.prefix),
-                data.as_slice(),
-            )?;
+            tar.append_data(&mut header, entry, data.as_slice())?;
         }
         let bytes = tar.into_inner()?.finish()?;
         if let Some(sri) = opts.integrity {

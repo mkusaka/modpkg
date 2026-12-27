@@ -1,4 +1,5 @@
 //! ECMAScript WhiteSpace and LineTerminator from npm/node-semver/internal/constants.js.
+pub const SEMVER_SPEC_VERSION: &str = "2.0.0";
 pub const MAX_LENGTH: usize = 256;
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub fn whitespace(c: char) -> bool {

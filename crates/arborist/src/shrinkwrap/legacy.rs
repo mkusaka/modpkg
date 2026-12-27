@@ -561,3 +561,35 @@ impl Tree {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::archive_version;
+
+    // npm/cli workspaces/arborist/test/version-from-tgz.js.
+    #[test]
+    fn local_tarball_basenames() {
+        for path in ["asdf-foo-1.2.3.tgz", "/path/to/asdf-foo-1.2.3.tgz"] {
+            assert_eq!(
+                archive_version("asdf-foo", path),
+                Some(("asdf-foo".to_owned(), "1.2.3"))
+            );
+        }
+        for path in ["/path/to/x.tgz", "/path/to/x-a3wasf.tgz"] {
+            assert_eq!(archive_version("x", path), None);
+        }
+    }
+
+    #[test]
+    fn scoped_tarball_with_matching_slot() {
+        for url in [
+            "https://x.y/p/a/t/h/@asdf%2Ffoo/-/foo-1.2.3.tgz",
+            "https://x.y/p/a/t/h/@asdf/foo/-/foo-1.2.3.tgz",
+        ] {
+            assert_eq!(
+                archive_version("@asdf/foo", url),
+                Some(("@asdf/foo".to_owned(), "1.2.3"))
+            );
+        }
+    }
+}

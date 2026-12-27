@@ -5,7 +5,8 @@ use std::{fs, path::Path};
 
 #[test]
 fn scoped_and_unscoped_paths() {
-    for name in ["foo", "@foo/bar"] {
+    // Repeat both paths as in the upstream memoization check.
+    for name in ["foo", "@foo/bar", "foo", "@foo/bar"] {
         let path = Path::new("/path/to/node_modules").join(name);
         assert_eq!(
             get_node_modules(&path).unwrap(),

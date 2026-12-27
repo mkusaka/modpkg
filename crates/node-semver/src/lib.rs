@@ -1,4 +1,7 @@
 //! Native port of npm/node-semver. See LICENSE and package.metadata.upstream.
+/// The legacy preload entry point exports the same API.
+pub use crate as preload;
+pub use internal::constants::SEMVER_SPEC_VERSION;
 pub use internal::debug::debug;
 pub use internal::identifiers::{compare_identifiers, rcompare_identifiers};
 pub use internal::trim_comparator_whitespace::trim_comparator_whitespace;
@@ -14,12 +17,12 @@ pub mod classes {
     pub mod comparator;
     pub mod range;
     pub mod semver;
+
+    pub use comparator::Comparator;
+    pub use range::Range;
+    pub use semver::SemVer;
 }
-pub use classes::{
-    comparator::Comparator,
-    range::{Range, RangeInput},
-    semver::SemVer,
-};
+pub use classes::{Comparator, Range, SemVer, range::RangeInput};
 pub mod functions;
 pub mod ranges;
 pub use functions::*;

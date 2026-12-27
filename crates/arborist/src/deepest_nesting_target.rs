@@ -7,7 +7,7 @@ impl Tree {
         loop {
             let target = self.inventory.get(location)?;
             if location.is_empty()
-                || location.starts_with("../")
+                || (location.starts_with("../") && target.is_top())
                 || !target.edges_out.get(name).is_some_and(Edge::peer)
             {
                 return Some(target);

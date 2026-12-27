@@ -1,0 +1,185 @@
+[
+  {
+    "crate": "arborist",
+    "file": "test/deepest-nesting-target.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/deepest_nesting_target.rs::peer_consumers_and_link_targets"
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/from-path.js",
+    "kind": "assertions",
+    "rust": [
+      "src/from_path.rs::resolution_bases",
+      "src/from_path.rs::override_roots"
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/gather-dep-set.js",
+    "kind": "assertions",
+    "rust": [
+      "src/gather_dep_set.rs::dependency_closures"
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/relpath.js",
+    "kind": "assertions",
+    "rust": [
+      "src/relpath.rs::nested_path",
+      "src/relpath.rs::native_windows_separators"
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/optional-set.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/dep_flags.rs::optional_branch",
+      "tests/dep_flags.rs::inert_external_dependents"
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/retire-path.js",
+    "kind": "assertions",
+    "rust": [
+      "src/retire_path.rs::retired_sibling"
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/version-from-tgz.js",
+    "kind": "assertions",
+    "rust": [
+      "src/shrinkwrap/legacy.rs::local_tarball_basenames",
+      "src/shrinkwrap/legacy.rs::scoped_tarball_with_matching_slot",
+      "tests/legacy_sources.rs::migrate_registry_and_remote_versions",
+      "tests/legacy_sources.rs::do_not_guess_version_from_unknown_tarball"
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/get-node-modules.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/upstream.rs::scoped_and_unscoped_paths"
+    ]
+  },
+  {
+    "crate": "bin-links",
+    "file": "test/get-prefix.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/upstream.rs::scoped_and_unscoped_paths"
+    ]
+  },
+  {
+    "crate": "config",
+    "file": "test/type-defs.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/type_defs.rs::semver_and_path"
+    ]
+  },
+  {
+    "crate": "config",
+    "file": "test/env-replace.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/env_replace.rs::escape_and_replace"
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/classes/index.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/exports.rs::class_exports"
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/preload.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/exports.rs::preload_alias"
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/ranges/simplify.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/upstream.rs::simplified_ranges"
+    ]
+  },
+  {
+    "crate": "npm-package-arg",
+    "file": "test/invalid-url.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/upstream.rs::invalid_url"
+    ]
+  },
+  {
+    "crate": "npm-packlist",
+    "file": "test/sorting.js",
+    "kind": "assertions",
+    "rust": [
+      "src/lib.rs::sorting"
+    ]
+  },
+  {
+    "crate": "npm-packlist",
+    "file": "test/utils/bin.js",
+    "kind": "helper",
+    "rust": []
+  },
+  {
+    "crate": "npm-registry-fetch",
+    "file": "test/util/tnock.js",
+    "kind": "helper",
+    "rust": []
+  },
+  {
+    "crate": "pacote",
+    "file": "test/helpers/clean-snapshot.js",
+    "kind": "helper",
+    "rust": []
+  },
+  {
+    "crate": "pacote",
+    "file": "test/helpers/script-mode.js",
+    "kind": "helper",
+    "rust": []
+  },
+  {
+    "crate": "pacote",
+    "file": "test/util/is-package-bin.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/dir.rs::is_package_bin"
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/util/cache-dir.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/cache_dir.rs::cache_directories"
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/util/tar-create-options.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/dir.rs::tar_create_options",
+      "tests/dir.rs::make_bins_executable"
+    ]
+  }
+]

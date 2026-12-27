@@ -8,6 +8,7 @@ license = "ISC"
 [dependencies]
 base64 = "0.22"
 modpkg-map-workspaces = { path = "../map-workspaces" }
+modpkg-node-semver = { path = "../node-semver" }
 tempfile = "3"
 serde_json = "1"
 url = "2"

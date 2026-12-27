@@ -1,6 +1,6 @@
 //! Lockfile resolution formatting from @npmcli/arborist/lib/consistent-resolve.js.
 //! The result can contain URL userinfo and is not suitable for logging.
-use modpkg_npm_package_arg::{npa, relative, Kind};
+use modpkg_npm_package_arg::{npa, Kind};
 use serde_json::Value;
 use std::path::Path;
 
@@ -19,12 +19,7 @@ pub fn consistent_resolve(
         if let Some(base) = to.filter(|_| rel_paths) {
             let base = std::path::absolute(base).ok()?;
             let file = Path::new(&path);
-            let rel = if base.components().next() == file.components().next() {
-                relative(&base, file)
-            } else {
-                file.to_owned()
-            };
-            let text = rel.to_string_lossy().replace('\\', "/");
+            let text = crate::relpath::relpath(&base, file);
             return Some(format!("file:{text}"));
         }
         return Some(format!("file:{path}"));

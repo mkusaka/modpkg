@@ -180,6 +180,18 @@ fn propagates_archive_read_failure() {
 }
 
 #[test]
+fn is_package_bin() {
+    use modpkg_pacote::dir::is_package_bin as matches_bin;
+    let string = json!({"bin":"foo"});
+    let object = json!({"bin":{"bar":"foo"}});
+    assert!(matches_bin(&string, "package/foo"));
+    assert!(matches_bin(&object, "package/foo"));
+    assert!(!matches_bin(&Value::Null, "anything"));
+    assert!(!matches_bin(&string, "package/bar"));
+    assert!(!matches_bin(&object, "package/bar"));
+}
+
+#[test]
 fn tar_create_options() {
     let tar = DirFetcher::tar_create_options(Path::new("/home/foo"));
     assert_eq!(tar.cwd, Path::new("/home/foo"));
@@ -187,6 +199,18 @@ fn tar_create_options() {
     assert!(tar.portable);
     assert_eq!(tar.gzip_level, 9);
     assert_eq!(tar.mtime, 499_162_500);
+    let mut mode = 0o644;
+    assert!(tar.filter(&json!({"_resolved":"/home/foo"}), "foo", &mut mode));
+    assert_eq!(mode, 0o644);
+    let with_bins = DirFetcher::tar_create_options(Path::new("/foo"));
+    let manifest = json!({"bin":{"a":"index.js"},"_resolved":"/foo"});
+    let accepted = with_bins.filter(&manifest, "index.js", &mut mode);
+    assert_eq!(mode, 0o755);
+    assert!(accepted);
+    let nested = json!({"bin":"bin/cli.js"});
+    let mut nested_mode = 0o600;
+    assert!(tar.filter(&nested, "package/bin/cli.js", &mut nested_mode));
+    assert_eq!(nested_mode, 0o711);
 }
 
 #[test]
@@ -210,7 +234,7 @@ fn make_bins_executable() {
         .map(Result::unwrap)
         .find(|entry| entry.path().unwrap() == Path::new("package/script.js"))
         .unwrap();
-    assert_eq!(entry.header().mode().unwrap() & 0o111, 0o111);
+    assert_eq!(entry.header().mode().unwrap(), 0o755);
     assert_eq!(entry.header().mtime().unwrap(), 499_162_500);
     #[cfg(unix)]
     {
