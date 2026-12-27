@@ -287,7 +287,10 @@ impl Arborist {
                 let placed = tree.place_dep_request(
                     &edge,
                     &dep,
-                    explicit,
+                    crate::CanPlaceDep {
+                        explicit_request: explicit,
+                        ..Default::default()
+                    },
                     &mut requests,
                     &constraints,
                     self.install_strategy,

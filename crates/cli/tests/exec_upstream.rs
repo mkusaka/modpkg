@@ -1,0 +1,339 @@
+//! npm/cli test/lib/commands/exec.js. Use a disposable, pre-populated registry cache.
+use serde_json::json;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, args: &[&str], ok: bool) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .env("npm_config_offline", "true")
+        .env("npm_config_registry", "https://registry.invalid/")
+        .env("npm_config_cache", root.join("cache"))
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{args:?}: {out:?}");
+    out
+}
+
+fn cache(root: &Path, url: &str, data: &[u8]) -> String {
+    let path = root.join("cache/_cacache");
+    let sri = modpkg_ssri::from_data(data, "sha512").unwrap();
+    let digest = modpkg_ssri::Integrity::parse(&sri.to_string()).unwrap();
+    modpkg_cacache::write(&path, &digest, data).unwrap();
+    modpkg_cacache::entry_index::record(&path, url, &digest, data.len()).unwrap();
+    digest.to_string()
+}
+
+fn fixture(name: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"host","version":"1.0.0","workspaces":["workspace-a"]}"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("workspace-a")).unwrap();
+    fs::write(
+        root.join("workspace-a/package.json"),
+        r#"{"name":"workspace-a","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let src = root.join("source");
+    fs::create_dir(&src).unwrap();
+    let mut pkg = json!({"name":name,"version":"1.0.0","bin":{"npx-test":"index.js"},"scripts":{"postinstall":"node hook.js"}});
+    fs::write(src.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        src.join("hook.js"),
+        "require('fs').writeFileSync('ran','yes')",
+    )
+    .unwrap();
+    fs::write(
+        src.join("index.js"),
+        r#"#!/usr/bin/env node
+const fs = require('fs')
+const ran = fs.existsSync(require('path').join(__dirname, 'ran'))
+fs.writeFileSync('npm-exec-test-success',JSON.stringify([ran,...process.argv.slice(2)]))
+"#,
+    )
+    .unwrap();
+    let tgz = modpkg_libnpmpack::Package::load(&src)
+        .unwrap()
+        .archive(
+            &modpkg_libnpmpack::Options {
+                dry_run: true,
+                destination: src.clone(),
+                ignore_scripts: true,
+                foreground: false,
+                workspace_prefix: None,
+                global_ignore_file: None,
+            },
+            &[],
+        )
+        .unwrap();
+    let url = format!("https://registry.invalid/{name}/-/{name}-1.0.0.tgz");
+    let sri = cache(root, &url, &tgz.data);
+    pkg["dist"] = json!({"tarball":url,"integrity":sri});
+    let packument =
+        json!({"name":name,"dist-tags":{"latest":"1.0.0","next":"1.0.0"},"versions":{"1.0.0":pkg}});
+    cache(
+        root,
+        &format!("https://registry.invalid/{name}"),
+        packument.to_string().as_bytes(),
+    );
+    tmp
+}
+
+#[test]
+fn invalid_call_and_missing_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(tmp.path(), &["exec", "--call", "foo", "bar"], false);
+    assert!(String::from_utf8(out.stderr).unwrap().contains("EUSAGE"));
+    let out = run(
+        tmp.path(),
+        &["exec", "--no-install", "@npmcli/npx-test"],
+        false,
+    );
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("npx canceled due to missing packages and no YES option: ")
+    );
+    assert!(!tmp.path().join("node_modules").exists());
+}
+#[test]
+fn registry_dry_run_prefix_workspace() {
+    let t = fixture("demo");
+    let root = t.path();
+    for (args, target) in [
+        (vec!["--dry-run"], root.to_owned()),
+        (vec!["--prefix", "workspace-a"], root.join("workspace-a")),
+        (vec!["-w", "workspace-a"], root.join("workspace-a")),
+    ] {
+        let mut cmd = vec!["exec", "--yes"];
+        cmd.extend(args);
+        cmd.push("demo");
+        run(root, &cmd, true);
+        let path = target.join("npm-exec-test-success");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[false]");
+        fs::remove_file(path).unwrap();
+        assert!(!target.join("node_modules").exists());
+    }
+}
+#[test]
+fn registry_initializer_with_explicit_yes() {
+    let t = fixture("create-something");
+    let root = t.path();
+    run(root, &["init", "something@next"], false);
+    assert!(!root.join("npm-exec-test-success").exists());
+    run(
+        root,
+        &["init", "--yes", "something@next", "--", "foo", "--flag"],
+        true,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("npm-exec-test-success")).unwrap(),
+        r#"[false,"foo","--flag"]"#
+    );
+}
+#[test]
+fn registry_policy_only_from_configuration() {
+    let t = fixture("canvas");
+    let root = t.path();
+    for (manifest, rc, ran) in [
+        (json!({}), "allow-scripts=canvas", true),
+        (json!({"allowScripts":{"canvas":true}}), "", false),
+        (
+            json!({"allowScripts":{"sharp":true}}),
+            "allow-scripts=canvas",
+            true,
+        ),
+        (
+            json!({"allowScripts":{"canvas":true}}),
+            "allow-scripts=sharp",
+            false,
+        ),
+        (
+            json!({}),
+            "allow-scripts=canvas\nignore-scripts=true",
+            false,
+        ),
+    ] {
+        fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        fs::write(root.join(".npmrc"), rc).unwrap();
+        run(root, &["exec", "--yes", "canvas"], true);
+        assert_eq!(
+            fs::read_to_string(root.join("npm-exec-test-success")).unwrap(),
+            format!("[{ran}]"),
+            "{rc}"
+        );
+    }
+}
+#[test]
+fn shell_keyword_bin() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"@npmcli/npx-package-test","bin":{"select":"index.js"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("index.js"),"#!/usr/bin/env node\nrequire('fs').writeFileSync('npm-exec-test-success',String(process.argv.length))").unwrap();
+    run(root, &["exec", "select"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("npm-exec-test-success")).unwrap(),
+        "2"
+    );
+}
+#[test]
+fn workspace_bin_shadows_root_and_dependency() {
+    let t = fixture("demo");
+    let root = t.path();
+    for (dir, marker) in [
+        (root.to_owned(), "root"),
+        (root.join("workspace-a"), "workspace"),
+    ] {
+        let mut pkg: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
+        pkg["bin"] = json!({"npx-test":"index.js"});
+        pkg["dependencies"] = json!({"demo":"1.0.0"});
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(
+            dir.join("index.js"),
+            format!("#!/usr/bin/env node\nrequire('fs').writeFileSync('winner','{marker}')"),
+        )
+        .unwrap();
+    }
+    run(
+        root,
+        &["install", "--offline", "--ignore-scripts", "--no-audit"],
+        true,
+    );
+    run(root, &["exec", "-w", "workspace-a", "npx-test"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("workspace-a/winner")).unwrap(),
+        "workspace"
+    );
+}
+
+// Replace the mocked codeload archive with a pinned, synthetic local Git object.
+#[test]
+fn pinned_git_exec_requires_permission() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let dir = root.join("repo");
+    fs::create_dir(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("empty"))
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "--quiet", "--template=", "-b", "main"]);
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"tool","version":"1.0.0","bin":{"test-bin":"index.js"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("index.js"),
+        "#!/usr/bin/env node\nrequire('fs').writeFileSync('npm-exec-test-success','yes')",
+    )
+    .unwrap();
+    git(&["add", "--", "package.json", "index.js"]);
+    git(&["commit", "-m", "fixture"]);
+    let spec = format!(
+        "git+{}#{}",
+        url::Url::from_directory_path(&dir).unwrap(),
+        git(&["rev-parse", "HEAD"])
+    );
+    let out = run(root, &["exec", "--yes", &spec], false);
+    assert!(String::from_utf8(out.stderr).unwrap().contains("EALLOWGIT"));
+    run(
+        root,
+        &["exec", "--yes=false", "--allow-git=all", &spec],
+        false,
+    );
+    assert!(!root.join("npm-exec-test-success").exists());
+    run(root, &["exec", "--yes", "--allow-git", "all", &spec], true);
+    assert!(root.join("npm-exec-test-success").is_file());
+    assert!(!root.join("node_modules").exists());
+}
+
+#[test]
+fn workspace_init_reifies_with_root_script_policy() {
+    let tmp = fixture("native");
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"host","allowScripts":{"native":true},"dependencies":{"native":"1.0.0"}}"#,
+    )
+    .unwrap();
+    run(
+        root,
+        &[
+            "init",
+            "-y",
+            "--include-workspace-root",
+            "--strict-allow-scripts",
+            "-w",
+            "packages/a",
+        ],
+        true,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("node_modules/native/ran")).unwrap(),
+        "yes"
+    );
+    assert!(root.join("node_modules/a/package.json").is_file());
+}
+
+#[test]
+fn exec_script_approval_flags() {
+    let t = fixture("canvas");
+    let root = t.path();
+    let out = run(
+        root,
+        &["exec", "-y", "--strict-allow-scripts", "canvas"],
+        false,
+    );
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("ESTRICTALLOWSCRIPTS")
+    );
+    assert!(!root.join("npm-exec-test-success").exists());
+    for (args, ran) in [
+        (vec!["--allow-scripts", "canvas@1.0.0"], true),
+        (vec!["--allow-scripts=canvas@2.0.0"], false),
+        (vec!["--allow-scripts=canvas", "--ignore-scripts"], false),
+    ] {
+        let mut cmd = vec!["exec", "--yes"];
+        cmd.extend(args);
+        cmd.push("canvas");
+        run(root, &cmd, true);
+        assert_eq!(
+            fs::read_to_string(root.join("npm-exec-test-success")).unwrap(),
+            format!("[{ran}]")
+        );
+    }
+}

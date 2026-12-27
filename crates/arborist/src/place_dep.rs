@@ -88,20 +88,24 @@ impl Requests {
 
 impl Tree {
     pub fn place_dep(&mut self, edge: &Edge, dep: &Node) -> Result<String, Error> {
-        self.place_dep_request(
-            edge,
-            dep,
-            false,
-            &mut Requests::default(),
-            &[],
-            InstallStrategy::Hoisted,
-        )
+        self.place_dep_with_options(edge, dep, CanPlaceDep::default(), InstallStrategy::Hoisted)
     }
+
+    pub fn place_dep_with_options(
+        &mut self,
+        edge: &Edge,
+        dep: &Node,
+        policy: CanPlaceDep,
+        strategy: InstallStrategy,
+    ) -> Result<String, Error> {
+        self.place_dep_request(edge, dep, policy, &mut Requests::default(), &[], strategy)
+    }
+
     pub(crate) fn place_dep_request(
         &mut self,
         edge: &Edge,
         dep: &Node,
-        explicit_request: bool,
+        policy: CanPlaceDep,
         requests: &mut Requests,
         peer_constraints: &[Edge],
         strategy: InstallStrategy,
@@ -109,7 +113,7 @@ impl Tree {
         if let Some(to) = edge
             .to
             .as_deref()
-            .filter(|_| !explicit_request && self.edge_valid(edge))
+            .filter(|_| !policy.explicit_request && self.edge_valid(edge))
         {
             return Ok(to.to_owned());
         }
@@ -125,11 +129,7 @@ impl Tree {
                 .get(parent)
                 .ok_or_else(|| Error::new("ENOENT", parent))?;
             if target.is_top() || !target.edges_out.get(&edge.name).is_some_and(Edge::peer) {
-                let action = CanPlaceDep {
-                    explicit_request,
-                    ..Default::default()
-                }
-                .check(self, target, edge, dep);
+                let action = policy.check(self, target, edge, dep);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
                         self.inventory
@@ -178,7 +178,20 @@ impl Tree {
                     path = ancestor;
                 }
             }
-            let mut next = Node::new(&location, dep.package.clone())?;
+            let mut next = if let Some(target) = &dep.target {
+                let source = self
+                    .inventory
+                    .get(target)
+                    .filter(|node| node.target.is_none() && node.location != location)
+                    .ok_or_else(|| Error::new("EMISSINGTARGET", target))?;
+                let mut link = Node::new(&location, source.package.clone())?;
+                link.target = Some(target.clone());
+                link.edges_out.clear();
+                link
+            } else {
+                Node::new(&location, dep.package.clone())?
+            };
+            next.errors.clone_from(&dep.errors);
             if self.legacy_peer_deps {
                 next.ignore_peers();
             }

@@ -1,4 +1,4 @@
-//! Local and opt-in registry npm exec, from npm/cli lib/commands/exec.js.
+//! Local and opt-in registry and Git npm exec, from npm/cli lib/commands/exec.js.
 pub fn exec(args: &[String]) -> Result<i32, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let index = crate::utils::cmd_list::exec_options_end(args);
@@ -14,7 +14,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     let mut cli = std::collections::BTreeMap::new();
     let args = selection.args.as_slice();
     let mut call = None;
-    let mut yes = false;
+    let mut yes = None;
     let mut packages = vec![];
     let mut rest = args;
     while let Some((arg, tail)) = rest.split_first() {
@@ -22,13 +22,15 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         rest = tail;
         match arg.as_str() {
             "--" => break,
-            "--no" | "--no-install" | "--yes=false" => yes = false,
-            "--yes" | "-y" | "--yes=true" => yes = true,
-            "--ignore-scripts" | "--prefer-offline" => {
+            "--no" | "--no-install" | "--yes=false" => yes = Some(false),
+            "--yes" | "-y" | "--yes=true" => yes = Some(true),
+            // npm exec always materializes the temporary tree, even with dry-run.
+            "--dry-run" | "--dry-run=true" | "--dry-run=false" | "--no-dry-run" => (),
+            "--ignore-scripts" | "--prefer-offline" | "--strict-allow-scripts" => {
                 cli.insert(arg[2..].into(), "true".into());
             }
             "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
-            | "--min-release-age" => {
+            | "--min-release-age" | "--allow-scripts" | "--allow-git" => {
                 let (value, tail) = rest
                     .split_first()
                     .filter(|(value, _)| !value.starts_with('-'))
@@ -44,6 +46,8 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                         | "--fetch-retries"
                         | "--fetch-timeout"
                         | "--min-release-age"
+                        | "--allow-scripts"
+                        | "--allow-git"
                 )
             }) =>
             {
@@ -98,7 +102,19 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             .get("script-shell")
             .filter(|s| !s.is_empty())
             .map(Into::into);
-        let code = if yes && modpkg_libnpmexec::needs_install(&path, &packages, rest) {
+        let missing = yes.is_some() && modpkg_libnpmexec::needs_install(&path, &packages, rest);
+        if missing && yes == Some(false) {
+            let wanted = if packages.is_empty() {
+                &rest[..1]
+            } else {
+                &packages
+            };
+            return Err(format!(
+                "npx canceled due to missing packages and no YES option: {}",
+                wanted.join(", ")
+            ));
+        }
+        let code = if missing {
             let implicit = packages.is_empty();
             if fetched.is_none() {
                 let specs = if implicit { &rest[..1] } else { &packages };
@@ -118,7 +134,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
 
 /// Build an isolated tree with the install resolver, without editing the
 /// caller's manifest, lock, or dependency tree. Drop it after execution.
-fn install(
+pub(super) fn install(
     cfg: &modpkg_config::Config,
     specs: &[String],
 ) -> Result<(tempfile::TempDir, Vec<String>), String> {
@@ -128,13 +144,38 @@ fn install(
     use std::path::Path;
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut root = json!({"private":true,"dependencies":{}});
+    // npm exec skips the project manifest policy. Only named approvals in
+    // configuration apply to the disposable dependency tree.
+    for spec in cfg
+        .get_all("allow-scripts")
+        .iter()
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        root["allowScripts"][spec] = true.into();
+    }
     let mut names = vec![];
+    let mut git = std::collections::BTreeMap::new();
     for raw in specs {
         let spec = npa(raw, temp.path()).map_err(|_| "EUSAGE: expected a registry package")?;
-        let name = spec
-            .name
-            .filter(|_| matches!(spec.kind, Kind::Range | Kind::Version | Kind::Tag))
-            .ok_or("ENOTSUP: only registry packages can be installed for exec")?;
+        let name = if spec.kind == Kind::Git && spec.name.is_none() {
+            if !matches!(cfg.get("allow-git"), Some("all" | "root")) {
+                return Err("EALLOWGIT: Git sources are disabled".into());
+            }
+            let pkg = modpkg_pacote::git::manifest(cfg, &spec)?;
+            let name = pkg["name"]
+                .as_str()
+                .filter(|n| modpkg_validate_npm_package_name::validate(n).valid_for_old_packages)
+                .ok_or("EINVALIDPACKAGENAME: invalid Git package")?
+                .to_owned();
+            git.insert(name.clone(), pkg);
+            name
+        } else {
+            spec.name
+                .filter(|_| matches!(spec.kind, Kind::Range | Kind::Version | Kind::Tag))
+                .ok_or("ENOTSUP: expected registry or Git package for exec")?
+        };
         if names.contains(&name) {
             return Err("EUSAGE: repeated exec package".into());
         }
@@ -148,8 +189,13 @@ fn install(
         let url = node.package["resolved"]
             .as_str()
             .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
-        modpkg_npm_registry_fetch::validate_remote_url(url)
-            .map_err(|e| Error::new("ERESOLVED", e.to_string()))?;
+        if !git
+            .get(&node.name)
+            .is_some_and(|pkg| pkg["resolved"] == url)
+        {
+            modpkg_npm_registry_fetch::validate_remote_url(url)
+                .map_err(|e| Error::new("ERESOLVED", e.to_string()))?;
+        }
         super::ci::extract_node(cfg, &root, node, dest)
     };
     let tree = arb
@@ -158,6 +204,11 @@ fn install(
             None,
             &[],
             |edge| {
+                if edge.from.is_empty()
+                    && let Some(pkg) = git.get(&edge.name)
+                {
+                    return Ok(pkg.clone());
+                }
                 modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(&edge.name))
                     .map_err(|e| Error::new("EREGISTRY", e.to_string()))?;
                 modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
@@ -167,7 +218,7 @@ fn install(
         )
         .map_err(|e| e.to_string())?;
     let mut options = super::ci::options(cfg, false);
-    options.ignore_scripts = true;
+    options.ignore_scripts |= root.get("allowScripts").is_none() && !options.strict_allow_scripts;
     arb.reify_parallel(Some(tree), options, 8, extract)
         .map_err(|e| e.to_string())?;
     Ok((temp, names))

@@ -1,0 +1,7 @@
+[
+  ["run-script", "test/signal-manager.js", 6, "adds only one handler for each signal, removes handlers when children have exited", "tests/signals.rs::one_listener_until_last_exit"],
+  ["run-script", "test/signal-manager.js", 48, "forwards signals to child process", "tests/signals.rs::forward_to_both_children"],
+  ["run-script", "test/run-script-pkg.js", 174, "kill process when foreground process ends with signal, stdio inherit", "tests/signals.rs::mirror_foreground_signal"],
+  ["run-script", "test/run-script-pkg.js", 214, "kill process when foreground process ends with signal, stdio inherit", "tests/signals.rs::mirror_foreground_signal"],
+  ["run-script", "test/run-script-pkg.js", 254, "rejects if process.kill fails to end process, stdio inherit", "tests/signals.rs::surviving_parent_reports_failure"]
+]

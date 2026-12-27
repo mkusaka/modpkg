@@ -900,6 +900,7 @@ dependencies = [
 name = "modpkg-run-script"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "modpkg-config",
  "serde_json",
  "tempfile",

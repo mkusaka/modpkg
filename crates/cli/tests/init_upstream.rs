@@ -1,0 +1,277 @@
+//! npm/cli test/lib/commands/init.js using local manifests and installed initializers.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn invoke(root: &Path, args: &[&str], ok: bool) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .arg("init")
+        .args(args)
+        .env("npm_config_offline", "true")
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{out:?}");
+    out
+}
+fn read(root: &Path, name: &str) -> Value {
+    serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap()
+}
+
+#[test]
+fn interactive_help_and_cancel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = invoke(tmp.path(), &[], true);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("This utility will walk you through creating a package.json file."));
+    for part in [
+        "It only covers the most common items",
+        "mod help init",
+        "mod install <pkg>",
+        "Press ^C at any time to quit.",
+    ] {
+        assert!(text.contains(part));
+    }
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("init canceled")
+    );
+    assert!(!tmp.path().join("package.json").exists());
+}
+
+#[test]
+fn defaults_and_explicit_private() {
+    for flag in [None, Some(true), Some(false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut args = vec!["-y"];
+        if let Some(value) = flag {
+            args.push(if value {
+                "--init-private"
+            } else {
+                "--no-init-private"
+            });
+        }
+        invoke(tmp.path(), &args, true);
+        let pkg = read(tmp.path(), "package.json");
+        assert_eq!(pkg["version"], "1.0.0");
+        assert!(pkg.get("license").is_none());
+        assert_eq!(pkg.get("private").map(Value::as_bool), flag.map(Some));
+    }
+}
+
+#[test]
+fn workspace_root_and_member_defaults() {
+    for private in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut args = vec!["-y", "--include-workspace-root", "-w", "packages/a"];
+        if private {
+            args.push("--init-private");
+        }
+        let out = invoke(root, &args, true);
+        let pkg = read(root, "package.json");
+        let ws = read(root, "packages/a/package.json");
+        assert_eq!(pkg["workspaces"], json!(["packages/a"]));
+        assert_eq!(ws["name"], "a");
+        for item in [pkg, ws] {
+            assert_eq!(item["version"], "1.0.0");
+            assert!(item.get("license").is_none());
+            assert_eq!(item.get("private"), private.then_some(&Value::Bool(true)));
+        }
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"]["packages/a"]["version"], "1.0.0");
+        assert_eq!(lock["packages"]["node_modules/a"]["link"], true);
+        assert!(root.join("node_modules/a/package.json").is_file());
+        assert!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .contains("added 1 package")
+        );
+    }
+}
+#[test]
+fn existing_workspace_preserves_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("packages/a")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"top-level","workspaces":["packages/a"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/a/package.json"),
+        r#"{"name":"a","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    invoke(
+        root,
+        &["-y", "-w", "packages/a", "--no-workspaces-update"],
+        true,
+    );
+    let pkg = read(root, "packages/a/package.json");
+    assert_eq!(pkg["name"], "a");
+    assert_eq!(pkg["version"], "2.0.0");
+    assert!(pkg.get("license").is_none());
+    assert!(!root.join("package-lock.json").exists());
+}
+#[test]
+fn reject_policy_before_template() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = r#"{"name":"project","version":"1.0.0"}"#;
+    fs::write(root.join("package.json"), before).unwrap();
+    for include in ["--include-workspace-root", "--no-include-workspace-root"] {
+        let out = invoke(
+            root,
+            &[
+                "-y",
+                "-w",
+                "packages/a",
+                include,
+                "--strict-allow-scripts",
+                "--allow-scripts=native",
+            ],
+            false,
+        );
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("EALLOWSCRIPTS")
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            before
+        );
+        assert!(!root.join("packages/a").exists());
+    }
+}
+#[test]
+fn invalid_root_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let out = invoke(root, &["-w", "a"], false);
+    let msg = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        msg.contains("ENOENT")
+            && msg.contains("init Missing package.json. Try with `--include-workspace-root`."),
+        "{msg}"
+    );
+    fs::write(root.join("package.json"), "{{{{").unwrap();
+    for args in [vec!["-w", "a"], vec!["-y", "-w", "a"], vec!["-y"]] {
+        let out = invoke(root, &args, false);
+        let msg = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            msg.contains("EJSONPARSE") && !msg.contains("mod warn"),
+            "{msg}"
+        );
+        assert!(!root.join("a").exists());
+    }
+}
+#[test]
+fn unsupported_archive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = invoke(tmp.path(), &["something.tgz"], false);
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("Unrecognized initializer: something.tgz")
+    );
+}
+#[test]
+fn installed_workspace_initializer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("tools/a")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"host","workspaces":["tools/a"],"dependencies":{"@npmcli/create":"1.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tools/a/package.json"),
+        r#"{"name":"@npmcli/create","version":"1.0.0","bin":{"init-create":"index.js"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("tools/a/index.js"),r#"#!/usr/bin/env node
+if (process.argv[2]==='fail') process.exit(7)
+require('fs').writeFileSync('npm-init-test-success', JSON.stringify([process.env.npm_config_init_private,...process.argv.slice(2)]))
+"#).unwrap();
+    let install = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["install", "--offline", "--ignore-scripts", "--no-audit"])
+        .output()
+        .unwrap();
+    assert!(install.status.success(), "{install:?}");
+    for (flag, expected) in [
+        ("", Value::Null),
+        ("--init-private", json!("true")),
+        ("--no-init-private", json!("false")),
+    ] {
+        let mut args = vec!["@npmcli", "-w", "tools/b"];
+        if !flag.is_empty() {
+            args.push(flag);
+        }
+        args.extend(["--", "--option", "one two"]);
+        invoke(root, &args, true);
+        assert_eq!(
+            read(root, "tools/b/npm-init-test-success"),
+            json!([expected, "--option", "one two"])
+        );
+        assert_eq!(read(root, "package.json")["workspaces"], json!(["tools/a"]));
+    }
+    let out = invoke(root, &["@npmcli", "--", "fail"], false);
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("Initializer failed with exit code 7")
+    );
+}
+
+// A declined template leaves no manifest, like the no-op mock in the JS test.
+#[test]
+fn skipped_template_is_not_registered_or_locked() {
+    use std::{io::Write, process::Stdio};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("b")).unwrap();
+    fs::write(
+        root.join("b/package.json"),
+        r#"{"name":"b","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["b"]}"#,
+    )
+    .unwrap();
+    invoke(root, &["-w", "a"], true);
+    assert!(!root.join("package-lock.json").exists());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["init", "-w", "a", "-w", "c", "--offline"])
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    for answer in ["no", "yes"] {
+        writeln!(pipe, "{}{answer}", "\n".repeat(10)).unwrap();
+    }
+    drop(pipe);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(read(root, "package.json")["workspaces"], json!(["b", "c"]));
+    let lock = read(root, "package-lock.json");
+    assert!(lock["packages"].get("a").is_none());
+    assert_eq!(lock["packages"]["c"]["version"], "1.0.0");
+}

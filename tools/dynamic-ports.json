@@ -56,5 +56,111 @@
         "rust": "tests/ci.rs::ci_orphan_file_link_denied_strict"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/place-dep.js",
+    "line": 87,
+    "expression": "desc",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "basic placement of a production dep",
+        "rust": "tests/graph_validation.rs::basic_and_overridden_placement"
+      },
+      {
+        "name": "explicit placement of a production dep",
+        "rust": "tests/place_requests.rs::explicit_production_request"
+      },
+      {
+        "name": "dedupe a transitive dependency",
+        "rust": "tests/graph_validation.rs::shared_placement_preserves_incoming_edges"
+      },
+      {
+        "name": "upgrade a transitive dependency",
+        "rust": "tests/place_requests.rs::satisfied_transitive_dependency_is_kept"
+      },
+      {
+        "name": "nest a transitive dependency",
+        "rust": "tests/graph_validation.rs::shared_placement_preserves_incoming_edges"
+      },
+      {
+        "name": "accept an older transitive dependency",
+        "rust": "tests/graph_validation.rs::shared_placement_preserves_incoming_edges"
+      },
+      {
+        "name": "nest even though unnecessary, because legacy bundling",
+        "rust": "tests/place_requests.rs::strategies_limit_ancestor_search"
+      },
+      {
+        "name": "nest because globalStyle",
+        "rust": "tests/place_requests.rs::strategies_limit_ancestor_search"
+      },
+      {
+        "name": "nest only 1 level due to globalStyle",
+        "rust": "tests/place_requests.rs::shallow_hoists_within_first_level"
+      },
+      {
+        "name": "prefer to dedupe rather than nest",
+        "rust": "tests/place_requests.rs::prefer_dedupe_downgrades_shared_provider"
+      },
+      {
+        "name": "dep with load error",
+        "rust": "tests/place_requests.rs::preserve_load_error"
+      },
+      {
+        "name": "skip over peer dependents in the ancestry walkup",
+        "rust": "tests/place_requests.rs::skip_peer_consumer_during_walkup"
+      },
+      {
+        "name": "do not shadow inappropriately",
+        "rust": "tests/place_requests.rs::do_not_shadow_sibling_provider"
+      },
+      {
+        "name": "basic placement of a production dep with peer deps",
+        "rust": "tests/place_requests.rs::place_peer_chains_and_cycles"
+      },
+      {
+        "name": "peer with peers",
+        "rust": "tests/place_requests.rs::place_peer_chains_and_cycles"
+      },
+      {
+        "name": "cycle of peers",
+        "rust": "tests/place_requests.rs::place_peer_chains_and_cycles"
+      },
+      {
+        "name": "cycle of peers hanging off entry node",
+        "rust": "tests/place_requests.rs::place_peer_chains_and_cycles"
+      },
+      {
+        "name": "place a link dep",
+        "rust": "tests/place_requests.rs::place_link_from_inventory"
+      },
+      {
+        "name": "place a dep with an override",
+        "rust": "tests/graph_validation.rs::basic_and_overridden_placement"
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/file.js",
+    "line": 41,
+    "expression": "basename(file, '.tgz')",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "cases": [
+      {
+        "name": "bin-good",
+        "rust": "tests/file_fetcher.rs::bin_good"
+      },
+      {
+        "name": "bin-object",
+        "rust": "tests/file_fetcher.rs::bin_object"
+      },
+      {
+        "name": "bin-string",
+        "rust": "tests/file_fetcher.rs::bin_string"
+      }
+    ]
   }
 ]

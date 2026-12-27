@@ -141,3 +141,77 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
         Ok(())
     }
 }
+
+/// A file: fetcher retains the validated archive bytes and manifest together.
+/// All metadata and subsequent extractions refer to that same content.
+pub struct FileFetcher {
+    data: Vec<u8>,
+    package: Value,
+}
+
+impl FileFetcher {
+    pub const TYPES: [&'static str; 1] = ["file"];
+
+    pub fn open(
+        root: &Path,
+        raw: &str,
+        cache: &Path,
+        full_read_json: bool,
+    ) -> Result<Self, String> {
+        let (path, from) = local_path(root, raw).map_err(|e| e.to_string())?;
+        let data = fs::read(&path).map_err(|e| e.to_string())?;
+        let integrity = from_data(&data, "sha512")
+            .map_err(|e| e.to_string())?
+            .to_string();
+        let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        extract(&data, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
+        let mut package = if full_read_json {
+            modpkg_package_json::PackageJson::prepare(temp.path())?.content
+        } else {
+            let mut json = modpkg_package_json::PackageJson::load(temp.path())?;
+            json.normalize()?;
+            json.content
+        };
+        modpkg_cacache::write(
+            cache,
+            &Integrity::parse(&integrity).map_err(|e| e.to_string())?,
+            &data,
+        )
+        .map_err(|e| e.to_string())?;
+        package["_resolved"] = path.to_str().ok_or("invalid tarball path")?.into();
+        package["_from"] = from.into();
+        package["_integrity"] = integrity.into();
+        Ok(Self { data, package })
+    }
+
+    pub fn manifest(&self) -> &Value {
+        &self.package
+    }
+
+    pub fn packument(&self, tag: &str) -> Result<Value, String> {
+        let mut version = self.package.clone();
+        let number = self.package["version"]
+            .as_str()
+            .ok_or("missing tarball package version")?;
+        let path = self.package["_resolved"]
+            .as_str()
+            .ok_or("invalid tarball path")?;
+        version["dist"] = serde_json::json!({
+            "integrity":self.package["_integrity"], "tarball":format!("file:{path}")
+        });
+        Ok(serde_json::json!({
+            "name":self.package["name"],
+            "dist-tags":{(tag):number},
+            "versions":{(number):version}
+        }))
+    }
+
+    pub fn extract(&self, dest: &Path) -> io::Result<Value> {
+        extract(&self.data, dest)?;
+        Ok(serde_json::json!({
+            "integrity":self.package["_integrity"],
+            "from":self.package["_from"],
+            "resolved":self.package["_resolved"]
+        }))
+    }
+}

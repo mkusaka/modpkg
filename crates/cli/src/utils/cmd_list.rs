@@ -165,6 +165,8 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--fetch-retries"
             | "--fetch-timeout"
             | "--min-release-age"
+            | "--allow-git"
+            | "--allow-scripts"
             | "--workspace"
             | "-w"
             | "--package"

@@ -30,7 +30,11 @@ pub fn run_script_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptResult
     };
     let mut command = make_spawn_args(opts, pkg, cmd)?;
     let (status, stdout, stderr) = if opts.inherit {
-        (command.status()?, Vec::new(), Vec::new())
+        #[cfg(unix)]
+        let status = super::signal_manager::status(&mut command)?;
+        #[cfg(not(unix))]
+        let status = command.status()?;
+        (status, Vec::new(), Vec::new())
     } else {
         let output = command.output()?;
         (output.status, output.stdout, output.stderr)
@@ -68,4 +72,18 @@ pub fn script_banner(opts: &RunOptions, pkg: &Value) -> Option<[String; 2]> {
     };
     let line = format!("{} {}", cmd.trim(), opts.args.join(" "));
     Some([title, line.trim().to_owned()])
+}
+
+/// Execute a top-level command whose process should exit like its foreground
+/// child on SIGINT or SIGTERM. Install transactions must use run_script_pkg
+/// instead so the caller can roll back and report a failed script.
+pub fn run_foreground_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptResult> {
+    let result = run_script_pkg(opts, pkg)?;
+    #[cfg(unix)]
+    if opts.inherit
+        && let Some(signal) = result.signal
+    {
+        super::signal_manager::propagate(signal)?;
+    }
+    Ok(result)
 }

@@ -1,0 +1,4 @@
+[
+  ["pacote", "test/file.js", 15, "basic", "tests/file_fetcher.rs::basic"],
+  ["pacote", "test/file.js", 60, "with readme", "tests/file_fetcher.rs::with_readme"]
+]

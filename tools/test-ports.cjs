@@ -17,7 +17,11 @@ function declarations (source) {
       const selector = callee.type === 'Identifier' ? callee.name
         : callee.type === 'MemberExpression' && !callee.computed &&
           ['t', 'tap', 'rhTest'].includes(callee.object.name) && callee.property.name
-      if (['test', 'skip', 'todo', 'only'].includes(selector)) {
+      // A fixture callback can also be named test. Passing TAP as its
+      // first argument invokes that callback inside an existing registration.
+      const callback = callee.type === 'Identifier' && selector === 'test' &&
+        node.arguments[0]?.type === 'Identifier' && node.arguments[0].name === 't'
+      if (!callback && ['test', 'skip', 'todo', 'only'].includes(selector)) {
         const arg = node.arguments[0]
         const title = arg?.type === 'Literal' ? arg.value
           : arg?.type === 'TemplateLiteral' && !arg.expressions.length ? arg.quasis[0].value.cooked : null
