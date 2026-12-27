@@ -298,6 +298,120 @@ impl LockfileEditor {
         }
     }
 
+    /// Commit the metadata of a scanned tree in memory. Actual inventories
+    /// can contain missing manifests and detached filesystem targets that
+    /// are not permitted as input to frozen installation.
+    pub fn commit_actual(&self, tree: &crate::Tree) -> Result<Value, Error> {
+        let path = self
+            .filename
+            .parent()
+            .ok_or_else(|| Error::new("ENOENT", "Missing lockfile directory"))?;
+        let root = if self.hidden {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        let project = tree
+            .root()
+            .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
+        if self.original_version == Some(2) && !self.hidden {
+            return tree.lockfile_with_version(Some(2));
+        }
+        let mut editor = Self::reset(root, self.hidden)?;
+        editor.original_version = self.original_version;
+        let flags = tree.calc_dep_flags(Flags::default());
+        let bundled = tree.bundled_locations();
+        let linked = root.is_symlink();
+        let real = root.canonicalize().map_err(io_error)?;
+        let prefix = if linked {
+            crate::relpath::relpath(root, &real)
+        } else {
+            String::new()
+        };
+        editor.add(project, flags[""])?;
+        if linked {
+            editor.data["version"] = format!("file:{prefix}").into();
+            if let Some(meta) = editor.data["packages"][""].as_object_mut() {
+                if project.package_name() == project.name {
+                    meta.shift_remove("name");
+                }
+            }
+        }
+        let packages = editor.data["packages"].as_object_mut().unwrap();
+        for (location, node) in tree.inventory.iter() {
+            let state = flags[location];
+            if node.inert() && node.version.is_none() {
+                continue;
+            }
+            if let Some(error) = node.errors.iter().find(|e| e.code != "ENOENT") {
+                return Err(error.clone());
+            }
+            if state.extraneous && node.is_top() && !location.is_empty() {
+                // A nested filesystem dependency still belongs to the
+                // parent. Only omit detached and direct project targets.
+                let mut path = location;
+                let mut nested = false;
+                while let Some((parent, _)) = path.rsplit_once('/') {
+                    if tree.inventory.get(parent).is_some() {
+                        nested = true;
+                        break;
+                    }
+                    path = parent;
+                }
+                if !nested {
+                    continue;
+                }
+            }
+            let key = if linked && !location.is_empty() {
+                format!("{prefix}/{location}")
+            } else {
+                location.into()
+            };
+            if !location.is_empty() {
+                packages.insert(key.clone(), Shrinkwrap::meta_from_node(node, state)?);
+            }
+            let Some(meta) = packages.get_mut(&key) else {
+                continue;
+            };
+            if node.target.is_some() {
+                continue;
+            }
+            if node.package["bundledDependencies"].is_array()
+                && meta.get("bundleDependencies").is_none()
+            {
+                meta["bundleDependencies"] = node.package["bundledDependencies"].clone();
+            }
+            if bundled.contains(location) {
+                meta["inBundle"] = true.into();
+            }
+            if let Some(resolved) = meta["resolved"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("file:"))
+                .map(Path::new)
+                .filter(|p| p.is_absolute())
+            {
+                let relative = crate::relpath::relpath(root, resolved);
+                meta["resolved"] = format!("file:{relative}").into();
+            }
+            if let Some(bin) = meta.get_mut("bin").and_then(Value::as_object_mut) {
+                for target in bin.values_mut() {
+                    if let Some(path) = target.as_str().and_then(|s| s.strip_prefix("./")) {
+                        *target = path.into();
+                    }
+                }
+            }
+            if let Some(optional) = node.package["optionalDependencies"].as_object() {
+                if let Some(deps) = meta.get_mut("dependencies").and_then(Value::as_object_mut) {
+                    deps.retain(|name, _| !optional.contains_key(name));
+                    if deps.is_empty() {
+                        meta.as_object_mut().unwrap().shift_remove("dependencies");
+                    }
+                }
+            }
+        }
+        editor.commit(None)
+    }
+
     pub fn commit(&self, version: Option<u64>) -> Result<Value, Error> {
         let mut data = self.data.clone();
         let mut version = version.unwrap_or_else(|| data["lockfileVersion"].as_u64().unwrap());

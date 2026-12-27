@@ -1,0 +1,65 @@
+[
+  [
+    "arborist",
+    "test/signal-handling.js",
+    31,
+    "load and unload",
+    "src/signal_handling.rs::load_and_unload"
+  ],
+  [
+    "arborist",
+    "test/signal-handling.js",
+    52,
+    "load only listens to one event",
+    "src/signal_handling.rs::one_event"
+  ],
+  [
+    "arborist",
+    "test/signal-handling.js",
+    64,
+    "only respond to first signal",
+    "src/signal_handling.rs::first_only"
+  ],
+  [
+    "arborist",
+    "test/signal-handling.js",
+    80,
+    "running two handlers",
+    "src/signal_handling.rs::two_handlers"
+  ],
+  [
+    "arborist",
+    "test/signal-handling.js",
+    93,
+    "verify cleanup after both are finished",
+    "src/signal_handling.rs::cleanup"
+  ],
+  [
+    "arborist",
+    "test/signal-handling.js",
+    102,
+    "no max listener warning",
+    "src/signal_handling.rs::no_listener_limit"
+  ],
+  [
+    "arborist",
+    "test/signals.js",
+    9,
+    "signals on darwin",
+    "src/signal_handling.rs::darwin"
+  ],
+  [
+    "arborist",
+    "test/signals.js",
+    10,
+    "signals on linux",
+    "src/signal_handling.rs::linux"
+  ],
+  [
+    "arborist",
+    "test/signals.js",
+    11,
+    "signals on win32",
+    "src/signal_handling.rs::win32"
+  ]
+]

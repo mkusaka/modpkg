@@ -5,6 +5,8 @@ pub mod cli_only_flag;
 pub mod display;
 #[path = "utils/error_message.rs"]
 pub mod error_message;
+#[path = "utils/exit_handler/log_file.rs"]
+pub mod log_file;
 #[path = "utils/timers.rs"]
 pub mod timers;
 

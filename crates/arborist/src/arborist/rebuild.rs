@@ -1,7 +1,9 @@
 //! The preinstall, bins, install and postinstall queues of lib/arborist/rebuild.js.
+mod global_bins;
 use crate::{
     script_allowed::is_script_allowed, Arborist, Error, Flags, ReifyOptions, Shrinkwrap, Tree,
 };
+use global_bins::GlobalBins;
 use indexmap::IndexSet;
 use modpkg_npm_package_arg::{resolve, Kind};
 use modpkg_run_script::{run_script_pkg, script_command, RunOptions};
@@ -206,7 +208,7 @@ fn add_suggestion(names: &mut Vec<String>, source: &crate::script_allowed::Polic
 }
 
 impl Tree {
-    fn script_decision(&self, task: &Task, policy: &Value) -> Option<bool> {
+    fn script_decision(&self, task: &Task, policy: &Value, global: bool) -> Option<bool> {
         if task.metadata["inBundle"] == true || task.flags.extraneous {
             return None;
         }
@@ -214,7 +216,8 @@ impl Tree {
         // npm/cli rebuild.js treats workspace hooks as owner code even
         // under explicit deny or strict policy. Require the real manifest
         // name and exact link selected by the root workspace declaration.
-        if task.link
+        if !global
+            && task.link
             && task.manifest["name"] == node.name
             && node.target.as_deref().is_some_and(|target| {
                 !target.is_empty()
@@ -289,10 +292,22 @@ impl Tree {
     pub(super) fn build_install_queues(
         &self,
         arb: &Arborist,
+        tasks: Vec<Task>,
+        options: ReifyOptions,
+        policy: &Value,
+        cleanup: Option<(&mut IndexSet<String>, &mut Value)>,
+    ) -> Result<RebuildReport, Error> {
+        self.run_build_queues(arb, tasks, options, policy, cleanup, None)
+    }
+
+    fn run_build_queues(
+        &self,
+        arb: &Arborist,
         mut tasks: Vec<Task>,
         options: ReifyOptions,
         policy: &Value,
         cleanup: Option<(&mut IndexSet<String>, &mut Value)>,
+        global: Option<&GlobalBins>,
     ) -> Result<RebuildReport, Error> {
         let mut failed = IndexSet::new();
         let policy = arb.script_policy.as_ref().unwrap_or(policy);
@@ -312,8 +327,12 @@ impl Tree {
         });
         let mut reviewed = Vec::new();
         for mut task in tasks {
-            if !options.no_bin_links && !(task.link && task.flags.extraneous) {
+            let top = global.and_then(|bins| bins.top(self, &task));
+            if !(options.no_bin_links || task.link && task.flags.extraneous && top.is_none()) {
                 expand_bin_directory(&task.path, &mut task.manifest)?;
+                if let Some((bins, path)) = global.zip(top.as_ref()) {
+                    bins.check(path, &task)?;
+                }
             }
             let mut run = false;
             if !options.ignore_scripts
@@ -322,7 +341,7 @@ impl Tree {
                     .any(|event| task.has_script(event))
                     || task.link && task.has_script("prepare"))
             {
-                match self.script_decision(&task, policy) {
+                match self.script_decision(&task, policy, global.is_some()) {
                     _ if arb.allow_all_scripts => run = true,
                     Some(allowed) => run = allowed,
                     None => {
@@ -331,13 +350,13 @@ impl Tree {
                     }
                 }
             }
-            reviewed.push((task, run));
+            reviewed.push((task, run, top));
         }
         if options.strict_allow_scripts && !report.unreviewed.is_empty() {
             let mut keys = Vec::new();
             let mut names = Vec::new();
             let mut entries = Vec::new();
-            for (task, _) in &reviewed {
+            for (task, _, _) in &reviewed {
                 if !report.unreviewed.contains(&task.location) {
                     continue;
                 }
@@ -384,19 +403,24 @@ impl Tree {
                 if event == "prepare" && !link {
                     continue;
                 }
-                for (task, run) in &reviewed {
+                for (task, run, top) in &reviewed {
                     if task.link != link || failed.contains(&task.location) {
                         continue;
                     }
                     if event == "bin" {
-                        if !(options.no_bin_links || task.link && task.flags.extraneous)
-                            && !task.manifest["bin"].is_null()
+                        if options.no_bin_links
+                            || task.link && task.flags.extraneous && top.is_none()
+                            || task.manifest["bin"].is_null()
                         {
-                            report.linked.extend(
-                                bins.link(&task.path, &task.manifest, false, false, false)
-                                    .map_err(io_error)?,
-                            );
+                            continue;
                         }
+                        let linked = if let (Some(global), Some(path)) = (global, top) {
+                            let force = global.check(path, task)?;
+                            bins.link(path, &task.manifest, true, true, force)
+                        } else {
+                            bins.link(&task.path, &task.manifest, false, false, false)
+                        };
+                        report.linked.extend(linked.map_err(io_error)?);
                     } else if *run && task.has_script(event) {
                         if let Err(err) = task.run(arb, event, options) {
                             if cleanup.is_none()
@@ -412,7 +436,7 @@ impl Tree {
                             // Do not retire links, shared required packages, or
                             // anything outside the staged installation.
                             if !branch.iter().all(|loc| {
-                                reviewed.iter().any(|(candidate, _)| {
+                                reviewed.iter().any(|(candidate, _, _)| {
                                     candidate.location == *loc
                                         && !candidate.link
                                         && candidate.flags.optional
@@ -433,10 +457,10 @@ impl Tree {
         if let Some((removed, hidden)) = cleanup.filter(|_| !failed.is_empty()) {
             // Retire children before parents, including only owned bin links.
             // A script may have modified or replaced its path while running.
-            for (task, _) in reviewed
+            for (task, _, _) in reviewed
                 .iter()
                 .rev()
-                .filter(|(t, _)| failed.contains(&t.location))
+                .filter(|(t, _, _)| failed.contains(&t.location))
             {
                 task.remove_optional(options.no_bin_links)?;
                 if let Some(packages) = hidden["packages"].as_object_mut() {
@@ -469,7 +493,7 @@ impl Arborist {
         options: ReifyOptions,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
-        self.rebuild_at_prefix(options, false, selected)
+        self.rebuild_at_prefix(options, None, selected)
     }
 
     /// A global installation has a node_modules directory but normally lacks
@@ -479,16 +503,30 @@ impl Arborist {
         options: ReifyOptions,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
-        self.rebuild_at_prefix(options, true, selected)
+        self.rebuild_global_filtered_with_force(options, false, selected)
+    }
+
+    /// Force applies to the global executable destinations only. It never
+    /// changes script permission or the set of selected packages.
+    pub fn rebuild_global_filtered_with_force(
+        &self,
+        options: ReifyOptions,
+        force: bool,
+        selected: impl Fn(&crate::Node, bool) -> bool,
+    ) -> Result<RebuildReport, Error> {
+        self.rebuild_at_prefix(options, Some(force), selected)
     }
 
     fn rebuild_at_prefix(
         &self,
         options: ReifyOptions,
-        global: bool,
+        global_force: Option<bool>,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
+        let global = global_force
+            .map(|force| GlobalBins::new(&self.path, &root, force))
+            .transpose()?;
         let tree = self.load_actual()?;
         let project = tree
             .root()
@@ -496,7 +534,7 @@ impl Arborist {
         if let Some(error) = project
             .errors
             .iter()
-            .find(|e| !global || e.code != "ENOENT")
+            .find(|e| global.is_none() || e.code != "ENOENT")
         {
             return Err(error.clone());
         }
@@ -558,7 +596,12 @@ impl Arborist {
                 link: node.target.is_some(),
             });
         }
-        tree.build_queues(self, tasks, options, &project.package["allowScripts"])
+        let policy = if global.is_some() {
+            &Value::Null
+        } else {
+            &project.package["allowScripts"]
+        };
+        tree.run_build_queues(self, tasks, options, policy, None, global.as_ref())
     }
 }
 
@@ -654,7 +697,7 @@ impl Arborist {
                 flags: flags[loc],
                 link: false,
             };
-            if tree.script_decision(&task, policy).is_some() {
+            if tree.script_decision(&task, policy, false).is_some() {
                 continue;
             }
             let safe = super::reify::validate_parents(loc, |_| true).is_ok()

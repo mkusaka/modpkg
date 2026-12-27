@@ -1,0 +1,7 @@
+[
+  ["cli", "test/lib/arborist-cmd.js", 144, "audit false without package.json", "tests/arborist_cmd.rs::no_manifest"],
+  ["cli", "test/lib/arborist-cmd.js", 157, "audit true with package.json", "tests/arborist_cmd.rs::manifest_present"],
+  ["cli", "test/lib/arborist-cmd.js", 169, "audit true without package.json when set", "tests/arborist_cmd.rs::explicitly_enabled"],
+  ["cli", "test/lib/arborist-cmd.js", 185, "audit true in root config without package.json", "tests/arborist_cmd.rs::builtin_config"],
+  ["cli", "test/lib/arborist-cmd.js", 201, "test for warning when --global & --audit", "tests/arborist_cmd.rs::global_warning"]
+]

@@ -1,0 +1,37 @@
+[
+  [
+    "cli",
+    "test/lib/commands/help.js",
+    213,
+    "rejects with code",
+    "src/commands/help/manual.rs::symbolic_spawn_error"
+  ],
+  [
+    "cli",
+    "test/lib/utils/open-url.js",
+    134,
+    "opens a url with browser string",
+    "src/utils/open_url.rs::prompt_browser_name"
+  ],
+  [
+    "cli",
+    "test/lib/utils/open-url.js",
+    265,
+    "opens a url with the given browser",
+    "src/utils/open_url.rs::configured_browser_name"
+  ],
+  [
+    "cli",
+    "test/lib/commands/init.js",
+    66,
+    "workspace init uses a policy created by root initialization",
+    "src/commands/init.rs::root_initialization_policy"
+  ],
+  [
+    "cli",
+    "test/lib/commands/search.js",
+    219,
+    "api response error",
+    "src/commands/search.rs::api_response_error"
+  ]
+]

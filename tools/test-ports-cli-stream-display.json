@@ -1,0 +1,65 @@
+[
+  [
+    "cli",
+    "test/lib/utils/log-file.js",
+    81,
+    "init",
+    "tests/log_file.rs::buffered_rotation"
+  ],
+  [
+    "cli",
+    "test/lib/utils/log-file.js",
+    186,
+    "turns off",
+    "tests/log_file.rs::turns_off"
+  ],
+  [
+    "cli",
+    "test/lib/utils/log-file.js",
+    263,
+    "cleans old style logs too",
+    "tests/log_file.rs::old_style_logs"
+  ],
+  [
+    "cli",
+    "test/lib/utils/log-file.js",
+    301,
+    "delete log file while open",
+    "tests/log_file.rs::deleted_stream"
+  ],
+  [
+    "cli",
+    "test/lib/utils/log-file.js",
+    317,
+    "snapshot",
+    "tests/log_file.rs::snapshot"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    76,
+    "can do progress",
+    "tests/display.rs::progress"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    104,
+    "handles log throwing",
+    "tests/display.rs::failed_inspection"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    206,
+    "Display.clean",
+    "tests/display.rs::cleaned_values"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    274,
+    "json output redacts by default",
+    "tests/display.rs::json_redaction"
+  ]
+]

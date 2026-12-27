@@ -11,9 +11,10 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
     let mut cli = BTreeMap::from([("global".into(), "true".to_string())]);
     let mut iter = flags.iter();
     while let Some(arg) = iter.next() {
+        let arg = if arg == "-f" { "--force" } else { arg.as_str() };
         let (key, value) = arg
             .split_once('=')
-            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+            .map_or((arg, None), |(k, v)| (k, Some(v)));
         let key = key
             .strip_prefix("--")
             .ok_or("EUSAGE: invalid global rebuild option")?;
@@ -27,6 +28,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
             ),
             "no-bin-links" if value.is_none() => ("bin-links", "false"),
             "offline"
+            | "force"
             | "ignore-scripts"
             | "foreground-scripts"
             | "strict-allow-scripts"
@@ -133,7 +135,8 @@ pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
                 })
     };
     let report = if global {
-        arb.rebuild_global_filtered(options, selected)
+        let force = cfg.source("force") == Some(Source::Cli) && cfg.get("force") == Some("true");
+        arb.rebuild_global_filtered_with_force(options, force, selected)
     } else {
         arb.rebuild_filtered(options, selected)
     }

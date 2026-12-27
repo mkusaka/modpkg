@@ -1,0 +1,1348 @@
+{
+  "devloop": {
+    "lockfileVersion": 3,
+    "name": "devloop",
+    "packages": {
+      "": {
+        "dependencies": {
+          "c": ""
+        },
+        "devDependencies": {
+          "a": ""
+        },
+        "name": "devloop"
+      },
+      "node_modules/a": {
+        "dependencies": {
+          "b": "",
+          "d": ""
+        },
+        "dev": true,
+        "version": "1.2.3"
+      },
+      "node_modules/b": {
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "dependencies": {
+          "d": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/d": {
+        "dependencies": {
+          "b": ""
+        },
+        "version": "1.2.3"
+      }
+    },
+    "requires": true
+  },
+  "bundle": {
+    "lockfileVersion": 3,
+    "name": "bundle",
+    "packages": {
+      "": {
+        "bundleDependencies": [
+          "dep"
+        ],
+        "dependencies": {
+          "dep": ""
+        },
+        "name": "bundle"
+      },
+      "node_modules/dep": {
+        "inBundle": true
+      }
+    },
+    "requires": true
+  },
+  "deepmixedloop": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "x": ""
+        },
+        "devDependencies": {
+          "i": ""
+        },
+        "name": "root"
+      },
+      "node_modules/a": {
+        "dependencies": {
+          "b": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/b": {
+        "dependencies": {
+          "c": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "dependencies": {
+          "d": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/d": {
+        "dependencies": {
+          "e": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/e": {
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/i": {
+        "dependencies": {
+          "j": ""
+        },
+        "dev": true
+      },
+      "node_modules/j": {
+        "dependencies": {
+          "k": ""
+        },
+        "dev": true
+      },
+      "node_modules/k": {
+        "dev": true
+      },
+      "node_modules/x": {
+        "dependencies": {
+          "y": ""
+        }
+      },
+      "node_modules/y": {
+        "dependencies": {
+          "z": ""
+        }
+      },
+      "node_modules/z": {
+        "optionalDependencies": {
+          "a": ""
+        }
+      }
+    },
+    "requires": true
+  },
+  "mixedloop": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "devDependencies": {
+          "c": ""
+        },
+        "name": "root",
+        "optionalDependencies": {
+          "a": ""
+        }
+      },
+      "node_modules/a": {
+        "dependencies": {
+          "b": ""
+        },
+        "optional": true,
+        "version": "1.1.1"
+      },
+      "node_modules/b": {
+        "dependencies": {
+          "c": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "dependencies": {
+          "d": ""
+        },
+        "devOptional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/d": {
+        "dependencies": {
+          "e": ""
+        },
+        "devOptional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/e": {
+        "devOptional": true,
+        "version": "1.2.3"
+      }
+    },
+    "requires": true
+  },
+  "optionalloop": {
+    "lockfileVersion": 3,
+    "name": "optionalloop",
+    "packages": {
+      "": {
+        "dependencies": {
+          "c": ""
+        },
+        "name": "optionalloop",
+        "optionalDependencies": {
+          "a": ""
+        }
+      },
+      "node_modules/a": {
+        "dependencies": {
+          "b": "",
+          "d": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/b": {
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "dependencies": {
+          "d": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/d": {
+        "dependencies": {
+          "b": ""
+        },
+        "version": "1.2.3"
+      }
+    },
+    "requires": true
+  },
+  "optofdev": {
+    "lockfileVersion": 3,
+    "name": "optofdev",
+    "packages": {
+      "": {
+        "devDependencies": {
+          "a": ""
+        },
+        "name": "optofdev"
+      },
+      "node_modules/a": {
+        "dependencies": {
+          "d": ""
+        },
+        "dev": true,
+        "optionalDependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/b": {
+        "dependencies": {
+          "c": ""
+        },
+        "dev": true,
+        "optional": true
+      },
+      "node_modules/c": {
+        "dependencies": {
+          "e": ""
+        },
+        "dev": true,
+        "optional": true
+      },
+      "node_modules/d": {
+        "dependencies": {
+          "e": ""
+        },
+        "dev": true
+      },
+      "node_modules/e": {
+        "dev": true
+      }
+    },
+    "requires": true
+  },
+  "mixedmidway": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "x": ""
+        },
+        "devDependencies": {
+          "i": ""
+        },
+        "name": "root",
+        "optionalDependencies": {
+          "a": "",
+          "b": "",
+          "c": "",
+          "k": "",
+          "l": "",
+          "m": "",
+          "y": ""
+        }
+      },
+      "node_modules/a": {
+        "dependencies": {
+          "b": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/b": {
+        "dependencies": {
+          "c": "",
+          "j": ""
+        },
+        "optional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "devOptional": true,
+        "version": "1.2.3"
+      },
+      "node_modules/i": {
+        "dependencies": {
+          "j": ""
+        },
+        "dev": true
+      },
+      "node_modules/j": {
+        "dependencies": {
+          "k": ""
+        },
+        "devOptional": true
+      },
+      "node_modules/k": {
+        "dependencies": {
+          "c": ""
+        },
+        "devOptional": true
+      },
+      "node_modules/l": {
+        "dependencies": {
+          "m": ""
+        }
+      },
+      "node_modules/m": {},
+      "node_modules/n": {
+        "dependencies": {
+          "b": "",
+          "j": ""
+        },
+        "extraneous": true
+      },
+      "node_modules/x": {
+        "dependencies": {
+          "y": ""
+        }
+      },
+      "node_modules/y": {
+        "dependencies": {
+          "z": ""
+        }
+      },
+      "node_modules/z": {
+        "dependencies": {
+          "l": ""
+        }
+      }
+    },
+    "requires": true
+  },
+  "root": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "@scope/x": "1"
+        },
+        "devDependencies": {
+          "foo": "*"
+        },
+        "name": "root",
+        "optionalDependencies": {
+          "notinstalledhere": ""
+        },
+        "peerDependencies": {
+          "@scope/y": ">0.99.0"
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/@scope/x": {
+        "dependencies": {
+          "glob": "4"
+        },
+        "optionalDependencies": {
+          "@scope/y": ""
+        },
+        "peerDependencies": {
+          "@scope/x": "",
+          "express": "420.69.0-nice"
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/@scope/x/node_modules/glob": {
+        "dependencies": {
+          "graceful-fs": "",
+          "inherits": "",
+          "minimatch": "",
+          "once": ""
+        },
+        "version": "4.0.5"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/graceful-fs": {
+        "version": "3.0.2"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/inherits": {
+        "version": "2.0.1"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch": {
+        "dependencies": {
+          "lru-cache": "",
+          "once": "",
+          "sigmund": ""
+        },
+        "version": "1.0.0"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "version": "2.5.0"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "version": "1.0.0"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/once": {
+        "version": "1.3.0"
+      },
+      "node_modules/@scope/y": {
+        "dependencies": {
+          "foo": "99.x"
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/foo": {
+        "dependencies": {
+          "express": "npm:abbrev@*"
+        },
+        "optionalDependencies": {
+          "@scope/x": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/foo/node_modules/express": {
+        "license": "ISC",
+        "name": "abbrev",
+        "version": "1.1.1"
+      }
+    },
+    "requires": true,
+    "version": "1.2.3"
+  },
+  "external-dep/root": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "dep": ""
+        },
+        "name": "root",
+        "version": "1.0.0"
+      }
+    },
+    "requires": true,
+    "version": "1.0.0"
+  },
+  "link-dep-cycle": {
+    "lockfileVersion": 3,
+    "name": "link-dep-cycle",
+    "packages": {
+      "": {
+        "dependencies": {
+          "a": "file:a",
+          "b": "file:b"
+        }
+      },
+      "a": {
+        "dependencies": {
+          "b": "file:../b"
+        }
+      },
+      "a/node_modules/b": {
+        "link": true,
+        "resolved": "b"
+      },
+      "b": {
+        "dependencies": {
+          "a": "file:../a"
+        }
+      },
+      "b/node_modules/a": {
+        "link": true,
+        "resolved": "a"
+      },
+      "node_modules/a": {
+        "link": true,
+        "resolved": "a"
+      },
+      "node_modules/b": {
+        "link": true,
+        "resolved": "b"
+      }
+    },
+    "requires": true
+  },
+  "link-dep-nested": {
+    "lockfileVersion": 3,
+    "name": "nested-thingies",
+    "packages": {
+      "": {
+        "dependencies": {
+          "foo": "file:once",
+          "once": "file:once"
+        },
+        "name": "nested-thingies",
+        "version": "1.2.3"
+      },
+      "node_modules/foo": {
+        "link": true,
+        "resolved": "once"
+      },
+      "node_modules/once": {
+        "link": true,
+        "resolved": "once"
+      },
+      "once": {
+        "dependencies": {
+          "wrappy": "1"
+        },
+        "devDependencies": {
+          "tap": "^7.0.1"
+        },
+        "license": "ISC",
+        "version": "1.4.0"
+      },
+      "once/node_modules/wrappy": {
+        "license": "ISC",
+        "version": "1.0.2"
+      }
+    },
+    "requires": true,
+    "version": "1.2.3"
+  },
+  "links-all-over": {
+    "lockfileVersion": 3,
+    "name": "links-all-over",
+    "packages": {
+      "": {
+        "dependencies": {
+          "link-deep": "",
+          "link-link": "",
+          "link-outside-nest": "",
+          "nest": ""
+        },
+        "name": "links-all-over",
+        "version": "1.2.3"
+      },
+      "node_modules/link-deep": {
+        "link": true,
+        "resolved": "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep"
+      },
+      "node_modules/link-link": {
+        "link": true,
+        "resolved": "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep"
+      },
+      "node_modules/link-outside-nest": {
+        "link": true,
+        "resolved": "real"
+      },
+      "node_modules/nest": {
+        "dependencies": {
+          "a": "",
+          "link-in-nest": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/nest/node_modules/a": {
+        "dependencies": {
+          "b": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/nest/node_modules/a/node_modules/b": {
+        "dependencies": {
+          "c": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c": {
+        "dependencies": {
+          "d": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d": {
+        "dependencies": {
+          "deep": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep": {
+        "dependencies": {
+          "a": "",
+          "deep-a": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep/node_modules/deep-a": {
+        "version": "1.2.3"
+      },
+      "node_modules/nest/node_modules/link-in-nest": {
+        "link": true,
+        "resolved": "real"
+      },
+      "real": {
+        "dependencies": {
+          "link-link": ""
+        },
+        "version": "1.2.3"
+      }
+    },
+    "requires": true,
+    "version": "1.2.3"
+  },
+  "workspaces-simple": {
+    "lockfileVersion": 3,
+    "name": "workspace-simple",
+    "packages": {
+      "": {
+        "name": "workspace-simple",
+        "workspaces": [
+          "a",
+          "b"
+        ]
+      },
+      "a": {
+        "dependencies": {
+          "b": "^1.0.0"
+        },
+        "version": "1.0.0"
+      },
+      "b": {
+        "version": "1.0.0"
+      },
+      "node_modules/a": {
+        "link": true,
+        "resolved": "a"
+      },
+      "node_modules/b": {
+        "link": true,
+        "resolved": "b"
+      }
+    },
+    "requires": true
+  },
+  "workspace": {
+    "lockfileVersion": 3,
+    "name": "workspace",
+    "packages": {
+      "": {
+        "dependencies": {
+          "a": "",
+          "b": "",
+          "c": ""
+        },
+        "name": "workspace"
+      },
+      "node_modules/a": {
+        "link": true,
+        "resolved": "packages/a"
+      },
+      "node_modules/b": {
+        "link": true,
+        "resolved": "packages/b"
+      },
+      "node_modules/c": {
+        "link": true,
+        "resolved": "packages/c"
+      },
+      "packages/a": {
+        "dependencies": {
+          "b": "",
+          "c": ""
+        }
+      },
+      "packages/a/node_modules/b": {
+        "link": true,
+        "resolved": "packages/b"
+      },
+      "packages/a/node_modules/c": {
+        "link": true,
+        "resolved": "packages/c"
+      },
+      "packages/b": {
+        "dependencies": {
+          "a": "",
+          "c": ""
+        }
+      },
+      "packages/b/node_modules/a": {
+        "link": true,
+        "resolved": "packages/a"
+      },
+      "packages/b/node_modules/c": {
+        "link": true,
+        "resolved": "packages/c"
+      },
+      "packages/c": {
+        "dependencies": {
+          "a": "",
+          "b": ""
+        }
+      },
+      "packages/c/node_modules/a": {
+        "link": true,
+        "resolved": "packages/a"
+      },
+      "packages/c/node_modules/b": {
+        "link": true,
+        "resolved": "packages/b"
+      }
+    },
+    "requires": true
+  },
+  "workspace2": {
+    "lockfileVersion": 3,
+    "name": "a",
+    "packages": {
+      "": {
+        "dependencies": {
+          "b": "",
+          "c": ""
+        },
+        "name": "a",
+        "version": "1.2.3"
+      },
+      "node_modules/b": {
+        "dependencies": {
+          "d": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/b/node_modules/d": {
+        "dependencies": {
+          "b": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "dependencies": {
+          "d": "",
+          "x": ""
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/c/node_modules/d": {
+        "link": true,
+        "resolved": "node_modules/b/node_modules/d"
+      },
+      "node_modules/c/node_modules/x": {
+        "link": true,
+        "resolved": "x"
+      },
+      "x": {
+        "dependencies": {
+          "b": ""
+        },
+        "version": "1.2.3"
+      }
+    },
+    "requires": true,
+    "version": "1.2.3"
+  },
+  "workspace3": {
+    "lockfileVersion": 3,
+    "name": "workspace3",
+    "packages": {
+      "": {
+        "name": "workspace3"
+      },
+      "app/node_modules/i": {
+        "extraneous": true,
+        "version": "1.2.3"
+      },
+      "node_modules/a": {
+        "link": true,
+        "resolved": "packages/a"
+      },
+      "node_modules/app": {
+        "link": true,
+        "resolved": "app"
+      },
+      "node_modules/b": {
+        "link": true,
+        "resolved": "packages/b"
+      },
+      "node_modules/c": {
+        "link": true,
+        "resolved": "packages/c"
+      },
+      "packages/a/node_modules/x": {
+        "extraneous": true,
+        "version": "1.2.3"
+      },
+      "packages/b/node_modules/y": {
+        "extraneous": true,
+        "version": "1.2.3"
+      },
+      "packages/c/node_modules/z": {
+        "extraneous": true,
+        "version": "1.2.3"
+      }
+    },
+    "requires": true
+  },
+  "selflink": {
+    "lockfileVersion": 3,
+    "name": "selflink",
+    "packages": {
+      "": {
+        "dependencies": {
+          "@scope/x": "",
+          "@scope/y": "",
+          "foo": ""
+        },
+        "name": "selflink",
+        "version": "1.2.3"
+      },
+      "node_modules/@scope/y": {
+        "dependencies": {
+          "foo": "*"
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/@scope/z": {
+        "dependencies": {
+          "glob": "4"
+        },
+        "extraneous": true,
+        "version": "1.2.3"
+      },
+      "node_modules/@scope/z/node_modules/glob": {
+        "link": true,
+        "resolved": "node_modules/foo/node_modules/glob"
+      },
+      "node_modules/foo": {
+        "dependencies": {
+          "glob": "4",
+          "selflink": "*"
+        },
+        "version": "1.2.3"
+      },
+      "node_modules/foo/node_modules/glob": {
+        "version": "4.0.5"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/graceful-fs": {
+        "extraneous": true,
+        "version": "3.0.2"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/inherits": {
+        "extraneous": true,
+        "version": "2.0.1"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch": {
+        "extraneous": true,
+        "version": "1.0.0"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "extraneous": true,
+        "version": "2.5.0"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "extraneous": true,
+        "version": "1.0.0"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/once": {
+        "extraneous": true,
+        "version": "1.3.0"
+      },
+      "node_modules/foo/node_modules/selflink": {
+        "link": true,
+        "resolved": ""
+      }
+    },
+    "requires": true,
+    "version": "1.2.3"
+  },
+  "install-types": {
+    "lockfileVersion": 3,
+    "name": "a",
+    "packages": {
+      "": {
+        "dependencies": {
+          "abbrev": "^1.1.1",
+          "bundler": "1.2.3",
+          "full-git-url": "git+https://github.com/isaacs/abbrev-js.git",
+          "ghshort": "github:isaacs/abbrev-js",
+          "old": "npm:abbrev@^1.0.3",
+          "pinned": "npm:abbrev@^1.1.1",
+          "reg": "npm:abbrev@^1.1.1",
+          "remote": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+          "symlink": "file:./abbrev-link-target",
+          "tarball": "file:abbrev-1.1.1.tgz"
+        },
+        "name": "a",
+        "version": "1.2.3"
+      },
+      "abbrev-link-target": {
+        "devDependencies": {
+          "tap": "^14.4.1"
+        },
+        "license": "ISC",
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/abbrev": {
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        "license": "ISC",
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+        "version": "1.1.1"
+      },
+      "node_modules/balanced-match": {
+        "extraneous": true,
+        "integrity": "sha1-ibTRmasr7kneFk6gK4nORi1xt2c=",
+        "license": "MIT",
+        "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz",
+        "version": "1.0.0"
+      },
+      "node_modules/brace-expansion": {
+        "dependencies": {
+          "balanced-match": "^1.0.0",
+          "concat-map": "0.0.1"
+        },
+        "extraneous": true,
+        "integrity": "sha512-iCuPHDFgrHX7H2vEI/5xpz07zSHB00TpugqhmYtVmMO6518mCuRMoOYFldEBl0g187ufozdaHgWKcYFb61qGiA==",
+        "license": "MIT",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+        "version": "1.1.11"
+      },
+      "node_modules/bundler": {
+        "bundleDependencies": [
+          "a"
+        ],
+        "dependencies": {
+          "a": ""
+        },
+        "integrity": "sha1-2Klr13/Wjfd5OnMDajug1UBdR3s=",
+        "resolved": "https://registry.internal/bundler/-/bundler-1.2.3.tgz",
+        "version": "1.2.3"
+      },
+      "node_modules/bundler/node_modules/a": {
+        "dependencies": {
+          "b": ""
+        },
+        "inBundle": true,
+        "integrity": "sha1-3Klr13/Wjfd5OnMDajug1UBdR3s=",
+        "resolved": "https://registry.internal/a/-/a-1.2.3.tgz",
+        "version": "1.2.3"
+      },
+      "node_modules/bundler/node_modules/b": {
+        "dependencies": {
+          "c": ""
+        },
+        "inBundle": true,
+        "integrity": "sha1-4Klr13/Wjfd5OnMDajug1UBdR3s=",
+        "resolved": "https://registry.internal/b/-/b-1.2.3.tgz",
+        "version": "1.2.3"
+      },
+      "node_modules/bundler/node_modules/c": {
+        "inBundle": true,
+        "integrity": "sha1-5Klr13/Wjfd5OnMDajug1UBdR3s=",
+        "resolved": "https://registry.internal/c/-/c-1.2.3.tgz",
+        "version": "1.2.3"
+      },
+      "node_modules/concat-map": {
+        "extraneous": true,
+        "integrity": "sha1-2Klr13/Wjfd5OnMDajug1UBdR3s=",
+        "license": "MIT",
+        "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz",
+        "version": "0.0.1"
+      },
+      "node_modules/fs.realpath": {
+        "extraneous": true,
+        "integrity": "sha1-FQStJSMVjKpA20onh8sBQRmU6k8=",
+        "license": "ISC",
+        "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz",
+        "version": "1.0.0"
+      },
+      "node_modules/full-git-url": {
+        "license": "ISC",
+        "name": "abbrev",
+        "resolved": "git+https://github.com/isaacs/abbrev-js.git#a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb",
+        "version": "1.1.1"
+      },
+      "node_modules/ghshort": {
+        "license": "ISC",
+        "name": "abbrev",
+        "resolved": "git+ssh://git@github.com/isaacs/abbrev-js.git#a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb",
+        "version": "1.1.1"
+      },
+      "node_modules/ghtgz": {
+        "extraneous": true,
+        "integrity": "sha512-yowslMd9y/lGBCDVO0RwZoXRK5X0zMsf6XECM6DdeqN7qwVnFQ6IAwJai7BD4mVe1xOdWWqWNkuzyuStvSBnHw==",
+        "license": "ISC",
+        "name": "abbrev",
+        "resolved": "https://codeload.github.com/isaacs/abbrev-js/tar.gz/a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb",
+        "version": "1.1.1"
+      },
+      "node_modules/glob": {
+        "dependencies": {
+          "fs.realpath": "^1.0.0",
+          "inflight": "^1.0.4",
+          "inherits": "2",
+          "minimatch": "^3.0.4",
+          "once": "^1.3.0",
+          "path-is-absolute": "^1.0.0"
+        },
+        "engines": {
+          "node": "*"
+        },
+        "extraneous": true,
+        "integrity": "sha512-hkLPepehmnKk41pUGm3sYxoFs/umurYfYJCerbXEyFIWcAzvpipAgVkBqqT9RBKMGjnq6kMuyYwha6csxbiM1A==",
+        "license": "ISC",
+        "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.4.tgz",
+        "version": "7.1.4"
+      },
+      "node_modules/inflight": {
+        "dependencies": {
+          "once": "^1.3.0",
+          "wrappy": "1"
+        },
+        "extraneous": true,
+        "integrity": "sha1-Sb1jMdfQLQwJvJEKEHW6gWW1bfk=",
+        "license": "ISC",
+        "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+        "version": "1.0.6"
+      },
+      "node_modules/inherits": {
+        "extraneous": true,
+        "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==",
+        "license": "ISC",
+        "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+        "version": "2.0.4"
+      },
+      "node_modules/minimatch": {
+        "dependencies": {
+          "brace-expansion": "^1.1.7"
+        },
+        "engines": {
+          "node": "*"
+        },
+        "extraneous": true,
+        "integrity": "sha512-yJHVQEhyqPLUTgt9B83PXu6W3rx4MvvHvSUvToogpwoGDOUQ+yDrR0HRot+yOCdCO7u4hX3pWft6kWBBcqh0UA==",
+        "license": "ISC",
+        "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+        "version": "3.0.4"
+      },
+      "node_modules/old": {
+        "engines": {
+          "node": "*"
+        },
+        "integrity": "sha1-qgScln+ZkiKqQuFENPDFYu9GgkE=",
+        "name": "abbrev",
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.0.3.tgz",
+        "version": "1.0.3"
+      },
+      "node_modules/once": {
+        "dependencies": {
+          "wrappy": "1"
+        },
+        "extraneous": true,
+        "integrity": "sha512-oic2VxBO6ZRyhk4W/amcN3D4tGpSELjpXwShWPBHNVDvVXo2+JcNnNx6Dth+Y961vfz7SmCCc6RP2oNQE2yVwQ==",
+        "license": "ISC",
+        "resolved": "file:once-1.4.0.tgz",
+        "version": "1.4.0"
+      },
+      "node_modules/path-is-absolute": {
+        "engines": {
+          "node": ">=0.10.0"
+        },
+        "extraneous": true,
+        "integrity": "sha1-F0uSaHNVNP+8es5r9TpanhtcX18=",
+        "license": "MIT",
+        "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz",
+        "version": "1.0.1"
+      },
+      "node_modules/pinned": {
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        "license": "ISC",
+        "name": "abbrev",
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+        "version": "1.1.1"
+      },
+      "node_modules/reg": {
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        "license": "ISC",
+        "name": "abbrev",
+        "resolved": "https://localhost:8080/abbrev/-/abbrev-1.1.1.tgz",
+        "version": "1.1.1"
+      },
+      "node_modules/remote": {
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        "license": "ISC",
+        "name": "abbrev",
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+        "version": "1.1.1"
+      },
+      "node_modules/rimraf": {
+        "bin": {
+          "rimraf": "bin.js"
+        },
+        "extraneous": true,
+        "integrity": "sha512-hKCr1HweNbIu6JN4K8WYBwikeg2ISRHU2D7OTX0fivTb+2dOM7mITni0cAjgWCsNGUQDFI+4BTNeGBVp/WbBow==",
+        "license": "ISC",
+        "optionalDependencies": {
+          "glob": "^7.1.3"
+        },
+        "resolved": "file:rimraf-2.6.3.tgz",
+        "version": "2.6.3"
+      },
+      "node_modules/symlink": {
+        "link": true,
+        "resolved": "abbrev-link-target"
+      },
+      "node_modules/tarball": {
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        "license": "ISC",
+        "name": "abbrev",
+        "resolved": "file:abbrev-1.1.1.tgz",
+        "version": "1.1.1"
+      },
+      "node_modules/wrappy": {
+        "extraneous": true,
+        "integrity": "sha1-tSQ9jz7BqjXxNkYFvA0QNuMKtp8=",
+        "license": "ISC",
+        "resolved": "https://localhost:8080/wrappy/-/wrappy-1.0.2.tgz",
+        "version": "1.0.2"
+      }
+    },
+    "requires": true,
+    "version": "1.2.3"
+  },
+  "yarn-lock-mkdirp-file-dep": {
+    "lockfileVersion": 3,
+    "name": "yarn-lock-mkdirp-file-dep",
+    "packages": {
+      "": {
+        "dependencies": {
+          "mkdirp": "file:mkdirp"
+        }
+      },
+      "node_modules/mkdirp": {
+        "bin": {
+          "mkdirp": "bin/cmd.js"
+        },
+        "engines": {
+          "node": ">=10"
+        },
+        "license": "MIT",
+        "version": "1.0.2"
+      }
+    },
+    "requires": true
+  },
+  "noname": {
+    "lockfileVersion": 3,
+    "name": "noname",
+    "packages": {
+      "node_modules/foo": {
+        "extraneous": true
+      }
+    },
+    "requires": true
+  },
+  "linkedroot": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "@scope/x": "1"
+        },
+        "devDependencies": {
+          "foo": "*"
+        },
+        "optionalDependencies": {
+          "notinstalledhere": ""
+        },
+        "peerDependencies": {
+          "@scope/y": ">0.99.0"
+        },
+        "version": "1.2.3"
+      },
+      "../root/node_modules/@scope/x": {
+        "dependencies": {
+          "glob": "4"
+        },
+        "optionalDependencies": {
+          "@scope/y": ""
+        },
+        "peerDependencies": {
+          "@scope/x": "",
+          "express": "420.69.0-nice"
+        },
+        "version": "1.2.3"
+      },
+      "../root/node_modules/@scope/x/node_modules/glob": {
+        "dependencies": {
+          "graceful-fs": "",
+          "inherits": "",
+          "minimatch": "",
+          "once": ""
+        },
+        "version": "4.0.5"
+      },
+      "../root/node_modules/@scope/x/node_modules/glob/node_modules/graceful-fs": {
+        "version": "3.0.2"
+      },
+      "../root/node_modules/@scope/x/node_modules/glob/node_modules/inherits": {
+        "version": "2.0.1"
+      },
+      "../root/node_modules/@scope/x/node_modules/glob/node_modules/minimatch": {
+        "dependencies": {
+          "lru-cache": "",
+          "once": "",
+          "sigmund": ""
+        },
+        "version": "1.0.0"
+      },
+      "../root/node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "version": "2.5.0"
+      },
+      "../root/node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "version": "1.0.0"
+      },
+      "../root/node_modules/@scope/x/node_modules/glob/node_modules/once": {
+        "version": "1.3.0"
+      },
+      "../root/node_modules/@scope/y": {
+        "dependencies": {
+          "foo": "99.x"
+        },
+        "version": "1.2.3"
+      },
+      "../root/node_modules/foo": {
+        "dependencies": {
+          "express": "npm:abbrev@*"
+        },
+        "optionalDependencies": {
+          "@scope/x": ""
+        },
+        "version": "1.2.3"
+      },
+      "../root/node_modules/foo/node_modules/express": {
+        "license": "ISC",
+        "name": "abbrev",
+        "version": "1.1.1"
+      }
+    },
+    "requires": true,
+    "version": "file:../root"
+  },
+  "deeproot/root": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "@scope/x": "1"
+        },
+        "devDependencies": {
+          "foo": "*"
+        },
+        "optionalDependencies": {
+          "notinstalledhere": ""
+        },
+        "peerDependencies": {
+          "@scope/y": ">0.99.0"
+        },
+        "version": "1.2.3"
+      },
+      "../../root/node_modules/@scope/x": {
+        "dependencies": {
+          "glob": "4"
+        },
+        "optionalDependencies": {
+          "@scope/y": ""
+        },
+        "peerDependencies": {
+          "@scope/x": "",
+          "express": "420.69.0-nice"
+        },
+        "version": "1.2.3"
+      },
+      "../../root/node_modules/@scope/x/node_modules/glob": {
+        "dependencies": {
+          "graceful-fs": "",
+          "inherits": "",
+          "minimatch": "",
+          "once": ""
+        },
+        "version": "4.0.5"
+      },
+      "../../root/node_modules/@scope/x/node_modules/glob/node_modules/graceful-fs": {
+        "version": "3.0.2"
+      },
+      "../../root/node_modules/@scope/x/node_modules/glob/node_modules/inherits": {
+        "version": "2.0.1"
+      },
+      "../../root/node_modules/@scope/x/node_modules/glob/node_modules/minimatch": {
+        "dependencies": {
+          "lru-cache": "",
+          "once": "",
+          "sigmund": ""
+        },
+        "version": "1.0.0"
+      },
+      "../../root/node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "version": "2.5.0"
+      },
+      "../../root/node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "version": "1.0.0"
+      },
+      "../../root/node_modules/@scope/x/node_modules/glob/node_modules/once": {
+        "version": "1.3.0"
+      },
+      "../../root/node_modules/@scope/y": {
+        "dependencies": {
+          "foo": "99.x"
+        },
+        "version": "1.2.3"
+      },
+      "../../root/node_modules/foo": {
+        "dependencies": {
+          "express": "npm:abbrev@*"
+        },
+        "optionalDependencies": {
+          "@scope/x": ""
+        },
+        "version": "1.2.3"
+      },
+      "../../root/node_modules/foo/node_modules/express": {
+        "license": "ISC",
+        "name": "abbrev",
+        "version": "1.1.1"
+      }
+    },
+    "requires": true,
+    "version": "file:../../root"
+  }
+}

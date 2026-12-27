@@ -145,3 +145,27 @@ fn exclusions() {
         "exclude username with upper case letters",
     );
 }
+
+#[test]
+fn registry_failure_preserves_status_without_response_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let body = json!({"error":"ERR private registry detail"});
+    let server = registry::serve(listener, vec![("500 Internal Server Error", body)]);
+    let tmp = tempfile::tempdir().unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .env("NO_PROXY", "*")
+        .args(["search", "foo", "--registry", &endpoint, "--fetch-retries=0"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let requests = server.join().unwrap();
+    assert!(requests[0].0.starts_with("GET /-/v1/search?text=foo&"));
+    let diagnostic = String::from_utf8(result.stderr).unwrap();
+    assert!(diagnostic.contains("E500"), "{diagnostic}");
+    assert!(!diagnostic.contains("private registry detail"));
+    assert!(result.stdout.is_empty());
+}

@@ -98,7 +98,7 @@ fn inaccessible_directory() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let permissions = dir.metadata().unwrap().permissions();
-    fs::set_permissions(dir, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).unwrap();
     let denied = dir.join("package-lock.json").symlink_metadata();
     let loaded = LockfileEditor::load(dir);
     fs::set_permissions(dir, permissions).unwrap();

@@ -1,4 +1,6 @@
 //! Search requests from libnpmsearch, text and JSON projections from format-search-stream.
+use modpkg_config::Config;
+use modpkg_libnpmsearch::Options;
 use regex_automata::meta::Regex;
 use serde_json::Value;
 fn plain(s: &str) -> String {
@@ -116,6 +118,15 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     let (cfg, terms) = super::config::parse_options(&args)?;
+    search_with(&cfg, &terms, json, modpkg_libnpmsearch::search)
+}
+
+fn search_with(
+    cfg: &Config,
+    terms: &[String],
+    json: bool,
+    fetch: impl FnOnce(&Config, &[String], &Options) -> Result<Vec<Value>, String>,
+) -> Result<(), String> {
     let query = terms
         .iter()
         .filter(|s| !s.is_empty())
@@ -125,7 +136,7 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
         return Err("search must be called with arguments".into());
     }
     let limit = cfg.get("searchlimit").unwrap_or("20");
-    let mut options = modpkg_libnpmsearch::Options::parse(cfg.get("searchopts").unwrap_or(""))?;
+    let mut options = Options::parse(cfg.get("searchopts").unwrap_or(""))?;
     options.limit = limit.parse().map_err(|_| "EUSAGE: invalid searchlimit")?;
     let exclude = cfg.get("searchexclude").unwrap_or("").to_lowercase();
     let mut literals = vec![];
@@ -139,7 +150,7 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
             literals.push(pattern);
         }
     }
-    let data = modpkg_libnpmsearch::search(&cfg, &query, &options)?;
+    let data = fetch(cfg, &query, &options)?;
     let mut packages = vec![];
     let parseable = cfg.get("parseable") == Some("true");
     let color = matches!(cfg.get("color"), Some("true" | "always"));
@@ -244,4 +255,24 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn api_response_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().display().to_string();
+        let env = BTreeMap::from([("HOME".into(), home.clone()), ("PREFIX".into(), home)]);
+        let cfg = Config::load_from(temp.path(), &env, &BTreeMap::new(), None).unwrap();
+        let error = search_with(&cfg, &["foo".into()], false, |_, query, _| {
+            assert_eq!(query, ["foo"]);
+            Err("ERR".into())
+        })
+        .unwrap_err();
+        assert_eq!(error, "ERR");
+    }
 }

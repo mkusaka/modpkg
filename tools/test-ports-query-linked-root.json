@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/query-selector-all.js", 1069, "linked strategy: :root > * excludes transitive deps and store nodes", "tests/query_linked_root.rs::direct_links_hide_store_backing_nodes"]
+]

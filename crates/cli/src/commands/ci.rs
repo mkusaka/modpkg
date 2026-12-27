@@ -154,7 +154,10 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
             cli.insert(key.to_owned(), value.to_owned());
         }
     }
-    let cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| e.to_string())?;
+    let mut cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| e.to_string())?;
+    cfg.arborist_defaults(root.join("package.json").is_file(), |msg| {
+        eprintln!("mod warn {msg}");
+    });
     crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
     if !matches!(
         cfg.get("allow-directory"),

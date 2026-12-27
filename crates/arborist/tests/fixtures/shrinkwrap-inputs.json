@@ -1,0 +1,106 @@
+{
+  "root": {
+    "node_modules/foo/node_modules/express": {
+      "license": "ISC"
+    }
+  },
+  "link-dep-nested": {
+    "once": {
+      "license": "ISC"
+    },
+    "once/node_modules/wrappy": {
+      "license": "ISC"
+    }
+  },
+  "yarn-lock-mkdirp-file-dep": {
+    "node_modules/mkdirp": {
+      "bin": "bin/cmd.js",
+      "license": "MIT",
+      "engines": {
+        "node": ">=10"
+      }
+    }
+  },
+  "install-types": {
+    "abbrev-link-target": {
+      "license": "ISC"
+    },
+    "node_modules/abbrev": {
+      "license": "ISC"
+    },
+    "node_modules/balanced-match": {
+      "license": "MIT"
+    },
+    "node_modules/brace-expansion": {
+      "license": "MIT"
+    },
+    "node_modules/concat-map": {
+      "license": "MIT"
+    },
+    "node_modules/fs.realpath": {
+      "license": "ISC"
+    },
+    "node_modules/full-git-url": {
+      "license": "ISC"
+    },
+    "node_modules/ghshort": {
+      "license": "ISC"
+    },
+    "node_modules/ghtgz": {
+      "license": "ISC"
+    },
+    "node_modules/glob": {
+      "license": "ISC",
+      "engines": {
+        "node": "*"
+      }
+    },
+    "node_modules/inflight": {
+      "license": "ISC"
+    },
+    "node_modules/inherits": {
+      "license": "ISC"
+    },
+    "node_modules/minimatch": {
+      "license": "ISC",
+      "engines": {
+        "node": "*"
+      }
+    },
+    "node_modules/old": {
+      "engines": {
+        "node": "*"
+      }
+    },
+    "node_modules/once": {
+      "license": "ISC"
+    },
+    "node_modules/path-is-absolute": {
+      "license": "MIT",
+      "engines": {
+        "node": ">=0.10.0"
+      }
+    },
+    "node_modules/pinned": {
+      "license": "ISC"
+    },
+    "node_modules/reg": {
+      "license": "ISC"
+    },
+    "node_modules/remote": {
+      "license": "ISC"
+    },
+    "node_modules/rimraf": {
+      "license": "ISC",
+      "bin": {
+        "rimraf": "./bin.js"
+      }
+    },
+    "node_modules/tarball": {
+      "license": "ISC"
+    },
+    "node_modules/wrappy": {
+      "license": "ISC"
+    }
+  }
+}

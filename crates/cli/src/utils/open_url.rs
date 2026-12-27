@@ -79,6 +79,9 @@ pub fn open_with(
     if command.is_none() && prompt.is_none() {
         return Ok(Some(encode_uri(url)));
     }
+    // npm treats names such as "chrome" as a request for the default
+    // opener. Never resolve them on PATH or pass them to a shell.
+    let command = command.filter(|value| Path::new(value).is_absolute());
     let send = |encoded: &str| match launch(encoded, command)? {
         0 => Ok(true),
         127 => Ok(false),
@@ -292,6 +295,36 @@ mod tests {
         assert!(opened);
         assert_eq!(result, Ok(None));
         assert_eq!(out, ["npm home:\nhttps://www.npmjs.com"]);
+    }
+
+    #[test]
+    fn prompt_browser_name() {
+        let mut opened = false;
+        let (out, result) = prompt("firefox", HOME, (true, true), false, accept, |url, cmd| {
+            assert_eq!(url, HOME);
+            assert_eq!(cmd, None);
+            opened = true;
+            Ok(0)
+        });
+        assert!(opened);
+        assert_eq!(result, Ok(None));
+        assert_eq!(out, ["npm home:\nhttps://www.npmjs.com"]);
+    }
+
+    #[test]
+    fn configured_browser_name() {
+        let cfg = config("chrome");
+        let mut opened = false;
+        let result = open_with(&cfg, HOME, false, None, |url, cmd| {
+            assert_eq!(url, HOME);
+            assert_eq!(cmd, None);
+            opened = true;
+            Ok(0)
+        });
+        assert!(opened);
+        assert_eq!(result, Ok(None));
+        // With no trusted executable, the real adapter returns a manual URL.
+        assert_eq!(open(&cfg, HOME, false), Ok(Some(HOME.into())));
     }
 
     #[test]

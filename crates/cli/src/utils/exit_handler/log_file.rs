@@ -1,4 +1,7 @@
 //! npm/cli lib/utils/log-file.js. Retention never includes npm's own files.
+#[path = "log_stream.rs"]
+mod stream;
+pub use stream::LogStream;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -65,6 +68,7 @@ impl<'a> LogFiles<'a> {
         let Ok(entries) = fs::read_dir(self.directory) else {
             return;
         };
+        let width = self.max_files.to_string().len();
         let mut old = Vec::new();
         for entry in entries.flatten() {
             if !entry.file_type().is_ok_and(|t| t.is_file()) {
@@ -72,10 +76,10 @@ impl<'a> LogFiles<'a> {
             }
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let Some((prefix, index)) = name
-                .strip_suffix(".log")
-                .and_then(|s| s.split_once("-debug-"))
-            else {
+            let Some((prefix, index)) = name.strip_suffix(".log").and_then(|name| {
+                name.split_once("-debug-")
+                    .or_else(|| name.strip_suffix("-debug").map(|prefix| (prefix, "0")))
+            }) else {
                 continue;
             };
             if prefix == self.prefix {
@@ -88,7 +92,7 @@ impl<'a> LogFiles<'a> {
             };
             if timestamp.len() != 19
                 || pid.len() > 10
-                || index.len() != 1
+                || (index.len() != width && index != "0")
                 || [timestamp, pid, index]
                     .into_iter()
                     .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))

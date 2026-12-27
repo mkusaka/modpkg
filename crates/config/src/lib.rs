@@ -389,6 +389,25 @@ impl Config {
     pub fn get(&self, key: &str) -> Option<&str> {
         self.get_all(key).last().map(String::as_str)
     }
+    /// Adapt only command defaults. Explicit settings, including builtin
+    /// npmrc values, retain their original layer and precedence.
+    pub fn arborist_defaults(&mut self, local_package: bool, warn: impl FnOnce(&str)) {
+        let global_flag = self.get("global") == Some("true");
+        let global = global_flag || self.get("location") == Some("global");
+        let project = self.get("location") == Some("project")
+            || (matches!(self.source("location"), None | Some(Source::Default))
+                && !global_flag
+                && local_package);
+        if matches!(self.source("audit"), None | Some(Source::Default)) {
+            self.layers.entry(Source::Default).or_default().insert(
+                "audit".into(),
+                vec![(project && !global).to_string()],
+            );
+        } else if global && self.get("audit") == Some("true") {
+            warn("config includes both --global and --audit, which is currently unsupported.");
+        }
+    }
+
     pub fn registry_for(&self, package: &str) -> &str {
         let scope = package
             .strip_prefix('@')

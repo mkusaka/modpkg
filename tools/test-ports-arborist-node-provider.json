@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/node.js", 257, "replacement tests", "tests/node_provider.rs::replacement_tests"],
+  ["arborist", "test/node.js", 351, "without meta", "tests/node_provider.rs::without_meta"],
+  ["arborist", "test/node.js", 358, "with meta", "tests/node_provider.rs::with_meta"]
+]

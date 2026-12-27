@@ -20,6 +20,7 @@ pub mod relpath;
 pub mod retire_path;
 pub mod script_allowed;
 pub mod shrinkwrap;
+pub mod signal_handling;
 pub mod spec_from_lock;
 pub mod tracker;
 pub mod yarn_lock;

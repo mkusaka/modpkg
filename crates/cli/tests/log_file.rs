@@ -1,7 +1,5 @@
 //! npm/cli test/lib/utils/log-file.js (ISC), using isolated log directories.
-#[path = "../src/utils/exit_handler/log_file.rs"]
-mod log_file;
-use log_file::LogFiles;
+use modpkg_cli::log_file::{LogFiles, LogStream};
 use std::{fs, io, path::Path};
 
 const PREFIX: &str = "mod-1900000000000000000-123";
@@ -171,4 +169,120 @@ fn skip_links() {
     );
     assert!(link.is_symlink());
     assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+}
+
+#[test]
+fn buffered_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = LogStream::new(LogFiles::new(dir.path(), PREFIX), 10, 20);
+    stream.log("error", "buffered", "").unwrap();
+    stream.load(10).unwrap();
+    for i in 0..50 {
+        stream.log("error", "", &format!("log {i}")).unwrap();
+    }
+    for event in ["pause", "resume", "pause"] {
+        stream.log(event, "", "").unwrap();
+    }
+    for i in 0..50 {
+        stream.log("verb", "", &format!("log {i}")).unwrap();
+    }
+    stream.off();
+    stream.log("error", "ignored", "").unwrap();
+    let mut files = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files, stream.files());
+    assert_eq!(files.len(), 11);
+    for (i, path) in files.iter().enumerate() {
+        let text = fs::read_to_string(path).unwrap();
+        assert_eq!(text.lines().count(), if i == 10 { 4 } else { 10 });
+        assert!(text.ends_with('\n'));
+        assert!(!text.contains("ignored"));
+    }
+    let first = fs::read_to_string(&files[0]).unwrap();
+    assert!(first.starts_with("0 error buffered"));
+}
+
+#[test]
+fn turns_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = LogStream::new(LogFiles::new(dir.path(), PREFIX), 100, 5);
+    stream.load(10).unwrap();
+    stream.log("error", "test", "").unwrap();
+    stream.off();
+    stream.log("error", "test2", "").unwrap();
+    stream.load(10).unwrap();
+    let text = fs::read_to_string(&stream.files()[0]).unwrap();
+    assert_eq!(text.lines().last(), Some("3 error test"));
+    assert_eq!(stream.files().len(), 1);
+}
+
+#[test]
+fn old_style_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..10 {
+        let file = format!("mod-170000000000000000{i}-7-debug.log");
+        fs::write(dir.path().join(file), i.to_string()).unwrap();
+    }
+    let mut stream = LogStream::new(LogFiles::new(dir.path(), PREFIX), 100, 5);
+    stream.load(5).unwrap();
+    stream.off();
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 6);
+    for i in 0..10 {
+        let file = format!("mod-170000000000000000{i}-7-debug.log");
+        assert_eq!(dir.path().join(file).exists(), i >= 5);
+    }
+}
+
+#[test]
+fn deleted_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = LogStream::new(LogFiles::new(dir.path(), PREFIX), 100, 5);
+    stream.load(10).unwrap();
+    stream.log("error", "", "log 1").unwrap();
+    let file = &stream.files()[0];
+    assert!(fs::read_to_string(file).unwrap().contains("3 error log 1"));
+    fs::remove_file(file).unwrap();
+    stream.log("error", "", "log 2").unwrap();
+    stream.off();
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn snapshot() {
+    use modpkg_cli::display::inspect;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = LogStream::new(LogFiles::new(dir.path(), PREFIX), 100, 5);
+    stream.load(10).unwrap();
+    stream.log("error", "", "no prefix").unwrap();
+    stream.log("error", "prefix", "with prefix").unwrap();
+    stream.log("error", "prefix", "1 2 3").unwrap();
+    for item in [
+        json!({"obj":{"with":{"many":{"props":1}}}}),
+        json!(["test", "with", "an", "array"]),
+        json!(["test", ["with", ["an", ["array"]]]]),
+    ] {
+        let pretty = serde_json::to_string_pretty(&item).unwrap();
+        stream.log("verbose", "", &inspect(Some(&item))).unwrap();
+        stream.log("verbose", "", &item.to_string()).unwrap();
+        stream.log("verbose", "", &pretty).unwrap();
+    }
+    let stack = (0..10)
+        .map(|i| format!("\n    at stack trace line {i}"))
+        .collect::<String>();
+    let errors = format!("has many errors Error: message{stack} Error: message2{stack}");
+    stream.log("error", "pre", &errors).unwrap();
+    stream.log("error", "nostack", "[Error: message]").unwrap();
+    stream.off();
+    let prefix = dir.path().join(PREFIX);
+    let actual = fs::read_to_string(&stream.files()[0])
+        .unwrap()
+        .replace(prefix.to_str().unwrap(), "{CWD}/{DATE}")
+        .replace("\r\n", "\n");
+    let expected = include_str!("fixtures/log-file.txt").replace("\r\n", "\n");
+    assert_eq!(actual, expected);
 }

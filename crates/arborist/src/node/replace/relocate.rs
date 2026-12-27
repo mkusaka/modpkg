@@ -1,5 +1,6 @@
 //! In-memory parent changes from Arborist lib/node.js. Stage the complete
 //! subtree and any incoming links before updating either inventory.
+mod provider;
 use crate::{Error, Node, Tree};
 
 fn inside(path: &str, root: &str) -> bool {
@@ -66,13 +67,27 @@ struct Move {
 
 impl Move {
     fn plan(source: &Tree, target: &Tree, from: &str, to: &str) -> Result<Self, Error> {
+        Self::plan_into(source, target, from, to, false)
+    }
+
+    fn plan_into(
+        source: &Tree,
+        target: &Tree,
+        from: &str,
+        to: &str,
+        replacing: bool,
+    ) -> Result<Self, Error> {
         check_location(from)?;
         check_location(to)?;
         let transfer = !std::ptr::eq(source, target);
         if !transfer && inside(to, from) {
             return Err(Error::new("EINVALIDLOCATION", to));
         }
-        if target.inventory.iter().any(|(path, _)| inside(path, to)) {
+        if target
+            .inventory
+            .iter()
+            .any(|(path, _)| inside(path, to) && (!replacing || path != to))
+        {
             return Err(Error::new("EEXIST", to));
         }
         let mut before = Vec::new();

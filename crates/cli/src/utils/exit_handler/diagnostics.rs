@@ -1,8 +1,7 @@
 //! Opt-in npm timing and debug records. Keep process arguments, child output
 //! and registry response bodies out of the log metadata.
 use super::error_message;
-#[path = "log_file.rs"]
-mod log_file;
+use modpkg_cli::log_file;
 use modpkg_cli::timers::Timers;
 use serde_json::json;
 use std::{

@@ -229,56 +229,8 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             create(&cwd, dir, &cfg, &initializer)
         }
     };
-    if (workspaces.is_empty() || include_root) && !initialize(&cwd)? {
-        return Ok(());
-    }
-    if workspaces.is_empty() {
-        return Ok(());
-    }
-    if cwd.join("package.json").is_symlink() {
-        return Err("Refusing symlinked root manifest".into());
-    }
-    let mut root = PackageJson::load(&cwd).inspect_err(|e| {
-        if e.starts_with("ENOENT") && !silent {
-            eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
-        }
-    })?;
-    if root
-        .content
-        .get("workspaces")
-        .is_some_and(|w| !w.is_array())
-    {
-        return Err("Expected workspace array".into());
-    }
-    let mut initialized = false;
-    for path in workspaces {
-        fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        if !initialize(&path)? || !path.join("package.json").is_file() {
-            continue;
-        }
-        initialized = true;
-        let existing = modpkg_map_workspaces::map_workspaces(&root.content, &cwd, &[])
-            .map_err(|e| e.to_string())?;
-        if existing.values().any(|p| p == &path) {
-            continue;
-        }
-        let rel = path
-            .strip_prefix(&cwd)
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        if root.content.get("workspaces").is_none() {
-            root.content["workspaces"] = serde_json::json!([])
-        }
-        root.content["workspaces"]
-            .as_array_mut()
-            .ok_or("Expected workspace array")?
-            .push(rel.into());
-        modpkg_map_workspaces::map_workspaces(&root.content, &cwd, &[])
-            .map_err(|e| e.to_string())?;
-        root.save().map_err(|e| e.to_string())?;
-    }
-    if update && initialized {
+    let initialized = initialize_packages(&cwd, workspaces, include_root, silent, initialize)?;
+    if initialized && update {
         let mut flags = vec!["--no-audit".to_owned(), "--no-fund".to_owned()];
         for key in [
             "offline",
@@ -298,9 +250,100 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn initialize_packages(
+    cwd: &Path,
+    workspaces: Vec<PathBuf>,
+    include_root: bool,
+    silent: bool,
+    initialize: impl Fn(&Path) -> Result<bool, String>,
+) -> Result<bool, String> {
+    if (workspaces.is_empty() || include_root) && !initialize(cwd)? {
+        return Ok(false);
+    }
+    if workspaces.is_empty() {
+        return Ok(false);
+    }
+    if cwd.join("package.json").is_symlink() {
+        return Err("Refusing symlinked root manifest".into());
+    }
+    let mut root = PackageJson::load(cwd).inspect_err(|e| {
+        if e.starts_with("ENOENT") && !silent {
+            eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
+        }
+    })?;
+    if root
+        .content
+        .get("workspaces")
+        .is_some_and(|w| !w.is_array())
+    {
+        return Err("Expected workspace array".into());
+    }
+    let mut initialized = false;
+    for path in workspaces {
+        fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        if !initialize(&path)? || !path.join("package.json").is_file() {
+            continue;
+        }
+        initialized = true;
+        let existing = modpkg_map_workspaces::map_workspaces(&root.content, cwd, &[])
+            .map_err(|e| e.to_string())?;
+        if existing.values().any(|p| p == &path) {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(cwd)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if root.content.get("workspaces").is_none() {
+            root.content["workspaces"] = serde_json::json!([])
+        }
+        root.content["workspaces"]
+            .as_array_mut()
+            .ok_or("Expected workspace array")?
+            .push(rel.into());
+        modpkg_map_workspaces::map_workspaces(&root.content, cwd, &[])
+            .map_err(|e| e.to_string())?;
+        root.save().map_err(|e| e.to_string())?;
+    }
+    Ok(initialized)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_initialization_policy() {
+        use crate::utils::resolve_allow_scripts::{Mode, policy};
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let member = workspace_path(root, "packages/a").unwrap();
+        let home = root.to_string_lossy().into_owned();
+        let env = BTreeMap::from([("HOME".into(), home.clone()), ("PREFIX".into(), home)]);
+        let cli = BTreeMap::from([("strict-allow-scripts".into(), "true".into())]);
+        let cfg = Config::load_from(root, &env, &cli, None).unwrap();
+        assert!(policy(&cfg, root, Mode::Project).unwrap().is_null());
+        let initialize = |path: &Path| {
+            let pkg = if path == root {
+                json!({"name":"project","version":"1.0.0","allowScripts":{"native":true}})
+            } else {
+                json!({"name":"a","version":"1.0.0"})
+            };
+            fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+            Ok(true)
+        };
+        let result = initialize_packages(root, vec![member], true, false, initialize);
+        assert!(result.unwrap());
+        assert_eq!(cfg.get("strict-allow-scripts"), Some("true"));
+        // Use the same policy resolution as ci::script_arborist at reify time.
+        let selected = policy(&cfg, root, Mode::Project).unwrap();
+        assert_eq!(selected, json!({"native":true}));
+        let project = PackageJson::load(root).unwrap().content;
+        assert_eq!(project["workspaces"], json!(["packages/a"]));
+    }
 
     #[test]
     fn initializer_specs_and_arguments() {

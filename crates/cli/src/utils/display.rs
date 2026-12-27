@@ -1,5 +1,8 @@
 //! Native terminal output adapted from npm/cli lib/utils/display.js.
+#[path = "display/render.rs"]
+mod render;
 use crate::error_message::terminal;
+pub use render::inspect;
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -171,5 +174,60 @@ impl<O: Write, E: Write> Display<O, E> {
         }
         self.resume()?;
         result
+    }
+}
+
+impl<O: Write, E: Write> Display<O, E> {
+    /// Called by the terminal's clock, without spawning a timer thread.
+    /// Elapsed time excludes pauses. Short commands never show a frame.
+    pub fn progress_frame(&self, elapsed: std::time::Duration, unicode: bool) -> Option<char> {
+        if self.paused || self.level == 0 {
+            return None;
+        }
+        let time = elapsed.as_millis().checked_sub(200)?;
+        let (frames, duration) = if unicode {
+            ("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", 80)
+        } else {
+            ("-\\|/", 130)
+        };
+        let index = time / duration % frames.chars().count() as u128;
+        frames.chars().nth(index as usize)
+    }
+
+    /// Fallible inspectors can fail a second time during verbose reporting.
+    /// Never ask the original object to render again on the emergency path.
+    pub fn log_inspected(
+        &mut self,
+        level: &str,
+        title: &str,
+        mut inspect: impl FnMut() -> io::Result<String>,
+        emergency: impl FnOnce(&str, io::Error, io::Error),
+    ) -> io::Result<()> {
+        const MESSAGE: &str = "attempt to log crashed";
+        match inspect() {
+            Ok(text) => self.log(level, title, &text),
+            Err(first) => match inspect() {
+                Ok(text) => {
+                    let detail = format!("{MESSAGE} {title} {text} {first}");
+                    self.log("verbose", "", &detail)
+                }
+                Err(second) => {
+                    emergency(MESSAGE, first, second);
+                    Ok(())
+                }
+            },
+        }
+    }
+
+    /// Convert inspected values before cleaning, including custom formatters.
+    pub fn standard(&mut self, value: impl std::fmt::Display) -> io::Result<()> {
+        self.output("standard", &value.to_string())
+    }
+
+    /// Redact identifiers in buffered JSON. Explicit inline output still
+    /// goes through terminal credential and control character sanitization.
+    pub fn buffer_json(&mut self, value: &Value) -> io::Result<()> {
+        let text = serde_json::to_string_pretty(value)?;
+        self.output("buffer", &render::redact_ids(&text))
     }
 }

@@ -98,6 +98,16 @@ impl Tree {
                 for &child in &children[link] {
                     parents[child].insert(link);
                 }
+                // A linked store target backs the logical link. Its outgoing
+                // edges are visible through the link, but the backing node
+                // itself is not another direct dependency of the consumer.
+                if items[target]
+                    .node
+                    .in_node_modules()
+                    .is_some_and(|slot| slot.starts_with("node_modules/.store/"))
+                {
+                    continue;
+                }
                 for &parent in &parents[link] {
                     children[parent].insert(target);
                 }

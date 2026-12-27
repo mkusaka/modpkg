@@ -4961,5 +4961,102 @@
         "rust": "tests/reify_output.rs::diff_json_only"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/shrinkwrap.js",
+    "line": 1367,
+    "expression": "root",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "devloop",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "bundle",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "deepmixedloop",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "mixedloop",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "optionalloop",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "optofdev",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "mixedmidway",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "root",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "external-dep/root",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "link-dep-cycle",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "link-dep-nested",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "links-all-over",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "workspaces-simple",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "workspace",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "workspace2",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "workspace3",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "selflink",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "install-types",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "yarn-lock-mkdirp-file-dep",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "noname",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "linkedroot",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "deeproot/root",
+        "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      }
+    ]
   }
 ]

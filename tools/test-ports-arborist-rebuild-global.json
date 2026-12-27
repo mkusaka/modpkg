@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 439, "rebuild global top bin links", "tests/rebuild_global_bins.rs::rebuild_global_top_bin_links"],
+  ["arborist", "test/arborist/rebuild.js", 464, "do not build if theres a conflicting globalTop bin", "tests/rebuild_global_bins.rs::conflict_precedes_preinstall"],
+  ["arborist", "test/arborist/rebuild.js", 496, "force overwrite the conflicting globalTop bin", "tests/rebuild_global_bins.rs::force_overwrites_only_the_bin"],
+  ["arborist", "test/arborist/rebuild.js", 526, "checkBins is fine if no bins", "tests/rebuild_global_bins.rs::no_bins_no_collision"],
+  ["arborist", "test/arborist/rebuild.js", 1980, "put bins in the right place for linked-global top pkgs", "tests/rebuild_global_bins.rs::linked_global_top"]
+]

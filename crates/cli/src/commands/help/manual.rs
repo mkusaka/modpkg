@@ -141,7 +141,7 @@ fn find<'a>(list: &'a [Page], section: Option<u8>, topic: &str) -> Option<&'a Pa
     })
 }
 
-fn error(code: Option<i32>, message: String) -> String {
+fn error(code: Option<impl std::fmt::Display>, message: String) -> String {
     code.map_or(message, |n| format!("help process exited with code: {n}"))
 }
 
@@ -254,7 +254,17 @@ mod tests {
         let cmd = find(&list, None, "?(un)publish").unwrap().command("woman");
         assert_eq!(cmd.get_program(), "emacsclient");
         assert_eq!(cmd.get_args().len(), 2);
+        assert_eq!(cmd.get_args().next().unwrap(), "-e");
         let expr = cmd.get_args().nth(1).unwrap().to_string_lossy();
+        // The native viewer uses a Lisp string, including escaped Windows
+        // separators, rather than interpolating an unquoted file name.
+        let literal = expr
+            .strip_prefix("(woman-find-file ")
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap();
+        let selected: String = serde_json::from_str(literal).unwrap();
+        let expected = d.path().join("man/man1/npm-unpublish.1");
+        assert_eq!(Path::new(&selected), expected);
         assert!(expr.starts_with("(woman-find-file \"") && expr.ends_with("npm-unpublish.1\")"));
     }
     #[test]
@@ -283,11 +293,18 @@ mod tests {
         );
     }
     #[test]
+    fn symbolic_spawn_error() {
+        assert_eq!(
+            error(Some("SPAWN_ERR"), "errrrr".into()),
+            "help process exited with code: SPAWN_ERR"
+        );
+    }
+    #[test]
     fn process_errors() {
         assert_eq!(
             error(Some(7), "ignored".into()),
             "help process exited with code: 7"
         );
-        assert_eq!(error(None, "errrrr".into()), "errrrr");
+        assert_eq!(error(None::<i32>, "errrrr".into()), "errrrr");
     }
 }
