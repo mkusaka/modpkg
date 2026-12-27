@@ -93,6 +93,26 @@ impl Tree {
             return None;
         }
         let node = self.inventory.get(&task.location)?;
+        // npm/cli rebuild.js treats workspace hooks as owner code even
+        // under explicit deny or strict policy. Require the real manifest
+        // name and exact link selected by the root workspace declaration.
+        if task.link
+            && task.manifest["name"] == node.name
+            && node.target.as_deref().is_some_and(|target| {
+                !target.is_empty()
+                    && self
+                        .root()
+                        .and_then(|root| root.edges_out.get(&node.name))
+                        .is_some_and(|edge| {
+                            edge.kind == crate::EdgeType::Workspace
+                                && edge.to.as_deref() == Some(task.location.as_str())
+                                && edge.raw_spec.strip_prefix("file:") == Some(target)
+                                && self.edge_valid(edge)
+                        })
+            })
+        {
+            return Some(true);
+        }
         if task.metadata.is_object() && task.metadata.get("resolved").is_none() {
             // An omitted registry URL cannot attest to a version. Require an
             // unambiguous incoming identity and an explicit name-only policy.

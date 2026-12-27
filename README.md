@@ -146,8 +146,8 @@ Each entry in [projects.txt](tools/projects.txt) pins a repository and commit.
 The default selection is Axios, jQuery and npm CLI. The full set contains
 87 projects. The Rust workflow runs the default set on every push and the
 full set on manual dispatch. The **Full installation comparison** workflow
-also runs the full set in four shards when the list, comparator or that
-workflow changes. Each shard runs `ci`, `install` and `ci --omit=dev` on
+also runs the full set in four shards on changes to the project list,
+comparison tools, workflow, reify.rs, workspace_modules.rs or shrinkwrap modules. Each shard runs `ci`, `install` and `ci --omit=dev` on
 separate fresh copies of each pinned archive. Each result includes the
 command, omission policy, counts by entry type and SHA-256 digests for both locks
 and the complete comparison. The tree digest covers sorted JSON lines of
@@ -190,7 +190,9 @@ script output, bin links and installed files during clean and repeated
 installs. The three dependencies hooks run when the tree changes and stay
 silent on an unchanged second install. An offline archive fixture promotes
 a transitive dependency to a direct one and verifies that incremental install
-preserves user cache files while ci removes them. See [upstream test ports](tools/test-ports.md)
+preserves user cache files while ci removes them. The workspace fixture
+adds lifecycle scripts after lock generation and checks hook order, hidden
+metadata and empty module directories across ci, install and a second ci. See [upstream test ports](tools/test-ports.md)
 for how to review and validate translated assertions.
 
 ## Local distribution test

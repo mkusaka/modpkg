@@ -158,6 +158,45 @@ def check_local_archives(base, npm, mod):
         print(f"Transitive archive {stage} {action}: {len(left)} matching installation entries")
 
 
+def check_member(base, npm, mod):
+    """Workspace scripts are owner code. Repeat installs after a clean workspace."""
+    oracle, native = base / "npm", base / "mod"
+    member = Path("packages/app")
+    (oracle / member).mkdir(parents=True)
+    (oracle / "package.json").write_text(json.dumps({
+        "name": "workspace-root", "version": "1.0.0", "workspaces": ["packages/*"],
+    }))
+    manifest = {"name": "app", "version": "1.0.0"}
+    path = oracle / member / "package.json"
+    path.write_text(json.dumps(manifest))
+    flags = ["--offline", "--no-audit", "--no-fund", "--strict-allow-scripts"]
+    subprocess.run([*npm, "install", "--package-lock-only", "--ignore-scripts", *flags],
+                   cwd=oracle, check=True, timeout=60, stdout=subprocess.PIPE)
+    events = ["preinstall", "prepare", "install", "postinstall"]
+    manifest["scripts"] = {key: "node record.cjs" for key in events}
+    path.write_text(json.dumps(manifest))
+    (oracle / member / "record.cjs").write_text(
+        "require('fs').appendFileSync('events', process.env.npm_lifecycle_event + '\\n')"
+    )
+    modules = oracle / member / "node_modules"
+    modules.mkdir()
+    modules.chmod(0o700)
+    (modules / ".marker").write_bytes(b"old")
+    shutil.copytree(oracle, native)
+    for step, action in enumerate(["ci", "install", "ci"], start=1):
+        for cwd, command in [(oracle, npm), (native, [mod])]:
+            subprocess.run([*command, action, *flags, "--cache", str(cwd / "cache")],
+                           cwd=cwd, check=True, timeout=60, stdout=subprocess.PIPE)
+            recorded = (cwd / member / "events").read_text().splitlines()
+            if recorded != events * step:
+                raise ValueError(f"{cwd.name} {action} member hooks: {recorded}")
+        left, right = snapshot(oracle), snapshot(native)
+        changes = [k for k in sorted(left.keys() | right.keys()) if left.get(k) != right.get(k)]
+        if changes or "packages/app/node_modules" not in left:
+            raise ValueError(f"Workspace step {step} {action}: {changes}")
+        print(f"Workspace step {step} {action}: {len(left)} matching installation entries")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path)
@@ -165,6 +204,8 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         check_local_archives(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        check_member(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
     for allow in [True, False]:
         for action in ["ci", "install"]:
             with tempfile.TemporaryDirectory() as temp:

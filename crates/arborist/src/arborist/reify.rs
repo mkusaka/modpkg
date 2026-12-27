@@ -1019,8 +1019,8 @@ impl Arborist {
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
         let mut hidden = tree.hidden_lockfile_for(&flags, &inert)?;
-        // npm ci reports the virtual version, then records the linked
-        // workspace's actual version in the on-disk installation cache.
+        // npm ci keeps the virtual tree for reporting but records each
+        // linked workspace's current manifest in the installation cache.
         for task in staged.iter().filter(|task| task.link) {
             let Some(target) = tree.inventory.nodes[&task.location].target.as_deref() else {
                 continue;
@@ -1029,11 +1029,7 @@ impl Arborist {
                 continue;
             }
             if let Some(meta) = hidden["packages"][target].as_object_mut() {
-                if let Some(version) = task.manifest["version"].as_str() {
-                    meta.insert("version".into(), version.into());
-                } else {
-                    meta.shift_remove("version");
-                }
+                Shrinkwrap::refresh_hidden_workspace(meta, &task.manifest);
             }
         }
         for location in &inert {
@@ -1087,9 +1083,7 @@ impl Arborist {
         // Linked lifecycle scripts run against the proposed root and workspace
         // directories. On failure, restore every previous directory together.
         if !workspaces.is_empty() {
-            if !incremental {
-                workspace::retain_workspace_dirs(&self.path, &stage.0, &workspaces)?;
-            }
+            workspace::retain_workspace_dirs(&self.path, &stage.0, &workspaces)?;
             for task in &mut staged {
                 task.path = self.path.join(&task.location);
             }

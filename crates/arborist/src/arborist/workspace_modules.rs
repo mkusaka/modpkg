@@ -283,10 +283,12 @@ pub(super) fn preserve_unmanaged(
                     fs::create_dir_all(&to).map_err(io_error)?;
                 }
                 if kind.is_dir() {
-                    let mut builder = fs::DirBuilder::new();
                     #[cfg(unix)]
-                    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-                    builder.create(&path).map_err(io_error)?;
+                    std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700)
+                        .create(&path)
+                        .map_err(io_error)?;
+                    #[cfg(not(unix))]
+                    fs::create_dir(&path).map_err(io_error)?;
                     let permissions = cache_permissions(entry.metadata().map_err(io_error)?);
                     pending.push((entry.path(), path, Some(permissions)));
                 } else {

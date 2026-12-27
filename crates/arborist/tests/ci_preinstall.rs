@@ -60,12 +60,21 @@ fs.writeFileSync('node_modules/app', 'conflict')
 
 #[test]
 fn ci_cleans_existing_member_modules_without_creating_missing_directories() {
+    check_member_directories(false);
+}
+
+#[test]
+fn install_retains_existing_member_directories_without_reusing_obsolete_packages() {
+    check_member_directories(true);
+}
+
+fn check_member_directories(incremental: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let pkg = json!({"name":"project","workspaces":["packages/*"]});
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
-    for name in ["existing", "absent"] {
+    for name in ["existing", "empty", "absent"] {
         let path = format!("packages/{name}");
         let dir = root.join(&path);
         let member = json!({"name":name,"version":"1.0.0"});
@@ -76,6 +85,14 @@ fn ci_cleans_existing_member_modules_without_creating_missing_directories() {
     }
     fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
     let modules = root.join("packages/existing/node_modules");
+    let empty = root.join("packages/empty/node_modules");
+    fs::create_dir(&empty).unwrap();
+    fs::create_dir_all(modules.join("obsolete")).unwrap();
+    fs::write(
+        modules.join("obsolete/package.json"),
+        r#"{"name":"obsolete","version":"1.0.0"}"#,
+    )
+    .unwrap();
     fs::create_dir_all(modules.join(".cache")).unwrap();
     fs::write(modules.join(".cache/asset"), "stale").unwrap();
     #[cfg(unix)]
@@ -83,11 +100,25 @@ fn ci_cleans_existing_member_modules_without_creating_missing_directories() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&modules, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    Arborist::new(root)
-        .reify(|_, _| panic!("no archive needed"))
-        .unwrap();
+    let arb = Arborist::new(root);
+    if incremental {
+        let (_, reused) = arb
+            .reify_incremental(arb.load_virtual().unwrap(), Default::default(), |_, _| {
+                panic!("no archive needed")
+            })
+            .unwrap();
+        assert!(!reused);
+        assert_eq!(fs::read(modules.join(".cache/asset")).unwrap(), b"stale");
+    } else {
+        arb.reify(|_, _| panic!("no archive needed")).unwrap();
+    }
     assert!(modules.is_dir());
-    assert_eq!(fs::read_dir(&modules).unwrap().count(), 0);
+    assert!(!modules.join("obsolete").exists());
+    assert_eq!(
+        fs::read_dir(&modules).unwrap().count(),
+        usize::from(incremental)
+    );
+    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
     assert!(!root.join("packages/absent/node_modules").exists());
     #[cfg(unix)]
     {

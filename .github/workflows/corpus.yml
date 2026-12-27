@@ -5,6 +5,10 @@ on:
     paths:
       - '.github/workflows/corpus.yml'
       - 'tools/projects.txt'
+      - 'tools/lifecycle-parity.py'
+      - 'crates/arborist/src/arborist/reify.rs'
+      - 'crates/arborist/src/arborist/workspace_modules.rs'
+      - 'crates/arborist/src/shrinkwrap/**'
       - 'tools/tree-parity.py'
   workflow_dispatch:
 permissions:

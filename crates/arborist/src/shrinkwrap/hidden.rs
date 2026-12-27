@@ -36,6 +36,30 @@ impl Tree {
 }
 
 impl Shrinkwrap {
+    pub(crate) fn refresh_hidden_workspace(
+        meta: &mut serde_json::Map<String, Value>,
+        manifest: &Value,
+    ) {
+        if let Some(version) = manifest["version"].as_str() {
+            meta.insert("version".into(), version.into());
+        } else {
+            meta.shift_remove("version");
+        }
+        // Node.hasInstallScript reflects the current package, even under
+        // --ignore-scripts. A prepare hook by itself is not an install hook.
+        if manifest["hasInstallScript"] == true
+            || ["preinstall", "install", "postinstall"].iter().any(|key| {
+                manifest["scripts"][key]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            })
+        {
+            meta.insert("hasInstallScript".into(), true.into());
+        } else {
+            meta.shift_remove("hasInstallScript");
+        }
+    }
+
     pub fn load_hidden(root: &Path, actual: &Tree) -> Result<Self, Error> {
         let modules = root.join("node_modules");
         let path = modules.join(".package-lock.json");
