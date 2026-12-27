@@ -221,7 +221,10 @@ fn global_reinstall_rejects_mismatched_manifests_and_unowned_bins() {
 }
 
 fn inventory_summary(root: &Path, flags: &[&str], expected: &str) {
-    run(root, &["install", "--package-lock-only", "--ignore-scripts"]);
+    run(
+        root,
+        &["install", "--package-lock-only", "--ignore-scripts"],
+    );
     let path = root.join("package-lock.json");
     let lock = fs::read(&path).unwrap();
     let value: Value = serde_json::from_slice(&lock).unwrap();
@@ -242,7 +245,10 @@ fn inventory_summary(root: &Path, flags: &[&str], expected: &str) {
     assert_eq!(summary, expected);
     let number = time.trim_end_matches(['m', 's', 'h', 'd']);
     assert!(number.parse::<u64>().is_ok(), "{time}");
-    assert!(matches!(&time[number.len()..], "ms" | "s" | "m" | "h" | "d"));
+    assert!(matches!(
+        &time[number.len()..],
+        "ms" | "s" | "m" | "h" | "d"
+    ));
 }
 
 fn baz_project(root: &Path) {

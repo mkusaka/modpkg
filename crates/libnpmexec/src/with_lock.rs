@@ -65,8 +65,22 @@ trait Filesystem: Sync {
 struct Native;
 impl Filesystem for Native {}
 
+fn contended_stat(fs: &impl Filesystem, path: &Path) -> io::Result<Metadata> {
+    // Recheck the same path before attempting any new directory creation.
+    for _ in 0..3 {
+        match fs.stat(path) {
+            Err(e) if cfg!(windows) && e.kind() == ErrorKind::PermissionDenied => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+    fs.stat(path)
+}
+
 fn acquire(fs: &impl Filesystem, path: &Path) -> io::Result<File> {
     let mut delay = Duration::from_millis(100);
+    let mut denied = 0;
     loop {
         let conflict = match fs.mkdir(path) {
             Ok(()) => {
@@ -80,13 +94,20 @@ fn acquire(fs: &impl Filesystem, path: &Path) -> io::Result<File> {
             Err(e) if e.kind() == ErrorKind::AlreadyExists || busy(&e) => e,
             Err(e) => return Err(e),
         };
-        let stat = match fs.stat(path) {
+        let stat = match contended_stat(fs, path) {
             Ok(m) => m,
             Err(e)
                 if e.kind() == ErrorKind::NotFound
                     && conflict.kind() == ErrorKind::PermissionDenied =>
             {
-                return Err(conflict);
+                // Windows can reject creation while the old directory is
+                // delete-pending, even after its name has disappeared.
+                if denied == 3 {
+                    return Err(conflict);
+                }
+                denied += 1;
+                thread::sleep(Duration::from_millis(10 * denied));
+                continue;
             }
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
@@ -99,7 +120,7 @@ fn acquire(fs: &impl Filesystem, path: &Path) -> io::Result<File> {
         }
         if stat.modified()?.elapsed().is_ok_and(|age| age > STALE) {
             // Recheck identity and timestamp before attempting a stale takeover.
-            match fs.stat(path) {
+            match contended_stat(fs, path) {
                 Ok(now) if same_dir(&stat, &now) && stat.modified()? == now.modified()? => {}
                 Ok(_) => continue,
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
@@ -378,6 +399,37 @@ mod tests {
             );
         }
     }
+    #[cfg(windows)]
+    #[test]
+    fn retry_delete_pending_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a.lock");
+        let fs = Faults {
+            mkdir: Some(ErrorKind::PermissionDenied),
+            ..Default::default()
+        };
+        run(&fs, &path, FAST, |_| Ok(())).unwrap();
+        assert_eq!(fs.attempts.load(Ordering::Relaxed), 2);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn unwind_releases_outstanding_lease() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a.lock");
+        let panic = std::panic::catch_unwind(|| {
+            with_lock(&path, |_| -> io::Result<()> {
+                assert!(path.is_dir());
+                panic!("stop callback");
+            })
+        })
+        .unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"stop callback"));
+        let missing = path.symlink_metadata().unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::NotFound);
+        with_lock(&path, |_| Ok(())).unwrap();
+    }
+
     #[test]
     fn propagate_io_errors() {
         let root = tempfile::tempdir().unwrap();

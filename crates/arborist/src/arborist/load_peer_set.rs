@@ -730,7 +730,11 @@ fn optional_peer_promotes_provider_in_accept_range_only() {
     tree.promote_optional_peer(&peer).unwrap();
     assert!(tree.inventory.get(nested).is_none());
     for (source, path, version) in [
-        ("node_modules/a", "node_modules/a/node_modules/util", "1.0.0"),
+        (
+            "node_modules/a",
+            "node_modules/a/node_modules/util",
+            "1.0.0",
+        ),
         ("node_modules/b", "node_modules/util", "2.0.0"),
         ("node_modules/plugin", "node_modules/util", "2.0.0"),
     ] {
