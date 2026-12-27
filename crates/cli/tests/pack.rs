@@ -241,3 +241,39 @@ fn registry_package_must_match_both_integrity_and_manifest() {
         }
     }
 }
+
+// npm 12.2.3 treats a tarball passed to pack as a non-root file fetch.
+#[test]
+fn pack_respects_file_policy_for_local_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("package.json"),
+        r#"{"name":"leaf","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    run(cwd, &["--ignore-scripts"], true);
+    for flags in [&["--allow-file", "none"][..], &["--allow-file=root"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(cwd)
+            .args(["pack", "--offline", "--dry-run"])
+            .args(flags)
+            .arg("./leaf-1.0.0.tgz")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("EALLOWFILE"),
+            "{out:?}"
+        );
+    }
+    assert_eq!(
+        run(
+            cwd,
+            &["--allow-file", "all", "--dry-run", "./leaf-1.0.0.tgz"],
+            true
+        )
+        .trim(),
+        "leaf-1.0.0.tgz"
+    );
+}

@@ -67,6 +67,11 @@ impl Source {
                 .map_err(|e| e.to_string())?,
             ),
             Kind::File => {
+                match config.get("allow-file") {
+                    Some("none") => return Err("EALLOWFILE: Fetching packages of type \"file\" have been disabled".into()),
+                    Some("root") => return Err("EALLOWFILE: Fetching non-root packages of type \"file\" have been disabled".into()),
+                    _ => {}
+                }
                 let path = spec.fetch_spec.ok_or("EUSAGE: missing tarball path")?;
                 if !std::fs::symlink_metadata(&path)
                     .map_err(|e| e.to_string())?
