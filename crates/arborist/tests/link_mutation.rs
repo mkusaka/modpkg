@@ -51,8 +51,14 @@ fn link_target_setter() {
     assert_eq!(tree.links_in("node-b").len(), 1);
     assert!(ptr::eq(new.package(), &new.target().package));
     assert_eq!(new.node().package_name(), "node-b");
-    assert_eq!(tree.inventory.query("packageName", Some("node-a")).count(), 1);
-    assert_eq!(tree.inventory.query("packageName", Some("node-b")).count(), 2);
+    assert_eq!(
+        tree.inventory.query("packageName", Some("node-a")).count(),
+        1
+    );
+    assert_eq!(
+        tree.inventory.query("packageName", Some("node-b")).count(),
+        2
+    );
 
     let mut detached = tree.set_link_target(path, None).unwrap().unwrap();
     assert!(tree.link(path).is_none());
@@ -178,7 +184,9 @@ fn reject_collisions_and_link_chains_without_changing_indexes() {
     assert!(dup.attach(&mut tree, LinkParent::Parent("")).is_err());
     assert!(tree.inventory.get("other").is_none());
     for dest in ["node_modules/bar", "missing", "../bad"] {
-        assert!(tree.set_link_target("node_modules/foo", Some(dest)).is_err());
+        assert!(tree
+            .set_link_target("node_modules/foo", Some(dest))
+            .is_err());
     }
     assert_eq!(tree.links_in("foo").len(), 1);
     assert_eq!(tree.links_in("bar").len(), 1);

@@ -168,8 +168,9 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             }
             // Legacy Git pins live in "version", though they are requests
             // rather than package versions. Preserve the pin as provenance.
-            if let Some(raw) = dep["version"].as_str()
-                && (raw.starts_with("git+") || raw.starts_with("github:"))
+            if let Some(raw) = dep["version"]
+                .as_str()
+                .filter(|s| s.starts_with("git+") || s.starts_with("github:"))
             {
                 let resolved = if raw.starts_with("github:") {
                     modpkg_hosted_git_info::from_url(raw)
@@ -216,15 +217,15 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                     // declared top-level slot. Do not synthesize an empty
                     // target or consult the filesystem for such aliases.
                     let candidate = path.strip_prefix("./").unwrap_or(path);
-                    if parent.is_empty()
-                        && let Some(other) = candidate.strip_prefix("node_modules/")
-                        && other != name
-                        && let Some(peer) = deps.get(other)
-                        && peer["version"].as_str().is_some_and(|v| {
-                            modpkg_node_semver::SemVer::parse(v).is_ok()
-                        })
-                        && resolve(Some(other), "*", Path::new(".")).is_ok()
-                    {
+                    let sibling = candidate.strip_prefix("node_modules/").is_some_and(|other| {
+                        other != name
+                            && deps
+                                .get(other)
+                                .and_then(|p| p["version"].as_str())
+                                .is_some_and(|v| modpkg_node_semver::SemVer::parse(v).is_ok())
+                            && resolve(Some(other), "*", Path::new(".")).is_ok()
+                    });
+                    if parent.is_empty() && sibling {
                         packages.insert(loc, json!({"resolved":candidate, "link":true}));
                         continue;
                     }
