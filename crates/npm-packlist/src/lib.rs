@@ -48,8 +48,27 @@ fn mandatory(key: &str) -> bool {
     )
 }
 
-fn excluded(key: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Root,
+    Link,
+    Installed,
+    NoManifest,
+}
+
+fn excluded(key: &str, kind: Kind) -> bool {
     let lower = key.to_ascii_lowercase();
+    if lower
+        .split('/')
+        .any(|p| matches!(p, ".npmrc" | ".git" | ".svn" | ".hg" | "cvs") || p.contains('*'))
+        || lower.starts_with("node_modules/")
+        || lower == "node_modules"
+    {
+        return true;
+    }
+    if kind == Kind::NoManifest {
+        return false;
+    }
     if matches!(
         lower.as_str(),
         "package-lock.json"
@@ -60,28 +79,23 @@ fn excluded(key: &str) -> bool {
             | "bun.lock"
             | ".npm-extension.cjs"
             | ".npm-extension.mjs"
-            | ".lock-wscript"
-            | "build/config.gypi"
-    ) || lower.starts_with(".wafpickle-")
+    ) {
+        return true;
+    }
+    if kind == Kind::Installed {
+        return false;
+    }
+    if matches!(lower.as_str(), ".lock-wscript" | "build/config.gypi")
+        || lower.starts_with(".wafpickle-")
         || lower.starts_with("archived-packages/")
     {
         return true;
     }
     lower.split('/').any(|s| {
-        matches!(
-            s,
-            ".git"
-                | ".svn"
-                | ".hg"
-                | "cvs"
-                | "node_modules"
-                | ".npmrc"
-                | "npm-debug.log"
-                | ".ds_store"
-        ) || s.starts_with("._")
+        matches!(s, "npm-debug.log" | ".ds_store")
+            || s.starts_with("._")
             || s.ends_with(".orig")
             || s.starts_with('.') && s.ends_with(".swp")
-            || s.contains('*')
     })
 }
 
@@ -106,12 +120,35 @@ fn ignore_path(dir: &Path) -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
+// ignore-walk evaluates rules in source order, including matches against
+// parent directories. Mirror directory matches on descendant files so a
+// later "test" rule can override an earlier "!**/*.js" rule.
+fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()> {
+    if !path.is_file() {
+        return Err(io::Error::other("expected a regular ignore file"));
+    }
+    for raw in std::fs::read_to_string(path)?.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        builder.add_line(None, line).map_err(io::Error::other)?;
+        let (negate, pattern) = line.strip_prefix('!').map_or(("", line), |p| ("!", p));
+        let pattern = pattern.trim_end_matches('/');
+        if !pattern.is_empty() && !pattern.ends_with("/**") {
+            let prefix = if pattern.contains('/') { "" } else { "**/" };
+            builder
+                .add_line(None, &format!("{negate}{prefix}{pattern}/**"))
+                .map_err(io::Error::other)?;
+        }
+    }
+    Ok(())
+}
+
 fn ignore_for(dir: &Path) -> io::Result<Option<Gitignore>> {
     if let Some(path) = ignore_path(dir)? {
         let mut builder = GitignoreBuilder::new(dir);
-        if let Some(err) = builder.add(path) {
-            return Err(io::Error::other(err));
-        }
+        add_ignore_file(&mut builder, &path)?;
         return builder.build().map(Some).map_err(io::Error::other);
     }
     Ok(None)
@@ -137,6 +174,23 @@ pub fn packlist_for_workspace(
     global_file: Option<&Path>,
     workspace_prefix: Option<&Path>,
 ) -> io::Result<Vec<String>> {
+    Ok(packlist_report(root, pkg, global_file, workspace_prefix, &[])?.files)
+}
+
+#[derive(Debug, Default)]
+pub struct Report {
+    pub files: Vec<String>,
+    pub warnings: Vec<(&'static str, String)>,
+}
+
+/// Collect the paths and npm warning events for a selected project or workspace.
+pub fn packlist_report(
+    root: &Path,
+    pkg: &Value,
+    global_file: Option<&Path>,
+    workspace_prefix: Option<&Path>,
+    workspaces: &[PathBuf],
+) -> io::Result<Report> {
     let mut builder = GitignoreBuilder::new(root);
     if let Some(prefix) = workspace_prefix {
         let prefix = prefix.canonicalize()?;
@@ -144,12 +198,24 @@ pub fn packlist_for_workspace(
         let rel = absolute
             .strip_prefix(&prefix)
             .map_err(|_| io::Error::other("workspace outside project"))?;
+        if rel.as_os_str().is_empty() {
+            for ws in workspaces {
+                if let Ok(child) = ws.strip_prefix(&prefix)
+                    && !child.as_os_str().is_empty()
+                {
+                    let text = child
+                        .to_string_lossy()
+                        .replace(std::path::MAIN_SEPARATOR, "/");
+                    builder
+                        .add_line(None, &format!("/{text}/"))
+                        .map_err(io::Error::other)?;
+                }
+            }
+        }
         let mut ancestor = prefix;
         for part in rel.components() {
-            if let Some(path) = ignore_path(&ancestor)?
-                && let Some(e) = builder.add(path)
-            {
-                return Err(io::Error::other(e));
+            if let Some(path) = ignore_path(&ancestor)? {
+                add_ignore_file(&mut builder, &path)?;
             }
             ancestor.push(part);
         }
@@ -160,26 +226,27 @@ pub fn packlist_for_workspace(
         if !file.is_file() {
             return Err(io::Error::other("Invalid global-ignore-file"));
         }
-        if let Some(e) = builder.add(file) {
-            return Err(io::Error::other(e));
-        }
+        add_ignore_file(&mut builder, file)?;
     }
     let global = builder.build().map_err(io::Error::other)?;
-    let mut result = walk(root, pkg, Some(&global))?;
+    let mut warnings = vec![];
+    let mut result = walk(root, pkg, Some(&global), Kind::Root, &mut warnings)?;
     bundles::gather(root, pkg, &mut result)?;
-    result.sort_by_cached_key(|key| {
-        let path = Path::new(key);
-        (
-            path.extension().unwrap_or_default().to_ascii_lowercase(),
-            path.file_name().unwrap_or_default().to_ascii_lowercase(),
-            key.clone(),
-        )
-    });
+    sort_paths(&mut result);
     result.dedup();
-    Ok(result)
+    Ok(Report {
+        files: result,
+        warnings,
+    })
 }
 
-fn walk(root: &Path, pkg: &Value, global: Option<&Gitignore>) -> io::Result<Vec<String>> {
+fn walk(
+    root: &Path,
+    pkg: &Value,
+    global: Option<&Gitignore>,
+    kind: Kind,
+    warnings: &mut Vec<(&'static str, String)>,
+) -> io::Result<Vec<String>> {
     let mut required = bins(pkg);
     for key in ["main", "browser"] {
         if let Some(path) = pkg[key].as_str() {
@@ -189,11 +256,20 @@ fn walk(root: &Path, pkg: &Value, global: Option<&Gitignore>) -> io::Result<Vec<
     let patches: Vec<_> = pkg["patchedDependencies"]
         .as_object()
         .into_iter()
+        .filter(|_| kind == Kind::Root)
         .flat_map(|m| m.values())
         .filter_map(Value::as_str)
+        .filter(|s| !s.starts_with(['/', '\\']) && !s.contains(':'))
         .map(normalized)
+        .filter(|s| !s.split('/').any(|part| part == ".."))
         .collect();
     let whitelist = pkg["files"].as_array();
+    if kind == Kind::Root
+        && whitelist.is_none()
+        && ignore_path(root)?.is_some_and(|p| p.ends_with(".gitignore"))
+    {
+        warnings.push(("gitignore-fallback","No .npmignore file found, using .gitignore for file exclusion. Consider creating a .npmignore file to explicitly control published files.".into()));
+    }
     let mut rules = vec![];
     if let Some(files) = whitelist {
         for entry in files {
@@ -216,16 +292,17 @@ fn walk(root: &Path, pkg: &Value, global: Option<&Gitignore>) -> io::Result<Vec<
         .into_iter()
         .filter_entry(|e| {
             e.depth() == 0
-                || !matches!(
-                    e.file_name().to_str(),
-                    Some(".git" | ".svn" | ".hg" | "CVS" | "node_modules")
-                )
+                || !(e.depth() == 1 && e.file_name() == "node_modules")
+                    && !matches!(
+                        e.file_name().to_str(),
+                        Some(".git" | ".svn" | ".hg" | "CVS")
+                    )
         });
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
         if entry.file_type().is_dir() {
-            if (entry.depth() > 0 || whitelist.is_none())
+            if (entry.depth() > 0 || whitelist.is_none() && matches!(kind, Kind::Root | Kind::Link))
                 && let Some(rules) = ignore_for(path)?
             {
                 ignores.insert(path.into(), rules);
@@ -240,7 +317,7 @@ fn walk(root: &Path, pkg: &Value, global: Option<&Gitignore>) -> io::Result<Vec<
             .to_str()
             .ok_or_else(|| io::Error::other("invalid UTF-8 path"))?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        if excluded(&key) || patches.contains(&key) {
+        if excluded(&key, kind) {
             continue;
         }
         let mut included = whitelist.is_none();
@@ -250,6 +327,12 @@ fn walk(root: &Path, pkg: &Value, global: Option<&Gitignore>) -> io::Result<Vec<
             if matches(&key, matcher) {
                 included = *allow;
             }
+        }
+        if patches.contains(&key) {
+            if whitelist.is_some() && included {
+                warnings.push(("patched-dependencies",format!("excluding {key:?} from the package tarball: patch files in patchedDependencies must not be published")));
+            }
+            continue;
         }
         let ignore_file = matches!(
             entry.file_name().to_str(),
@@ -284,4 +367,74 @@ fn walk(root: &Path, pkg: &Value, global: Option<&Gitignore>) -> io::Result<Vec<
         }
     }
     Ok(result)
+}
+
+fn sort_paths(paths: &mut [String]) {
+    // PackWalker.sort compares lowercased extensions and basenames before the
+    // original relative paths. All three comparisons use English collation.
+    let collator =
+        icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
+            .expect("compiled English collation data");
+    let mut keys: Vec<_> = paths
+        .iter_mut()
+        .map(|key| {
+            let path = Path::new(key);
+            let extension = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            (extension, name, std::mem::take(key))
+        })
+        .collect();
+    keys.sort_by(|a, b| {
+        collator
+            .compare(&a.0, &b.0)
+            .then_with(|| collator.compare(&a.1, &b.1))
+            .then_with(|| collator.compare(&a.2, &b.2))
+    });
+    for (path, (_, _, key)) in paths.iter_mut().zip(keys) {
+        *path = key;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sorting() {
+        let mut paths = [
+            "a/b/1",
+            "cat",
+            "dog",
+            "chai",
+            "package.json",
+            "node_modules/b/c",
+            "asdf.js",
+            "node_modules/a/b/c",
+            "a/b/c/d/e/f/g",
+            "a/b/x/y",
+        ]
+        .map(str::to_owned);
+        super::sort_paths(&mut paths);
+        assert_eq!(
+            paths,
+            [
+                "a/b/1",
+                "node_modules/a/b/c",
+                "node_modules/b/c",
+                "cat",
+                "chai",
+                "dog",
+                "a/b/c/d/e/f/g",
+                "a/b/x/y",
+                "asdf.js",
+                "package.json"
+            ]
+        );
+    }
 }

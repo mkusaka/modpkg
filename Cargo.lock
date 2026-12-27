@@ -822,6 +822,8 @@ name = "modpkg-npm-packlist"
 version = "0.1.0"
 dependencies = [
  "globset",
+ "icu_collator",
+ "icu_locale_core",
  "ignore",
  "modpkg-arborist",
  "serde_json",

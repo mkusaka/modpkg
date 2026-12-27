@@ -24,8 +24,8 @@ fn bundle_names(pkg: &Value) -> HashSet<&str> {
 }
 
 pub(super) fn gather(root: &Path, pkg: &Value, result: &mut Vec<String>) -> io::Result<()> {
-    visit(root, pkg, |path, manifest, location| {
-        let paths = super::walk(path, manifest, None)?;
+    visit(root, pkg, |path, manifest, location, kind| {
+        let paths = super::walk(path, manifest, None, kind, &mut Vec::new())?;
         result.extend(paths.into_iter().map(|p| format!("{location}/{p}")));
         Ok(())
     })
@@ -37,13 +37,13 @@ pub fn check_bundle_overrides(root: &Path, pkg: &Value) -> io::Result<()> {
     if pkg["overrides"].as_object().is_none_or(|o| o.is_empty()) {
         return Ok(());
     }
-    visit(root, pkg, |_, _, _| Ok(()))
+    visit(root, pkg, |_, _, _, _| Ok(()))
 }
 
 fn visit(
     root: &Path,
     pkg: &Value,
-    mut on_bundle: impl FnMut(&Path, &Value, &str) -> io::Result<()>,
+    mut on_bundle: impl FnMut(&Path, &Value, &str, super::Kind) -> io::Result<()>,
 ) -> io::Result<()> {
     let requested = bundle_names(pkg);
     if requested.is_empty() {
@@ -65,8 +65,10 @@ fn visit(
             .get(loc)
             .ok_or_else(|| io::Error::other("Missing bundled node"))?;
         for edge in node.edges_out.values() {
-            if !matches!(edge.kind, EdgeType::Prod | EdgeType::Optional)
-                || loc.is_empty() && !requested.contains(edge.name.as_str())
+            if !matches!(
+                edge.kind,
+                EdgeType::Prod | EdgeType::Optional | EdgeType::Workspace
+            ) || loc.is_empty() && !requested.contains(edge.name.as_str())
             {
                 continue;
             }
@@ -84,14 +86,21 @@ fn visit(
                 .inventory
                 .get(real)
                 .ok_or_else(|| io::Error::other("Missing bundled link target"))?;
-            if !child.errors.is_empty() {
+            if child.errors.iter().any(|e| e.code != "ENOENT") {
                 return Err(io::Error::other("Invalid bundled package manifest"));
             }
             let path = root.join(real).canonicalize()?;
             if !path.starts_with(&root) || !target.location.starts_with("node_modules/") {
                 return Err(io::Error::other("Unsupported bundled dependency location"));
             }
-            on_bundle(&path, &child.package, &target.location)?;
+            let kind = if target.target.is_some() {
+                super::Kind::Link
+            } else if child.errors.is_empty() {
+                super::Kind::Installed
+            } else {
+                super::Kind::NoManifest
+            };
+            on_bundle(&path, &child.package, &target.location, kind)?;
             pending.push(real);
         }
     }

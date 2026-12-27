@@ -1,0 +1,277 @@
+//! npm/npm-packlist v11.3.0 (ISC). Fixtures retain the upstream tree, manifest,
+//! ignore rules, assertion order and expected paths. Ordinary file bodies do
+//! not affect inclusion and have been replaced by empty strings.
+use modpkg_npm_packlist::packlist_report;
+use serde_json::Value;
+use std::{fs, path::Path};
+
+fn materialize(dir: &Path, files: &Value) {
+    fs::create_dir_all(dir).unwrap();
+    for (name, body) in files.as_object().unwrap() {
+        assert!(!name.contains(['/', '\\', ':']) && !matches!(name.as_str(), "." | ".."));
+        let path = dir.join(name);
+        if let Some(text) = body.as_str() {
+            fs::write(path, text).unwrap();
+        } else if let Some(target) = body["$link"].as_str() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, path).unwrap();
+            #[cfg(not(unix))]
+            panic!("unexpected symbolic link: {target}");
+        } else {
+            materialize(&path, body)
+        }
+    }
+}
+
+fn fixtures(select: impl Fn(&str) -> bool) {
+    let rows: Vec<Value> = serde_json::from_str(include_str!("fixtures/packlist.json")).unwrap();
+    let mut failures = Vec::new();
+    let mut cases = 0;
+    for row in rows {
+        let test = row["test"].as_str().unwrap();
+        if !select(test) {
+            continue;
+        }
+        cases += 1;
+        let tmp = tempfile::tempdir().unwrap();
+        materialize(tmp.path(), &row["files"]);
+        let root = tmp.path().join(row["base"].as_str().unwrap_or_default());
+        let pkg = serde_json::from_slice(&fs::read(root.join("package.json")).unwrap())
+            .unwrap_or_default();
+        let prefix = row["workspaces"].is_array().then_some(tmp.path());
+        let workspaces: Vec<_> = row["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| tmp.path().canonicalize().unwrap().join(v.as_str().unwrap()))
+            .collect();
+        let mut paths = packlist_report(&root, &pkg, None, prefix, &workspaces)
+            .unwrap_or_else(|e| panic!("{test}: {e}"))
+            .files;
+        if row["sorted"] == true {
+            paths.sort()
+        }
+        let expected = &row["expected"];
+        if *expected != serde_json::json!(paths) {
+            failures.push(format!("{test}: got {paths:?}, expected {expected}"));
+        }
+    }
+    assert!(cases > 0);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn bundle_fixtures() {
+    fixtures(|t| t.starts_with("bundle") && !t.starts_with("bundled-workspace."));
+}
+#[test]
+fn ignore_fixtures() {
+    fixtures(|t| {
+        !t.starts_with("bundle")
+            && !t.starts_with("symlink.")
+            && !t.starts_with("workspace.")
+            && !t.starts_with("package-json")
+    });
+}
+#[test]
+fn package_files() {
+    fixtures(|t| t.starts_with("package-json"));
+}
+#[test]
+fn workspace_ignores() {
+    fixtures(|t| t.starts_with("workspace."));
+}
+#[cfg(unix)]
+#[test]
+fn workspace_links() {
+    fixtures(|t| t.starts_with("bundled-workspace.") || t.starts_with("symlink."));
+}
+
+#[test]
+fn no_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({"name":"test"});
+    fs::write(tmp.path().join("package.json"), pkg.to_string()).unwrap();
+    assert_eq!(
+        modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap(),
+        ["package.json"]
+    );
+}
+
+#[test]
+fn global_directory_and_missing_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("pkg");
+    let global = tmp.path().join("global-ignore");
+    let pkg = serde_json::json!({"name":"c","version":"1.0.0","files":["lib"]});
+    materialize(
+        &root,
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "lib":{"index.js":"","inside.iml":"","nested":{"deep.iml":""}},
+            "index.js":""
+        }),
+    );
+    let missing =
+        modpkg_npm_packlist::packlist_with_global(&root, &Value::Null, Some(&global)).unwrap();
+    assert!(missing.iter().any(|s| s == "index.js"));
+    fs::write(&global, "*.iml\n").unwrap();
+    let mut files = modpkg_npm_packlist::packlist_with_global(&root, &pkg, Some(&global)).unwrap();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            "lib/index.js",
+            "lib/inside.iml",
+            "lib/nested/deep.iml",
+            "package.json"
+        ]
+    );
+}
+
+#[test]
+fn gitignore_fallback_warning() {
+    for (npmignore, files) in [(false, false), (true, false), (false, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut pkg = serde_json::json!({"name":"test-package","version":"1.0.0"});
+        if files {
+            pkg["files"] = serde_json::json!(["index.js"])
+        }
+        materialize(
+            root,
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                "index.js":"","secret.txt":""
+            }),
+        );
+        if npmignore {
+            materialize(
+                root,
+                &serde_json::json!({".npmignore":"secret.txt","subdir":{".gitignore":"*.log","lib.js":"","debug.log":""}}),
+            );
+        } else {
+            fs::write(root.join(".gitignore"), "secret.txt").unwrap();
+        }
+        let report = packlist_report(root, &pkg, None, None, &[]).unwrap();
+        assert!(
+            !report
+                .files
+                .iter()
+                .any(|s| s == "secret.txt" || s == "subdir/debug.log")
+        );
+        if files || npmignore {
+            assert!(report.warnings.is_empty());
+        } else {
+            assert_eq!(report.warnings.len(), 1);
+            assert_eq!(report.warnings[0].0, "gitignore-fallback");
+        }
+    }
+}
+
+#[test]
+fn project_only_patch_exclusions() {
+    for (dir, files) in [("patches", true), ("src", false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let patch = format!("{dir}/abbrev@2.0.0.patch");
+        let mut pkg = serde_json::json!({"name":"p","version":"1.0.0","patchedDependencies":{"abbrev@2.0.0":patch}});
+        if files {
+            pkg["files"] = serde_json::json!(["lib", "patches"])
+        }
+        materialize(
+            root,
+            &serde_json::json!({"package.json":pkg.to_string(),(dir):{"abbrev@2.0.0.patch":""}}),
+        );
+        let source = if files { "lib" } else { "src" };
+        materialize(root, &serde_json::json!({(source):{"index.js":""}}));
+        let report = packlist_report(root, &pkg, None, None, &[]).unwrap();
+        assert_eq!(
+            report.files,
+            [format!("{source}/index.js"), "package.json".into()]
+        );
+        if files {
+            assert_eq!(report.warnings.len(), 1);
+            assert_eq!(report.warnings[0].0, "patched-dependencies");
+            assert!(
+                report.warnings[0]
+                    .1
+                    .contains(&format!("excluding \"{patch}\""))
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_patch_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({"name":"p","version":"1.0.0","patchedDependencies":{
+        "bad@1.0.0":{"not":"a string"},"abs@1.0.0":"/etc/passwd.patch",
+        "esc@1.0.0":"../evil.patch","abbrev@2.0.0":"patches/abbrev@2.0.0.patch"
+    }});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":pkg.to_string(),"index.js":"","patches":{"abbrev@2.0.0.patch":""},"etc":{"passwd.patch":""}}),
+    );
+    assert_eq!(
+        modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap(),
+        ["index.js", "package.json", "etc/passwd.patch"]
+    );
+}
+
+#[test]
+fn bundled_patch_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({"name":"p","version":"1.0.0","dependencies":{"dep":"1.0.0"},"bundleDependencies":["dep"]});
+    let dep = serde_json::json!({"name":"dep","version":"1.0.0","patchedDependencies":{"x@1.0.0":"patches/x@1.0.0.patch"}});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":pkg.to_string(),"index.js":"","node_modules":{"dep":{"package.json":dep.to_string(),"index.js":"","patches":{"x@1.0.0.patch":""}}}}),
+    );
+    let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    assert!(
+        files
+            .iter()
+            .any(|s| s == "node_modules/dep/patches/x@1.0.0.patch")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn skip_non_regular_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({"name":"root","version":"1.0.0","main":"index.js","files":["lib","device"]});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":pkg.to_string(),"index.js":"","lib":{}}),
+    );
+    // POSIX FIFOs are neither files, directories nor symlinks. The TAP
+    // fixtures mock stat for both the direct and nested match instead.
+    assert!(
+        std::process::Command::new("mkfifo")
+            .current_dir(tmp.path())
+            .args(["lib/socket", "device"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap(),
+        ["index.js", "package.json"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn skip_star_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({"name":"test-package","version":"3.1.4","main":"elf.js"});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({"package.json":pkg.to_string(),"elf.js":"","made*of*stars":"",".npmignore":".npmignore\ndummy\npackage.json","dummy":"",".npmrc":"","build":{"config.gypi":"","npm-debug.log":""},"deps":{"foo":{"config":{"config.gypi":"","made*of*stars":""}}},".git":{"gitstub":""},"node_modules":{"history":{"README.md":""}}}),
+    );
+    assert_eq!(
+        modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap(),
+        ["deps/foo/config/config.gypi", "elf.js", "package.json"]
+    );
+}

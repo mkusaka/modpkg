@@ -1,0 +1,1741 @@
+[
+  {
+    "test": "bundle-missing-dep.js:7",
+    "files": {
+      "package.json": "{\"name\":\"test\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"bundleDependencies\":[\"history\"]}",
+      "index.js": "",
+      "node_modules": {
+        "history": {
+          "package.json": "{\"name\":\"history\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "index.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled-cycle.js:7",
+    "files": {
+      "package.json": "{\"name\":\"root\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"dependencies\":{\"a\":\"1.0.0\"},\"bundleDependencies\":[\"a\"]}",
+      "index.js": "",
+      "node_modules": {
+        "a": {
+          "package.json": "{\"name\":\"a\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"dependencies\":{\"b\":\"1.0.0\"}}",
+          "index.js": ""
+        },
+        "b": {
+          "package.json": "{\"name\":\"b\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"dependencies\":{\"a\":\"1.0.0\"}}",
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "index.js",
+      "node_modules/a/index.js",
+      "node_modules/b/index.js",
+      "node_modules/a/package.json",
+      "node_modules/b/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled-file-in-workspace.js:7",
+    "files": {
+      "package.json": "{\"name\":\"root\",\"version\":\"1.0.0\",\"files\":[\"docs/*.txt\"],\"main\":\"index.js\",\"workspaces\":[\"./docs\"]}",
+      "index.js": "",
+      "docs": {
+        "package.json": "{\"name\":\"docs\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"files\":[\"*.txt\"]}",
+        "bar.txt": "",
+        "foo.txt": "",
+        "readme.md": "",
+        "test": {
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "index.js",
+      "package.json",
+      "docs/bar.txt",
+      "docs/foo.txt"
+    ]
+  },
+  {
+    "test": "bundled-file-in-workspace.js:44",
+    "files": {
+      "package.json": "{\"name\":\"root\",\"version\":\"1.0.0\",\"files\":[\"docs/*.txt\"],\"main\":\"index.js\",\"workspaces\":[\"./unrelated\"]}",
+      "index.js": "",
+      "docs": {
+        "package.json": "{\"name\":\"docs\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"files\":[\"bar.txt\",\"foo.txt\"]}",
+        "bar.txt": "",
+        "baz.txt": "",
+        "foo.txt": "",
+        "readme.md": "",
+        "test": {
+          "index.js": ""
+        }
+      },
+      "unrelated": {
+        "package.json": "{\"name\":\"unrelated\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+        "index.js": ""
+      }
+    },
+    "expected": [
+      "index.js",
+      "package.json",
+      "docs/bar.txt",
+      "docs/baz.txt",
+      "docs/foo.txt"
+    ]
+  },
+  {
+    "test": "bundled-files-glob.js:12",
+    "files": {
+      "package.json": "{\"name\":\"root\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"dependencies\":{\"bundled\":\"1.0.0\"},\"bundleDependencies\":[\"bundled\"]}",
+      "index.js": "",
+      "node_modules": {
+        "bundled": {
+          "package.json": "{\"name\":\"bundled\",\"version\":\"1.0.0\",\"files\":[\"dist-*\"]}",
+          "dist-cjs": {
+            "index.js": ""
+          },
+          "dist-es": {
+            "index.js": ""
+          },
+          "dist-other.js": "",
+          "should-not-pack.js": ""
+        }
+      }
+    },
+    "sorted": true,
+    "expected": [
+      "index.js",
+      "node_modules/bundled/dist-cjs/index.js",
+      "node_modules/bundled/dist-es/index.js",
+      "node_modules/bundled/dist-other.js",
+      "node_modules/bundled/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled-files.js:12",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"dependencies\":{\"history\":\"1.0.0\"},\"bundleDependencies\":[\"history\"],\"files\":[\"elf.js\"]}",
+      "elf.js": "",
+      ".npmrc": "",
+      "node_modules": {
+        "history": {
+          "package.json": "{\"name\":\"history\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "node_modules/history/index.js",
+      "node_modules/history/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled-files.js:51",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"dependencies\":{\"history\":\"1.0.0\"},\"bundledDependencies\":[\"history\"],\"files\":[\"elf.js\"]}",
+      "elf.js": "",
+      ".npmrc": "",
+      "node_modules": {
+        "history": {
+          "package.json": "{\"name\":\"history\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "node_modules/history/index.js",
+      "node_modules/history/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled-missing-optional.js:12",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"dependencies\":{\"history\":\"1.0.0\"},\"bundleDependencies\":[\"history\"]}",
+      "elf.js": "",
+      ".npmrc": "",
+      "node_modules": {
+        "history": {
+          "package.json": "{\"name\":\"history\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"optionalDependencies\":{\"optionalDep\":\"^1.0.0\"}}",
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "node_modules/history/index.js",
+      "node_modules/history/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled-scoped.js:40",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"dependencies\":{\"@npmwombat/history\":\"1.0.0\"},\"bundleDependencies\":[\"@npmwombat/history\"]}",
+      "elf.js": "",
+      ".npmrc": "",
+      "node_modules": {
+        "@npmwombat": {
+          "history": {
+            "package.json": "{\"name\":\"@npmwombat/history\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+            "index.js": ""
+          }
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "node_modules/@npmwombat/history/index.js",
+      "node_modules/@npmwombat/history/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled-workspace.js:7",
+    "files": {
+      "package.json": "{\"name\":\"root\",\"version\":\"1.2.3\",\"main\":\"index.js\",\"files\":[\"index.js\"],\"dependencies\":{\"foo\":\"1.0.0\",\"bar\":\"1.0.0\"},\"bundleDependencies\":[\"foo\",\"bar\"],\"workspaces\":[\"./workspaces/*\"]}",
+      "index.js": "",
+      "workspaces": {
+        "foo": {
+          "package.json": "{\"name\":\"foo\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+          "index.js": ""
+        },
+        "bar": {
+          "package.json": "{\"name\":\"bar\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+          "index.js": ""
+        }
+      },
+      "node_modules": {
+        "foo": {
+          "$link": "../workspaces/foo"
+        },
+        "bar": {
+          "$link": "../workspaces/bar"
+        }
+      }
+    },
+    "expected": [
+      "index.js",
+      "node_modules/bar/index.js",
+      "node_modules/foo/index.js",
+      "node_modules/bar/package.json",
+      "node_modules/foo/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled.js:12",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"dependencies\":{\"history\":\"1.0.0\"},\"bundleDependencies\":[\"history\"]}",
+      "elf.js": "",
+      ".npmrc": "",
+      "node_modules": {
+        "history": {
+          "package.json": "{\"name\":\"history\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "node_modules/history/index.js",
+      "node_modules/history/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "bundled.js:50",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"dependencies\":{\"history\":\"1.0.0\"},\"bundledDependencies\":[\"history\"]}",
+      "elf.js": "",
+      ".npmrc": "",
+      "node_modules": {
+        "history": {
+          "package.json": "{\"name\":\"history\",\"version\":\"1.0.0\",\"main\":\"index.js\"}",
+          "index.js": ""
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "node_modules/history/index.js",
+      "node_modules/history/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "can-exclude-shrinkwrap.js:16",
+    "files": {
+      "package.json": "{\"files\":[\".npmignore\",\"!npm-shrinkwrap.json\"]}",
+      ".npmignore": "npm-shrinkwrap.json",
+      "npm-shrinkwrap.json": ""
+    },
+    "expected": [
+      ".npmignore",
+      "package.json"
+    ]
+  },
+  {
+    "test": "cannot-exclude-package-json.js:15",
+    "files": {
+      "package.json": "{\"files\":[\".npmignore\",\"!package.json\"]}",
+      ".npmignore": "package.json"
+    },
+    "expected": [
+      ".npmignore",
+      "package.json"
+    ]
+  },
+  {
+    "test": "cannot-exclude-readme.js:21",
+    "files": {
+      "package.json": "{\"files\":[\".npmignore\",\"!readme.md\"]}",
+      ".npmignore": "readme.md\nlicense.md\nhistory.md\n*.xyz",
+      "readme.md": "",
+      "license.md": "",
+      "history.md": "",
+      "changes.md": "",
+      "changelog.xyz": "",
+      "notice.md": ""
+    },
+    "expected": [
+      ".npmignore",
+      "package.json",
+      "license.md",
+      "readme.md"
+    ]
+  },
+  {
+    "test": "cannot-include-npm-extension.js:17",
+    "files": {
+      "package.json": "{\"files\":[\"lib\",\".npm-extension.mjs\",\".npm-extension.cjs\"]}",
+      ".npm-extension.mjs": "",
+      ".npm-extension.cjs": "",
+      "lib": {
+        "index.js": ""
+      }
+    },
+    "expected": [
+      "lib/index.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "cannot-include-package-lock.js:18",
+    "files": {
+      "package.json": "{\"files\":[\".npmignore\",\"package-lock.json\"]}",
+      ".npmignore": "\n!package-lock.json\n",
+      "package-lock.json": ""
+    },
+    "expected": [
+      ".npmignore",
+      "package.json"
+    ]
+  },
+  {
+    "test": "empty-npmignore.js:50",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\"}",
+      "elf.js": "",
+      ".gitignore": "*",
+      ".npmignore": "",
+      "lib": {
+        "node_modules": {
+          "foo": {
+            "package.json": "{\"name\":\"just a test\",\"version\":\"bugbear\"}"
+          }
+        }
+      },
+      ".npmrc": "",
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        }
+      },
+      ".git": {
+        "gitstub": ""
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      }
+    },
+    "expected": [
+      "deps/foo/config/config.gypi",
+      "elf.js",
+      "lib/node_modules/foo/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "ignore-file-included-by-globstar.js:7",
+    "files": {
+      ".npmrc": "",
+      ".git": {
+        "HEAD": ""
+      },
+      "node_modules": {
+        "foo": {
+          "index.js": ""
+        }
+      },
+      "subdir": {
+        "other.js": "",
+        ".npmrc": ""
+      },
+      "index.js": "",
+      "glorp.txt": "",
+      "package.json": "{\"name\":\"@npmcli/globstar-test\",\"version\":\"1.0.0\",\"files\":[\"*\"]}",
+      "package-lock.json": "",
+      "yarn.lock": "",
+      "pnpm-lock.yaml": ""
+    },
+    "expected": [
+      "index.js",
+      "subdir/other.js",
+      "package.json",
+      "glorp.txt"
+    ]
+  },
+  {
+    "test": "ignore-file-included-by-globstar.js:44",
+    "files": {
+      "bar.js": "",
+      "bar": {
+        "bar.js": ""
+      },
+      "glorp.txt": "",
+      "package.json": "{\"name\":\"cli-issue-2009\",\"version\":\"1.0.0\",\"files\":[\"**/*.js\",\"!foo.js\"]}"
+    },
+    "expected": [
+      "bar.js",
+      "bar/bar.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "ignores.js:83",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\"}",
+      "archived-packages": {
+        "ignoreme": ""
+      },
+      "elf.js": "",
+      ".npmrc": "",
+      ".npmignore": "\n.npmignore\ndummy\npackage.json\n!**/non.existent\nreadme.md\n*~\n",
+      "dummy": "",
+      "core": "",
+      ".DS_Store": {
+        "foo": ""
+      },
+      "readme.md": "",
+      "readme.md~": "",
+      "this": {
+        "dir": {
+          "is": {
+            "empty": {
+              "and": {
+                "ignored": {}
+              }
+            }
+          }
+        }
+      },
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        },
+        ".git": ""
+      },
+      ".git": {
+        "gitstub": "",
+        "logs": {
+          "refs": {
+            "remotes": {
+              "name": {
+                "readme": ""
+              }
+            }
+          }
+        }
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      }
+    },
+    "expected": [
+      "core",
+      "deps/foo/config/config.gypi",
+      "elf.js",
+      "package.json",
+      "readme.md"
+    ]
+  },
+  {
+    "test": "include-gitignore.js:47",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\"}",
+      "z": {
+        ".gitignore": "!.gitignore"
+      },
+      ".DS_Store": "",
+      "elf.js": "",
+      ".npmrc": "",
+      ".npmignore": ".npmignore\ndummy\npackage.json",
+      "dummy": "",
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        }
+      },
+      ".git": {
+        "gitstub": ""
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      }
+    },
+    "expected": [
+      "z/.gitignore",
+      "deps/foo/config/config.gypi",
+      "elf.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "nested-lock-and-core.js:52",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"1.2.3\"}",
+      "package-lock.json": "",
+      "yarn.lock": "",
+      "bun.lockb": "",
+      "bun.lock": "",
+      "lib": {
+        "core": "",
+        "package-lock.json": "",
+        "yarn.lock": "",
+        "bun.lockb": "",
+        "bun.lock": ""
+      },
+      "core": {
+        "include-me.txt": ""
+      }
+    },
+    "expected": [
+      "lib/core",
+      "lib/package-lock.json",
+      "package.json",
+      "lib/bun.lock",
+      "lib/yarn.lock",
+      "lib/bun.lockb",
+      "core/include-me.txt"
+    ]
+  },
+  {
+    "test": "package-json-bin-multiple.js:37",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"1.6.2\",\"bin\":{\"bar\":\"__bin_bar\",\"foo\":\"__bin_foo\"},\"files\":[\"lib\"]}",
+      "__bin_foo": "",
+      "__bin_bar": "",
+      "lib": {
+        "elf.js": ""
+      },
+      "dummy": ""
+    },
+    "expected": [
+      "__bin_bar",
+      "__bin_foo",
+      "lib/elf.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-bin-single.js:33",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"1.6.2\",\"bin\":\"__bin\",\"files\":[\"lib\"]}",
+      "__bin": "",
+      "lib": {
+        "elf.js": ""
+      },
+      "dummy": ""
+    },
+    "expected": [
+      "__bin",
+      "lib/elf.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-dir-with-slashes.js:33",
+    "files": {
+      "package.json": "{\"files\":[\"/lib\",\"./lib2\",\"./lib3/*\"]}",
+      "lib": {
+        "one.js": "",
+        "two.js": "",
+        "tre.js": "",
+        "for.js": "",
+        ".npmignore": "two.js"
+      },
+      "lib2": {
+        "fiv.js": "",
+        ".DS_Store": ""
+      },
+      "lib3": ""
+    },
+    "expected": [
+      "lib2/fiv.js",
+      "lib/for.js",
+      "lib/one.js",
+      "lib/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:52",
+    "files": {
+      "package.json": "{\"files\":[\"folder/*\"]}",
+      "folder": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      },
+      "folder1": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      }
+    },
+    "expected": [
+      "folder/one/file",
+      "folder/two/file",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:72",
+    "files": {
+      "package.json": "{\"files\":[\"dist/*\"]}",
+      "dist": {
+        "top.js": "",
+        "sub": {
+          "deep.js": ""
+        }
+      }
+    },
+    "sorted": true,
+    "expected": [
+      "dist/sub/deep.js",
+      "dist/top.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:96",
+    "files": {
+      "package.json": "{\"name\":\"cli-7514\",\"version\":\"1.0.0\",\"files\":[\"dist-*\"]}",
+      "dist-cjs": {
+        "index.js": ""
+      },
+      "dist-es": {
+        "index.js": ""
+      },
+      "dist-other.js": ""
+    },
+    "sorted": true,
+    "expected": [
+      "dist-cjs/index.js",
+      "dist-es/index.js",
+      "dist-other.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:121",
+    "files": {
+      "package.json": "{\"name\":\"pl-152\",\"version\":\"1.0.0\",\"files\":[\"lib/\",\"!lib/test/\"]}",
+      "lib": {
+        "main.js": "",
+        "foo.js": "",
+        "utils": {
+          "foo-util.js": ""
+        },
+        "test": {
+          "main_test.js": "",
+          "foo_test.js": "",
+          "utils": {
+            "foo-util_test.js": ""
+          }
+        }
+      }
+    },
+    "sorted": true,
+    "expected": [
+      "lib/foo.js",
+      "lib/main.js",
+      "lib/utils/foo-util.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:152",
+    "files": {
+      "package.json": "{\"name\":\"empty-entry\",\"version\":\"1.0.0\",\"files\":[\"./\",\"/\",\"a.js\"]}",
+      "a.js": "",
+      "b.js": ""
+    },
+    "sorted": true,
+    "expected": [
+      "a.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:38",
+    "files": {
+      "package.json": "{\"files\":[\"folder\"]}",
+      "folder": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      },
+      "folder1": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      }
+    },
+    "expected": [
+      "folder/one/file",
+      "folder/two/file",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:38",
+    "files": {
+      "package.json": "{\"files\":[\"folder/\"]}",
+      "folder": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      },
+      "folder1": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      }
+    },
+    "expected": [
+      "folder/one/file",
+      "folder/two/file",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:38",
+    "files": {
+      "package.json": "{\"files\":[\"./folder/\"]}",
+      "folder": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      },
+      "folder1": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      }
+    },
+    "expected": [
+      "folder/one/file",
+      "folder/two/file",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:38",
+    "files": {
+      "package.json": "{\"files\":[\"folder/**\"]}",
+      "folder": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      },
+      "folder1": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      }
+    },
+    "expected": [
+      "folder/one/file",
+      "folder/two/file",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-directory-glob.js:38",
+    "files": {
+      "package.json": "{\"files\":[\"folder/**/*\"]}",
+      "folder": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      },
+      "folder1": {
+        "one": {
+          "file": ""
+        },
+        "two": {
+          "file": ""
+        }
+      }
+    },
+    "expected": [
+      "folder/one/file",
+      "folder/two/file",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-empty.js:47",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"files\":[]}",
+      "index.js": "",
+      "elf.js": "",
+      ".npmrc": "",
+      ".npmignore": "!.npmignore\n!dummy\npackage.json\n!index.js\n",
+      "dummy": "",
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        }
+      },
+      ".git": {
+        "gitstub": ""
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-filed-dir-nested-npmignore.js:23",
+    "files": {
+      "package.json": "{\"files\":[\"lib\"]}",
+      "lib": {
+        "one.js": "",
+        "two.js": "",
+        "tre.js": "",
+        "for.js": "",
+        ".npmignore": "two.js",
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "lib/for.js",
+      "lib/one.js",
+      "lib/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-files-and-containing-dir.js:30",
+    "files": {
+      "package.json": "{\"files\":[\"lib\",\"/lib/*.js\",\"lib/*.js\",\"/lib/one.js\",\"lib/one.js\",\"lib/one.*\"]}",
+      "lib": {
+        "one.js": "",
+        "two.js": "",
+        "tre.js": "",
+        "for.js": "",
+        ".npmignore": "two.js",
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "lib/for.js",
+      "lib/one.js",
+      "lib/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-files-dir-and-nested-ignore.js:25",
+    "files": {
+      "package.json": "{\"files\":[\"lib\"]}",
+      "lib": {
+        "one.js": "",
+        "two.js": "",
+        "tre.js": "",
+        "for.js": "",
+        ".npmignore": "two.js",
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "lib/for.js",
+      "lib/one.js",
+      "lib/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-files-including-npmignore.js:32",
+    "files": {
+      "package.json": "{\"files\":[\"lib/sub/*.js\",\"lib/.npmignore\"]}",
+      "lib": {
+        ".npmignore": "two.js",
+        "sub": {
+          "one.js": "",
+          "two.js": "",
+          "tre.js": "",
+          "for.js": ""
+        },
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "lib/sub/for.js",
+      "lib/sub/one.js",
+      "lib/sub/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-files-nested-dir-and-nested-ignore.js:27",
+    "files": {
+      "package.json": "{\"files\":[\"lib/dir\"]}",
+      "lib": {
+        "dir": {
+          "one.js": "",
+          "two.js": "",
+          "tre.js": "",
+          "for.js": ""
+        },
+        ".npmignore": "dir/two.js",
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "lib/dir/for.js",
+      "lib/dir/one.js",
+      "lib/dir/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-files-no-dir-nested-npmignore.js:23",
+    "files": {
+      "package.json": "{\"files\":[\"lib/*.js\"]}",
+      "lib": {
+        "one.js": "",
+        "two.js": "",
+        "tre.js": "",
+        "for.js": "",
+        ".npmignore": "two.js",
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "lib/for.js",
+      "lib/one.js",
+      "lib/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-files-wildcard-strict-defaults.js:32",
+    "files": {
+      "package.json": "{\"files\":[\"**/*\"]}",
+      ".git": {
+        "HEAD": "",
+        "config": ""
+      },
+      ".npmrc": "",
+      "node_modules": {
+        "foo": {
+          "package.json": "{\"name\":\"foo\",\"version\":\"1.0.0\"}",
+          "index.js": ""
+        }
+      },
+      "src": {
+        "index.js": "",
+        ".hidden.js": ""
+      },
+      "README.md": ""
+    },
+    "expected": [
+      "src/.hidden.js",
+      "src/index.js",
+      "package.json",
+      "README.md"
+    ]
+  },
+  {
+    "test": "package-json-files-with-slashes.js:35",
+    "files": {
+      "package.json": "{\"files\":[\"./fiv.js\",\"/lib/one.js\",\"/lib/two.js\",\"/lib/tre.js\",\"./lib/for.js\"]}",
+      "fiv.js": "",
+      "lib": {
+        "one.js": "",
+        "two.js": "",
+        "tre.js": "",
+        "for.js": "",
+        "fiv.js": "",
+        ".npmignore": "two.js",
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "fiv.js",
+      "lib/for.js",
+      "lib/one.js",
+      "lib/tre.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-main.js:52",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"__main.js\",\"browser\":\"browser.js\",\"files\":[\"elf.js\",\"deps/foo/config/config.gypi\"]}",
+      "elf.js": "",
+      "__main.js": "",
+      "browser.js": "",
+      ".npmrc": "",
+      ".npmignore": "!.npmignore\n!dummy\npackage.json",
+      "dummy": "",
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        }
+      },
+      ".git": {
+        "gitstub": ""
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      }
+    },
+    "expected": [
+      "deps/foo/config/config.gypi",
+      "__main.js",
+      "browser.js",
+      "elf.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-negate-non-root.js:57",
+    "files": {
+      "package.json": "{\"files\":[\"lib\",\"!**/readme.md\",\"!**/licence\",\"!**/license\",\"!**/copying\"]}",
+      "readme.md": "",
+      "licence": "",
+      "license": "",
+      "copying": "",
+      "lib": {
+        "readme.md": "",
+        "licence": "",
+        "license": "",
+        "copying": "",
+        "a": {
+          "readme.md": "",
+          "licence": "",
+          "license": "",
+          "copying": "",
+          "b": {
+            "readme.md": "",
+            "licence": "",
+            "license": "",
+            "copying": "",
+            "c": {
+              "readme.md": "",
+              "licence": "",
+              "license": "",
+              "copying": "",
+              "file.txt": "",
+              "c.js": ""
+            },
+            "file.txt": "",
+            "b.js": ""
+          },
+          "file.txt": "",
+          "a.js": ""
+        }
+      }
+    },
+    "expected": [
+      "copying",
+      "licence",
+      "license",
+      "lib/a/a.js",
+      "lib/a/b/b.js",
+      "lib/a/b/c/c.js",
+      "package.json",
+      "readme.md",
+      "lib/a/b/c/file.txt",
+      "lib/a/b/file.txt",
+      "lib/a/file.txt"
+    ]
+  },
+  {
+    "test": "package-json-negated-files.js:24",
+    "files": {
+      "package.json": "{\"files\":[\"lib\",\"!lib/one\"]}",
+      "lib": {
+        "one": "",
+        "two": "",
+        "tre": "",
+        "for": "",
+        ".npmignore": "two",
+        ".DS_Store": ""
+      }
+    },
+    "expected": [
+      "lib/for",
+      "lib/tre",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-nested-readme-include-npmignore.js:54",
+    "files": {
+      "package.json": "{\"files\":[\".npmignore\",\"lib\"]}",
+      "lib": {
+        ".npmignore": "\n    *\n    !*.js\n    !**/*.js\n    test\n    ",
+        "a": {
+          "b": {
+            "c": {
+              "readme.md": "",
+              "file.txt": "",
+              "c.js": ""
+            },
+            "readme.md": "",
+            "file.txt": "",
+            "b.js": ""
+          },
+          "readme.md": "",
+          "file.txt": "",
+          "a.js": ""
+        }
+      },
+      "test": {
+        "a": {
+          "b": {
+            "c": {
+              "readme.md": "",
+              "file.txt": "",
+              "c.js": ""
+            },
+            "readme.md": "",
+            "file.txt": "",
+            "b.js": ""
+          },
+          "readme.md": "",
+          "file.txt": "",
+          "a.js": ""
+        }
+      }
+    },
+    "expected": [
+      "lib/a/a.js",
+      "lib/a/b/b.js",
+      "lib/a/b/c/c.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-nested-readme.js:51",
+    "files": {
+      "package.json": "{}",
+      "lib": {
+        "a": {
+          "b": {
+            "c": {
+              "readme.md": "",
+              "file.txt": "",
+              "c.js": ""
+            },
+            "readme.md": "",
+            "file.txt": "",
+            "b.js": ""
+          },
+          "readme.md": "",
+          "file.txt": "",
+          "a.js": ""
+        }
+      },
+      "test": {
+        "a": {
+          "b": {
+            "c": {
+              "readme.md": "",
+              "file.txt": "",
+              "c.js": ""
+            },
+            "readme.md": "",
+            "file.txt": "",
+            "b.js": ""
+          },
+          "readme.md": "",
+          "file.txt": "",
+          "a.js": ""
+        }
+      },
+      ".npmignore": "\n  !*.js\n  !**/*.js\n  test\n  "
+    },
+    "expected": [
+      "lib/a/a.js",
+      "lib/a/b/b.js",
+      "lib/a/b/c/c.js",
+      "package.json",
+      "lib/a/b/c/readme.md",
+      "lib/a/b/readme.md",
+      "lib/a/readme.md",
+      "lib/a/b/c/file.txt",
+      "lib/a/b/file.txt",
+      "lib/a/file.txt"
+    ]
+  },
+  {
+    "test": "package-json-nested.js:23",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"1.2.3\"}",
+      "nest": {
+        "package.json": "{\"name\":\"nested-package\",\"version\":\"1.2.3\",\"files\":[\"index.js\"]}",
+        "index.js": "",
+        "foo.js": ""
+      }
+    },
+    "expected": [
+      "nest/foo.js",
+      "nest/index.js",
+      "nest/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json-roots-and-nests.js:58",
+    "files": {
+      "package.json": "{\"bin\":\"bin.js\",\"main\":\"main.js\",\"browser\":\"browser.js\",\"dependencies\":{\"foo\":\"1.0.0\",\"@foo/bar\":\"1.0.0\"},\"bundleDependencies\":[\"foo\",\"@foo/bar\"]}",
+      "node_modules": {
+        "foo": {
+          "package-lock.json": ""
+        },
+        "@foo": {
+          "bar": {
+            ".DS_Store": ""
+          }
+        }
+      },
+      "lib": {
+        "package-lock.json": "",
+        "package.json.js": "",
+        "bin.js": "",
+        "main.js": "",
+        "browser.js": "",
+        "npm-shrinkwrap.json": ""
+      },
+      "bin.js": "",
+      "main.js": "",
+      "browser.js": "",
+      "inc": {
+        "package.json": "{\"files\":[]}",
+        "package-lock.json": "",
+        "foo": ""
+      },
+      ".npmignore": "lib/*",
+      "package-lock.json": ""
+    },
+    "expected": [
+      "node_modules/@foo/bar/.DS_Store",
+      "inc/foo",
+      "bin.js",
+      "browser.js",
+      "main.js",
+      "inc/package-lock.json",
+      "node_modules/foo/package-lock.json",
+      "inc/package.json",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-json.js:48",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"files\":[\"elf.js\",\"deps/foo/config/config.gypi\"]}",
+      "npm-shrinkwrap.json": "",
+      "elf.js": "",
+      ".npmrc": "",
+      ".npmignore": "!.npmignore\n!dummy\npackage.json",
+      "dummy": "",
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        }
+      },
+      ".git": {
+        "gitstub": ""
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      }
+    },
+    "expected": [
+      "deps/foo/config/config.gypi",
+      "elf.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "package-not-json.js:39",
+    "files": {
+      "package.json": "c'est ne pas une j'son",
+      "elf.js": "",
+      ".npmrc": "",
+      ".npmignore": ".npmignore\ndummy\npackage.json\n",
+      "dummy": "",
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        }
+      },
+      ".git": {
+        "gitstub": ""
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      }
+    },
+    "expected": [
+      "deps/foo/config/config.gypi",
+      "elf.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "scoped.js:42",
+    "files": {
+      "package.json": "{\"name\":\"test-package-scoped\",\"version\":\"3.1.4\",\"main\":\"elf.js\",\"dependencies\":{\"@npmwombat/scoped\":\"1.0.0\"},\"bundledDependencies\":[\"@npmwombat/scoped\"]}",
+      "elf.js": "",
+      "node_modules": {
+        "@npmwombat": {
+          "scoped": {
+            "index.js": ""
+          },
+          "no": {
+            "wombat.js": ""
+          }
+        },
+        "@ignore": {
+          "scoped": {
+            "index.js": ""
+          }
+        }
+      }
+    },
+    "expected": [
+      "elf.js",
+      "node_modules/@npmwombat/scoped/index.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "strip-slash-from-package-files-list-entries.js:7",
+    "files": {
+      "package.json": "{\"files\":[\"somedir\",\"!somedir/\",\"otherdir/\",\"!otherdir\",\"!incldir/\",\"incldir\",\"!dist\",\"dist/\",\"!dist/foo/*.src\"]}",
+      "otherdir": {
+        "donotinclude": ""
+      },
+      "somedir": {
+        "donotinclude": ""
+      },
+      "incldir": {
+        "yesinclude": ""
+      },
+      "foo": "",
+      "dist": {
+        "foo": {
+          "foo.src": "",
+          "foo.result": ""
+        },
+        "bar": "",
+        "baz": {
+          "boo": "",
+          "boo.src": ""
+        }
+      }
+    },
+    "expected": [
+      "dist/bar",
+      "dist/baz/boo",
+      "incldir/yesinclude",
+      "package.json",
+      "dist/foo/foo.result",
+      "dist/baz/boo.src"
+    ]
+  },
+  {
+    "test": "symlink.js:67",
+    "files": {
+      "package.json": "{\"name\":\"test-package\",\"version\":\"3.1.4\",\"main\":\"elf.js\"}",
+      "elf.js": "",
+      "link.js": {
+        "$link": "elf.js"
+      },
+      ".npmrc": "",
+      ".npmignore": ".npmignore\ndummy\n/package.json\n",
+      "this": {
+        "dir": {
+          "is": {
+            "empty": {
+              "and": {
+                "ignored": {}
+              }
+            }
+          }
+        }
+      },
+      "dummy": "",
+      "build": {
+        "config.gypi": "",
+        "npm-debug.log": ""
+      },
+      "deps": {
+        "foo": {
+          "config": {
+            "config.gypi": ""
+          }
+        }
+      },
+      ".git": {
+        "gitstub": ""
+      },
+      "node_modules": {
+        "history": {
+          "README.md": ""
+        }
+      },
+      "test": {
+        "resolver": {
+          "multirepo": {
+            "packages": {
+              "a": {
+                "README": "",
+                "node_modules": {
+                  "some_dep": {
+                    "package.json": "{\"version\":\"1.2.3\"}"
+                  },
+                  "@scope": {
+                    "b": {
+                      "$link": "../../../b"
+                    }
+                  }
+                }
+              },
+              "b": {
+                "index.js": "",
+                "node_modules": {
+                  "a": {
+                    "$link": "../../a"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "expected": [
+      "test/resolver/multirepo/packages/a/README",
+      "deps/foo/config/config.gypi",
+      "elf.js",
+      "test/resolver/multirepo/packages/b/index.js",
+      "package.json",
+      "test/resolver/multirepo/packages/a/node_modules/some_dep/package.json"
+    ]
+  },
+  {
+    "test": "workspace.js:9",
+    "base": "workspaces/foo",
+    "files": {
+      "package.json": "{\"name\":\"workspace-root\",\"version\":\"1.0.0\",\"main\":\"root.js\",\"workspaces\":[\"./workspaces/foo\"]}",
+      "root.js": "",
+      ".gitignore": "ignore-me",
+      "ignore-me": "",
+      "workspaces": {
+        ".gitignore": "ignore-me-also",
+        "ignore-me": "",
+        "ignore-me-also": "",
+        "foo": {
+          "package.json": "{\"name\":\"workspace-child\",\"version\":\"1.0.0\",\"main\":\"child.js\"}",
+          "child.js": "",
+          "ignore-me": "",
+          "ignore-me-also": ""
+        }
+      }
+    },
+    "workspaces": [
+      "workspaces/foo"
+    ],
+    "expected": [
+      "child.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "workspace.js:9",
+    "base": "workspaces/foo",
+    "files": {
+      "package.json": "{\"name\":\"workspace-root\",\"version\":\"1.0.0\",\"main\":\"root.js\",\"workspaces\":[\"./workspaces/foo\"]}",
+      "root.js": "",
+      ".gitignore": "ignore-me",
+      "ignore-me": "",
+      "workspaces": {
+        ".gitignore": "ignore-me-also",
+        "ignore-me": "",
+        "ignore-me-also": "",
+        "foo": {
+          "package.json": "{\"name\":\"workspace-child\",\"version\":\"1.0.0\",\"main\":\"child.js\"}",
+          "child.js": "",
+          "ignore-me": "",
+          "ignore-me-also": ""
+        }
+      }
+    },
+    "expected": [
+      "ignore-me",
+      "ignore-me-also",
+      "child.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "workspace.js:63",
+    "files": {
+      "package.json": "{\"name\":\"workspace-root\",\"version\":\"1.0.0\",\"main\":\"root.js\",\"workspaces\":[\"./workspaces/foo\"]}",
+      "root.js": "",
+      ".gitignore": "ignore-me",
+      "ignore-me": "",
+      "workspaces": {
+        ".gitignore": "ignore-me-also",
+        "ignore-me": "",
+        "ignore-me-also": "",
+        "foo": {
+          "package.json": "{\"name\":\"workspace-child\",\"version\":\"1.0.0\",\"main\":\"child.js\"}",
+          "child.js": "",
+          "ignore-me": "",
+          "ignore-me-also": ""
+        }
+      }
+    },
+    "workspaces": [
+      "workspaces/foo"
+    ],
+    "expected": [
+      "root.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "workspace.js:63",
+    "files": {
+      "package.json": "{\"name\":\"workspace-root\",\"version\":\"1.0.0\",\"main\":\"root.js\",\"workspaces\":[\"./workspaces/foo\"]}",
+      "root.js": "",
+      ".gitignore": "ignore-me",
+      "ignore-me": "",
+      "workspaces": {
+        ".gitignore": "ignore-me-also",
+        "ignore-me": "",
+        "ignore-me-also": "",
+        "foo": {
+          "package.json": "{\"name\":\"workspace-child\",\"version\":\"1.0.0\",\"main\":\"child.js\"}",
+          "child.js": "",
+          "ignore-me": "",
+          "ignore-me-also": ""
+        }
+      }
+    },
+    "expected": [
+      "workspaces/foo/child.js",
+      "root.js",
+      "package.json",
+      "workspaces/foo/package.json"
+    ]
+  },
+  {
+    "test": "workspace.js:116",
+    "base": "workspaces/foo",
+    "files": {
+      "package.json": "{\"name\":\"workspace-root\",\"version\":\"1.0.0\",\"main\":\"root.js\",\"workspaces\":[\"./workspaces/foo\"]}",
+      "root.js": "",
+      ".gitignore": "dont-ignore-me",
+      ".npmignore": "only-ignore-me",
+      "dont-ignore-me": "",
+      "only-ignore-me": "",
+      "workspaces": {
+        ".gitignore": "dont-ignore-me-either",
+        ".npmignore": "ignore-me-also",
+        "dont-ignore-me": "",
+        "dont-ignore-me-either": "",
+        "only-ignore-me": "",
+        "ignore-me-also": "",
+        "foo": {
+          "package.json": "{\"name\":\"workspace-child\",\"version\":\"1.0.0\",\"main\":\"child.js\"}",
+          "child.js": "",
+          "dont-ignore-me": "",
+          "dont-ignore-me-either": "",
+          "only-ignore-me": "",
+          "ignore-me-also": ""
+        }
+      }
+    },
+    "workspaces": [
+      "workspaces/foo"
+    ],
+    "expected": [
+      "dont-ignore-me",
+      "dont-ignore-me-either",
+      "child.js",
+      "package.json"
+    ]
+  },
+  {
+    "test": "workspace.js:116",
+    "base": "workspaces/foo",
+    "files": {
+      "package.json": "{\"name\":\"workspace-root\",\"version\":\"1.0.0\",\"main\":\"root.js\",\"workspaces\":[\"./workspaces/foo\"]}",
+      "root.js": "",
+      ".gitignore": "dont-ignore-me",
+      ".npmignore": "only-ignore-me",
+      "dont-ignore-me": "",
+      "only-ignore-me": "",
+      "workspaces": {
+        ".gitignore": "dont-ignore-me-either",
+        ".npmignore": "ignore-me-also",
+        "dont-ignore-me": "",
+        "dont-ignore-me-either": "",
+        "only-ignore-me": "",
+        "ignore-me-also": "",
+        "foo": {
+          "package.json": "{\"name\":\"workspace-child\",\"version\":\"1.0.0\",\"main\":\"child.js\"}",
+          "child.js": "",
+          "dont-ignore-me": "",
+          "dont-ignore-me-either": "",
+          "only-ignore-me": "",
+          "ignore-me-also": ""
+        }
+      }
+    },
+    "expected": [
+      "dont-ignore-me",
+      "dont-ignore-me-either",
+      "ignore-me-also",
+      "only-ignore-me",
+      "child.js",
+      "package.json"
+    ]
+  }
+]
