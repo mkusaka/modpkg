@@ -8,6 +8,7 @@ pub mod remote;
 use flate2::bufread::GzDecoder;
 use modpkg_ssri::Integrity;
 use std::{
+    collections::HashSet,
     fs,
     io::{self, Error, ErrorKind},
     path::{Component, Path, PathBuf},
@@ -43,7 +44,7 @@ fn cached_tarball(
 fn stripped(path: &Path) -> io::Result<PathBuf> {
     let mut parts = path.components();
     let bad = || Error::new(ErrorKind::InvalidData, "invalid tarball path");
-    if !matches!(parts.next(), Some(Component::Normal(_))) {
+    if !matches!(parts.next(), Some(Component::Normal(_) | Component::CurDir)) {
         return Err(bad());
     }
     let mut out = PathBuf::new();
@@ -54,27 +55,71 @@ fn stripped(path: &Path) -> io::Result<PathBuf> {
         if name.to_string_lossy().contains(['\\', ':']) {
             return Err(bad());
         }
+        #[cfg(windows)]
+        if name.to_string_lossy().ends_with([' ', '.']) {
+            return Err(bad());
+        }
         out.push(name)
     }
     Ok(out)
 }
-/// Destination must be a freshly created staging directory.
+// Create only ordinary directories. create_dir_all would follow an existing
+// symbolic link in a destination supplied by a caller.
+fn ensure_dirs(dest: &Path, relative: &Path, dirs: &mut HashSet<PathBuf>) -> io::Result<()> {
+    if relative.as_os_str().is_empty() || dirs.contains(relative) {
+        return Ok(());
+    }
+    let mut current = PathBuf::new();
+    for part in relative.components() {
+        current.push(part);
+        if !dirs.contains(&current) {
+            let path = dest.join(&current);
+            match fs::create_dir(&path) {
+                Ok(()) => {}
+                Err(e)
+                    if e.kind() == ErrorKind::AlreadyExists
+                        && path.symlink_metadata()?.is_dir() => {}
+                Err(e) => return Err(e),
+            }
+            dirs.insert(current.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Destination must be a freshly created staging directory. Follow pacote's
+/// tar filter and strip exactly one package prefix.
 pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
+    if !dest.symlink_metadata()?.is_dir() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "invalid extraction directory",
+        ));
+    }
     let mut archive = tar::Archive::new(GzDecoder::new(data));
     let mut remaining = 1024_u64 * 1024 * 1024;
+    let mut dirs = HashSet::new();
+    let mut files = HashSet::new();
+    let mut ignores = HashSet::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
         let kind = entry.header().entry_type();
-        if !kind.is_dir() && !kind.is_file() {
+        if kind.is_pax_global_extensions() || kind.is_hard_link() || kind.is_symlink() {
+            continue;
+        }
+        if !kind.is_dir() && !kind.is_file() && !kind.is_contiguous() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "unsupported archive entry",
             ));
         }
-        let rel = stripped(&entry.path()?)?;
-        let path = dest.join(&rel);
+        // Windows treats a backslash as a separator before Path::components.
+        if entry.path_bytes().contains(&b'\\') {
+            return Err(Error::new(ErrorKind::InvalidData, "invalid tarball path"));
+        }
+        let mut rel = stripped(&entry.path()?)?;
         if kind.is_dir() {
-            fs::create_dir_all(path)?;
+            // npm's filter admits files and creates their parents on demand.
             continue;
         }
         if rel.as_os_str().is_empty() {
@@ -83,16 +128,42 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
         remaining = remaining
             .checked_sub(entry.size())
             .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-        fs::create_dir_all(path.parent().unwrap())?;
-        let mut file = fs::File::create_new(&path)?;
-        io::copy(&mut entry, &mut file)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if entry.header().mode()? & 0o111 != 0 {
-                file.set_permissions(fs::Permissions::from_mode(0o755))?
+        if rel.file_name().is_some_and(|n| n == ".npmignore") {
+            ignores.insert(rel.clone());
+        } else if rel.file_name().is_some_and(|n| n == ".gitignore") {
+            rel.set_file_name(".npmignore");
+            if ignores.contains(&rel) {
+                continue;
             }
         }
+        ensure_dirs(dest, rel.parent().unwrap(), &mut dirs)?;
+        let path = dest.join(&rel);
+        // Only replace files created by this archive, never a pre-existing
+        // filesystem entry. Recreate so the last entry determines the mode.
+        if !files.insert(rel) {
+            fs::remove_file(&path)?;
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o666 | (entry.header().mode()? & 0o111));
+        }
+        let mut file = options.open(path)?;
+        let expected = entry.size();
+        if io::copy(&mut entry, &mut file)? != expected {
+            return Err(Error::new(
+                ErrorKind::UnexpectedEof,
+                "truncated archive entry",
+            ));
+        }
+    }
+    // tar stops at its end marker. Read the gzip trailer as well, so a
+    // missing trailer or failed CRC cannot pass as a successful extraction.
+    let mut trailer = std::io::Read::take(archive.into_inner(), remaining + 1);
+    if io::copy(&mut trailer, &mut io::sink())? > remaining {
+        return Err(Error::other("unpacked size limit exceeded"));
     }
     Ok(())
 }
