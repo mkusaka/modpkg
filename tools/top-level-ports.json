@@ -245,5 +245,13 @@
     "rust": [
       "tests/platform.rs::is_windows"
     ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/index.js",
+    "kind": "assertions",
+    "rust": [
+      "tests/index.rs::public_spec_version"
+    ]
   }
 ]

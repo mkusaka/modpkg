@@ -1,0 +1,197 @@
+//! Node.explain from npm/cli workspaces/arborist/lib/node.js.
+//! Explanations borrow a fixed tree. Dropping the session before editing
+//! the inventory prevents stale cached results after package changes.
+use crate::{Edge, EdgeType, Node, Tree};
+use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::rc::Rc;
+
+struct Reference {
+    explanation: Rc<Value>,
+    installing: Value,
+}
+
+pub struct Explainer<'a> {
+    tree: &'a Tree,
+    base: &'a Path,
+    source: Option<Reference>,
+    cache: RefCell<HashMap<String, Rc<Value>>>,
+    remaining: Cell<usize>,
+}
+
+impl<'a> Explainer<'a> {
+    pub fn new(tree: &'a Tree, base: &'a Path) -> Self {
+        Self {
+            tree,
+            base,
+            source: None,
+            cache: RefCell::new(HashMap::new()),
+            remaining: Cell::new(100_000),
+        }
+    }
+
+    /// A peer group uses the real source's explanation at its virtual root.
+    pub fn with_source(mut self, source: &Self, location: &str) -> Result<Self, String> {
+        let node = source.node(location)?;
+        self.source = Some(Reference {
+            explanation: source.explain(location)?,
+            installing: json!({
+                "name":node.package_name(),
+                "version":node.version,
+                "path":source.base.join(location)
+            }),
+        });
+        Ok(self)
+    }
+
+    fn node(&self, location: &str) -> Result<&Node, String> {
+        self.tree
+            .inventory
+            .get(location)
+            .ok_or_else(|| format!("ENOENT: {location}"))
+    }
+
+    pub fn explain(&self, location: &str) -> Result<Rc<Value>, String> {
+        if location.is_empty() {
+            if let Some(source) = &self.source {
+                return Ok(source.explanation.clone());
+            }
+        }
+        if let Some(value) = self.cache.borrow().get(location) {
+            return Ok(value.clone());
+        }
+        let node = self.node(location)?;
+        let why = self.visit(node, &mut HashSet::new(), None, true)?;
+        let value = Rc::new(why);
+        self.cache
+            .borrow_mut()
+            .insert(location.to_owned(), value.clone());
+        Ok(value)
+    }
+
+    /// Explain a hypothetical request in the context of its own tree.
+    /// This answer must not replace the node's ordinary cached dependents.
+    pub fn explain_via(&self, loc: &str, origin: &Self, edge: &Edge) -> Result<Value, String> {
+        let node = self.node(loc)?;
+        self.visit(node, &mut HashSet::new(), Some((origin, edge)), true)
+    }
+
+    /// The command adds its own flags and omits internal errors and packages.
+    /// Avoid caching another copy of every selected result.
+    pub fn command_node(&self, location: &str) -> Result<Value, String> {
+        self.visit(self.node(location)?, &mut HashSet::new(), None, false)
+    }
+
+    fn visit(
+        &self,
+        node: &Node,
+        seen: &mut HashSet<String>,
+        via: Option<(&Self, &Edge)>,
+        details: bool,
+    ) -> Result<Value, String> {
+        if seen.len() > 100 || self.remaining.get() == 0 {
+            return Err("E2BIG: dependency explanation too large".into());
+        }
+        self.remaining.set(self.remaining.get() - 1);
+        if node.location.is_empty() {
+            return match &self.source {
+                Some(source) => Ok((*source.explanation).clone()),
+                None => Ok(json!({"location":self.base})),
+            };
+        }
+        let tree = self.tree;
+        let name = if node.is_top() {
+            node.package_name()
+        } else {
+            &node.name
+        };
+        let mut result = json!({"name":name});
+        if let Some(version) = &node.version {
+            result["version"] = json!(version);
+        }
+        if details {
+            let invalid = node.package_name().is_empty() || node.version().is_empty();
+            if !node.errors.is_empty() || invalid {
+                result["package"] = node.package.clone();
+                result["errors"] = if node.errors.is_empty() {
+                    json!([{"message":"invalid package: lacks name and/or version"}])
+                } else {
+                    Value::Array(
+                        node.errors
+                            .iter()
+                            .map(|err| json!({"message":err.message}))
+                            .collect(),
+                    )
+                };
+            }
+            if let Some(source) = &self.source {
+                result["whileInstalling"] = source.installing.clone();
+            }
+        }
+        if !seen.insert(node.location.clone()) {
+            return Ok(result);
+        }
+        result["location"] = json!(node.location);
+        result["isWorkspace"] = match tree
+            .root()
+            .and_then(|root| root.edges_out.get(node.package_name()))
+        {
+            Some(edge) if edge.kind == EdgeType::Workspace => {
+                match edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) {
+                    Some(link) => {
+                        let target = link.target.as_ref() == Some(&node.location);
+                        json!(target || link.location == node.location)
+                    }
+                    None => Value::Null,
+                }
+            }
+            _ => json!(false),
+        };
+        let mut dependents = Vec::new();
+        if let Some((origin, edge)) = via {
+            let parent = origin.node(&edge.from)?;
+            let from = origin.visit(parent, seen, None, details)?;
+            let error = origin.tree.edge_error(edge);
+            dependents.push(parent.explain_edge(edge, Some(from), error));
+        } else {
+            for (source, key) in &node.edges_in {
+                let Some(parent) = tree.inventory.get(source) else {
+                    continue;
+                };
+                let Some(edge) = parent.edges_out.get(key) else {
+                    continue;
+                };
+                let error = tree.edge_error(edge);
+                if error.is_some() && !source.is_empty() {
+                    continue;
+                }
+                let from = self.visit(parent, seen, None, details)?;
+                let mut why = parent.explain_edge(edge, Some(from), error);
+                if edge.workspace() {
+                    if let Some(path) = edge.spec.strip_prefix("file:") {
+                        why["spec"] = json!(format!("file:{}", self.base.join(path).display()));
+                    }
+                }
+                dependents.push(why);
+            }
+        }
+        result["dependents"] = Value::Array(dependents);
+        if node.is_top() || details {
+            let mut links = vec![];
+            for (_, link) in tree
+                .inventory
+                .iter()
+                .filter(|(_, n)| n.target.as_ref() == Some(&node.location))
+            {
+                links.push(self.visit(link, seen, None, details)?);
+            }
+            if !links.is_empty() {
+                result["linksIn"] = Value::Array(links);
+            }
+        }
+        seen.remove(&node.location);
+        Ok(result)
+    }
+}

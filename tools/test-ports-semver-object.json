@@ -1,0 +1,3 @@
+[
+  ["node-semver", "test/internal/parse-options.js", 23, "any object passed is returned", "tests/index.rs::preserve_options_object"]
+]

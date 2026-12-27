@@ -1,5 +1,5 @@
 //! npm/cli lib/commands/explain.js and the node and edge explain methods.
-use modpkg_arborist::{Arborist, EdgeType, Flags, Node, Tree};
+use modpkg_arborist::{Arborist, Flags, Node, node::explain::Explainer};
 use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path};
@@ -13,81 +13,6 @@ pub(super) fn matches_spec(node: &Node, spec: &str) -> bool {
             && s.name.as_deref() == Some(node.package_name())
             && node.dep_valid(&s.raw_spec)
     })
-}
-
-fn explain_node(
-    tree: &Tree,
-    node: &Node,
-    root: &Path,
-    seen: &mut HashSet<String>,
-    budget: &mut usize,
-) -> Result<Value, String> {
-    if seen.len() > 100 || *budget == 0 {
-        return Err("E2BIG: dependency explanation too large".into());
-    }
-    *budget -= 1;
-    if node.location.is_empty() {
-        return Ok(json!({"location":root}));
-    }
-    let mut result = json!({"name":if node.is_top() {node.package_name()} else {&node.name}});
-    if let Some(version) = &node.version {
-        result["version"] = json!(version);
-    }
-    if !seen.insert(node.location.clone()) {
-        return Ok(result);
-    }
-    result["location"] = json!(node.location);
-    result["isWorkspace"] = match tree
-        .root()
-        .and_then(|root| root.edges_out.get(node.package_name()))
-    {
-        Some(edge) if edge.kind == EdgeType::Workspace => {
-            match edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) {
-                Some(link) => json!(
-                    link.location == node.location || link.target.as_ref() == Some(&node.location)
-                ),
-                None => Value::Null,
-            }
-        }
-        _ => json!(false),
-    };
-    let mut dependents = Vec::new();
-    for (source, key) in &node.edges_in {
-        let Some(parent) = tree.inventory.get(source) else {
-            continue;
-        };
-        let Some(edge) = parent.edges_out.get(key) else {
-            continue;
-        };
-        let error = tree.edge_error(edge);
-        if error.is_some() && !source.is_empty() {
-            continue;
-        }
-        let from = explain_node(tree, parent, root, seen, budget)?;
-        let mut why = parent.explain_edge(edge, Some(from), error);
-        if edge.workspace()
-            && let Some(path) = edge.spec.strip_prefix("file:")
-        {
-            why["spec"] = json!(format!("file:{}", root.join(path).display()));
-        }
-        dependents.push(why);
-    }
-    result["dependents"] = Value::Array(dependents);
-    if node.is_top() {
-        let mut links = vec![];
-        for (_, link) in tree
-            .inventory
-            .iter()
-            .filter(|(_, n)| n.target.as_ref() == Some(&node.location))
-        {
-            links.push(explain_node(tree, link, root, seen, budget)?);
-        }
-        if !links.is_empty() {
-            result["linksIn"] = Value::Array(links);
-        }
-    }
-    seen.remove(&node.location);
-    Ok(result)
 }
 
 fn human(node: &Value, depth: usize) -> String {
@@ -164,7 +89,7 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let bundled = tree.bundled_locations();
     let mut results = Vec::new();
     let mut selected = HashSet::new();
-    let mut budget = 100_000;
+    let explain = Explainer::new(&tree, &root);
     for &arg in &args {
         let path = Path::new(arg);
         // macOS resolves /var to /private/var. Windows canonical paths may
@@ -192,7 +117,7 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
             if !(matches_spec(node, arg) || location == loc) || !selected.insert(location) {
                 continue;
             }
-            let mut result = explain_node(&tree, node, &root, &mut HashSet::new(), &mut budget)?;
+            let mut result = explain.command_node(location)?;
             let f = flags[location];
             if f.extraneous {
                 result["extraneous"] = json!(true);

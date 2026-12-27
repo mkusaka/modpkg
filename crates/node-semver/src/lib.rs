@@ -4,6 +4,7 @@ pub use crate as preload;
 pub use internal::constants::SEMVER_SPEC_VERSION;
 pub use internal::debug::debug;
 pub use internal::identifiers::{compare_identifiers, rcompare_identifiers};
+pub use internal::parse_options::ParsedOptions;
 pub use internal::trim_comparator_whitespace::trim_comparator_whitespace;
 mod internal {
     pub(crate) mod constants;

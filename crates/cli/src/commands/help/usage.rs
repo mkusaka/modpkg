@@ -109,7 +109,11 @@ pub(super) fn reference(
     writeln!(text, "\nAll commands:\n\n{names}").unwrap();
     writeln!(text, "\nSpecify configs in the ini-formatted file:").unwrap();
     writeln!(text, "    {userconfig}").unwrap();
-    writeln!(text, "or on the command line via: npm <command> --key=value").unwrap();
+    writeln!(
+        text,
+        "or on the command line via: npm <command> --key=value"
+    )
+    .unwrap();
     writeln!(text, "\nMore configuration info: npm help config").unwrap();
     writeln!(text, "Configuration fields: npm help 7 config").unwrap();
     write!(text, "\nnpm@{version} {base}").unwrap();

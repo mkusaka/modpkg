@@ -93,6 +93,14 @@ function run (checkout, tmp) {
   mkdirSync(oracle)
   execFileSync('tar', ['-xf', '-', '-C', oracle], { input: git('archive', pin) })
   const semver = require(join(oracle, 'index.js'))
+  // test/index.js also inspects JS-only descriptor flags on the pinned export.
+  const prop = Object.getOwnPropertyDescriptor(semver, 'SEMVER_SPEC_VERSION')
+  assert.equal(prop.get, undefined)
+  assert.equal(prop.set, undefined)
+  assert.equal(prop.configurable, true)
+  assert.equal(prop.enumerable, true)
+  assert.equal(prop.value, require(join(oracle, 'internal/constants.js')).SEMVER_SPEC_VERSION)
+  assert.equal(prop.value, '2.0.0')
   const rows = []
   subsetCases(semver, rows)
   assert.equal(rows.length, 28800)

@@ -1,0 +1,175 @@
+//! npm/cli workspaces/arborist/test/node.js:1684.
+use modpkg_arborist::node::explain::Explainer;
+use modpkg_arborist::{Arborist, Error, Node, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+use std::{path::Path, rc::Rc};
+
+fn graph(packages: Value) -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+fn dependency(name: &str, spec: &str, from: &Value) -> Value {
+    json!({"name":name,"spec":spec,"type":"prod","from":from})
+}
+
+fn why(name: &str, version: &str, parents: &[Value]) -> Value {
+    json!({
+        "name":name,"version":version,"isWorkspace":false,
+        "location":format!("node_modules/{name}"),"dependents":parents
+    })
+}
+
+#[test]
+fn explain_yourself() {
+    let base = Path::new("/some/path");
+    let mut tree = graph(json!({
+        "":{"dependencies":{"x":"1","y":"2"}},
+        "node_modules/x":{"version":"1.2.3"},
+        "node_modules/y":{"version":"2.3.4","dependencies":{"z":"3"}},
+        "node_modules/y/node_modules/z":{"version":"3.4.5","dependencies":{"a":"4"}},
+        "node_modules/y/node_modules/z/node_modules/a":{"version":"4.5.6"}
+    }));
+    let explain = Explainer::new(&tree, base);
+    let root = explain.explain("").unwrap();
+    assert_eq!(*root, json!({"location":base}));
+    assert!(Rc::ptr_eq(&root, &explain.explain("").unwrap()));
+    let x = explain.explain("node_modules/x").unwrap();
+    assert_eq!(*x, why("x", "1.2.3", &[dependency("x", "1", &root)]));
+    let source = graph(json!({"":{"name":"x","version":"1.2.3"}}));
+    let virtual_root = Explainer::new(&source, Path::new("/virtual-root"))
+        .with_source(&explain, "node_modules/x")
+        .unwrap();
+    assert!(Rc::ptr_eq(&x, &virtual_root.explain("").unwrap()));
+
+    let y = why("y", "2.3.4", &[dependency("y", "2", &root)]);
+    let mut z = why("z", "3.4.5", &[dependency("z", "3", &y)]);
+    let z_loc = "node_modules/y/node_modules/z";
+    z["location"] = z_loc.into();
+    let a_loc = "node_modules/y/node_modules/z/node_modules/a";
+    let mut a = why("a", "4.5.6", &[dependency("a", "4", &z)]);
+    a["location"] = a_loc.into();
+    assert_eq!(*explain.explain("node_modules/y").unwrap(), y);
+    assert_eq!(*explain.explain(z_loc).unwrap(), z);
+    assert_eq!(*explain.explain(a_loc).unwrap(), a);
+
+    for loc in ["node_modules/y", a_loc] {
+        let mut pkg = tree.inventory.get(loc).unwrap().package.clone();
+        pkg["dependencies"]["b"] = "1.2.3".into();
+        tree.inventory.add(Node::new(loc, pkg).unwrap());
+    }
+    let b = "node_modules/b";
+    let pkg = json!({"name":"b","version":"9.9.9"});
+    tree.inventory.add(Node::new(b, pkg.clone()).unwrap());
+    tree.reload_edges().unwrap();
+    let invalid = Explainer::new(&tree, base);
+    assert_eq!(*invalid.explain(b).unwrap(), why("b", "9.9.9", &[]));
+
+    let mut pkg_root = tree.root().unwrap().package.clone();
+    pkg_root["dependencies"]["b"] = "1.2.3".into();
+    tree.inventory.add(Node::new("", pkg_root).unwrap());
+    tree.reload_edges().unwrap();
+    let explain = Explainer::new(&tree, base);
+    let mut edge = dependency("b", "1.2.3", &root);
+    edge["error"] = "INVALID".into();
+    assert_eq!(*explain.explain(b).unwrap(), why("b", "9.9.9", &[edge]));
+    let other = graph(json!({"":{"dependencies":{"b":"9"}},"node_modules/b":pkg}));
+    let origin = Explainer::new(&other, Path::new("/virtual-root"));
+    let edge = &other.root().unwrap().edges_out["b"];
+    let hypothetical = explain.explain_via(b, &origin, edge).unwrap();
+    let dep = dependency("b", "9", &json!({"location":"/virtual-root"}));
+    assert_eq!(hypothetical, why("b", "9.9.9", &[dep]));
+    cycle();
+    virtual_source();
+    errors();
+    workspace();
+}
+
+fn cycle() {
+    let graph = graph(json!({
+        "":{"name":"cycle-root","dependencies":{"c":"1"}},
+        "node_modules/a":{"version":"1.1.1","dependencies":{"b":"1"}},
+        "node_modules/b":{"version":"1.1.1","dependencies":{"a":"1"}},
+        "node_modules/c":{"version":"1.1.1","dependencies":{"a":"1"}}
+    }));
+    let explain = Explainer::new(&graph, Path::new("/cy/cle"));
+    let first = json!({"name":"b","version":"1.1.1"});
+    let root = json!({"location":"/cy/cle"});
+    let c = why("c", "1.1.1", &[dependency("c", "1", &root)]);
+    let parents = [dependency("a", "1", &first), dependency("a", "1", &c)];
+    let a = why("a", "1.1.1", &parents);
+    let b = why("b", "1.1.1", &[dependency("b", "1", &a)]);
+    assert_eq!(*explain.explain("node_modules/b").unwrap(), b);
+}
+
+fn virtual_source() {
+    let real = graph(json!({
+        "":{"dependencies":{"a":"1"}},
+        "node_modules/a":{"version":"1.2.3","dependencies":{"b":"1"}},
+        "node_modules/b":{"version":"1.2.3","dependencies":{"c":"1","d":"1"}}
+    }));
+    let virtual_tree = graph(json!({
+        "":{"name":"b","version":"1.2.3","dependencies":{"c":"1","d":"1"}},
+        "node_modules/c":{"version":"1.2.3","dependencies":{"d":"1"}},
+        "node_modules/d":{"version":"1.2.3"}
+    }));
+    let base = Path::new("/project");
+    let actual = Explainer::new(&real, base);
+    let group = Explainer::new(&virtual_tree, Path::new("/virtual-root"))
+        .with_source(&actual, "node_modules/b")
+        .unwrap();
+    let edge = &virtual_tree.inventory.get("node_modules/c").unwrap().edges_out["d"];
+    let result = group.explain_via("node_modules/d", &group, edge).unwrap();
+    let installing = json!({"name":"b","version":"1.2.3","path":base.join("node_modules/b")});
+    let root = json!({"location":base});
+    let a = why("a", "1.2.3", &[dependency("a", "1", &root)]);
+    let b = why("b", "1.2.3", &[dependency("b", "1", &a)]);
+    let mut c = why("c", "1.2.3", &[dependency("c", "1", &b)]);
+    c["whileInstalling"] = installing.clone();
+    let mut d = why("d", "1.2.3", &[dependency("d", "1", &c)]);
+    d["whileInstalling"] = installing;
+    assert_eq!(result, d);
+}
+
+fn errors() {
+    let mut tree = graph(json!({"":{}}));
+    let pkg = json!({"name":"bad","version":"node"});
+    let mut bad = Node::new("node_modules/bad", pkg.clone()).unwrap();
+    bad.errors.push(Error::new("EINVALID", "bad node"));
+    tree.inventory.add(bad);
+    let missing = json!({"noname":"bad","noversion":"node"});
+    let invalid = Node::new("node_modules/noname", missing).unwrap();
+    tree.inventory.add(invalid);
+    let explain = Explainer::new(&tree, Path::new("/bad/nodes"));
+    let bad = explain.explain("node_modules/bad").unwrap();
+    assert_eq!(bad["package"], pkg);
+    assert_eq!(bad["name"], "bad");
+    assert_eq!(bad["version"], "node");
+    assert_eq!(bad["errors"][0]["message"], "bad node");
+    let absent = explain.explain("node_modules/noname").unwrap();
+    assert_eq!(absent["package"]["noname"], "bad");
+    assert_eq!(absent["package"]["noversion"], "node");
+    assert_eq!(
+        absent["errors"][0]["message"],
+        "invalid package: lacks name and/or version"
+    );
+}
+
+fn workspace() {
+    let tree = graph(json!({
+        "":{"name":"project-root","version":"1.0.0","workspaces":["a"]},
+        "a":{"name":"a","version":"1.0.0"},
+        "node_modules/a":{"link":true,"resolved":"a"}
+    }));
+    let base = Path::new("/some/path");
+    let explain = Explainer::new(&tree, base);
+    let expected = json!({
+        "name":"a","version":"1.0.0","location":"a","isWorkspace":true,
+        "dependents":[],"linksIn":[{
+            "name":"a","version":"1.0.0","location":"node_modules/a","isWorkspace":true,
+            "dependents":[{"type":"workspace","name":"a",
+                "spec":format!("file:{}",base.join("a").display()),"from":{"location":base}}]
+        }]
+    });
+    assert_eq!(*explain.explain("a").unwrap(), expected);
+}

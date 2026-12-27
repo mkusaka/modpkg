@@ -185,7 +185,10 @@ impl Tree {
     pub fn reparent_fs(&mut self, location: &str, parent: &str) -> Result<String, Error> {
         node_at(self, location)?;
         if !location.is_empty() && parent == location {
-            return Err(Error::new("EINVALIDLOCATION", "setting node to its own fsParent"));
+            return Err(Error::new(
+                "EINVALIDLOCATION",
+                "setting node to its own fsParent",
+            ));
         }
         if parent == location {
             return Ok(location.into());
