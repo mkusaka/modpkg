@@ -389,6 +389,10 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 println!("{text}");
                 return Ok(());
             }
+            if matches!(name.as_str(), "npm" | "npx") && section.is_none_or(|n| n == 1) {
+                println!("{}", reference::launcher(name)?);
+                return Ok(());
+            }
             if key == "shorthands" && section.is_none_or(|n| n == 7) {
                 println!("{}", modpkg_cli::npx::shorthands());
                 return Ok(());

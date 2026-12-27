@@ -1,0 +1,299 @@
+{
+  "stage": [
+    "Stage packages for publishing, deferring proof-of-presence (2FA) to a later point in time",
+    true,
+    [
+      [
+        "publish",
+        "Stage a package for publishing, deferring proof-of-presence (2FA) to a later point in time",
+        "<package-spec>",
+        [
+          [
+            "tag",
+            null
+          ],
+          [
+            "access",
+            null
+          ],
+          [
+            "dry-run",
+            null
+          ],
+          [
+            "otp",
+            null
+          ],
+          [
+            "workspace",
+            null
+          ],
+          [
+            "workspaces",
+            null
+          ],
+          [
+            "include-workspace-root",
+            null
+          ],
+          [
+            "provenance",
+            null
+          ]
+        ]
+      ],
+      [
+        "list",
+        "List all staged package versions",
+        "[<package-spec>]",
+        [
+          [
+            "json",
+            null
+          ],
+          [
+            "registry",
+            null
+          ]
+        ]
+      ],
+      [
+        "view",
+        "View details of a specific staged package",
+        "<stage-id>",
+        [
+          [
+            "json",
+            null
+          ],
+          [
+            "registry",
+            null
+          ]
+        ]
+      ],
+      [
+        "approve",
+        "Approve a staged package, publishing it to the npm registry",
+        "<stage-id>",
+        [
+          [
+            "otp",
+            null
+          ],
+          [
+            "registry",
+            null
+          ]
+        ]
+      ],
+      [
+        "reject",
+        "Reject a staged package, removing it from the registry",
+        "<stage-id>",
+        [
+          [
+            "otp",
+            null
+          ],
+          [
+            "registry",
+            null
+          ]
+        ]
+      ],
+      [
+        "download",
+        "Download the tarball of a staged package for inspection",
+        "<stage-id>",
+        [
+          [
+            "json",
+            null
+          ],
+          [
+            "registry",
+            null
+          ]
+        ]
+      ]
+    ]
+  ],
+  "trust": [
+    "Create a trusted relationship between a package and a OIDC provider",
+    false,
+    [
+      [
+        "github",
+        "Create a trusted relationship between a package and GitHub Actions",
+        "[package] --file [--repo|--repository] [--env|--environment] [--allow-publish] [--allow-stage-publish] [-y|--yes]",
+        [
+          [
+            "file",
+            "Name of workflow file within a repositories .GitHub folder (must end in yaml, yml) (required)"
+          ],
+          [
+            "repository",
+            "Name of the repository in the format owner/repo"
+          ],
+          [
+            "environment",
+            "CI environment name"
+          ],
+          [
+            "allow-publish",
+            "Allow npm publish for this trusted publisher configuration"
+          ],
+          [
+            "allow-stage-publish",
+            "Allow npm stage publish for this trusted publisher configuration"
+          ],
+          [
+            "dry-run",
+            null
+          ],
+          [
+            "json",
+            null
+          ],
+          [
+            "registry",
+            null
+          ],
+          [
+            "yes",
+            null
+          ]
+        ]
+      ],
+      [
+        "gitlab",
+        "Create a trusted relationship between a package and GitLab CI/CD",
+        "[package] --file [--project|--repo|--repository] [--env|--environment] [--allow-publish] [--allow-stage-publish] [-y|--yes]",
+        [
+          [
+            "file",
+            "Name of pipeline file (e.g., .gitlab-ci.yml) (required)"
+          ],
+          [
+            "project",
+            "Name of the project in the format group/project or group/subgroup/project"
+          ],
+          [
+            "environment",
+            "CI environment name"
+          ],
+          [
+            "allow-publish",
+            "Allow npm publish for this trusted publisher configuration"
+          ],
+          [
+            "allow-stage-publish",
+            "Allow npm stage publish for this trusted publisher configuration"
+          ],
+          [
+            "dry-run",
+            null
+          ],
+          [
+            "json",
+            null
+          ],
+          [
+            "registry",
+            null
+          ],
+          [
+            "yes",
+            null
+          ]
+        ]
+      ],
+      [
+        "circleci",
+        "Create a trusted relationship between a package and CircleCI",
+        "[package] --org-id <uuid> --project-id <uuid> --pipeline-definition-id <uuid> --vcs-origin <origin> [--context-id <uuid>...] [--allow-publish] [--allow-stage-publish] [-y|--yes]",
+        [
+          [
+            "org-id",
+            "CircleCI organization UUID (required)"
+          ],
+          [
+            "project-id",
+            "CircleCI project UUID (required)"
+          ],
+          [
+            "pipeline-definition-id",
+            "CircleCI pipeline definition UUID (required)"
+          ],
+          [
+            "vcs-origin",
+            "CircleCI repository origin in format 'provider/owner/repo' (required)"
+          ],
+          [
+            "context-id",
+            "CircleCI context UUID to match"
+          ],
+          [
+            "allow-publish",
+            "Allow npm publish for this trusted publisher configuration"
+          ],
+          [
+            "allow-stage-publish",
+            "Allow npm stage publish for this trusted publisher configuration"
+          ],
+          [
+            "dry-run",
+            null
+          ],
+          [
+            "json",
+            null
+          ],
+          [
+            "registry",
+            null
+          ],
+          [
+            "yes",
+            null
+          ]
+        ]
+      ],
+      [
+        "list",
+        "List trusted relationships for a package",
+        "[package]",
+        [
+          [
+            "json",
+            null
+          ],
+          [
+            "registry",
+            null
+          ]
+        ]
+      ],
+      [
+        "revoke",
+        "Revoke a trusted relationship for a package",
+        "[package] --id=<trust-id>",
+        [
+          [
+            "id",
+            "ID of the trusted relationship to revoke (required)"
+          ],
+          [
+            "dry-run",
+            null
+          ],
+          [
+            "registry",
+            null
+          ]
+        ]
+      ]
+    ]
+  ]
+}

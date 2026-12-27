@@ -46,3 +46,36 @@ for (const file of fs.readdirSync(path.join(root, 'commands')).sort()) {
 if (rows.length !== 66) throw Error('Unexpected command count')
 const destination = path.resolve(__dirname, '../crates/cli/src/commands/help/topics.json')
 fs.writeFileSync(destination, '{\n' + rows.join(',\n') + '\n}\n')
+
+const localFlag = body => {
+  const required = body.includes('required: true') ? ' (required)' : ''
+  const title = body.match(/description: ['"](.*?)['"],/)[1]
+  return title + required
+}
+const trust = read('trust-cmd')
+const grouped = {}
+for (const name of ['stage', 'trust']) {
+  const source = read('commands/' + name + '/index')
+  const children = []
+  for (const [, sub] of source.matchAll(/^    (\w+): require/gm)) {
+    const child = read('commands/' + name + '/' + sub)
+    const owner = child.includes('static usage = Publish.usage') ? read('commands/publish') : child
+    const flags = strings(literal(owner, 'params')).map(key => [key, null])
+    const options = child.match(/static definitions = \[([\s\S]*?)\n  \]/)?.[1] || ''
+    for (const [, key, body] of options.matchAll(/new Definition\('([^']+)', \{([\s\S]*?)\n    \}\)/g)) {
+      flags.push([key, localFlag(body)])
+    }
+    for (const [, key] of options.matchAll(/trustDefinitions\['([^']+)'\]/g)) {
+      const body = trust.split("new Definition('" + key + "', {")[1].split('\n  })')[0]
+      flags.push([key, localFlag(body)])
+    }
+    for (const [, key] of options.matchAll(/globalDefinitions(?:\.|\[')([\w-]+)/g)) {
+      flags.push([key, null])
+    }
+    const syntax = strings(literal(owner, 'usage'))
+    if (syntax.length !== 1 || !flags.length) throw Error('Unexpected subcommand ' + sub)
+    children.push([sub, description(child), syntax[0], flags])
+  }
+  grouped[name] = [description(source), !source.includes('static usage = null'), children]
+}
+fs.writeFileSync(path.join(path.dirname(destination), 'subcommands.json'), JSON.stringify(grouped, null, 2) + '\n')

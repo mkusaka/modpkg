@@ -5109,5 +5109,294 @@
         "rust": "tests/rebuild.rs::reject_extraneous_before_running_scripts"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/docs.js",
+    "line": 131,
+    "expression": "cmd",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "access",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "approve-scripts",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "audit",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "bugs",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "cache",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "ci",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "completion",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "config",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "dedupe",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "deny-scripts",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "deprecate",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "diff",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "dist-tag",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "docs",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "doctor",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "edit",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "exec",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "explain",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "explore",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "find-dupes",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "fund",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "get",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "help",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "help-search",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "init",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "install",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "install-ci-test",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "install-scripts",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "install-test",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "link",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "ll",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "login",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "logout",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "ls",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "npm",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "npx",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "org",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "outdated",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "owner",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "pack",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "patch",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "ping",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "pkg",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "prefix",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "profile",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "prune",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "publish",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "query",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "rebuild",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "repo",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "restart",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "root",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "run",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "sbom",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "search",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "set",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "stage",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "start",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "stop",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "team",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "test",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "token",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "trust",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "undeprecate",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "uninstall",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "unpublish",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "update",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "version",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "view",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      },
+      {
+        "name": "whoami",
+        "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
+      }
+    ]
   }
 ]

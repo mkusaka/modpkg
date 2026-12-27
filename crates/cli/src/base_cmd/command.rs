@@ -10,6 +10,7 @@ pub struct Command<'a> {
     pub params: &'a [&'a str],
     pub aliases: &'a [&'a str],
     pub definitions: Option<&'a [Definition]>,
+    pub show_parent_usage: bool,
     pub subcommands: &'a [Command<'a>],
     lifecycle: bool,
 }
@@ -23,6 +24,7 @@ impl<'a> Command<'a> {
             params: &[],
             aliases: &[],
             definitions: None,
+            show_parent_usage: true,
             subcommands: &[],
             lifecycle: false,
         }
@@ -43,8 +45,10 @@ impl<'a> Command<'a> {
     }
 
     pub fn usage(&self, program: &str, globals: &[Definition], descriptions: bool) -> String {
-        let command = self.synopsis(program);
-        let mut out = format!("{}\n\nUsage:\n{command}", self.description);
+        let mut out = format!("{}\n\nUsage:", self.description);
+        if self.show_parent_usage {
+            write!(out, "\n{}", self.synopsis(program)).unwrap();
+        }
         if !self.subcommands.is_empty() {
             let parent = format!("{program} {}", self.name);
             for sub in self.subcommands {

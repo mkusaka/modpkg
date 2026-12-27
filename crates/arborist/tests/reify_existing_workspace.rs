@@ -24,7 +24,7 @@ fn setup() -> (tempfile::TempDir, Arborist, Tree) {
     #[cfg(unix)]
     std::os::unix::fs::symlink("../a", link).unwrap();
     #[cfg(windows)]
-    std::os::windows::fs::symlink_dir("../a", link).unwrap();
+    std::os::windows::fs::symlink_dir(path.join("a"), link).unwrap();
     fs::write(path.join("node_modules/abbrev/marker"), "keep").unwrap();
     let arb = Arborist::new(path);
     let previous = arb.load_virtual().unwrap();
@@ -49,7 +49,7 @@ fn reify_from_an_actual_loaded_workspace_env() {
         assert_eq!(cache(root)["lockfileVersion"], version);
         let (tree, reused) = arb
             .reify_incremental(ideal, Default::default(), |_, _| {
-                panic!("unexpected re-extraction")
+                panic!("unexpected re-extraction from v{version}")
             })
             .unwrap();
         assert!(reused);

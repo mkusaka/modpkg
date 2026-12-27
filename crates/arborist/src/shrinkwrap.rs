@@ -441,7 +441,17 @@ impl crate::Tree {
             {
                 aliased_targets.push((target, node.package_name()));
             }
-            packages.insert(loc.into(), Shrinkwrap::meta_from_node(node, flags)?);
+            let mut meta = Shrinkwrap::meta_from_node(node, flags)?;
+            // Legacy tarball pins on embedded nodes describe the original
+            // packages. Modern locks use only the enclosing archive's pin.
+            if self.original.as_ref().is_some_and(|lock| lock.version == 1)
+                && self.is_archive_member(node)
+            {
+                let fields = meta.as_object_mut().unwrap();
+                fields.shift_remove("resolved");
+                fields.shift_remove("integrity");
+            }
+            packages.insert(loc.into(), meta);
         }
         // A link installed under an alias needs the original package name
         // even when the target folder itself already has that name.

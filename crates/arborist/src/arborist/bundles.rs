@@ -253,6 +253,81 @@ impl Tree {
         Ok(reached)
     }
 
+    // npm v1 sometimes retained the original registry tarball metadata on
+    // embedded packages. It describes an identity, never a source to fetch.
+    // Only accept unmodified pins at the same location in the input lock.
+    fn legacy_archive_pin(&self, node: &Node) -> bool {
+        let Some(pin) = self
+            .original
+            .as_ref()
+            .filter(|lock| lock.version == 1)
+            .and_then(|lock| lock.packages.get(&node.location))
+        else {
+            return false;
+        };
+        let name = node.package_name();
+        let base = name.rsplit('/').next().unwrap_or_default();
+        let Some(version) = node.version.as_deref() else {
+            return false;
+        };
+        let url = format!("https://registry.npmjs.org/{name}/-/{base}-{version}.tgz");
+        pin["resolved"] == url
+            && pin["integrity"]
+                .as_str()
+                .is_some_and(|sri| modpkg_ssri::Integrity::parse(sri).is_ok())
+            && ["resolved", "integrity", "version"]
+                .into_iter()
+                .all(|key| pin[key] == node.package[key])
+            && self.registry_package_names(node) == [name]
+    }
+
+    // Some v1 locks omitted the bundled flag even on a complete nested
+    // tree. Recover it only from a matching, pinned supplemental manifest.
+    // Never add a dependency or traverse outside the enclosing archive.
+    pub(super) fn restore_legacy_bundle(&mut self, location: &str, manifest: &Value) {
+        let owner = &self.inventory.nodes[location];
+        let Ok(roots) = names(manifest) else {
+            return;
+        };
+        if roots.is_empty()
+            || owner.package.get("bundleDependencies").is_some()
+            || !self.legacy_archive_pin(owner)
+        {
+            return;
+        }
+        let prefix = format!("{location}/node_modules/");
+        let mut queue = Vec::new();
+        for name in &roots {
+            let path = format!("{prefix}{name}");
+            let Some(edge) = owner.edges_out.get(name) else {
+                return;
+            };
+            if edge.to.as_ref() != Some(&path) || !self.edge_valid(edge) {
+                return;
+            }
+            queue.push(path);
+        }
+        let mut members = HashSet::new();
+        while let Some(key) = queue.pop() {
+            if !members.insert(key.clone()) {
+                continue;
+            }
+            let child = &self.inventory.nodes[&key];
+            if child.target.is_some() || !self.legacy_archive_pin(child) {
+                return;
+            }
+            for edge in child.edges_out.values().filter(|edge| !edge.peer()) {
+                if let Some(next) = edge.to.as_ref().filter(|s| s.starts_with(&prefix)) {
+                    queue.push(next.clone());
+                }
+            }
+        }
+        self.inventory.nodes[location].package["bundleDependencies"] = roots.into();
+        for member in members {
+            self.inventory.nodes[&member].package["inBundle"] = true.into();
+        }
+    }
+
     fn validate_archive(&self, node: &Node, reached: &mut HashSet<String>) -> Result<(), Error> {
         let loc = &node.location;
         let bundled = names(&node.package)?;
@@ -284,9 +359,9 @@ impl Tree {
             if child.package["inBundle"] != true
                 || child.target.is_some()
                 || child.version.is_none()
-                || ["integrity", "resolved", "patched"]
-                    .iter()
-                    .any(|field| !child.package[field].is_null())
+                || !child.package["patched"].is_null()
+                || ((!child.package["integrity"].is_null() || !child.package["resolved"].is_null())
+                    && !self.legacy_archive_pin(child))
             {
                 return Err(invalid(key));
             }

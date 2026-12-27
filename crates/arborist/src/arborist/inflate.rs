@@ -164,6 +164,7 @@ impl Tree {
             return;
         }
         for (loc, pkg) in supplemental {
+            self.restore_legacy_bundle(&loc, &pkg);
             let locked = &mut self.inventory.nodes[&loc].package;
             // Never replace dependency requests, origin or integrity using
             // a supplemental manifest. Script policy still runs at reify.

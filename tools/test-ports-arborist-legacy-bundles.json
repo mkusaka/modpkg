@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 594, "update a child of a node with bundled deps", "tests/reify_legacy_bundles.rs::update_child_of_bundler"],
+  ["arborist", "test/arborist/reify.js", 603, "update a node without updating a child that has bundle deps", "tests/reify_legacy_bundles.rs::update_parent_of_bundler"]
+]
