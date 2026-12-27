@@ -92,7 +92,6 @@ fn reject_non_semver_registry_and_git_specifiers() {
     }
 }
 
-
 fn canvas(root: &std::path::Path) {
     let dir = root.join("node_modules/canvas");
     fs::create_dir_all(&dir).unwrap();

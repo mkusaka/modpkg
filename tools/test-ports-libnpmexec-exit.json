@@ -1,0 +1,3 @@
+[
+  ["libnpmexec", "test/with-lock.js", 343, "onExit handler", "tests/lock_exit.rs::on_exit_handler"]
+]

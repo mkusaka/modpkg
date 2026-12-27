@@ -15,7 +15,7 @@ use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-pub use with_lock::with_lock;
+pub use with_lock::{release_locks_on_exit, with_lock};
 
 fn get_bin_from_manifest(pkg: &Value) -> Result<String, String> {
     let entries = bins(pkg);

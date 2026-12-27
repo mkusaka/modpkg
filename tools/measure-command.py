@@ -47,7 +47,8 @@ def posix_counters():
 
 
 start = time.perf_counter_ns()
-with subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL) as child:
+# A pipe lets communicate wait for EOF instead of polling waitpid with backoff.
+with subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE) as child:
     try:
         child.communicate(timeout=180)
     except subprocess.TimeoutExpired:

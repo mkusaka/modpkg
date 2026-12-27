@@ -1,114 +1,59 @@
-//! Command metadata from npm/cli lib/commands/*.js. See the CLI's Artistic 2.0 license.
+//! Pinned npm/cli lib/commands metadata. See tools/command-reference.cjs.
 use modpkg_cli::base_cmd::Command;
 use modpkg_config::definition::reference;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
-type Topic = (&'static str, &'static str, &'static [&'static str], bool);
+// Description, syntax, ordered params, workspace support, use for default help.
+// Keep local guidance by default for commands with mod-specific policies.
+type Topic = (String, String, Vec<String>, bool, bool);
 
-fn topic(name: &str) -> Option<Topic> {
-    Some(match name {
-        "completion" => ("Tab Completion for npm", "", &[], false),
-        "deprecate" => (
-            "Deprecate a version of a package",
-            "<package-spec> <message>",
-            &["registry", "otp", "dry-run"],
-            false,
-        ),
-        "doctor" => (
-            "Check the health of your npm environment",
-            "[connection] [registry] [versions] [environment] [permissions] [cache]",
-            &["registry"],
-            false,
-        ),
-        "edit" => (
-            "Edit an installed package",
-            "<pkg>[/<subpkg>...]",
-            &["editor"],
-            false,
-        ),
-        "explain" => (
-            "Explain installed packages",
-            "<package-spec>",
-            &["json", "workspace"],
-            true,
-        ),
-        "explore" => (
-            "Browse an installed package",
-            "<pkg> [ -- <command>]",
-            &["shell"],
-            false,
-        ),
-        "get" => (
-            "Get a value from the npm configuration",
-            "[<key> ...] (See `npm config`)",
-            &["long"],
-            false,
-        ),
-        "help" => ("Get help on npm", "<term> [<terms..>]", &["viewer"], false),
-        "help-search" => ("Search npm help documentation", "<text>", &["long"], false),
-        "ping" => ("Ping npm registry", "", &["registry"], false),
-        "prefix" => ("Display prefix", "", &["global"], false),
-        "restart" => (
-            "Restart a package",
-            "[-- <args>]",
-            &["ignore-scripts", "script-shell"],
-            true,
-        ),
-        "root" => ("Display npm root", "", &["global"], false),
-        "set" => (
-            "Set a value in the npm configuration",
-            "<key>=<value> [<key>=<value> ...] (See `npm config`)",
-            &["global", "location"],
-            false,
-        ),
-        "start" => (
-            "Start a package",
-            "[-- <args>]",
-            &["ignore-scripts", "script-shell"],
-            true,
-        ),
-        "stop" => (
-            "Stop a package",
-            "[-- <args>]",
-            &["ignore-scripts", "script-shell"],
-            true,
-        ),
-        "test" => (
-            "Test a package",
-            "[-- <args>]",
-            &["ignore-scripts", "script-shell"],
-            true,
-        ),
-        "undeprecate" => (
-            "Undeprecate a version of a package",
-            "<package-spec>",
-            &["registry", "otp", "dry-run"],
-            false,
-        ),
-        "whoami" => ("Display npm username", "", &["registry"], false),
-        _ => return None,
-    })
-}
-
-pub(super) fn render(name: &str, markdown: bool) -> Result<Option<String>, String> {
-    let Some((description, syntax, params, workspaces)) = topic(name) else {
+pub(super) fn render(
+    name: &str,
+    section: Option<u8>,
+    explicit: bool,
+) -> Result<Option<String>, String> {
+    let mut topics: BTreeMap<String, Topic> =
+        serde_json::from_str(include_str!("topics.json")).map_err(|error| error.to_string())?;
+    let Some((description, syntax, params, workspaces, default_help)) = topics.remove(name) else {
         return Ok(None);
     };
+    if !explicit && section != Some(7) && !default_help {
+        return Ok(None);
+    }
     let aliases: Vec<_> = crate::utils::cmd_list::NAMES
         .iter()
         .filter_map(|&(alias, cmd)| (name == cmd && alias != cmd).then_some(alias))
         .collect();
-    let mut command = Command::new(name, description);
-    command.syntax = syntax;
+    let mut command = Command::new(name, &description);
+    let syntax = syntax.replace('\n', &format!("\nmod {name} "));
+    command.syntax = &syntax;
     command.aliases = &aliases;
     let mut options = reference()?;
     let mut definitions = Vec::with_capacity(params.len());
-    for &key in params {
+    let markdown = section == Some(7);
+    for key in params {
         let index = options
             .iter()
             .position(|(d, _)| d.key == key)
             .ok_or_else(|| format!("Missing definition for {key}"))?;
-        definitions.push(options.swap_remove(index).0);
+        let mut definition = options.swap_remove(index).0;
+        let mut alternatives = Vec::new();
+        for other in definition.exclusive_keys() {
+            let index = options
+                .iter()
+                .position(|(d, _)| d.key == *other)
+                .ok_or_else(|| format!("Missing alternative for {key}"))?;
+            alternatives.push(options.swap_remove(index).0);
+        }
+        for other in &alternatives {
+            definition.usage.push('|');
+            definition.usage.push_str(&other.usage);
+        }
+        definitions.push(definition);
+        if markdown {
+            definitions.extend(alternatives);
+        }
     }
     command.definitions = Some(&definitions);
     let text = if markdown {

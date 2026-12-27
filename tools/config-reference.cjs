@@ -26,7 +26,8 @@ for (const [, name, body] of source.matchAll(/new Definition\('([^']+)', \{([\s\
     ? raw.slice(1, -1).split(',').map(v => v.trim()).filter(Boolean).map(scalar)
     : scalar(raw)
   let defaultDescription = text('defaultDescription')
-  let value = null
+  // Normalize locale-dependent Unicode help to the npm snapshot locale.
+  let value = name === 'unicode' || name === 'foreground-scripts' ? false : null
   if (!defaultDescription) {
     const expr = body.match(/^    default: ([^,]+),/m)[1]
     if (expr === 'Infinity') defaultDescription = expr
@@ -37,7 +38,7 @@ for (const [, name, body] of source.matchAll(/new Definition\('([^']+)', \{([\s\
   const exclusive = body.match(/^    exclusive: \[([^\]]+)\]/m)?.[1].split(', ').map(scalar)
   definitions[name] = {
     type, default: value, defaultDescription, typeDescription: text('typeDescription'),
-    short: body.match(/^    short: '([^']+)',/m)?.[1], hint: text('hint'),
+    short: body.match(/^    short: '([^']+)',/m)?.[1], hint: text('hint'), usage: text('usage'),
     description: text('description'), deprecated: text('deprecated'), exclusive,
     envExport: /^    envExport: false/m.test(body) ? false : undefined,
     flatten: /^    flatten\b/m.test(body)

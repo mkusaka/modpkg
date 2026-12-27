@@ -110,7 +110,7 @@ def trial(command, base, warm, resources):
     else:
         sample = {}
         start = time.perf_counter_ns()
-        subprocess.run(args, cwd=base, env=env, stdout=subprocess.DEVNULL,
+        subprocess.run(args, cwd=base, env=env, stdout=subprocess.PIPE,
                        check=True, timeout=180)
         elapsed = (time.perf_counter_ns() - start) / 1e6
     if lock != (base / "package-lock.json").read_bytes() or any(

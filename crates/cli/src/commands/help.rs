@@ -397,6 +397,9 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 print!("{}", modpkg_config::definition::markdown()?);
                 return Ok(());
             }
+            // Distinguish npm-config (the command) from config (all settings).
+            let explicit = key.strip_prefix("npm-");
+            let key = explicit.unwrap_or(key);
             let matcher = manual::matcher(key);
             let Some((cmd, usage, description)) = COMMANDS
                 .iter()
@@ -409,7 +412,7 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 return help_search(terms);
             };
             let key = *cmd;
-            if let Some(text) = reference::render(key, section == Some(7))? {
+            if let Some(text) = reference::render(key, section, explicit.is_some())? {
                 println!("{text}");
                 return Ok(());
             }

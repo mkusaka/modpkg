@@ -4,33 +4,58 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
+const DEFAULT_TOPICS: &[&str] = &[
+    "completion",
+    "deprecate",
+    "doctor",
+    "edit",
+    "explain",
+    "explore",
+    "get",
+    "help",
+    "help-search",
+    "ping",
+    "prefix",
+    "restart",
+    "root",
+    "set",
+    "start",
+    "stop",
+    "test",
+    "undeprecate",
+    "whoami",
+];
+
 #[test]
 fn command_reference_matches_pinned_usage() {
     let cases: BTreeMap<String, String> =
         serde_json::from_str(include_str!("fixtures/docs-commands.json")).unwrap();
-    assert_eq!(cases.len(), 19);
+    assert_eq!(cases.len(), 66);
     let tmp = tempfile::tempdir().unwrap();
     for (name, expected) in cases {
-        let help = |markdown: bool| {
+        let page = format!("npm-{name}");
+        let help = |args: &[&str]| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
             command
                 .current_dir(tmp.path())
                 .env_clear()
                 .env("HOME", tmp.path())
                 .env("USERPROFILE", tmp.path())
-                .arg("help");
-            if markdown {
-                command.arg("7");
-            }
-            let output = command.arg(&name).output().unwrap();
+                .arg("help")
+                .args(args);
+            let output = command.output().unwrap();
             assert!(output.status.success(), "{name}: {output:?}");
             assert!(output.stderr.is_empty(), "{name}: {output:?}");
             String::from_utf8(output.stdout)
                 .unwrap()
                 .replace("\r\n", "\n")
         };
-        let terminal = help(false);
-        let markdown = help(true);
+        let terminal = help(&["1", &page]);
+        let markdown = help(&["7", &page]);
+        if DEFAULT_TOPICS.contains(&name.as_str()) {
+            assert_eq!(help(&[&name]), terminal, "{name}");
+            assert_eq!(help(&["7", &name]), markdown, "{name}");
+        }
         let usage = markdown.split("\n\n#### ").next().unwrap().trim_end();
         let keys = markdown
             .lines()

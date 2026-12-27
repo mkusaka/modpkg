@@ -3,8 +3,9 @@
 use std::{
     fs::{self, File, Metadata},
     io::{self, Error, ErrorKind},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -138,16 +139,20 @@ fn acquire(fs: &impl Filesystem, path: &Path) -> io::Result<File> {
     }
 }
 
-struct Lease<'a, F: Filesystem> {
-    fs: &'a F,
-    path: &'a Path,
+// Keep the original directory handle alive until both the heartbeat and
+// ordinary release finish. Weak entries cannot prolong ownership.
+static ACTIVE: Mutex<Vec<Weak<Mutex<LeaseState>>>> = Mutex::new(Vec::new());
+
+struct LeaseState {
+    path: PathBuf,
     file: File,
     mtime: u64,
     released: bool,
 }
-impl<F: Filesystem> Lease<'_, F> {
-    fn verify(&self) -> io::Result<()> {
-        let observed = self.fs.stat(self.path).map_err(|_| compromised())?;
+
+impl LeaseState {
+    fn verify(&self, fs: &impl Filesystem) -> io::Result<()> {
+        let observed = fs.stat(&self.path).map_err(|_| compromised())?;
         if !observed.is_dir()
             || !same_dir(&self.file.metadata()?, &observed)
             || rounded(observed.modified()?) != self.mtime
@@ -156,26 +161,66 @@ impl<F: Filesystem> Lease<'_, F> {
         }
         Ok(())
     }
-    fn touch(&mut self, stop: &mpsc::Receiver<()>) -> io::Result<()> {
-        self.verify()?;
+
+    fn release(&mut self, fs: &impl Filesystem) -> io::Result<()> {
+        if self.released {
+            return Ok(());
+        }
+        self.released = true;
+        self.verify(fs)?;
+        fs.remove(&self.path)
+    }
+}
+
+struct Lease<'a, F: Filesystem> {
+    fs: &'a F,
+    state: Arc<Mutex<LeaseState>>,
+}
+
+impl<F: Filesystem> Lease<'_, F> {
+    fn touch(&self, stop: &mpsc::Receiver<()>) -> io::Result<()> {
+        let mut state = self.state.lock().map_err(|_| compromised())?;
+        if state.released {
+            return Err(compromised());
+        }
+        state.verify(self.fs)?;
         if matches!(stop.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
             return Ok(());
         }
-        self.mtime = rounded(SystemTime::now());
-        // Touch the original handle, never a replacement at the same path.
-        self.fs
-            .touch(&self.file, UNIX_EPOCH + Duration::from_secs(self.mtime))
+        state.mtime = rounded(SystemTime::now());
+        let time = UNIX_EPOCH + Duration::from_secs(state.mtime);
+        self.fs.touch(&state.file, time)
     }
-    fn release(&mut self) -> io::Result<()> {
-        self.released = true;
-        self.verify()?;
-        self.fs.remove(self.path)
+
+    fn release(&self) -> io::Result<()> {
+        let mut state = self.state.lock().map_err(|_| compromised())?;
+        state.release(self.fs)
     }
 }
+
 impl<F: Filesystem> Drop for Lease<'_, F> {
     fn drop(&mut self) {
-        if !self.released {
-            let _ = self.release();
+        if let Ok(mut active) = ACTIVE.lock() {
+            let ours = Arc::downgrade(&self.state);
+            active.retain(|other| !other.ptr_eq(&ours));
+        }
+        let _ = self.release();
+    }
+}
+
+/// Synchronously close outstanding npm exec leases at process shutdown.
+/// Call only after dispatch has ended, immediately before returning from
+/// main or calling process::exit. This is not a signal handler.
+pub fn release_locks_on_exit() {
+    let outstanding = {
+        let mut active = ACTIVE.lock().unwrap_or_else(|err| err.into_inner());
+        std::mem::take(&mut *active)
+    };
+    for entry in outstanding {
+        if let Some(lease) = entry.upgrade()
+            && let Ok(mut state) = lease.lock()
+        {
+            let _ = state.release(&Native);
         }
     }
 }
@@ -183,7 +228,8 @@ impl<F: Filesystem> Drop for Lease<'_, F> {
 /// Serialize access across processes. Long-running callbacks should check
 /// the flag between operations and stop as soon as ownership is lost.
 pub fn with_lock<T>(path: &Path, cb: impl FnOnce(&AtomicBool) -> io::Result<T>) -> io::Result<T> {
-    run(&Native, path, HEARTBEAT, cb)
+    let path = std::path::absolute(path)?;
+    run(&Native, &path, HEARTBEAT, cb)
 }
 
 fn run<T>(
@@ -194,17 +240,21 @@ fn run<T>(
 ) -> io::Result<T> {
     let file = acquire(fs, path)?;
     let mtime = rounded(file.metadata()?.modified()?);
-    let mut lease = Lease {
-        fs,
-        path,
+    let state = Arc::new(Mutex::new(LeaseState {
+        path: path.to_owned(),
         file,
         mtime,
         released: false,
-    };
+    }));
+    let lease = Lease { fs, state };
+    ACTIVE
+        .lock()
+        .map_err(|_| compromised())?
+        .push(Arc::downgrade(&lease.state));
     let lost = AtomicBool::new(false);
     let result = thread::scope(|scope| {
         let (stop, wait) = mpsc::channel::<()>();
-        let guard = &mut lease;
+        let guard = &lease;
         let flag = &lost;
         let worker = thread::Builder::new().spawn_scoped(scope, move || {
             while let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(interval) {
@@ -220,7 +270,7 @@ fn run<T>(
         result
     });
     if lost.load(Ordering::Acquire) {
-        lease.released = true;
+        lease.state.lock().map_err(|_| compromised())?.released = true;
         return Err(compromised());
     }
     lease.release()?;

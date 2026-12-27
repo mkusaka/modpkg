@@ -287,6 +287,7 @@ fn main() {
     let mut exit = utils::exit_handler::ExitHandler::default();
     let result = run(&mut exit);
     let code = exit.finish(result);
+    modpkg_libnpmexec::release_locks_on_exit();
     if code != 0 {
         std::process::exit(code);
     }

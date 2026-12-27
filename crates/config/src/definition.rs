@@ -191,6 +191,10 @@ impl Definition {
         })
     }
 
+    pub fn exclusive_keys(&self) -> &[String] {
+        &self.exclusive
+    }
+
     pub fn describe(&self, columns: Option<i32>) -> String {
         let width = columns.unwrap_or(80).clamp(20, 80) as usize - 5;
         let mut items = vec![
