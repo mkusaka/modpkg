@@ -40,6 +40,7 @@ pub fn merge_error(
 pub struct ExitHandler {
     pub json: bool,
     pub silent: bool,
+    pub versions: bool,
     pub written: bool,
     diagnostics: diagnostics::Diagnostics,
     pub status: i32,
@@ -76,6 +77,12 @@ impl ExitHandler {
                 | "--registry" | "--script-shell" | "--cache" | "--logs-dir" | "--logs-max" => {
                     iter.next();
                 }
+                "--message" | "-m" | "--otp" | "--tag" | "--omit" | "--include" | "--node-gyp"
+                | "--save-prefix" | "--lockfile-version" => {
+                    iter.next();
+                }
+                "--versions" | "--versions=true" => self.versions = true,
+                "--no-versions" | "--versions=false" => self.versions = false,
                 "--json" | "--json=true" => self.json = true,
                 "--json=false" | "--no-json" => self.json = false,
                 "--silent" | "-s" => self.silent = true,
@@ -105,4 +112,29 @@ impl ExitHandler {
             eprintln!("mod error {}", error_message::terminal(message));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn versions_boundaries() {
+    let scan = |raw: &[&str]| {
+        let args: Vec<_> = raw.iter().map(|s| s.to_string()).collect();
+        let mut exit = ExitHandler::default();
+        exit.options(&args);
+        exit.versions
+    };
+    let flags = [
+        "--cache",
+        "--registry",
+        "--workspace",
+        "--otp",
+        "--message",
+        "-c",
+    ];
+    for flag in flags {
+        assert!(!scan(&["version", flag, "--versions"]));
+    }
+    assert!(!scan(&["run", "test", "--", "--versions"]));
+    assert!(!scan(&["--versions", "--no-versions"]));
+    assert!(scan(&["--versions=true", "--no-json"]));
 }

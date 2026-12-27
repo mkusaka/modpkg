@@ -47,3 +47,32 @@ fn version_skips_cache() {
     assert_eq!(out.stdout, expected.as_bytes());
     assert_eq!(fs::read_dir(cache).unwrap().count(), 0);
 }
+
+#[test]
+fn versions_override_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = r#"{"name":"fixture","version":"3.2.1"}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    let direct = invoke(root, &["version", "--json"]);
+    assert!(direct.status.success(), "{direct:?}");
+    let report: serde_json::Value = serde_json::from_slice(&direct.stdout).unwrap();
+    assert_eq!(report["fixture"], "3.2.1");
+    for key in ["npm", "node", "v8"] {
+        assert!(report[key].is_string(), "{report}");
+    }
+    for args in [
+        &["verison", "--json"][..],
+        &["--versions", "--json"],
+        &["install", "or", "whatever", "--versions", "--json"],
+        &["version", "patch", "--usage", "--versions", "--json"],
+    ] {
+        let out = invoke(root, args);
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(out.stdout, direct.stdout, "{args:?}");
+    }
+    let after = fs::read_to_string(root.join("package.json")).unwrap();
+    assert_eq!(after, manifest);
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}

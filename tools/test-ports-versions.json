@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/npm.js", 505, "--versions flag sets argv to version", "tests/entry.rs::versions_override_command"]
+]

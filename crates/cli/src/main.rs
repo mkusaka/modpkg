@@ -109,6 +109,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         warn_non_ascii_dash(&args[..end]);
     }
     exit.configure(&mut args, end)?;
+    if exit.versions {
+        return commands::version::version(&[], exit.json);
+    }
     match args.as_slice() {
         [] => {
             exit.status = 1;

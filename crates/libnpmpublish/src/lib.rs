@@ -17,6 +17,7 @@ use url::Url;
 
 #[derive(Default)]
 pub struct Options {
+    pub script_notice: Option<fn(&str)>,
     pub stage: bool,
     pub provenance: bool,
     pub provenance_file: Option<PathBuf>,
@@ -218,7 +219,8 @@ fn publish_package(
         .map(|(raw, config)| endpoint(raw, config, &manifest, opts.stage))
         .transpose()?;
     lifecycle(root, &manifest, "prepublishOnly", opts, dry)?;
-    let package = Package::load(root).map_err(|e| e.to_string())?;
+    let mut package = Package::load(root).map_err(|e| e.to_string())?;
+    package.script_notice = opts.script_notice;
     let options = PackOptions {
         destination: root.to_owned(),
         workspace_prefix: opts.workspace_prefix.clone(),

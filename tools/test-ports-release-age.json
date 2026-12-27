@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/release-age-exclude.js", 5, "returns false when there are no patterns", "pacote:src/registry/release_age_exclude.rs::no_patterns"],
+  ["arborist", "test/release-age-exclude.js", 12, "returns false when the name is missing", "pacote:src/registry/release_age_exclude.rs::no_name"],
+  ["arborist", "test/release-age-exclude.js", 18, "matches exact package names", "pacote:src/registry/release_age_exclude.rs::exact_names"],
+  ["arborist", "test/release-age-exclude.js", 26, "matches glob patterns", "pacote:src/registry/release_age_exclude.rs::globs"],
+  ["arborist", "test/release-age-exclude.js", 35, "negation and comment patterns cannot invert into a match-all", "pacote:src/registry/release_age_exclude.rs::literal_prefixes"],
+  ["arborist", "test/release-age-exclude.js", 45, "trustedSpecName unwraps npm: aliases to the resolved package", "pacote:src/registry/release_age_exclude.rs::trusted_name"],
+  ["arborist", "test/release-age-exclude.js", 58, "an alias key cannot match an exclude pattern for its target", "pacote:src/registry/release_age_exclude.rs::alias_exclusion"]
+]

@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/commands/publish.js", 175, "foreground-scripts defaults to true", "tests/publish_upstream.rs::foreground_scripts"]
+]

@@ -36,6 +36,7 @@ pub struct Package {
     pub name: String,
     pub version: String,
     pub root: PathBuf,
+    pub script_notice: Option<fn(&str)>,
     manifest: Value,
 }
 
@@ -76,6 +77,7 @@ impl Package {
             name: name.into(),
             version: version.into(),
             root,
+            script_notice: None,
             manifest,
         })
     }
@@ -106,6 +108,12 @@ impl Package {
         if let Some(sri) = integrity {
             opts.env
                 .insert("npm_package_integrity".into(), sri.to_owned());
+        }
+        if let Some(notice) = self.script_notice
+            && let Some([_, command]) = modpkg_run_script::script_banner(&opts, pkg)
+        {
+            notice(&format!("{}@{} {event}", self.name, self.version));
+            notice(&command);
         }
         let out = run_script_pkg(&opts, pkg)?;
         if out.code != 0 {

@@ -576,10 +576,20 @@ fn foreground_scripts() {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let prefix = if foreground {
+            concat!(
+                "run test-fg-scripts@0.0.0 prepack\nrun echo prepack!\n",
+                "run test-fg-scripts@0.0.0 postpack\nrun echo postpack!\n"
+            )
+        } else {
+            ""
+        };
+        let reports: Vec<_> = out.lines().filter(|s| s.starts_with("+ ")).collect();
+        assert_eq!(reports, ["+ test-fg-scripts@0.0.0"]);
         assert_eq!(
             lines,
             format!(
-                "package: test-fg-scripts@0.0.0\nTarball Contents\n110B package.json\nTarball Details\nname: test-fg-scripts\nversion: 0.0.0\nfilename: test-fg-scripts-0.0.0.tgz\npackage size\nunpacked size: 110 B\nshasum\nintegrity\ntotal files: 1\nPublishing to {url} with tag latest and default access (dry-run)"
+                "{prefix}package: test-fg-scripts@0.0.0\nTarball Contents\n110B package.json\nTarball Details\nname: test-fg-scripts\nversion: 0.0.0\nfilename: test-fg-scripts-0.0.0.tgz\npackage size\nunpacked size: 110 B\nshasum\nintegrity\ntotal files: 1\nPublishing to {url} with tag latest and default access (dry-run)"
             )
         );
     }

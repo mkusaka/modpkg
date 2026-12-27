@@ -1,6 +1,6 @@
 //! Public registry metadata path from pacote/lib/registry.js.
 pub mod attestations;
-use globset::GlobBuilder;
+mod release_age_exclude;
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, resolve};
 use modpkg_npm_pick_manifest::{Options, pick_manifest_with_key, timestamp};
@@ -14,15 +14,8 @@ use std::{
 };
 
 fn cutoff(c: &Config, name: &str, now: i64) -> Result<Option<i64>, String> {
-    for pattern in c.min_release_age_exclude() {
-        let matcher = GlobBuilder::new(pattern)
-            .literal_separator(true)
-            .build()
-            .map_err(|_| "invalid min-release-age-exclude pattern")?
-            .compile_matcher();
-        if matcher.is_match(name) {
-            return Ok(None);
-        }
+    if release_age_exclude::excluded(Some(name), &c.min_release_age_exclude())? {
+        return Ok(None);
     }
     if c.source("before") >= c.source("min-release-age") {
         return match c.get("before") {
@@ -256,7 +249,7 @@ impl<'a> RegistryFetcher<'a> {
         expected: Option<&str>,
     ) -> Result<Self, String> {
         let request = resolve(Some(name), spec, Path::new(".")).map_err(|e| e.to_string())?;
-        let request = request.sub_spec.as_deref().unwrap_or(&request);
+        let request = release_age_exclude::trusted_spec(&request);
         if !matches!(request.kind, Kind::Tag | Kind::Version | Kind::Range) {
             return Err("ENOTSUP: expected registry package".into());
         }
