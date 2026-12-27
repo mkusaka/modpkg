@@ -732,13 +732,6 @@ impl Arborist {
                         }
                         return Err(error);
                     }
-                    if uncached
-                        && !tree.is_archive_member(node)
-                        && node.package["patched"].is_null()
-                    {
-                        crate::diff::retain_payload(&self.path, location, &dest)
-                            .map_err(io_error)?;
-                    }
                     self.apply_patch(node, &dest)?;
                     let pkg = read_manifest(&dest)?;
                     check_supported(&pkg)?;
@@ -759,6 +752,14 @@ impl Arborist {
                         || pkg["version"] != node.package["version"]
                     {
                         return Err(Error::new("EINVALIDPACKAGEDATA", location));
+                    }
+                    if uncached
+                        && !tree.is_archive_member(node)
+                        && node.package["patched"].is_null()
+                        && (options.ignore_scripts || node.package["hasInstallScript"] != true)
+                    {
+                        crate::diff::retain_payload(&self.path, location, &dest, &pkg)
+                            .map_err(io_error)?;
                     }
                     let nested = super::bundles::children(&dest, location)?;
                     if super::bundles::names(&pkg)? != super::bundles::names(&node.package)?

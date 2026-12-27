@@ -139,12 +139,17 @@ full set on manual dispatch.
 ```sh
 python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2
 python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --production
+python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --install
 python3 tools/tree-parity.py target/debug/mod "$oracle" --all --jobs 2 --diffs target/tree-diffs
 python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
 ```
 
 The harness verifies the source archive revision and makes two clean copies.
-It runs npm ci first, then mod ci using the warmed cache. Both disable scripts,
+It runs npm ci first, then mod ci using the warmed cache. The default set
+also runs with development dependencies omitted and with ordinary install.
+Clean installs must leave the root manifest and public lock unchanged.
+Ordinary installs compare the two clients’ resulting files, including updates
+to any previously checked-in dependencies. Both disable scripts,
 audit and funding requests. Two pinned Actions repositories require
 `--allow-remote=all` for a Microsoft feed. Socket.IO requires
 `--allow-git=root` and online access for a pinned GitHub dependency.

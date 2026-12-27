@@ -186,3 +186,32 @@ fn unreadable_cache_is_not_a_trimmed_checkout() {
     check_package(&modules.join("foo"), true);
     assert_eq!(fs::read(modules.join(".gitignore")).unwrap(), IGNORE);
 }
+
+#[test]
+fn incomplete_entry_point_is_repaired() {
+    let (tmp, arb) = checkout();
+    let path = tmp.path().join("node_modules/foo");
+    fs::remove_file(path.join("lib/index.js")).unwrap();
+    incremental(&arb);
+    check_package(&path, true);
+}
+
+#[test]
+fn missing_bin_link_forces_a_complete_payload() {
+    let (tmp, arb) = checkout();
+    let path = tmp.path().join("node_modules/foo");
+    let manifest = r#"{"name":"foo","version":"1.2.3","bin":{"foo":"lib/index.js"}}"#;
+    fs::write(path.join("package.json"), manifest).unwrap();
+    arb.reify_incremental(
+        arb.load_virtual().unwrap(),
+        Default::default(),
+        |node, dest| {
+            archive(node, dest)?;
+            fs::write(dest.join("package.json"), manifest).unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(path.join("README.md").is_file());
+    assert!(tmp.path().join("node_modules/.bin/foo").is_file());
+}

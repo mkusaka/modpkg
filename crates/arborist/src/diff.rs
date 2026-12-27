@@ -157,6 +157,24 @@ fn valid_link(_: &Path, _: &Path) -> bool {
     false
 }
 
+fn identical(left: &Path, right: &Path, mut bytes: u64) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut a = fs::File::open(left)?;
+    let mut b = fs::File::open(right)?;
+    let mut x = [0; 16384];
+    let mut y = [0; 16384];
+    while bytes > 0 {
+        let n = bytes.min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        bytes -= n as u64;
+    }
+    Ok(true)
+}
+
 // A repository can check in a subset of a dependency's published files.
 // Without npm's installation cache, preserve that layout only if the
 // installed package is an exact subset of the verified, staged archive.
@@ -181,7 +199,7 @@ fn collect_omissions(
         } else if !existing.is_file()
             || !expected.is_file()
             || item.metadata()?.len() != expected.len()
-            || fs::read(item.path())? != fs::read(&path)?
+            || !identical(&item.path(), &path, expected.len())?
         {
             return Ok(false);
         }
@@ -202,7 +220,12 @@ fn collect_omissions(
     Ok(true)
 }
 
-pub(crate) fn retain_payload(root: &Path, location: &str, staged: &Path) -> std::io::Result<()> {
+pub(crate) fn retain_payload(
+    root: &Path,
+    location: &str,
+    staged: &Path,
+    manifest: &Value,
+) -> std::io::Result<()> {
     let mut current = root.to_owned();
     for part in location.split('/') {
         current.push(part);
@@ -217,8 +240,17 @@ pub(crate) fn retain_payload(root: &Path, location: &str, staged: &Path) -> std:
     {
         return Ok(());
     }
+    // Missing bin links mean CHANGE in npm diff.js. Regenerate executable
+    // packages rather than risk preserving a missing command or its source.
+    if !bins(manifest).is_empty() {
+        return Ok(());
+    }
     let mut omitted = Vec::new();
     if collect_omissions(&current, staged, &mut omitted).unwrap_or(false) {
+        let main = staged.join(manifest["main"].as_str().unwrap_or("index.js"));
+        if omitted.iter().any(|p| main.starts_with(p)) {
+            return Ok(());
+        }
         for path in omitted {
             if path.symlink_metadata()?.is_dir() {
                 fs::remove_dir_all(path)?;

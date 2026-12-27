@@ -65,7 +65,9 @@ def compare(args, project):
         shutil.copytree(root, native, symlinks=True)
         oracle.parent.mkdir()
         root.rename(oracle)
-        flags = ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", args.cache]
+        command_name = "install" if args.install else "ci"
+        originals = {name: (oracle / name).read_bytes() for name in ("package.json", "package-lock.json")}
+        flags = [command_name, "--ignore-scripts", "--no-audit", "--no-fund", "--cache", args.cache]
         # These two revisions each pin one integrity-checked Microsoft
         # feed URL. npm 12 requires an explicit opt-in for remote tarballs.
         if project in {
@@ -86,7 +88,11 @@ def compare(args, project):
             result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=360)
             if result.returncode:
                 msg = (result.stdout + result.stderr).decode(errors="replace")
-                raise ValueError(f"{cwd.parent.name} ci exited {result.returncode}: {msg[-1100:]}")
+                raise ValueError(f"{cwd.parent.name} {command_name} exited {result.returncode}: {msg[-1100:]}")
+            if not args.install:
+                for name, data in originals.items():
+                    if (cwd / name).read_bytes() != data:
+                        raise ValueError(f"{cwd.parent.name} ci modified {name}")
         expected, actual = snapshot(oracle), snapshot(native)
         changes = [k for k in sorted(expected.keys() | actual.keys())
                    if expected.get(k) != actual.get(k)]
@@ -112,6 +118,7 @@ def main():
     parser.add_argument("--archives", type=Path)
     parser.add_argument("--diffs", type=Path)
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--install", action="store_true", help="Run install instead of ci")
     parser.add_argument("--production", action="store_true")
     parser.add_argument("--all", action="store_true", help="Include the extended corpus")
     args = parser.parse_args()
