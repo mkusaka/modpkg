@@ -247,6 +247,8 @@ impl Tree {
                     .push(location.into());
             }
         }
+        // Check destinations before mutating the inventory borrowed by protected.
+        groups.retain(|name, _| !protected.contains(format!("node_modules/{name}").as_str()));
         let mut added = 0;
         let mut removed = 0;
         let mut changed = 0;
@@ -264,8 +266,7 @@ impl Tree {
             let target = format!("node_modules/{name}");
             let replacing = self.inventory.get(&target).is_some();
             if let Some(current) = self.inventory.get(&target) {
-                if protected.contains(target.as_str())
-                    || current.target.is_some()
+                if current.target.is_some()
                     || current.package["inBundle"] == true
                     || !current.edges_out.is_empty()
                     || current.version.is_none()
@@ -287,7 +288,8 @@ impl Tree {
                             self.edge_valid(&self.inventory.nodes[from].edges_out[key])
                         })
                 };
-                if !valid(current) || paths.iter().any(|path| !valid(&self.inventory.nodes[path])) {
+                let invalid = paths.iter().any(|path| !valid(&self.inventory.nodes[path]));
+                if !valid(current) || invalid {
                     continue;
                 }
             } else if paths.len() < 2 {

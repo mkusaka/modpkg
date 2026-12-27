@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/case-insensitive-map.js", 4, "set values in ctor", "src/case_insensitive_map.rs::constructor"],
+  ["arborist", "test/case-insensitive-map.js", 17, "set values after ctor", "src/case_insensitive_map.rs::after_constructor"],
+  ["arborist", "test/case-insensitive-map.js", 33, "do not get confused with undefined or weird values", "src/case_insensitive_map.rs::distinct_identities"],
+  ["arborist", "test/case-insensitive-map.js", 49, "preserves case folding and Unicode normalization", "src/case_insensitive_map.rs::unicode_normalization"],
+  ["arborist", "test/case-insensitive-map.js", 72, "preserves empty, undefined-valued, and non-string keys", "src/case_insensitive_map.rs::empty_keys_and_values"],
+  ["arborist", "test/case-insensitive-map.js", 85, "skips normalization for canonical ASCII keys", "src/case_insensitive_map.rs::canonical_ascii"]
+]

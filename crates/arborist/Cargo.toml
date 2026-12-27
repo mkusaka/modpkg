@@ -11,6 +11,7 @@ sha3 = "0.10.8"
 modpkg-pacote = { path = "../pacote" }
 icu_collator = "2.4"
 icu_locale_core = "2.4"
+icu_normalizer = "2.4"
 url = "2"
 tempfile = "3"
 modpkg-ssri = { path = "../ssri" }

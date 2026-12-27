@@ -589,6 +589,7 @@ dependencies = [
  "globset",
  "icu_collator",
  "icu_locale_core",
+ "icu_normalizer",
  "indexmap",
  "modpkg-bin-links",
  "modpkg-hosted-git-info",
