@@ -1,0 +1,89 @@
+//! Translations of npm/cli workspaces/arborist/test/dep-valid.js.
+use modpkg_arborist::{Arborist, Node, Shrinkwrap};
+use serde_json::json;
+
+const SHA: &str = "0d7bd85a85fa2571fa532d2fc842ed099b236ad2";
+
+#[test]
+fn git_sha1_and_sha256() {
+    for sha in [
+        SHA,
+        "8e3a9b3579ab330238c06b761e7f1b5dc5b4ac6e5a96da4dd2fb3b7411009df8",
+    ] {
+        let node = Node::new(
+            "node_modules/foo",
+            json!({"version":"1.2.3","resolved":format!("npm/repo#{sha}")}),
+        )
+        .unwrap();
+        assert!(node.dep_valid(&format!("npm/repo#{sha}")));
+        assert!(!node.dep_valid(&format!("npm/repo#9{}", &sha[1..])));
+    }
+}
+
+#[test]
+fn named_ref_from_requestor_in_lock() {
+    for (section, old, new, valid) in [
+        ("dependencies", "npm/repo#v1.0.0", "npm/repo#v1.0.0", true),
+        ("dependencies", "npm/repo#v1.0.0", "npm/repo#v2.0.0", false),
+        ("devDependencies", "npm/repo#main", "npm/repo#other", false),
+        (
+            "optionalDependencies",
+            "npm/repo#v1.0.0",
+            "npm/repo#v2.0.0",
+            false,
+        ),
+        ("peerDependencies", "npm/repo#main", "npm/repo#other", false),
+        ("dependencies", "npm/repo", "npm/repo#v2.0.0", false),
+        ("dependencies", "^1.0.0", "npm/repo#v2.0.0", true),
+        ("dependencies", "", "npm/repo#v2.0.0", true),
+        (
+            "dependencies",
+            "invalid spec with spaces",
+            "npm/repo#v2.0.0",
+            true,
+        ),
+    ] {
+        let recorded = if old.is_empty() {
+            json!({})
+        } else {
+            json!({(section):{"repo":old}})
+        };
+        let lock=Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":recorded,"node_modules/repo":{"version":"1.0.0","resolved":format!("git+ssh://git@github.com/npm/repo.git#{SHA}")}}})).unwrap();
+        let tree =
+            Arborist::load_from_shrinkwrap(lock, Some(json!({(section):{"repo":new}}))).unwrap();
+        let edge = &tree.inventory.get("").unwrap().edges_out["repo"];
+        assert_eq!(tree.edge_valid(edge), valid, "{section}: {old} -> {new}");
+    }
+}
+
+#[test]
+fn workspace_named_ref_is_refetched_even_when_version_does_not_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let member = tmp.path().join("packages/app");
+    std::fs::create_dir_all(&member).unwrap();
+    let project = json!({"name":"root","workspaces":["packages/*"]});
+    let mut app = json!({"name":"app","version":"1.0.0","dependencies":{"repo":"npm/repo#main"}});
+    std::fs::write(member.join("package.json"), app.to_string()).unwrap();
+    let arb = Arborist::new(tmp.path());
+    let package = json!({"name":"repo","version":"1.2.3","resolved":format!("git+https://github.com/npm/repo.git#{SHA}")});
+    let original = arb
+        .build_ideal_tree_at(project.clone(), None, &[], |_| Ok(package.clone()))
+        .unwrap();
+    let lock = Shrinkwrap::from_json(original.lockfile_v3().unwrap()).unwrap();
+    let locked = Arborist::load_from_shrinkwrap(lock, Some(project.clone())).unwrap();
+    arb.build_ideal_tree_at(project.clone(), Some(&locked), &[], |_| {
+        panic!("unchanged ref")
+    })
+    .unwrap();
+    app["dependencies"]["repo"] = json!("npm/repo#next");
+    std::fs::write(member.join("package.json"), app.to_string()).unwrap();
+    let mut fetched = 0;
+    arb.build_ideal_tree_at(project, Some(&locked), &[], |edge| {
+        assert_eq!(edge.from, "packages/app");
+        assert_eq!(edge.spec, "npm/repo#next");
+        fetched += 1;
+        Ok(package.clone())
+    })
+    .unwrap();
+    assert_eq!(fetched, 1);
+}

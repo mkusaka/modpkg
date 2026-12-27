@@ -1,0 +1,254 @@
+{
+  "simple": {
+    "a/package.json": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "b": "^1.0.0"
+      }
+    },
+    "b/package.json": {
+      "name": "b",
+      "version": "1.0.0"
+    },
+    "package.json": {
+      "name": "workspace-simple",
+      "workspaces": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  "shared-deps": {
+    "package.json": {
+      "name": "workspaces-shared-deps",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "^1.1.1"
+      }
+    },
+    "packages/b/package.json": {
+      "name": "b",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "^1.1.1"
+      }
+    },
+    "packages/c/package.json": {
+      "name": "c",
+      "version": "1.0.0",
+      "dependencies": {
+        "uuid": "=3.3.3"
+      }
+    }
+  },
+  "conflicting-versions": {
+    "package.json": {
+      "name": "workspaces-conflicting-deps",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ],
+      "dependencies": {
+        "abbrev": "^1.1.1"
+      }
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.0.4"
+      }
+    },
+    "packages/b/package.json": {
+      "name": "b",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.1.0"
+      }
+    }
+  },
+  "prefer-linking": {
+    "package.json": {
+      "name": "workspaces-prefer-linking",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "*"
+      }
+    },
+    "packages/abbrev/package.json": {
+      "name": "abbrev",
+      "version": "2.0.0",
+      "description": "Like ruby's abbrev module, but in js",
+      "author": "Isaac Z. Schlueter <i@izs.me>"
+    }
+  },
+  "version-unsatisfied": {
+    "package.json": {
+      "name": "workspaces-version-unsatisfied",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.1.1"
+      }
+    },
+    "packages/abbrev/package.json": {
+      "name": "abbrev",
+      "version": "2.0.0",
+      "description": "Like ruby's abbrev module, but in js",
+      "author": "Isaac Z. Schlueter <i@izs.me>"
+    }
+  },
+  "top-level-link": {
+    "package.json": {
+      "name": "workspaces-top-level-link",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ],
+      "dependencies": {
+        "a": "^1.0.0"
+      }
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0"
+    }
+  },
+  "transitive-deps": {
+    "package.json": {
+      "name": "workspaces-transitive-deps",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0",
+      "devDependencies": {
+        "once": "^1.4.0"
+      }
+    }
+  },
+  "ignore-nm": {
+    "package.json": {
+      "name": "workspace-ignore-nm",
+      "workspaces": [
+        "packages/**"
+      ]
+    },
+    "packages/a/node_modules/c/package.json": {
+      "name": "c",
+      "version": "1.0.0"
+    },
+    "packages/a/node_modules/nested-workspace/d/package.json": {
+      "name": "d",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "^1.1.1"
+      }
+    },
+    "packages/a/node_modules/nested-workspace/package.json": {
+      "name": "nested-workspace",
+      "version": "1.0.0",
+      "workspaces": [
+        "./d"
+      ]
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0"
+    }
+  },
+  "scoped-pkg": {
+    "package.json": {
+      "name": "workspace-simple",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "packages/a/package.json": {
+      "name": "@ruyadorno/scoped-a",
+      "version": "1.0.0",
+      "dependencies": {
+        "@ruyadorno/scoped-b": "^1.0.0"
+      }
+    },
+    "packages/b/package.json": {
+      "name": "@ruyadorno/scoped-b",
+      "version": "1.0.0"
+    }
+  },
+  "duplicate": {
+    "package.json": {
+      "name": "workspace-duplicate",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0"
+    },
+    "packages/b/package.json": {
+      "name": "a",
+      "version": "1.0.0"
+    }
+  },
+  "with-files-spec": {
+    "d/package.json": {
+      "name": "d",
+      "version": "1.0.0",
+      "dependencies": {
+        "b": "^1.0.0"
+      }
+    },
+    "package.json": {
+      "name": "workspaces-with-files-spec",
+      "workspaces": [
+        "packages/*",
+        "!packages/c"
+      ],
+      "dependencies": {
+        "c": "file:packages/c",
+        "d": "file:d"
+      }
+    },
+    "packages/a/package.json": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "d": "^1.0.0"
+      }
+    },
+    "packages/b/package.json": {
+      "name": "b",
+      "version": "1.0.0"
+    },
+    "packages/c/package.json": {
+      "name": "c",
+      "version": "1.0.0"
+    }
+  }
+}

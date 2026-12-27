@@ -758,7 +758,12 @@ impl Arborist {
                     if uncached
                         && !tree.is_archive_member(node)
                         && node.package["patched"].is_null()
-                        && (options.ignore_scripts || node.package["hasInstallScript"] != true)
+                        && (options.ignore_scripts
+                            || (node.package["hasInstallScript"] != true
+                                && !["preinstall", "install", "postinstall"]
+                                    .iter()
+                                    .any(|event| pkg["scripts"][event].is_string())
+                                && !dest.join("binding.gyp").try_exists().map_err(io_error)?))
                     {
                         crate::diff::retain_payload(&self.path, location, &dest, &pkg)
                             .map_err(io_error)?;

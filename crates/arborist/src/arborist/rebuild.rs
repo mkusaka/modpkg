@@ -92,8 +92,20 @@ impl Tree {
         if task.metadata["inBundle"] == true || task.flags.extraneous {
             return None;
         }
-        let resolved = task.metadata["resolved"].as_str()?;
         let node = self.inventory.get(&task.location)?;
+        if task.metadata.is_object() && task.metadata.get("resolved").is_none() {
+            // An omitted registry URL cannot attest to a version. Require an
+            // unambiguous incoming identity and an explicit name-only policy.
+            let names = self.registry_package_names(node);
+            let [name] = names.as_slice() else {
+                return None;
+            };
+            if node.target.is_some() || task.manifest["name"] != *name {
+                return None;
+            }
+            return crate::install_scripts::omitted_decision(policy, name);
+        }
+        let resolved = task.metadata["resolved"].as_str()?;
         let identity = crate::script_allowed::version_from_tgz(resolved);
         let registry = !node.edges_in.is_empty()
             && node.edges_in.iter().all(|(from, name)| {

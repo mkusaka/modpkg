@@ -60,7 +60,11 @@ impl Arborist {
             if meta["link"] == true {
                 links.push((location, meta));
             } else {
-                inventory.add(Node::new(&location, meta)?);
+                let mut node = Node::new(&location, meta)?;
+                node.locked_git = node.package["resolved"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("git+"));
+                inventory.add(node);
             }
         }
         for (location, meta) in links {

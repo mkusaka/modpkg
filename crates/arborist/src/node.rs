@@ -14,6 +14,8 @@ pub struct Node {
     pub edges_out: IndexMap<String, Edge>,
     /// Registry identities derived from incoming requests before extraction.
     pub registry_names: Vec<String>,
+    /// Only pins loaded from disk need comparison with the recorded ref.
+    pub(crate) locked_git: bool,
     pub edges_in: Vec<(String, String)>,
 }
 
@@ -43,6 +45,7 @@ impl Node {
             target: None,
             edges_out: IndexMap::new(),
             registry_names: Vec::new(),
+            locked_git: false,
             edges_in: Vec::new(),
         };
         node.load_deps()?;

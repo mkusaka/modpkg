@@ -1,4 +1,4 @@
-//! Registry and file policy matching from lib/script-allowed.js.
+//! Registry, git, and file policy matching from lib/script-allowed.js.
 //! Never infer registry identity from a dependency's package.json.
 use modpkg_node_semver::SemVer;
 use modpkg_npm_package_arg::{npa, Kind};
@@ -32,6 +32,52 @@ pub(crate) fn version_from_tgz(resolved: &str) -> Option<(String, &str)> {
     Some((full, version))
 }
 
+// Match explicit Git policies against a locked source, never the name
+// declared by the package. Keep non-canonical URLs distinct.
+fn git_match(key: &str, resolved: &str) -> bool {
+    fn origin(repo: &str) -> Option<String> {
+        if let Some(url) = modpkg_hosted_git_info::github_lock_remote(repo) {
+            return Some(url);
+        }
+        let github = repo
+            .strip_prefix("github:")
+            .or_else(|| repo.strip_prefix("git+https://github.com/"))
+            .or_else(|| (!repo.contains(':')).then_some(repo));
+        if let Some(path) = github {
+            let name = path.strip_suffix(".git").unwrap_or(path);
+            return modpkg_hosted_git_info::github_lock_remote(&format!(
+                "git+ssh://git@github.com/{name}.git"
+            ));
+        }
+        let raw = repo.strip_prefix("git+")?;
+        let url = url::Url::parse(raw).ok()?;
+        (matches!(url.scheme(), "ssh" | "https")
+            && url.password().is_none()
+            && url.query().is_none())
+        .then(|| raw.to_owned())
+    }
+    if !resolved.starts_with("git+") {
+        return false;
+    }
+    let (key, prefix) = key
+        .split_once('#')
+        .map_or((key, None), |(repo, sha)| (repo, Some(sha)));
+    let (repo, commit) = resolved.split_once('#').unwrap_or((resolved, ""));
+    let Some(expected) = origin(key) else {
+        return false;
+    };
+    if origin(repo).as_ref() != Some(&expected) {
+        return false;
+    }
+    prefix.is_none_or(|short| {
+        (7..=40).contains(&short.len())
+            && short.bytes().all(|c| c.is_ascii_hexdigit())
+            && matches!(commit.len(), 40 | 64)
+            && commit.bytes().all(|c| c.is_ascii_hexdigit())
+            && commit.starts_with(short)
+    })
+}
+
 /// Some(false) is an explicit denial. None indicates no reviewed entry.
 pub fn is_script_allowed(policy: &Value, resolved: &str, registry: bool) -> Option<bool> {
     let identity = registry.then(|| version_from_tgz(resolved)).flatten();
@@ -46,6 +92,7 @@ pub fn is_script_allowed(policy: &Value, resolved: &str, registry: bool) -> Opti
         let matched = match spec.kind {
             Kind::File | Kind::Directory => spec.save_spec.as_deref() == Some(resolved),
             Kind::Remote => key == resolved,
+            Kind::Git => git_match(key, resolved),
             Kind::Range | Kind::Version => {
                 let Some((name, version)) = &identity else {
                     continue;

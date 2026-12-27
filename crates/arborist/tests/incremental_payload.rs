@@ -215,3 +215,41 @@ fn missing_bin_link_forces_a_complete_payload() {
     assert!(path.join("README.md").is_file());
     assert!(tmp.path().join("node_modules/.bin/foo").is_file());
 }
+
+#[test]
+fn repair_indirect_entry_points_before_trimming() {
+    for fields in [
+        json!({"main":"lib/index"}),
+        json!({"main":"lib"}),
+        json!({"exports":{".":{"require":"./lib/index.js"}}}),
+        json!({"exports":[{"default":"./lib/index.js"}]}),
+        json!({"directories":{"bin":"lib"}}),
+        // Sparse lock metadata can omit hasInstallScript. No lifecycle
+        // script is authorized to run in this fixture.
+        json!({"scripts":{"install":"node lib/index.js"}}),
+    ] {
+        let (_tmp, arb) = checkout();
+        let dir = arb.path.join("node_modules/foo");
+        let mut manifest = fields;
+        manifest["name"] = json!("foo");
+        manifest["version"] = json!("1.2.3");
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        fs::remove_file(dir.join("lib/index.js")).unwrap();
+        arb.reify_incremental(
+            arb.load_virtual().unwrap(),
+            Default::default(),
+            |node, dest| {
+                archive(node, dest)?;
+                fs::write(dest.join("package.json"), manifest.to_string()).unwrap();
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("lib/index.js")).unwrap(),
+            SOURCE,
+            "{manifest}"
+        );
+        assert!(dir.join("README.md").is_file(), "{manifest}");
+    }
+}

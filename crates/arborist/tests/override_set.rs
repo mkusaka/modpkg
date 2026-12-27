@@ -171,6 +171,8 @@ fn empty_or_omitted_rule_is_wildcard() {
 fn conflicts_require_disjoint_ranges_for_the_same_key() {
     for (left, right, want) in [
         ("^4", "^4.17", false),
+        ("^4.0.0", "4.17.0", false),
+        ("1.x", "4.x", true),
         ("4.17.21", "4.17.21", false),
         ("4", "5", true),
         ("$ref1", "$ref2", false),
@@ -227,4 +229,24 @@ fn unresolved_reference_is_an_override_error() {
     .unwrap_err();
     assert_eq!(err.code, "EOVERRIDE");
     assert_eq!(err.message, "Unable to resolve reference $missing");
+}
+
+#[test]
+fn distinct_packages_do_not_conflict() {
+    for (left, right, version) in [
+        ("foo", "bar", "1.0.0"),
+        (
+            "@vaadin/react-components",
+            "@vaadin/react-components-pro",
+            "24.9.2",
+        ),
+    ] {
+        let rules = OverrideSet::new(&json!({"a":{(left):version},"b":{(right):version}})).unwrap();
+        let children = &rules.rule(0).children;
+        assert!(!rules.have_conflicting_rules(children["a"], children["b"]));
+        assert_eq!(
+            rules.find_specific_override_set(children["a"], children["b"]),
+            Some(0)
+        );
+    }
 }

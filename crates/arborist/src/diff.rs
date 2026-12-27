@@ -220,6 +220,32 @@ fn collect_omissions(
     Ok(true)
 }
 
+// Resolve the usual CommonJS entry points lexically. Never probe an
+// arbitrary path from package.json outside the staged package.
+fn omits_entry(staged: &Path, omitted: &[std::path::PathBuf], entry: &str) -> bool {
+    let base = staged.join(entry);
+    let missing = |candidate: &Path| omitted.iter().any(|p| candidate.starts_with(p));
+    if missing(&base) {
+        return true;
+    }
+    ["js", "json", "node"].iter().any(|ext| {
+        let mut file = base.as_os_str().to_owned();
+        file.push(format!(".{ext}"));
+        missing(Path::new(&file)) || missing(&base.join(format!("index.{ext}")))
+    })
+}
+
+fn omits_export(staged: &Path, omitted: &[std::path::PathBuf], exports: &Value) -> bool {
+    match exports {
+        Value::String(entry) => omitted.iter().any(|p| staged.join(entry).starts_with(p)),
+        Value::Array(entries) => entries.iter().any(|e| omits_export(staged, omitted, e)),
+        Value::Object(entries) => entries
+            .iter()
+            .any(|(key, e)| key != "types" && omits_export(staged, omitted, e)),
+        _ => false,
+    }
+}
+
 pub(crate) fn retain_payload(
     root: &Path,
     location: &str,
@@ -242,13 +268,15 @@ pub(crate) fn retain_payload(
     }
     // Missing bin links mean CHANGE in npm diff.js. Regenerate executable
     // packages rather than risk preserving a missing command or its source.
-    if !bins(manifest).is_empty() {
+    if !bins(manifest).is_empty() || manifest["directories"]["bin"].is_string() {
         return Ok(());
     }
     let mut omitted = Vec::new();
     if collect_omissions(&current, staged, &mut omitted).unwrap_or(false) {
-        let main = staged.join(manifest["main"].as_str().unwrap_or("index.js"));
-        if omitted.iter().any(|p| main.starts_with(p)) {
+        let main = manifest["main"].as_str().unwrap_or("index");
+        if omits_entry(staged, &omitted, main)
+            || omits_export(staged, &omitted, &manifest["exports"])
+        {
             return Ok(());
         }
         for path in omitted {

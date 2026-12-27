@@ -29,27 +29,30 @@ impl InstallScripts {
         if let Some(url) = &self.resolved {
             return is_script_allowed(policy, url, self.version.is_some());
         }
-        // No resolved URL means the incoming edge can identify only a name.
-        // Unknown versions must not turn an exact deny into an approval.
-        let mut result = None;
-        for (key, value) in policy.as_object()? {
-            let Ok(entry) = npa(key, Path::new(".")) else {
-                continue;
-            };
-            if entry.name.as_deref() != Some(&self.name)
-                || !matches!(entry.kind, Kind::Range | Kind::Version)
-            {
-                continue;
-            }
-            if value == false {
-                return Some(false);
-            }
-            if value == true && entry.fetch_spec.as_deref() == Some("*") {
-                result = Some(true);
-            }
-        }
-        result
+        omitted_decision(policy, &self.name)
     }
+}
+
+pub(crate) fn omitted_decision(policy: &Value, name: &str) -> Option<bool> {
+    // No resolved URL means the incoming edge can identify only a name.
+    // Unknown versions must not turn an exact deny into an approval.
+    let mut result = None;
+    for (key, value) in policy.as_object()? {
+        let Ok(entry) = npa(key, Path::new(".")) else {
+            continue;
+        };
+        if entry.name.as_deref() != Some(name) || !matches!(entry.kind, Kind::Range | Kind::Version)
+        {
+            continue;
+        }
+        if value == false {
+            return Some(false);
+        }
+        if value == true && entry.fetch_spec.as_deref() == Some("*") {
+            result = Some(true);
+        }
+    }
+    result
 }
 
 impl Arborist {

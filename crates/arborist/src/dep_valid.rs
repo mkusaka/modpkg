@@ -101,6 +101,47 @@ impl Node {
     }
 }
 impl Tree {
+    // A resolved SHA cannot tell us which branch or tag was originally
+    // requested. Compare the requesting node's recorded git committish.
+    pub(crate) fn changed_git_ref(&self, edge: &Edge, target: &Node) -> bool {
+        if !target.locked_git {
+            return false;
+        }
+        let Some(old) = self
+            .original
+            .as_ref()
+            .and_then(|lock| lock.packages.get(&edge.from))
+        else {
+            return false;
+        };
+        let Some(previous) = [
+            "dependencies",
+            "optionalDependencies",
+            "devDependencies",
+            "peerDependencies",
+        ]
+        .iter()
+        .find_map(|section| old[section][&edge.name].as_str().filter(|s| !s.is_empty())) else {
+            return false;
+        };
+        if previous == edge.spec {
+            return false;
+        }
+        let parse = |s: &str| {
+            resolve(Some(&edge.name), s, Path::new("."))
+                .ok()
+                .filter(|v| v.kind == Kind::Git)
+        };
+        let (Some(before), Some(after)) = (parse(previous), parse(&edge.spec)) else {
+            return false;
+        };
+        let requested = after.git_committish.as_deref().unwrap_or_default();
+        after.git_range.is_none()
+            && !((40..=64).contains(&requested.len())
+                && requested.bytes().all(|c| c.is_ascii_hexdigit()))
+            && before.git_committish.as_deref().unwrap_or_default() != requested
+    }
+
     pub fn edge_valid(&self, edge: &Edge) -> bool {
         let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
             return edge.optional();
@@ -108,6 +149,9 @@ impl Tree {
         let Some(source) = self.inventory.get(&edge.from) else {
             return false;
         };
+        if self.changed_git_ref(edge, target) {
+            return false;
+        }
         if edge.peer()
             && !source.is_top()
             && target.location == format!("{}/node_modules/{}", source.location, edge.name)
