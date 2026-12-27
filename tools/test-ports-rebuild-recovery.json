@@ -1,0 +1,4 @@
+[
+  ["arborist","test/arborist/rebuild.js",1226,"late strict rollback reports a failure to remove a newly created link","src/arborist/workspace_modules/rollback.rs::strict_rollback_fails_to_remove_a_new_link"],
+  ["arborist","test/arborist/rebuild.js",1643,"late strict rollback reports every path it could not restore","src/arborist/workspace_modules/rollback.rs::strict_rollback_collects_each_denied_restore"]
+]

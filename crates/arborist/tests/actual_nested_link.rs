@@ -37,7 +37,9 @@ fn nested_parent_link_reuses_the_physical_target() {
     let denied = arb.load_actual_with_external_packages(&base, &locations[..3]);
     assert_eq!(denied.unwrap_err().code, "EINVALIDLOCATION");
 
-    let tree = arb.load_actual_with_external_packages(&base, &locations).unwrap();
+    let tree = arb
+        .load_actual_with_external_packages(&base, &locations)
+        .unwrap();
     let expected = fixture["expected"].as_object().unwrap();
     let flags = tree.calc_dep_flags(Flags::default());
     assert_eq!(tree.inventory.iter().len(), expected.len());
@@ -47,8 +49,16 @@ fn nested_parent_link_reuses_the_physical_target() {
         assert_eq!(flags[location.as_str()], Flags::default(), "{location}");
         assert_eq!(node.name, snapshot["name"], "{location}");
         assert_eq!(node.package_name(), snapshot["packageName"], "{location}");
-        assert_eq!(node.target.as_deref(), snapshot["target"].as_str(), "{location}");
-        assert_eq!(node.version.as_deref(), snapshot["version"].as_str(), "{location}");
+        assert_eq!(
+            node.target.as_deref(),
+            snapshot["target"].as_str(),
+            "{location}"
+        );
+        assert_eq!(
+            node.version.as_deref(),
+            snapshot["version"].as_str(),
+            "{location}"
+        );
         assert_eq!(json!(node.edges_in), snapshot["incoming"], "{location}");
         let mut edges = json!({});
         for (name, edge) in &node.edges_out {

@@ -63,7 +63,9 @@ pub fn run_script_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptResult
         return Ok(ScriptResult::default());
     };
     let shims = node_gyp_shims(opts)?;
-    let bin = shims.as_ref().map(|dir| dir.path().join("bin/node-gyp-bin"));
+    let bin = shims
+        .as_ref()
+        .map(|dir| dir.path().join("bin/node-gyp-bin"));
     let mut command = prepare(opts, pkg, cmd, bin.as_deref())?;
     let (status, stdout, stderr) = if opts.inherit {
         #[cfg(unix)]

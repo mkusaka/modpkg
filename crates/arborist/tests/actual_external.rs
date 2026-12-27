@@ -36,14 +36,24 @@ fn actual_external_link_graphs() {
         }
         let arb = Arborist::new(base.join("root"));
         let allowed: Vec<_> = allowed.iter().map(String::as_str).collect();
-        let tree = arb.load_actual_with_external_packages(base, &allowed).unwrap();
+        let tree = arb
+            .load_actual_with_external_packages(base, &allowed)
+            .unwrap();
         let flags = tree.calc_dep_flags(Flags::default());
         assert_eq!(tree.inventory.iter().len(), packages.len() + links.len());
         for (location, expected) in case["expected"].as_object().unwrap() {
             let context = format!("{fixture}/root/{location}");
             let node = tree.inventory.get(location).unwrap();
-            assert_eq!(node.target.as_deref(), expected["target"].as_str(), "{context}");
-            assert_eq!(node.version.as_deref(), expected["version"].as_str(), "{context}");
+            assert_eq!(
+                node.target.as_deref(),
+                expected["target"].as_str(),
+                "{context}"
+            );
+            assert_eq!(
+                node.version.as_deref(),
+                expected["version"].as_str(),
+                "{context}"
+            );
             assert_eq!(json!(node.edges_in), expected["incoming"], "{context}");
             assert!(node.errors.is_empty(), "{context}");
             assert_eq!(flags[location.as_str()], Flags::default(), "{context}");
@@ -64,7 +74,9 @@ fn actual_external_link_graphs() {
             assert_eq!(flags[location.as_str()], Flags::default());
             for edge in node.edges_out.values() {
                 let child = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
-                assert!(child.edges_in.contains(&(location.clone(), edge.name.clone())));
+                assert!(child
+                    .edges_in
+                    .contains(&(location.clone(), edge.name.clone())));
             }
         }
     }
@@ -76,7 +88,11 @@ fn external_inspection_is_explicit_and_never_uses_the_consumers_provider() {
     let base = tmp.path();
     let root = base.join("root");
     write(base, "root", &json!({"dependencies":{"a":"*"}}));
-    write(base, "root/node_modules/b", &json!({"name":"b","version":"1.0.0"}));
+    write(
+        base,
+        "root/node_modules/b",
+        &json!({"name":"b","version":"1.0.0"}),
+    );
     write(base, "a", &json!({"name":"a","dependencies":{"b":"*"}}));
     symlink("../../a", root.join("node_modules/a")).unwrap();
     let arb = Arborist::new(&root);
@@ -88,8 +104,17 @@ fn external_inspection_is_explicit_and_never_uses_the_consumers_provider() {
     ] {
         assert_eq!(result.unwrap_err().code, "EINVALIDLOCATION");
     }
-    let tree = arb.load_actual_with_external_packages(base, &["../a"]).unwrap();
-    assert!(tree.inventory.get("../a").unwrap().edges_out["b"].to.is_none());
-    assert!(tree.inventory.get("node_modules/b").unwrap().edges_in.is_empty());
+    let tree = arb
+        .load_actual_with_external_packages(base, &["../a"])
+        .unwrap();
+    assert!(tree.inventory.get("../a").unwrap().edges_out["b"]
+        .to
+        .is_none());
+    assert!(tree
+        .inventory
+        .get("node_modules/b")
+        .unwrap()
+        .edges_in
+        .is_empty());
     assert_eq!(arb.load_actual().unwrap_err().code, "EINVALIDLOCATION");
 }

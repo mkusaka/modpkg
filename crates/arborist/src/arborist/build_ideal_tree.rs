@@ -183,7 +183,10 @@ impl Arborist {
         // npm uses the project folder name only in the outer lock header.
         // A caller replaying an in-memory lock without a local project
         // should not acquire the process working directory as its name.
-        if root_node.name.is_empty()
+        // Preview real projects with the directory name indexed as name
+        // and the manifest name indexed separately as packageName.
+        let project_preview = extract.is_none() && self.path.join("package.json").is_file();
+        if (root_node.name.is_empty() || project_preview)
             && (lock.is_none_or(|tree| tree.original.is_none())
                 || self.path.join("package.json").is_file())
         {

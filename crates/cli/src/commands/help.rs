@@ -320,6 +320,13 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+pub fn subcommand_usage(name: &str, action: &str) -> Result<(), String> {
+    let text = reference::subcommand_usage(name, action)?;
+    println!("{text}");
+    println!("\nnpm reference options are shown above. Native support is partial.");
+    Ok(())
+}
+
 /// --usage always renders the pinned command definition in the terminal.
 /// The shorter native help and installed manuals remain available via help.
 pub fn command_usage(name: &str) -> Result<(), String> {

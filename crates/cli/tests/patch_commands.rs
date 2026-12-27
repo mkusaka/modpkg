@@ -493,9 +493,15 @@ fn previous_patch_bytes() {
         .map(|path| fs::read(root.join(path)).unwrap())
     };
     let args = ["patch", "commit", "edit", "--strict-allow-scripts"];
-    // An unrelated existing file is never an authorized replacement.
+    // A custom output directory does not imply consent to replace its contents.
+    fs::create_dir(root.join("custom")).unwrap();
+    let custom = root.join("custom/foo@1.0.0.patch");
+    fs::write(&custom, "unrelated").unwrap();
+    let mut custom_args = args.to_vec();
+    custom_args.push("--patches-dir=custom");
     let before = files();
-    let out = run(root, &args, false);
+    let out = run(root, &custom_args, false);
+    assert_eq!(fs::read(&custom).unwrap(), b"unrelated");
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("EEXIST"),
         "{out:?}"
@@ -525,6 +531,15 @@ fn previous_patch_bytes() {
 // without a previous installation. The archive alone reveals the gyp hook.
 #[test]
 fn late_strict_new_patch_without_installed_tree() {
+    strict_commit(None);
+}
+
+#[test]
+fn late_strict_overwritten_patch_without_installed_tree() {
+    strict_commit(Some(b"previous patch bytes\n"));
+}
+
+fn strict_commit(previous: Option<&[u8]>) {
     let d = registry_fixture(true);
     let root = d.path();
     let manifest = root.join("package.json");
@@ -560,6 +575,10 @@ fn late_strict_new_patch_without_installed_tree() {
     fs::write(&edit, contents).unwrap();
     assert!(root.join("edit/binding.gyp").is_file());
     assert!(!root.join("node_modules/foo").exists());
+    if let Some(bytes) = previous {
+        fs::create_dir_all(root.join("patches")).unwrap();
+        fs::write(root.join(PATCH), bytes).unwrap();
+    }
     let out = run(
         root,
         &["patch", "commit", "edit", "--strict-allow-scripts"],
@@ -572,6 +591,9 @@ fn late_strict_new_patch_without_installed_tree() {
     assert_eq!(fs::read(&manifest).unwrap(), original.as_bytes());
     assert_eq!(fs::read(&lock).unwrap(), locked.as_bytes());
     assert_eq!(fs::read(&edit).unwrap(), contents.as_slice());
-    assert!(!root.join(PATCH).exists());
+    match previous {
+        Some(bytes) => assert_eq!(fs::read(root.join(PATCH)).unwrap(), bytes),
+        None => assert!(!root.join(PATCH).exists()),
+    }
     assert!(!root.join("node_modules/foo").exists());
 }

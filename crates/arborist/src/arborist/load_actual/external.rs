@@ -90,7 +90,10 @@ impl Arborist {
         let root = self.path.canonicalize().map_err(io_error)?;
         let boundary = boundary.canonicalize().map_err(io_error)?;
         if !root.starts_with(&boundary) || boundary.parent().is_none() {
-            return Err(Error::new("EINVALIDLOCATION", boundary.display().to_string()));
+            return Err(Error::new(
+                "EINVALIDLOCATION",
+                boundary.display().to_string(),
+            ));
         }
         let mut approved = HashMap::new();
         for &location in locations {
@@ -125,7 +128,8 @@ impl Arborist {
             }
             if path.is_symlink() {
                 let actual = path.canonicalize().map_err(io_error)?;
-                let link = LinkPolicy::Inspect(&approved).external_link(&root, &location, &actual)?;
+                let link =
+                    LinkPolicy::Inspect(&approved).external_link(&root, &location, &actual)?;
                 if let Some(target) = &link.target {
                     pending.push(target.clone());
                 }

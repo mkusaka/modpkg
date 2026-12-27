@@ -600,10 +600,10 @@ fn late_empty_directory_cannot_be_replaced() {
     struct Occupy(usize);
     impl super::Publication for Occupy {
         fn rename(&mut self, source: &Path, target: &Path) -> std::io::Result<()> {
-            self.0 -= 1;
-            if self.0 == 0 {
+            if self.0 == 1 {
                 fs::create_dir(target)?;
             }
+            self.0 = self.0.saturating_sub(1);
             super::rename_directory(source, target)
         }
     }
@@ -634,5 +634,92 @@ fn late_empty_directory_cannot_be_replaced() {
         if step > 1 {
             assert_eq!(err.code, "EREIFYROLLBACK", "step {step}");
         }
+    }
+}
+
+// npm/cli workspaces/arborist/test/arborist/rebuild.js:1226,1643 (ISC).
+// Publication swaps each node_modules directory as a unit, so inject
+// failures at precisely those rename boundaries rather than unlinking
+// children of a still-usable installation.
+struct DeniedRecovery {
+    remove: bool,
+}
+
+impl super::Publication for DeniedRecovery {
+    fn rename(&mut self, source: &Path, target: &Path) -> std::io::Result<()> {
+        let owner = target.parent().unwrap();
+        let denied = |message: &'static str| {
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, message)
+        };
+        if self.remove && source.join("dep").is_symlink() && owner.ends_with("stage") {
+            return Err(denied("cannot remove link"));
+        }
+        if !self.remove && source == backup(owner) && (owner.ends_with("a") || owner.ends_with("b")) {
+            return Err(denied("cannot restore"));
+        }
+        super::rename_directory(source, target)
+    }
+}
+
+#[test]
+fn strict_rollback_fails_to_remove_a_new_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let stage = root.join("stage");
+    fs::create_dir_all(stage.join("node_modules")).unwrap();
+    fs::create_dir(root.join("dep")).unwrap();
+    symlink(&root.join("dep"), &stage.join("node_modules/dep"));
+    let mut ops = DeniedRecovery { remove: true };
+    let err = super::publish_with(&root, &stage, &BTreeSet::new(), rejected, &mut ops)
+        .unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    let detail = err.rollback.as_ref().unwrap();
+    assert_eq!(detail.cause.code, "ESTRICTALLOWSCRIPTS");
+    let source = std::error::Error::source(&err).unwrap();
+    assert_eq!(source.to_string(), detail.cause.to_string());
+    assert_eq!(detail.errors.len(), 1);
+    let failed = &detail.errors[0];
+    assert_eq!(failed.cause.code, "EACCES");
+    assert_eq!(failed.cause.message, "cannot remove link");
+    assert_eq!(failed.path, root.join("node_modules"));
+    assert_eq!(failed.backup, None);
+    assert!(failed.path.join("dep").is_symlink());
+    assert!(err.message.starts_with(&format!(
+        "Failed to restore the previous installation:\n  Failed to remove {}: cannot remove link\n",
+        failed.path.display()
+    )));
+}
+
+#[test]
+fn strict_rollback_collects_each_denied_restore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let stage = root.join("stage");
+    let members = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+    for name in ["", "a", "b"] {
+        populate(&root.join(name), "old");
+        populate(&stage.join(name), "new");
+    }
+    let mut ops = DeniedRecovery { remove: false };
+    let err = super::publish_with(&root, &stage, &members, rejected, &mut ops).unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    let detail = err.rollback.as_ref().unwrap();
+    assert_eq!(detail.cause.code, "ESTRICTALLOWSCRIPTS");
+    assert_eq!(detail.errors.len(), 2);
+    assert!(root.join("node_modules/old").is_file());
+    for name in ["a", "b"] {
+        let member = root.join(name);
+        let path = member.join("node_modules");
+        let failed = detail.errors.iter().find(|e| e.path == path).unwrap();
+        assert_eq!(failed.cause.code, "EACCES");
+        assert_eq!(failed.cause.message, "cannot restore");
+        let retired = backup(&member);
+        assert_eq!(failed.backup.as_ref(), Some(&retired));
+        assert!(retired.join("old").is_file());
+        assert!(err.message.contains(&format!(
+            "Failed to restore {} from {}: cannot restore",
+            path.display(),
+            retired.display()
+        )));
     }
 }

@@ -928,7 +928,9 @@ impl Arborist {
                     && global.is_none()
                     && selection.workspaces.is_none()
                     && !selection.handle_optional
-                    && (self.allow_all_scripts || options.ignore_scripts || options.strict_allow_scripts) =>
+                    && (self.allow_all_scripts
+                        || options.ignore_scripts
+                        || options.strict_allow_scripts) =>
             {
                 sibling::scan(self, &root).ok_or(error)?
             }

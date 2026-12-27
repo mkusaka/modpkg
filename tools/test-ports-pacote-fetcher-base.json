@@ -1,0 +1,4 @@
+[
+  ["pacote","test/fetcher.js",485,"various projectiles","tests/fetcher_base.rs::various_projectiles"],
+  ["pacote","test/bin.js",30,"running bin runs main file","tests/fetcher_base.rs::running_bin_runs_main_file"]
+]

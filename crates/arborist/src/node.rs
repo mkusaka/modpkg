@@ -5,6 +5,7 @@ mod graph;
 mod move_parent;
 mod replace;
 pub mod tree_check;
+pub mod virtual_parent;
 use crate::{Edge, EdgeType, Error};
 use indexmap::IndexMap;
 use serde_json::Value;

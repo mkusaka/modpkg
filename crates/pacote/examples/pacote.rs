@@ -6,7 +6,7 @@ use std::{
     process::ExitCode,
 };
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let home = env::var("HOME")
         .or_else(|_| env::var("USERPROFILE"))

@@ -1,0 +1,3 @@
+[
+  ["pacote", "test/git.js", 738, "handle it when prepared git deps depend on each other", "tests/git.rs::cyclic_git_preparation_stops_at_reentry"]
+]

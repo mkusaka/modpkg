@@ -183,7 +183,21 @@ fn select_manifest(
         .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
         .ok_or_else(|| format!("Invalid package manifest: no `dist.tarball` field ({name})"))?
         .to_string();
-    selected["integrity"] = archive_integrity(dist, archive_pin)?.into();
+    // An unsigned archive may predate registry digests. Only a standalone
+    // fetcher may compute one on first extraction. Install planning, lock
+    // consumers and signature checks still require independent metadata.
+    if !require_archive
+        && dist.get("integrity").is_none()
+        && dist.get("shasum").is_none()
+        && dist.get("signatures").is_none()
+        && dist.get("attestations").is_none()
+    {
+        for field in ["integrity", "_integrity"] {
+            selected.as_object_mut().unwrap().shift_remove(field);
+        }
+    } else {
+        selected["integrity"] = archive_integrity(dist, archive_pin)?.into();
+    }
     selected["resolved"] = resolved.into();
     Ok(selected)
 }
@@ -410,7 +424,10 @@ impl<'a> RegistryFetcher<'a> {
             &self.spec,
             &self.options,
             &mut self.mismatch,
-            require_archive || self.expected.is_some(),
+            require_archive
+                || self.expected.is_some()
+                || self.verification_keys.is_some()
+                || self.attestation_policy.is_some(),
             // Verification requires the publisher's own signed metadata.
             if self.verification_keys.is_none() && self.attestation_policy.is_none() {
                 self.expected.as_ref()
@@ -490,9 +507,17 @@ impl<'a> RegistryFetcher<'a> {
     }
     pub fn tarball(&mut self) -> Result<Vec<u8>, String> {
         let original = self.resolve()?.to_owned();
-        let dist = &self.package.as_ref().unwrap()["dist"];
-        let sri = archive_integrity(dist, self.expected.as_ref())?;
         let registry = self.config.registry_for(&self.name);
+        let package = self.package.as_ref().unwrap();
+        if package.get("integrity").is_none() && self.expected.is_none() {
+            let mode = self.config.get("replace-registry-host").unwrap_or("npmjs");
+            let url = super::remote::registry_resolved(&original, registry, mode)
+                .filter(|url| modpkg_npm_registry_fetch::in_registry(registry, url))
+                .ok_or("EALLOWREMOTE: unpinned archive outside selected registry")?;
+            return modpkg_npm_registry_fetch::get_with_config(&url, self.config)
+                .map_err(|e| e.to_string());
+        }
+        let sri = archive_integrity(&package["dist"], self.expected.as_ref())?;
         let data = super::remote::registry_archive(self.config, registry, &original, &sri)
             .map_err(|e| e.to_string())?;
         // A stronger algorithm supplied by a registry must not override a
@@ -506,16 +531,29 @@ impl<'a> RegistryFetcher<'a> {
     pub fn extract(&mut self, dest: &Path) -> Result<Value, String> {
         let data = self.tarball()?;
         let package = self.package.as_ref().unwrap();
-        let mut all =
-            Integrity::parse(package["integrity"].as_str().unwrap()).map_err(|e| e.to_string())?;
-        if all.preferred().algorithm != "sha512" {
-            let strong = modpkg_ssri::from_data(&data, "sha512").map_err(|e| e.to_string())?;
-            all.merge(&Integrity::parse(&strong.to_string()).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-        }
+        let mut all = package["integrity"]
+            .as_str()
+            .map(Integrity::parse)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let integrity = match all.as_mut() {
+            Some(pin) if pin.preferred().algorithm == "sha512" => pin.to_string(),
+            pin => {
+                let strong = modpkg_ssri::from_data(&data, "sha512")
+                    .map_err(|e| e.to_string())?
+                    .to_string();
+                if let Some(pin) = pin {
+                    pin.merge(&Integrity::parse(&strong).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                    pin.to_string()
+                } else {
+                    strong
+                }
+            }
+        };
         super::extract(&data, dest).map_err(|e| e.to_string())?;
         Ok(
-            serde_json::json!({"resolved":package["resolved"],"integrity":all.to_string(),"from":format!("{}@{}",self.name,self.spec)}),
+            serde_json::json!({"resolved":package["resolved"],"integrity":integrity,"from":format!("{}@{}",self.name,self.spec)}),
         )
     }
 }

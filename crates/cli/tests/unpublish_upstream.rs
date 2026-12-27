@@ -403,3 +403,108 @@ fn conflicting_publish_registry_is_preview_only() {
     }
     assert_eq!(fs::read(dir.join("package.json")).unwrap(), original);
 }
+
+// test/lib/commands/unpublish.js:424,459,489,519. The npm CLI combines
+// publishConfig with scoped npmrc keys before picking a registry. Distinct
+// path prefixes expose incorrect selection without contacting another host.
+#[test]
+fn scoped_publish_config_and_explicit_registry_precedence() {
+    const SCOPED: &str = "@npm/test-package";
+    for (project_scope, manifest_scope, explicit, named, expected) in [
+        (true, false, false, false, "project-scope"),
+        (true, true, false, true, "manifest-scope"),
+        (true, false, true, true, "project-scope"),
+        (false, true, true, false, "manifest-scope"),
+        (false, false, true, false, "cli"),
+        (false, false, false, true, "manifest"),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        let mut settings = json!({"registry":format!("{origin}/manifest/")});
+        if manifest_scope {
+            settings["@npm:registry"] = format!("{origin}/manifest-scope/").into();
+        }
+        write(
+            dir,
+            json!({"name":SCOPED,"version":"1.0.0","publishConfig":settings}),
+        );
+        if project_scope {
+            fs::write(
+                dir.join(".npmrc"),
+                format!("@npm:registry={origin}/project-scope/\n"),
+            )
+            .unwrap();
+        }
+        let mut command = isolated_command(dir);
+        command
+            .env("HOME", dir)
+            .env("USERPROFILE", dir)
+            .env("NO_PROXY", "*")
+            .env("npm_config_registry", format!("{origin}/default/"))
+            .args(["unpublish", "--dry-run", "--force", "--fetch-retries=0"])
+            .arg("--fetch-timeout=2000");
+        if explicit {
+            command.arg(format!("--registry={origin}/cli/"));
+        }
+        if named {
+            command.arg(SCOPED);
+        }
+        let replies = vec![("200 OK", single(SCOPED, "1.0.0"))];
+        let worker = registry::serve(server, replies);
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{expected} {out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "- @npm/test-package\n");
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].0,
+            format!("GET /{expected}/@npm%2ftest-package?write=true")
+        );
+    }
+}
+
+#[test]
+fn scoped_changes_require_the_preview_destination() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", server.local_addr().unwrap());
+    let name = "@npm/test-package";
+    write(dir, json!({"name":PKG,"version":"1.0.0"}));
+    fs::write(
+        dir.join(".npmrc"),
+        format!("@npm:registry={origin}/selected/\n"),
+    )
+    .unwrap();
+    let run = |registry: &str| {
+        isolated_command(dir)
+            .env("HOME", dir)
+            .env("USERPROFILE", dir)
+            .env("NO_PROXY", "*")
+            .args(["unpublish", name, "--force", "--fetch-retries=0"])
+            .arg("--fetch-timeout=2000")
+            .arg(format!("--registry={origin}/{registry}"))
+            .output()
+            .unwrap()
+    };
+    let rejected = run("different");
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("EREGISTRY"));
+    server.set_nonblocking(true).unwrap();
+    assert_eq!(
+        server.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
+    let replies = vec![("200 OK", single(name, "1.0.0")), ("200 OK", json!({}))];
+    let worker = registry::serve(server, replies);
+    let out = run("selected");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "- @npm/test-package\n");
+    let requests = worker.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, "GET /selected/@npm%2ftest-package?write=true");
+    assert_eq!(requests[1].0, "DELETE /selected/@npm%2ftest-package/-rev/1-old");
+}

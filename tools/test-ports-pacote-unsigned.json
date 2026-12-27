@@ -1,0 +1,3 @@
+[
+  ["pacote", "test/registry.js", 1525, "a manifest that lacks integrity", "tests/registry.rs::compute_missing_archive_digest"]
+]

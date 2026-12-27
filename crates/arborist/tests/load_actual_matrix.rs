@@ -114,7 +114,7 @@ fn linked_project_roots() {
         #[cfg(unix)]
         link(base, path, target);
         #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(target, base.join(path)).unwrap();
+        std::os::windows::fs::symlink_dir(target.replace('/', "\\"), base.join(path)).unwrap();
     }
     for path in ["linkedroot", "deeproot/root"] {
         let alias = base.join(path);

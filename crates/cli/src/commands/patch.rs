@@ -463,7 +463,19 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
     if !map.is_object() {
         return Err("Expected a patchedDependencies object".into());
     }
-    let original = write::previous(&path, map[&key] == path, fs::read(&file))?;
+    // npm patch commit owns the generated default filename even when
+    // a previous patch is not yet registered. Keep custom destinations
+    // opt-in and never replace a file registered to another selector.
+    let entries = map.as_object().unwrap();
+    let shared = entries.iter().any(|(selector, value)| {
+        selector != &key
+            && value
+                .as_str()
+                .is_some_and(|p| patch_path(p).as_ref() == Ok(&file))
+    });
+    let replace = !shared
+        && (map[&key] == path || (patches == "patches" && !entries.contains_key(&key)));
+    let original = write::previous(&path, replace, fs::read(&file))?;
     map[&key] = Value::String(path.clone());
     let orphan = update::remove_old(map.as_object_mut().unwrap(), marker.as_deref(), &key)?;
     fs::create_dir_all(file.parent().unwrap()).map_err(msg)?;

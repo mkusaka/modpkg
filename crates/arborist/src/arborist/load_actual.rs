@@ -1,9 +1,9 @@
 //! Filesystem traversal for lib/arborist/load-actual.js.
 mod external;
-use external::LinkPolicy;
 use crate::consistent_resolve::consistent_resolve;
 use crate::package_extensions::PackageExtensions;
 use crate::{shrinkwrap::InstallReference, Arborist, Error, Inventory, Node, Tree};
+use external::LinkPolicy;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},

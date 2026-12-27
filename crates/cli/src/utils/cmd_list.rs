@@ -248,6 +248,24 @@ fn takes_value(arg: &str) -> bool {
         )
 }
 
+// The subcommand is the first positional argument, including when a
+// global option precedes it. Never consume the value as a command name.
+pub fn stage_action(args: &[String]) -> Option<&str> {
+    let mut it = args.iter().map(String::as_str);
+    while let Some(arg) = it.next() {
+        if arg == "--" {
+            return it.next();
+        }
+        if !arg.starts_with('-') {
+            return Some(arg);
+        }
+        if takes_value(arg) || matches!(arg, "--access" | "--prefix") {
+            it.next();
+        }
+    }
+    None
+}
+
 pub enum Usage {
     Help,
     Reference,

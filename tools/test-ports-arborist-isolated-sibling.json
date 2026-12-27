@@ -1,0 +1,4 @@
+[
+  ["arborist","test/isolated-mode.js",1645,"npm link (external file: dep) with linked strategy","tests/isolated_sibling.rs::npm_link_external_file"],
+  ["arborist","test/isolated-mode.js",1743,"workspace file: dependency on a package outside the repo root with linked strategy","tests/isolated_sibling.rs::workspace_external_file"]
+]

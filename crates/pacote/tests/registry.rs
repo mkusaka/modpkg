@@ -748,8 +748,56 @@ fn identity_is_required_without_signature_verification() {
     f.server.join().unwrap();
 }
 
-// pacote/test/registry.js:1525 shares the packument across instances.
-// Missing registry digests still prevent extraction, even on a cache hit.
+// pacote/test/registry.js:1525. Use the original abbrev archive, whose
+// digest is absent from the registry document and computed during extraction.
+#[test]
+fn compute_missing_archive_digest() {
+    let name = "no-integrity";
+    let f = fixture(name, "1.2.3", ABBREV, true, &[], |pack| {
+        let record = &mut pack["versions"]["1.2.3"];
+        let dist = &mut record["dist"];
+        dist.as_object_mut().unwrap().shift_remove("integrity");
+        dist.as_object_mut().unwrap().shift_remove("signatures");
+        record["_integrity"] = ZERO.into();
+        record["integrity"] = ZERO.into();
+    });
+    let cache = modpkg_pacote::registry::PackumentCache::new(&f.config);
+    let mut first = cache.fetcher(name, "*", None).unwrap();
+    let package = first.manifest().unwrap();
+    assert!(package.get("_integrity").is_none());
+    assert!(package.get("integrity").is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let result = first.extract(dir.path()).unwrap();
+    assert_eq!(
+        result,
+        json!({
+            "resolved":f.resolved,
+            "integrity":"sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+            "from":"no-integrity@*"
+        })
+    );
+    assert!(dir.path().join("package.json").is_file());
+    f.server.join().unwrap();
+    let mut second = cache.fetcher(name, "*", None).unwrap();
+    assert!(std::ptr::eq(
+        first.packument().unwrap(),
+        second.packument().unwrap()
+    ));
+    assert!(second.manifest().unwrap().get("_integrity").is_none());
+}
+
+#[test]
+fn no_unpinned_archive_from_another_origin() {
+    let f = fixture("a", "1.0.0", ABBREV, false, &[], |pack| {
+        pack["versions"]["1.0.0"]["dist"] = json!({"tarball":"https://other.invalid/a.tgz"});
+    });
+    let mut source = RegistryFetcher::new(&f.config, "a", "*", None).unwrap();
+    let error = source.tarball().unwrap_err();
+    assert!(error.starts_with("EALLOWREMOTE:"), "{error}");
+    f.server.join().unwrap();
+}
+
+// A document with registry signatures still requires publisher integrity.
 #[test]
 fn missing_digest_is_rejected_before_unpacking_cached_metadata() {
     let name = "no-integrity";
@@ -771,8 +819,7 @@ fn missing_digest_is_rejected_before_unpacking_cached_metadata() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
-// Unlike pacote/test/registry.js:1525, extraction requires an independent
-// SHA-512 lock pin when a registry has neither integrity nor shasum.
+// A caller-supplied lock pin must be checked even without a registry digest.
 #[test]
 fn missing_registry_digest_uses_an_independent_lock_pin() {
     let name = "no-integrity";
@@ -794,10 +841,7 @@ fn missing_registry_digest_uses_an_independent_lock_pin() {
             pinned.packument().unwrap(),
             unpinned.packument().unwrap()
         ));
-        assert_eq!(
-            unpinned.manifest().unwrap_err(),
-            "EINTEGRITY: missing package digest"
-        );
+        assert!(unpinned.manifest().unwrap().get("_integrity").is_none());
         let dest = tempfile::tempdir().unwrap();
         let result = pinned.extract(dest.path());
         if valid {

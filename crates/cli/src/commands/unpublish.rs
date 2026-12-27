@@ -3,6 +3,39 @@ use modpkg_npm_package_arg::{Kind, npa, resolve};
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
 
+// npm flattens matching publishConfig entries over project settings but
+// never over a CLI flag for the same key. A scope-specific registry is a
+// different key from the generic --registry, and takes precedence over it.
+fn selected_registry<'a>(
+    name: &str,
+    manifest: &'a Value,
+    cfg: &'a modpkg_config::Config,
+) -> Result<&'a str, String> {
+    let settings = (manifest["name"] == name).then(|| &manifest["publishConfig"]);
+    let setting = |key: &str| -> Result<Option<&'a str>, String> {
+        if cfg.source(key) != Some(modpkg_config::Source::Cli)
+            && let Some(value) = settings.and_then(|data| data.get(key))
+        {
+            return value
+                .as_str()
+                .map(Some)
+                .ok_or_else(|| "EREGISTRY: invalid publishConfig registry".into());
+        }
+        Ok(cfg.get(key))
+    };
+    let scope = name
+        .strip_prefix('@')
+        .and_then(|s| s.split_once('/'))
+        .map(|(scope, _)| scope)
+        .or_else(|| cfg.get("scope").map(|s| s.trim_start_matches('@')));
+    if let Some(scope) = scope
+        && let Some(registry) = setting(&format!("@{scope}:registry"))?
+    {
+        return Ok(registry);
+    }
+    Ok(setting("registry")?.unwrap_or_else(|| cfg.registry_for(name)))
+}
+
 pub fn unpublish(args: &[String]) -> Result<(), String> {
     let selection = super::workspaces::select(args)?;
     let mut force = false;
@@ -133,15 +166,7 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
                 diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
             }
         }
-        let registry = if manifest["name"] == name
-            && cfg.source("registry") != Some(modpkg_config::Source::Cli)
-        {
-            manifest["publishConfig"]["registry"]
-                .as_str()
-                .unwrap_or_else(|| cfg.registry_for(name))
-        } else {
-            cfg.registry_for(name)
-        };
+        let registry = selected_registry(name, &manifest, &cfg)?;
         let registry = if dry {
             registry
         } else {
@@ -154,6 +179,9 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
                 return Err(
                     "EREGISTRY: publishConfig registry does not match explicit registry".into(),
                 );
+            }
+            if registry.trim_end_matches('/') != raw.trim_end_matches('/') {
+                return Err("EREGISTRY: selected scope does not match explicit registry".into());
             }
             raw
         };

@@ -37,7 +37,9 @@ pub(super) fn inspect(
             path.push(part);
             match lstat(&path) {
                 Ok(meta) if meta.is_dir() || path == slot => {}
-                Ok(meta) if meta.is_symlink() => return Err(Error::new("EINVALIDLOCATION", location)),
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(Error::new("EINVALIDLOCATION", location))
+                }
                 Ok(_) => return Err(Error::new("ENOTDIR", location)),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => break,
                 Err(err) => return Err(failure(err)),
@@ -78,13 +80,17 @@ mod tests {
         let modules = root.join("node_modules");
         fs::create_dir(&modules).unwrap();
         let link = modules.join("other");
-        let error = tree.preflight_scripts_with_lstat(&arb, strict, |path| {
-            if path == link {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cannot inspect link"));
-            }
-            path.symlink_metadata()
-        })
-        .unwrap_err();
+        let error = tree
+            .preflight_scripts_with_lstat(&arb, strict, |path| {
+                if path == link {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "cannot inspect link",
+                    ));
+                }
+                path.symlink_metadata()
+            })
+            .unwrap_err();
         assert_eq!(error.code, "EACCES");
         assert_eq!(error.message, "cannot inspect link");
 
@@ -93,6 +99,7 @@ mod tests {
         let error = tree.preflight_scripts(&arb, strict).unwrap_err();
         assert_eq!(error.code, "ENOTDIR");
         assert_eq!(fs::read_to_string(&modules).unwrap(), "preserve");
-        tree.preflight_scripts(&arb, ReifyOptions::default()).unwrap();
+        tree.preflight_scripts(&arb, ReifyOptions::default())
+            .unwrap();
     }
 }

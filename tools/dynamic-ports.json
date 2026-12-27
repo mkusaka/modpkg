@@ -8536,6 +8536,10 @@
       {
         "name": "new patch",
         "rust": "tests/patch_commands.rs::late_strict_new_patch_without_installed_tree"
+      },
+      {
+        "name": "overwritten patch",
+        "rust": "tests/patch_commands.rs::late_strict_overwritten_patch_without_installed_tree"
       }
     ],
     "expectedCases": 2

@@ -9,3 +9,4 @@
 /crates/cli/tests/fixtures/diff-options.txt text eol=lf
 /crates/cli/tests/fixtures/reify-damage-*.json text eol=lf
 /npm/cli/bin/node-gyp-bin/node-gyp text eol=lf
+/crates/arborist/tests/fixtures/saved-ideal-lock.json text eol=lf

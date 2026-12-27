@@ -615,6 +615,13 @@ impl Arborist {
                     continue;
                 }
                 let target = edge_directory(&edge)
+                    .or_else(|| {
+                        let dirs = self.directories.as_ref()?;
+                        if !self.linked || self.install_links {
+                            return None;
+                        }
+                        dirs.workspace_sibling(root, &edge).map(str::to_owned)
+                    })
                     .ok_or_else(|| Error::new("EINVALIDLOCATION", &edge.spec))?;
                 if let Some(existing) = locals.get(&loc) {
                     if existing.target.as_deref() == Some(&target) {

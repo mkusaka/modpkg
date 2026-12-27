@@ -176,7 +176,31 @@ impl Tree {
                 continue;
             }
             let owner = loc.is_empty() || self.is_workspace(node);
-            if node.is_top() {
+            if loc.starts_with("../") {
+                // External file: dependencies are link targets only. Never
+                // put them in the publication set or build a subtree there.
+                if root
+                    .directories
+                    .as_ref()
+                    .and_then(|dirs| dirs.sibling(loc))
+                    .is_none()
+                    || !node.is_top()
+                    || node.target.is_some()
+                    || loc.strip_prefix("../") != Some(node.package_name())
+                {
+                    return Err(Error::new("EINVALIDLOCATION", loc));
+                }
+                if !node.edges_out.is_empty()
+                    || !node.package["bin"].is_null()
+                    || !node.package["directories"]["bin"].is_null()
+                    || !node.package["scripts"].is_null()
+                    || node.package["gypfile"] == true
+                    || node.package["hasInstallScript"] == true
+                    || !super::bundles::names(&node.package)?.is_empty()
+                {
+                    return Err(Error::new("ENOTSUP", format!("External build at {loc}")));
+                }
+            } else if node.is_top() {
                 check_local(loc)?;
                 if !loc.is_empty() {
                     plan.workspaces.insert(loc.into());
@@ -207,6 +231,17 @@ impl Tree {
                     || (meta_only && dep.is_top())
                 {
                     return Ok(());
+                }
+                if target.starts_with("../")
+                    && !(owner
+                        && link.target.is_some()
+                        && node.edges_out.get(&link.name).is_some_and(|edge| {
+                            edge.to.as_deref() == Some(to)
+                                && edge.name == dep.package_name()
+                                && self.edge_valid(edge)
+                        }))
+                {
+                    return Err(Error::new("EINVALIDLOCATION", target));
                 }
                 let name = if dep.is_top() {
                     dep.package_name()

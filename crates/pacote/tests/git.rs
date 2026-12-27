@@ -1507,6 +1507,37 @@ mod preparation_cycles {
         }
     }
 
+    // npm/pacote test/git.js:738. The log-only helper belongs to the
+    // fixture, never to either cloned repository. The Rust callback
+    // handles nested fetches and uses only the two approved local URLs.
+    #[cfg(unix)]
+    fn capture(
+        ctx: &modpkg_pacote::git::PreparationContext,
+        cwd: &Path,
+        parent: &Path,
+    ) -> io::Result<Value> {
+        let helper = parent.parent().unwrap().join("installer.sh");
+        let mut child = Command::new("/bin/sh");
+        child.env_clear().env("npm_config_global", "true").arg(&helper);
+        ctx.configure_install(&mut child, cwd);
+        let output = child.output()?;
+        assert!(output.status.success(), "{output:?}");
+        let data = String::from_utf8(output.stdout).unwrap();
+        let mut fields = data.split_terminator('\0');
+        assert_eq!(fields.next(), Some("false"));
+        let checkout = fields.next().unwrap();
+        assert_eq!(Path::new(checkout), cwd);
+        let chain: Vec<_> = fields.next().unwrap().split('\n').collect();
+        assert_eq!(chain, ctx.no_prepare);
+        let mut argv = vec![child.get_program().to_str().unwrap()];
+        argv.extend(fields);
+        assert_eq!(argv[0], "/bin/sh");
+        assert_eq!(Path::new(argv[1]), helper);
+        assert_eq!(argv[2], "install");
+        assert!(argv.contains(&"--global=false"));
+        Ok(json!({"argv":argv, "cwd":checkout, "noPrepare":chain}))
+    }
+
     fn extract(
         cfg: &Config,
         parent: &Path,
@@ -1520,9 +1551,14 @@ mod preparation_cycles {
         let run = |cwd: &Path, package: &Value| {
             let ctx = preparation_context(cfg).unwrap();
             assert_eq!(ctx.no_prepare.len(), depth + 1);
-            let mut args = ctx.install.npm_install_cmd.clone();
-            args.extend_from_slice(&ctx.install.npm_cli_config);
-            let log = json!({"argv":args,"cwd":cwd,"noPrepare":&ctx.no_prepare});
+            #[cfg(unix)]
+            let log = capture(&ctx, cwd, parent)?;
+            #[cfg(not(unix))]
+            let log = {
+                let mut args = ctx.install.npm_install_cmd.clone();
+                args.extend_from_slice(&ctx.install.npm_cli_config);
+                json!({"argv":args,"cwd":cwd,"noPrepare":&ctx.no_prepare})
+            };
             fs::write(cwd.join("log"), log.to_string())?;
             let other = if index == 0 { "cycle-b" } else { "cycle-a" };
             assert_eq!(package["dependencies"][other], urls[1 - index]);
@@ -1578,6 +1614,15 @@ mod preparation_cycles {
         let urls = pair(tmp.path());
         let parent = tmp.path().join("cache/tmp");
         fs::create_dir_all(&parent).unwrap();
+        #[cfg(unix)]
+        let parent = parent.canonicalize().unwrap();
+        #[cfg(unix)]
+        fs::write(
+            parent.parent().unwrap().join("installer.sh"),
+            r#"printf '%s\000' "$npm_config_global" "$PWD" "$_PACOTE_NO_PREPARE_" "$0" "$@"
+"#,
+        )
+        .unwrap();
         let cfg = Config::default();
         for (index, name, other) in [(0, "cycle-a", "cycle-b"), (1, "cycle-b", "cycle-a")] {
             let out = tempfile::tempdir().unwrap();
@@ -1586,6 +1631,13 @@ mod preparation_cycles {
             let log = read(root, "log");
             assert_eq!(log["noPrepare"], json!([result["resolved"]]));
             let argv = log["argv"].as_array().unwrap();
+            #[cfg(unix)]
+            {
+                assert_eq!(argv[0], "/bin/sh");
+                assert_eq!(argv[1], json!(parent.parent().unwrap().join("installer.sh")));
+                assert_eq!(argv[2], "install");
+            }
+            #[cfg(not(unix))]
             assert_eq!(argv[0], "install");
             assert!(argv.iter().any(|arg| arg == "--global=false"));
             let cwd = Path::new(log["cwd"].as_str().unwrap());

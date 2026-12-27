@@ -2,7 +2,7 @@
 //! native preparation callbacks. Never mutate process-wide environment.
 use crate::fetcher::{InstallConfig, InstallOptions};
 use modpkg_config::Config;
-use std::{cell::RefCell, io};
+use std::{cell::RefCell, io, path::Path, process::Command};
 
 thread_local! {
     static ACTIVE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -34,6 +34,19 @@ pub fn preparation_context(config: &Config) -> Option<PreparationContext> {
 }
 
 impl PreparationContext {
+    /// Configure a caller-selected installer without starting a process.
+    /// Only the child receives the preparation chain. A parent performing
+    /// a global installation must still prepare each checkout locally.
+    pub fn configure_install(&self, command: &mut Command, checkout: &Path) {
+        command
+            .current_dir(checkout)
+            .env("_PACOTE_NO_PREPARE_", self.no_prepare.join("\n"))
+            .env_remove("NPM_CONFIG_GLOBAL")
+            .env("npm_config_global", "false")
+            .args(&self.install.npm_install_cmd)
+            .args(&self.install.npm_cli_config);
+    }
+
     /// Propagate a snapshot into a worker preparing a nested Git dependency.
     /// Preserve any active ancestor on the worker, and restore its prior
     /// scope even if preparation fails or unwinds.

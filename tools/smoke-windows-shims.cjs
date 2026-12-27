@@ -3,8 +3,24 @@
 'use strict'
 const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
+const { readFileSync } = require('node:fs')
 
 assert.equal(process.platform, 'win32')
+// mod has one launcher. Check that npm generated all three entry points
+// for that same file and that every branch forwards the argument array.
+const manifest = JSON.parse(readFileSync('node_modules/@modpkg/cli/package.json', 'utf8'))
+assert.equal(manifest.bin.mod, 'bin/mod.cjs')
+for (const [suffix, tail] of [['', '"$@"'], ['.cmd', '%*'], ['.ps1', '$args']]) {
+  const name = 'node_modules/.bin/mod' + suffix
+  const content = readFileSync(name, 'utf8').replaceAll('\\', '/')
+  const commands = content.split(/\r?\n/).filter(line => line.includes('.cjs'))
+  assert.ok(commands.length, name)
+  for (const command of commands) {
+    assert.ok(command.includes('../@modpkg/cli/' + manifest.bin.mod + '"'), command)
+    assert.ok(command.trimEnd().endsWith(tail), command)
+  }
+}
+
 const version = process.argv[2]
 const argv = ['hello', '-p1', 'world', '-p2', 'hello world', '--q1=hello', 'world', '--q2=hello world']
 const cases = [
@@ -12,6 +28,8 @@ const cases = [
   [['test', '--silent'], '[]', 0],
   [['test', '--silent', '--', ...argv], JSON.stringify(argv), 0],
   [['test', '--silent', '--', 'a=1,b=2,c=3'], '["a=1,b=2,c=3"]', 0],
+  [['test', '--silent', '--', '--prefix', 'two words', '--usage'], '["--prefix","two words","--usage"]', 0],
+  [['exec', '--offline', '--cache=cache', '--', './tool', 'a=1,b=2,c=3'], '["a=1,b=2,c=3"]', 0],
   [['run', 'fail', '--silent'], '', 17],
 ]
 

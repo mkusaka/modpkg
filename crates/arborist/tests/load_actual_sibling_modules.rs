@@ -127,7 +127,10 @@ fn other() {
         assert_eq!(edge.to.as_ref().unwrap(), &format!("{parent}/{name}"));
         let node = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
         assert_eq!(node.version.as_deref(), Some(version));
-        assert_eq!(node.edges_out.len(), if name == "minimatch" { 3 } else { 0 });
+        assert_eq!(
+            node.edges_out.len(),
+            if name == "minimatch" { 3 } else { 0 }
+        );
         assert_eq!(node.edges_in.len(), if name == "once" { 2 } else { 1 });
         let incoming = (owner.location.clone(), name.to_owned());
         assert!(node.edges_in.contains(&incoming));

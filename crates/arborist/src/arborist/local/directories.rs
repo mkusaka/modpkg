@@ -38,6 +38,31 @@ impl Directories {
         self.source(root, location).is_some_and(|s| s.is_ok())
     }
 
+    // A workspace path is relative to the member. Strip only its exact
+    // number of parent steps before matching an explicitly authorized
+    // sibling. Never normalize a segment away or infer authority from a link.
+    pub(crate) fn workspace_sibling(&self, root: &Node, edge: &crate::Edge) -> Option<&str> {
+        if edge.from.is_empty()
+            || edge.raw_spec != edge.spec
+            || edge.override_key.is_some()
+            || edge.workspace()
+            || !root.edges_out.values().any(|member| {
+                member.workspace()
+                    && member.spec.strip_prefix("file:") == Some(edge.from.as_str())
+            })
+        {
+            return None;
+        }
+        let mut spec = edge.spec.strip_prefix("file:")?;
+        for _ in edge.from.split('/') {
+            spec = spec.strip_prefix("../")?;
+        }
+        if spec.strip_prefix("../")? != edge.name {
+            return None;
+        }
+        self.sibling(spec).map(|(key, _)| key)
+    }
+
     // Only a direct root request or a previously approved copy may
     // reference another explicitly allowed sibling. Never grant access
     // based on the requesting package's own resolved URL.

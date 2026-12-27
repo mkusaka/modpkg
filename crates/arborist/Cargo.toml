@@ -31,6 +31,9 @@ indexmap = "2"
 [target.'cfg(any(target_os = "linux", target_os = "android", target_os = "redox", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+
 [package.metadata.upstream]
 name = "@npmcli/arborist"
 repository = "https://github.com/npm/cli"

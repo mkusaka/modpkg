@@ -39,6 +39,39 @@ pub use shrinkwrap::Shrinkwrap;
 pub struct Error {
     pub code: &'static str,
     pub message: String,
+    /// Only set when publication failed and rollback itself was incomplete.
+    pub rollback: Option<Box<RollbackDetails>>,
+}
+
+/// The initiating failure and all unsuccessful recovery operations.
+/// Each path identifies an atomic node_modules transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollbackDetails {
+    pub cause: Error,
+    pub errors: Vec<RollbackFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollbackFailure {
+    pub path: std::path::PathBuf,
+    /// A missing backup indicates removal of a newly installed tree.
+    pub backup: Option<std::path::PathBuf>,
+    pub cause: Error,
+}
+
+impl std::fmt::Display for RollbackFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.backup {
+            Some(backup) => write!(
+                f,
+                "Failed to restore {} from {}",
+                self.path.display(),
+                backup.display()
+            )?,
+            None => write!(f, "Failed to remove {}", self.path.display())?,
+        }
+        write!(f, ": {}", self.cause.message)
+    }
 }
 
 impl Error {
@@ -46,6 +79,7 @@ impl Error {
         Self {
             code,
             message: message.into(),
+            rollback: None,
         }
     }
 }
@@ -56,7 +90,12 @@ impl std::fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        let details = self.rollback.as_ref()?;
+        Some(&details.cause)
+    }
+}
 
 /// An ideal tree failure with npm's optional current provider explanation.
 /// The standard error display never includes local paths from the explanation.

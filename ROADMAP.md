@@ -314,15 +314,16 @@ remain open.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,533 of 4,730, leaving 197 unmapped.
-283 dynamic sites have 2,998 reviewed cases tracked separately. The
+literal count is 4,541 of 4,730, leaving 189 unmapped.
+283 dynamic sites have 2,999 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
 The overlapping peer matrix currently covers 25 of 25 inputs. The selector matrix has
 158 local and 16 outdated inputs. Seven advisory inputs need a separate
-provider and remain pending. The new-patch rollback is covered. Replacing
-an existing unregistered patch still fails with EEXIST before reification.
+provider and remain pending. Strict patch rollback covers both
+new and overwritten generated patches. Unregistered custom paths still
+fail with EEXIST.
 Registered patches are tested for byte-exact rollback, including non-UTF-8 data.
 The config matrix covers six legacy-key diagnostics out of 15 fixtures.
 Direct TAP skip and todo sites are also reported separately without subtracting
@@ -365,8 +366,11 @@ revision and any exclusions when reporting a result.
 The isolated store uses SHAKE256 keys. The Linux comparison in
 `tools/linked-parity.py` covers nine transitions, including strategy changes,
 omissions, clean and repeated installs, with exact files, modes, link targets
-and both locks against npm 12.2.3. Two upstream cases using external directories
-remain open. Lifecycle tests cover recovery after a failed script.
+and both locks against npm 12.2.3. Two additional Rust fixtures exercise
+explicitly authorized external leaf directories from root and workspace
+requests. External packages with dependencies, bins or scripts still need
+coverage. Lifecycle tests cover recovery after a failed script, including
+each failed directory restore and the original error.
 
 In a three-run Linux debug comparison with mixed integrity expressions
 (12 packages, two unique archives, 64 extra 8 KiB files each), extracted

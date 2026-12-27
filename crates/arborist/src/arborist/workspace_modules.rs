@@ -2,7 +2,7 @@
 //! explicitly linked project folders. Only workspaces participate in ci cleanup.
 #[cfg(test)]
 mod rollback;
-use crate::{EdgeType, Error, Node};
+use crate::{EdgeType, Error, Node, RollbackDetails, RollbackFailure};
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -237,9 +237,17 @@ fn vacant(path: &Path) -> Result<(), Error> {
     }
 }
 
+fn recovery_error(err: io::Error) -> Error {
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        Error::new("EACCES", err.to_string())
+    } else {
+        io_error(err)
+    }
+}
+
 struct RestoreFailure {
-    message: String,
-    move_error: Option<Error>,
+    failure: RollbackFailure,
+    move_error: bool,
 }
 
 struct Swap {
@@ -326,19 +334,19 @@ impl Swap {
             // staging location. Never move files into a changed destination.
             self.validate_stage_parent()?;
             vacant(&self.source)?;
-            ops.rename(&self.current, &self.source).map_err(io_error)?;
+            ops.rename(&self.current, &self.source).map_err(recovery_error)?;
         }
         Ok(())
     }
 
     fn rollback(&self, ops: &mut impl Publication) -> Result<(), RestoreFailure> {
         let restore = |error: Error| RestoreFailure {
-            message: format!(
-                "Failed to restore {} from {}: {error}",
-                self.current.display(),
-                self.backup.display()
-            ),
-            move_error: None,
+            failure: RollbackFailure {
+                path: self.current.clone(),
+                backup: Some(self.backup.clone()),
+                cause: error,
+            },
+            move_error: false,
         };
         // Keep the installed tree accessible if its predecessor vanished
         // or was replaced by a link during a lifecycle hook.
@@ -347,16 +355,20 @@ impl Swap {
         }
         if self.moved_new {
             self.retire_current(ops).map_err(|error| RestoreFailure {
-                message: format!("Failed to remove {}: {error}", self.current.display()),
-                move_error: None,
+                failure: RollbackFailure {
+                    path: self.current.clone(),
+                    backup: None,
+                    cause: error,
+                },
+                move_error: false,
             })?;
         }
         if self.moved_old {
             vacant(&self.current).map_err(restore)?;
             ops.rename(&self.backup, &self.current).map_err(|e| {
-                let error = io_error(e);
+                let error = recovery_error(e);
                 RestoreFailure {
-                    move_error: Some(error.clone()),
+                    move_error: true,
                     ..restore(error)
                 }
             })?;
@@ -390,14 +402,38 @@ fn rename_directory(source: &Path, target: &Path) -> io::Result<()> {
     renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE).map_err(Into::into)
 }
 
+#[cfg(windows)]
+fn rename_directory(source: &Path, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
+        if units.contains(&0) {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        units.push(0);
+        Ok(units)
+    }
+
+    let from = wide(source)?;
+    let to = wide(target)?;
+    // SAFETY: Both buffers are NUL-terminated and live through this call.
+    // Zero flags forbid replacement and cross-volume copy/delete.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 #[cfg(not(any(
+    windows,
     target_os = "linux",
     target_os = "android",
     target_os = "redox",
     target_vendor = "apple"
 )))]
 fn rename_directory(source: &Path, target: &Path) -> io::Result<()> {
-    // Windows directory moves already reject an existing directory.
     fs::rename(source, target)
 }
 
@@ -495,19 +531,26 @@ fn publish_with(
             // failures. Always attempt every restore first. Strict rejections
             // and path validation failures retain the full recovery report.
             let ordinary = building && cause.code != "ESTRICTALLOWSCRIPTS";
-            if ordinary && failures.iter().all(|f| f.move_error.is_some()) {
-                return Err(failures[0].move_error.take().unwrap());
+            if ordinary && failures.iter().all(|f| f.move_error) {
+                return Err(failures.remove(0).failure.cause);
             }
-            let messages: Vec<_> = failures.into_iter().map(|f| f.message).collect();
-            return Err(Error::new(
+            let errors: Vec<_> = failures.into_iter().map(|f| f.failure).collect();
+            let messages: Vec<_> = errors.iter().map(ToString::to_string).collect();
+            let mut report = Error::new(
                 "EREIFYROLLBACK",
                 format!(
-                    "Failed to restore the previous installation:\n  {}\nCause ({}): {}",
+                    concat!(
+                        "Failed to restore the previous installation:\n  {}\n",
+                        "Fix these errors, then run the install again to repair node_modules.\n",
+                        "Cause ({}): {}"
+                    ),
                     messages.join("\n  "),
                     cause.code,
                     cause.message
                 ),
-            ));
+            );
+            report.rollback = Some(Box::new(RollbackDetails { cause, errors }));
+            return Err(report);
         }
         return Err(cause);
     }

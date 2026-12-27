@@ -122,6 +122,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = 1;
             return commands::help::help(&[]);
         }
+        [cmd, rest @ ..] if cmd == "stage" && usage.is_some() => {
+            if let Some(action) = utils::cmd_list::stage_action(rest) {
+                return commands::help::subcommand_usage(cmd, action);
+            }
+            return commands::help::command_usage(cmd);
+        }
         [cmd, ..] if matches!(usage, Some(utils::cmd_list::Usage::Reference)) => {
             return commands::help::command_usage(cmd);
         }

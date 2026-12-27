@@ -1,6 +1,6 @@
 //! Pinned npm/cli lib/commands metadata. See tools/command-reference.cjs.
 use modpkg_cli::base_cmd::Command;
-use modpkg_config::definition::reference;
+use modpkg_config::definition::{Definition, reference};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -32,9 +32,35 @@ pub(super) fn render(
     let syntax = syntax.replace('\n', &format!("\nmod {name} "));
     command.syntax = &syntax;
     command.aliases = &aliases;
-    let mut options = reference()?;
-    let mut definitions = Vec::with_capacity(params.len());
     let markdown = section == Some(7);
+    let definitions = definitions(params, reference()?, markdown)?;
+    command.definitions = Some(&definitions);
+    let text = if markdown {
+        let mut code = command.synopsis("mod");
+        if let Some(aliases) = command.alias_line() {
+            write!(code, "\n\n{aliases}").unwrap();
+        }
+        let mut text = format!("```bash\n{code}\n```");
+        if !workspaces {
+            text.push_str("\n\nNote: This command is unaware of workspaces.");
+        }
+        for definition in &definitions {
+            text.push_str("\n\n");
+            text.push_str(&definition.describe(None));
+        }
+        text
+    } else {
+        command.usage("mod", &[], true)
+    };
+    Ok(Some(text.replace("`npm ", "`mod ")))
+}
+
+fn definitions(
+    params: Vec<String>,
+    mut options: Vec<(Definition, bool)>,
+    markdown: bool,
+) -> Result<Vec<Definition>, String> {
+    let mut definitions = Vec::with_capacity(params.len());
     for key in params {
         let index = options
             .iter()
@@ -58,37 +84,76 @@ pub(super) fn render(
             definitions.extend(alternatives);
         }
     }
-    command.definitions = Some(&definitions);
-    let text = if markdown {
-        let mut code = command.synopsis("mod");
-        if let Some(aliases) = command.alias_line() {
-            write!(code, "\n\n{aliases}").unwrap();
-        }
-        let mut text = format!("```bash\n{code}\n```");
-        if !workspaces {
-            text.push_str("\n\nNote: This command is unaware of workspaces.");
-        }
-        for definition in &definitions {
-            text.push_str("\n\n");
-            text.push_str(&definition.describe(None));
-        }
-        text
-    } else {
-        command.usage("mod", &[], true)
-    };
-    Ok(Some(text.replace("`npm ", "`mod ")))
+    Ok(definitions)
 }
 
 type Flag = (String, Option<String>);
 type Child = (String, String, String, Vec<Flag>);
 type Group = (String, bool, Vec<Child>);
 
-fn group(name: &str, markdown: bool) -> Result<String, String> {
+fn group_data(name: &str) -> Result<Group, String> {
     let mut groups: BTreeMap<String, Group> =
         serde_json::from_str(include_str!("subcommands.json")).map_err(|e| e.to_string())?;
-    let (title, show_parent, children) = groups
+    groups
         .remove(name)
-        .ok_or_else(|| format!("Missing command group {name}"))?;
+        .ok_or_else(|| format!("Missing command group {name}"))
+}
+
+pub(super) fn subcommand_usage(name: &str, action: &str) -> Result<String, String> {
+    let (_, _, children) = group_data(name)?;
+    let Some((_, description, syntax, flags)) = children.into_iter().find(|row| row.0 == action)
+    else {
+        let safe = action
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-');
+        let label = if safe { action } else { "(invalid)" };
+        let parent = group(name, false)?;
+        return Err(format!("EUSAGE: Unknown subcommand: {label}\n\n{parent}"));
+    };
+    let mut options = reference()?;
+    let mut keys = Vec::new();
+    let mut labels = Vec::new();
+    for (key, local) in flags {
+        if let Some(text) = local {
+            // The pinned trust commands mix local and global definitions.
+            let mut fields = serde_json::json!({"type":"String","default":null});
+            match key.as_str() {
+                "allow-publish" | "allow-stage-publish" => {
+                    fields = serde_json::json!({"type":"Boolean","default":false});
+                }
+                "context-id" => fields["type"] = serde_json::json!([null, "String", "Array"]),
+                _ => {}
+            }
+            let suffix = " (required)";
+            let required = text.ends_with(suffix);
+            fields["description"] = text.trim_end_matches(suffix).into();
+            let option = Definition::new(Some(&key), fields)?;
+            options.insert(0, (option, false));
+            let alias = match key.as_str() {
+                "repository" => "|--repo",
+                "environment" => "|--env",
+                "allow-stage-publish" => "|--allow-staged-publish",
+                _ => "",
+            };
+            let marker = if required { suffix } else { "" };
+            labels.push((format!("  --{key}\n"), format!("  --{key}{alias}{marker}\n")));
+        }
+        keys.push(key);
+    }
+    let definitions = definitions(keys, options, false)?;
+    let syntax = format!("{action} {syntax}");
+    let mut command = Command::new(name, &description);
+    command.syntax = &syntax;
+    command.definitions = Some(&definitions);
+    let mut text = command.usage("mod", &[], true);
+    for (flag, heading) in labels {
+        text = text.replace(&flag, &heading);
+    }
+    Ok(text)
+}
+
+fn group(name: &str, markdown: bool) -> Result<String, String> {
+    let (title, show_parent, children) = group_data(name)?;
     let mut parent = Command::new(name, &title);
     parent.show_parent_usage = show_parent;
     let subs: Vec<_> = children

@@ -51,7 +51,10 @@ fn strict_rebuild_checks_sibling_before_approved_registry_scripts() {
     };
     let error = arb.rebuild(options, &[]).unwrap_err();
     assert_eq!(error.code, "ESTRICTALLOWSCRIPTS");
-    assert!(error.message.contains("postinstall: echo review > ran"), "{error}");
+    assert!(
+        error.message.contains("postinstall: echo review > ran"),
+        "{error}"
+    );
     assert!(!error.message.contains("echo ok"), "{error}");
     assert!(!allowed.join("ran").exists());
     assert!(!local.join("ran").exists());

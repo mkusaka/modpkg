@@ -95,8 +95,8 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
     };
     let options = usage(action)?;
     if help {
-        println!("Usage: mod trust {action} {options}");
-        return Ok(());
+        println!("Usage: mod trust {action} {options}\n");
+        return super::help::subcommand_usage("trust", action);
     }
     crate::base_cmd::flags::positionals(&args[1..], Some(1), &mut cfg.diagnostics())?;
     let manifest = modpkg_package_json::PackageJson::load(&super::prefix::local_prefix()?)

@@ -1,0 +1,127 @@
+//! npm/cli workspaces/arborist/test/isolated-mode.js (ISC).
+//! A declared file: dependency does not authorize reads outside the root.
+use modpkg_arborist::{Arborist, Error, InstallStrategy, ReifyOptions};
+use serde_json::{json, Value};
+use std::{fs, path::Path, process::Command};
+
+fn package(path: &Path, pkg: &Value) {
+    fs::create_dir_all(path).unwrap();
+    fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+}
+
+fn install(arb: &Arborist, add: &[String]) -> Result<(), Error> {
+    let tree = arb.build_ideal_tree_from_disk(add, |edge| {
+        assert_eq!(edge.name, "abbrev");
+        Ok(json!({
+            "name":"abbrev","version":"2.0.0",
+            "resolved":"https://registry.npmjs.org/abbrev/-/abbrev-2.0.0.tgz",
+            "integrity":"sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk="
+        }))
+    })?;
+    arb.reify_tree(tree, ReifyOptions::default(), |node, dest| {
+        assert_eq!(node.name, "abbrev");
+        package(dest, &json!({"name":"abbrev","version":"2.0.0"}));
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn check_link(link: &Path, target: &Path) {
+    assert!(link.is_symlink());
+    assert_eq!(link.canonicalize().unwrap(), target.canonicalize().unwrap());
+    assert!(!target.join("node_modules").exists());
+}
+
+#[test]
+fn npm_link_external_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("my-app");
+    let ext = tmp.path().join("external-pkg");
+    package(
+        &root,
+        &json!({"name":"my-app","version":"1.0.0","dependencies":{"abbrev":"2.0.0"}}),
+    );
+    package(&ext, &json!({"name":"external-pkg","version":"1.0.0"}));
+    fs::write(ext.join("index.js"), "module.exports = 'external'").unwrap();
+
+    let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+    install(&arb, &[]).unwrap();
+    let modules = root.join("node_modules");
+    let store = modules.join(".store");
+    let before = fs::canonicalize(modules.join("abbrev")).unwrap();
+    assert!(before.starts_with(store.canonicalize().unwrap()));
+    let arg = "file:../external-pkg";
+    arb.authorize_directory(arg).unwrap();
+    install(&arb, &[arg.into()]).unwrap();
+    check_link(&modules.join("external-pkg"), &ext);
+    assert_eq!(modules.join("abbrev").canonicalize().unwrap(), before);
+    let slots: Vec<_> = fs::read_dir(store)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(slots.iter().any(|name| name.starts_with("abbrev@")));
+    assert!(!slots.iter().any(|name| name.starts_with("external-pkg@")));
+}
+
+fn workspace(root: &Path, request: &str) {
+    package(
+        root,
+        &json!({"name":"mono","version":"1.0.0","workspaces":["packages/*"]}),
+    );
+    package(
+        &root.join("packages/ws-a"),
+        &json!({"name":"ws-a","version":"1.0.0","dependencies":{"ext-pkg":request}}),
+    );
+}
+
+#[test]
+fn workspace_external_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mono");
+    let ext = tmp.path().join("ext-pkg");
+    package(&ext, &json!({"name":"ext-pkg","version":"1.0.0"}));
+    fs::write(ext.join("index.js"), "module.exports = 'ext-pkg'").unwrap();
+    workspace(&root, "file:../../../ext-pkg");
+    let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+    assert_eq!(install(&arb, &[]).unwrap_err().code, "EINVALIDLOCATION");
+    arb.authorize_directory("file:../ext-pkg").unwrap();
+    install(&arb, &[]).unwrap();
+    let ws = root.join("packages/ws-a");
+    check_link(&ws.join("node_modules/ext-pkg"), &ext);
+    assert!(!root.join("node_modules/ext-pkg").exists());
+    let store = root.join("node_modules/.store");
+    if store.exists() {
+        for entry in fs::read_dir(store).unwrap() {
+            let name = entry.unwrap().file_name();
+            assert!(!name.to_string_lossy().starts_with("ext-pkg@"));
+        }
+    }
+    let output = Command::new("node")
+        .current_dir(ws)
+        .args(["-p", "require('ext-pkg')"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "ext-pkg");
+}
+
+#[test]
+fn sibling_permission_does_not_authorize_other_sources_or_external_builds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mono");
+    let ext = tmp.path().join("ext-pkg");
+    package(&ext, &json!({"name":"ext-pkg","version":"1.0.0"}));
+    workspace(&root, "file:../../../other");
+    let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+    arb.authorize_directory("file:../ext-pkg").unwrap();
+    assert_eq!(install(&arb, &[]).unwrap_err().code, "EINVALIDLOCATION");
+    workspace(&root, "file:../../../ext-pkg");
+    package(
+        &ext,
+        &json!({"name":"ext-pkg","version":"1.0.0","scripts":{"install":"echo ran > ran"}}),
+    );
+    assert_eq!(install(&arb, &[]).unwrap_err().code, "ENOTSUP");
+    assert!(!ext.join("ran").exists());
+    assert!(!ext.join("node_modules").exists());
+    assert!(!root.join("packages/ws-a/node_modules").exists());
+}

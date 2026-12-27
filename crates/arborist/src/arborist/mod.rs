@@ -346,6 +346,20 @@ impl Tree {
         nodes
     }
 
+    pub(crate) fn from_inventory(inventory: Inventory, legacy_peer_deps: bool) -> Self {
+        Self {
+            explicit_requests: Default::default(),
+            unreviewed_scripts: Vec::new(),
+            patch_recovery: None,
+            peer_replacements: Vec::new(),
+            trust_optional_peers: false,
+            legacy_peer_deps,
+            overlays: Default::default(),
+            inventory,
+            original: None,
+        }
+    }
+
     pub fn root(&self) -> Option<&Node> {
         self.inventory.get("")
     }

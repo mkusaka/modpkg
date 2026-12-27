@@ -1,7 +1,7 @@
 //! Native counterpart of pacote/bin/index.js for the standalone example.
 //! Render values separately from binary stdout so a tarball is never decorated.
 use crate::{
-    fetcher::Fetcher,
+    fetcher::{FetchSource, Fetcher},
     file::{FileFetcher, FileOptions},
     registry::RegistryFetcher,
 };
@@ -10,21 +10,38 @@ use modpkg_npm_package_arg::npa;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
-pub const USAGE: &str = "Pacote - the package handler
+// npm/pacote v22.0.1 bin/index.js (ISC), with the native package version.
+pub const USAGE: &str = concat!("Pacote - The JavaScript Package Handler, v", env!("CARGO_PKG_VERSION"), "
 
 Usage:
-  pacote resolve <spec> [--long]
-  pacote manifest <spec>
-  pacote packument <spec>
-  pacote tarball <spec> [<filename>|-]
-  pacote extract <spec> <folder>
 
-Accepts registry names and in-project tarballs. Use a new output path.
---long     Include integrity and source in resolution results.
---json     Print JSON, including for strings.
---help -h  Show this help.
---cache=<folder>  Select the archive cache.
-";
+  pacote resolve <spec>
+    Resolve a specifier and output the fully resolved target
+    Returns integrity and from if '--long' flag is set.
+
+  pacote manifest <spec>
+    Fetch a manifest and print to stdout
+
+  pacote packument <spec>
+    Fetch a full packument and print to stdout
+
+  pacote tarball <spec> [<filename>]
+    Fetch a package tarball and save to <filename>
+    If <filename> is missing or '-', the tarball will be streamed to stdout.
+
+  pacote extract <spec> <folder>
+    Extract a package to the destination folder.
+
+Configuration values all match the names of configs passed to npm, or
+options passed to Pacote.  Additional flags for this executable:
+
+  --long     Print an object from 'resolve', including integrity and spec.
+  --json     Print result objects as JSON rather than node's default.
+             (This is the default if stdout is not a TTY.)
+  --help -h  Print this helpful text.
+
+For example '--cache=/path/to/folder' will use that folder as the cache.
+");
 
 pub fn parse_arg(arg: &str, home: &str) -> (String, Value) {
     let raw = arg.strip_prefix("--").unwrap_or(arg);
@@ -208,21 +225,10 @@ pub fn fetch(
         .map(|s| s.as_str().ok_or("invalid integrity option"))
         .transpose()?;
     let tag = config.get("tag").unwrap_or("latest");
-    let extract = |dir: &str, callback: &mut dyn FnMut(&Path) -> Result<Value, String>| {
-        let path = root.join(dir);
-        fs::create_dir(&path).map_err(|e| e.to_string())?;
-        callback(&path)
-    };
-    let output = |target: Option<&str>, bytes: &[u8], stdout: &mut dyn Write| {
-        if let Some(name) = target {
-            save(&root.join(name), bytes)
-        } else {
-            stdout.write_all(bytes).map_err(|e| e.to_string())
-        }
-    };
-    let value = match Fetcher::get_with_policy(&input, &config, Some(true))? {
+    match Fetcher::get_with_policy(&input, &config, Some(true))? {
         Fetcher::File(package) => {
-            let source = FileFetcher::open_with_options(
+            FileFetcher::check_type(package)?;
+            let mut source = FileFetcher::open_with_options(
                 root,
                 &package.raw_spec,
                 &root.join(cache),
@@ -232,42 +238,54 @@ pub fn fetch(
                     ..Default::default()
                 },
             )?;
-            match command {
-                Command::Resolve => source.manifest()["_resolved"].clone(),
-                Command::Manifest => source.manifest().clone(),
-                Command::Packument => source.packument(tag)?,
-                Command::Tarball(dest) => {
-                    output(dest, source.tarball(), stdout)?;
-                    return Ok(None);
-                }
-                Command::Extract(dir) => extract(dir, &mut |path| {
-                    source.extract(path).map_err(|e| e.to_string())
-                })?,
-            }
+            execute(&mut source, root, command, tag, None, stdout)
         }
         Fetcher::Registry(package) => {
+            RegistryFetcher::check_type(package)?;
             let name = package
                 .name
                 .as_deref()
                 .ok_or("missing registry package name")?;
             let mut source = RegistryFetcher::new(&config, name, &package.raw_spec, integrity)?
                 .with_full_metadata();
-            match command {
-                Command::Resolve => source.resolve()?.into(),
-                Command::Manifest => {
-                    let mut result = source.manifest()?.clone();
-                    result["_from"] = spec.into();
-                    result
-                }
-                Command::Packument => source.packument()?.clone(),
-                Command::Tarball(dest) => {
-                    output(dest, &source.tarball()?, stdout)?;
-                    return Ok(None);
-                }
-                Command::Extract(dir) => extract(dir, &mut |path| source.extract(path))?,
-            }
+            execute(&mut source, root, command, tag, Some(spec), stdout)
         }
-        _ => return Err("ENOTSUP: expected a registry package or local tarball".into()),
+        _ => Err("ENOTSUP: expected a registry package or local tarball".into()),
+    }
+}
+
+fn execute(
+    source: &mut impl FetchSource,
+    root: &Path,
+    command: Command<'_>,
+    tag: &str,
+    from: Option<&str>,
+    stdout: &mut dyn Write,
+) -> Result<Option<Value>, String> {
+    let value = match command {
+        Command::Resolve => source.resolve()?.into(),
+        Command::Manifest => {
+            let mut manifest = source.manifest()?;
+            if let Some(spec) = from {
+                manifest["_from"] = spec.into();
+            }
+            manifest
+        }
+        Command::Packument => source.packument(tag)?,
+        Command::Tarball(dest) => {
+            let bytes = source.tarball()?;
+            if let Some(name) = dest {
+                save(&root.join(name), &bytes)?;
+            } else {
+                stdout.write_all(&bytes).map_err(|e| e.to_string())?;
+            }
+            return Ok(None);
+        }
+        Command::Extract(dir) => {
+            let path = root.join(dir);
+            fs::create_dir(&path).map_err(|e| e.to_string())?;
+            source.extract(&path)?
+        }
     };
     Ok(Some(value))
 }

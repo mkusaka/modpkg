@@ -5,11 +5,11 @@ use tempfile::NamedTempFile;
 
 pub(super) fn previous(
     path: &str,
-    registered: bool,
+    replace: bool,
     read: io::Result<Vec<u8>>,
 ) -> Result<Option<NamedTempFile>, String> {
     match read {
-        Ok(bytes) if registered => {
+        Ok(bytes) if replace => {
             // This is an opaque backup, not a patch to parse. Preserve
             // even invalid UTF-8 and the original permissions on rollback.
             use std::io::Write;
