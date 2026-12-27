@@ -154,7 +154,7 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "unpublish",
         "[package-spec] (--dry-run | --registry url) [--force]",
-        "Remove one version from an explicit registry. Removing the whole package or its last version requires --force. Workspace selection supports previews only.",
+        "Remove one version from an explicit registry. Removing the whole package or its last version requires --force. Workspace removal requires --force and exact member versions. Operations run sequentially, so a later failure leaves earlier removals in place.",
     ),
     (
         "stage",

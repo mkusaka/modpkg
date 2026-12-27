@@ -107,6 +107,84 @@ fn remove_version(doc: &mut Value, version: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn check_destination(target: &Url, registry: &str, cfg: &Config) -> Result<(), String> {
+    if cfg.source("registry") != Some(Source::Cli)
+        || cfg.get("registry") != Some(registry)
+        || cfg.interpolated("registry")
+    {
+        return Err("EREGISTRY: unpublish requires an explicit --registry".into());
+    }
+    validate_remote_url(registry).map_err(|_| "EREGISTRY: unsafe registry URL")?;
+    if public_metadata(target.as_str(), cfg)
+        .map_err(|_| "ENEEDAUTH: invalid registry credentials")?
+        && !matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    {
+        return Err("ENEEDAUTH: scoped credentials required for unpublishing".into());
+    }
+    Ok(())
+}
+
+/// A workspace operation authorizes exactly one version and registry revision.
+/// Check the entire selection before any writes, then reject changed revisions.
+pub struct WorkspaceUnpublish<'a> {
+    spec: &'a PackageSpec,
+    registry: &'a str,
+    cfg: &'a Config,
+    rev: String,
+}
+
+impl<'a> WorkspaceUnpublish<'a> {
+    pub fn prepare(
+        spec: &'a PackageSpec,
+        registry: &'a str,
+        cfg: &'a Config,
+        force: bool,
+    ) -> Result<Self, String> {
+        if !force || spec.kind != Kind::Version || SemVer::parse(&spec.raw_spec).is_err() {
+            return Err("EUSAGE: workspace unpublish requires --force and exact versions".into());
+        }
+        let name = spec.name.as_deref().ok_or("Missing package name")?;
+        let target = endpoint(
+            registry,
+            spec.escaped_name.as_deref().ok_or("Invalid package name")?,
+        )?;
+        check_destination(&target, registry, cfg)?;
+        let mut doc = read(&target, cfg)?.ok_or("E404: missing workspace package")?;
+        let rev = revision(&doc, name)?.to_owned();
+        let version = &spec.raw_spec;
+        let entry = doc["versions"]
+            .get(version)
+            .filter(|v| v.is_object())
+            .ok_or_else(|| format!("E404: {name}@{version} is not published"))?;
+        if entry.get("name").is_some_and(|v| v != name)
+            || entry.get("version").is_some_and(|v| v != version)
+        {
+            return Err("EMANIFESTMISMATCH: unexpected registry version".into());
+        }
+        if doc["versions"].as_object().is_some_and(|v| v.len() > 1) {
+            tarball(registry, name, version, entry)?;
+            remove_version(&mut doc, version)?;
+        }
+        Ok(Self {
+            spec,
+            registry,
+            cfg,
+            rev,
+        })
+    }
+
+    pub fn execute(self) -> Result<usize, String> {
+        unpublish_inner(
+            self.spec,
+            self.registry,
+            self.cfg,
+            true,
+            false,
+            Some(&self.rev),
+        )
+    }
+}
+
 /// Return the initial version count for npm's success message.
 pub fn unpublish(
     spec: &PackageSpec,
@@ -114,6 +192,17 @@ pub fn unpublish(
     cfg: &Config,
     force: bool,
     dry: bool,
+) -> Result<usize, String> {
+    unpublish_inner(spec, registry, cfg, force, dry, None)
+}
+
+fn unpublish_inner(
+    spec: &PackageSpec,
+    registry: &str,
+    cfg: &Config,
+    force: bool,
+    dry: bool,
+    expected_rev: Option<&str>,
 ) -> Result<usize, String> {
     let name = spec.name.as_deref().ok_or("Missing package name")?;
     let version = spec.raw_spec.as_str();
@@ -131,24 +220,23 @@ pub fn unpublish(
         spec.escaped_name.as_deref().ok_or("Invalid package name")?,
     )?;
     if !dry {
-        if cfg.source("registry") != Some(Source::Cli)
-            || cfg.get("registry") != Some(registry)
-            || cfg.interpolated("registry")
-        {
-            return Err("EREGISTRY: unpublish requires an explicit --registry".into());
-        }
-        validate_remote_url(registry).map_err(|_| "EREGISTRY: unsafe registry URL")?;
-        if public_metadata(target.as_str(), cfg)
-            .map_err(|_| "ENEEDAUTH: invalid registry credentials")?
-            && !matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
-        {
-            return Err("ENEEDAUTH: scoped credentials required for unpublishing".into());
-        }
+        check_destination(&target, registry, cfg)?;
     }
     let Some(mut doc) = read(&target, cfg)? else {
+        if expected_rev.is_some() {
+            return Err("E404: workspace package disappeared after validation".into());
+        }
         // An absent document has no revision to delete.
         return Ok(0);
     };
+    if let Some(expected) = expected_rev
+        && (revision(&doc, name)? != expected
+            || !doc["versions"].get(version).is_some_and(Value::is_object))
+    {
+        return Err(format!(
+            "ECONFLICT: {name} changed after workspace validation"
+        ));
+    }
     let versions = doc["versions"].as_object();
     let count = versions.map_or(0, |v| v.len());
     if !all {

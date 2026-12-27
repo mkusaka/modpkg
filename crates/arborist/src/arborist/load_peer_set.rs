@@ -321,6 +321,7 @@ impl Tree {
             .iter()
             .flat_map(|(_, n)| n.edges_out.values())
             .filter(|edge| self.overridden_peer(edge))
+            .chain(self.peer_replacements.iter())
     }
 }
 
@@ -338,6 +339,98 @@ impl crate::Arborist {
                 ),
             ));
         }
+        Ok(true)
+    }
+}
+
+impl PeerSet {
+    // #3933: a child can narrow peers that its parent already requested.
+    // Consider the candidate versions together: replacing one at a time
+    // can reject a compatible set because the outgoing providers still
+    // have peer constraints on one another.
+    pub(super) fn refine_group(
+        &self,
+        tree: &mut Tree,
+        from: &str,
+        dep: &Node,
+    ) -> Result<bool, Error> {
+        if from.is_empty()
+            || dep.edges_out.is_empty()
+            || self.manifests.is_empty()
+            || !tree.inventory.nodes[""].package["overrides"].is_null()
+        {
+            return Ok(false);
+        }
+        let owner = &tree.inventory.nodes[from];
+        let mut replacements = BTreeMap::new();
+        for edge in dep.edges_out.values().filter(|e| e.peer() && !e.optional()) {
+            let Some(parent) = owner.edges_out.get(&edge.name).filter(|e| e.peer()) else {
+                continue;
+            };
+            let Some(location) = parent.to.as_deref() else {
+                continue;
+            };
+            let current = &tree.inventory.nodes[location];
+            if current.dep_valid(&edge.spec) {
+                continue;
+            }
+            let Some(pkg) = self.manifests.get(&(edge.name.clone(), edge.spec.clone())) else {
+                return Ok(false);
+            };
+            let candidate = Node::new(location, pkg.clone())?;
+            if location.contains("/node_modules/")
+                || current.target.is_some()
+                || current.package["inBundle"] == true
+                || candidate.package_name() != current.package_name()
+                || !candidate.dep_valid(&edge.spec)
+                || !candidate.dep_valid(&parent.spec)
+                || !super::bundles::names(pkg)?.is_empty()
+            {
+                return Ok(false);
+            }
+            replacements.insert(location.to_owned(), candidate);
+        }
+        if replacements.is_empty() {
+            return Ok(false);
+        }
+        let mut warnings = Vec::new();
+        for (loc, new) in &replacements {
+            let old = &tree.inventory.nodes[loc];
+            if old.edges_out.values().any(|e| !e.peer())
+                || tree.inventory.iter().any(|(k, _)| {
+                    k.strip_prefix(loc)
+                        .is_some_and(|s| s.starts_with("/node_modules/"))
+                })
+            {
+                return Ok(false);
+            }
+            for (from, name) in &old.edges_in {
+                let request = &tree.inventory.nodes[from].edges_out[name];
+                if new.dep_valid(&request.spec) {
+                    continue;
+                }
+                if !replacements.contains_key(from) {
+                    return Ok(false);
+                }
+                warnings.push(request.clone());
+            }
+            for request in new.edges_out.values() {
+                let key = crate::can_place_dep::child_location("", &request.name);
+                if !request.peer()
+                    || !replacements
+                        .get(&key)
+                        .or_else(|| tree.inventory.get(&key))
+                        .is_some_and(|provider| provider.dep_valid(&request.spec))
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        for node in replacements.into_values() {
+            tree.inventory.add(node);
+        }
+        tree.peer_replacements.extend(warnings);
+        tree.resolve_edges();
         Ok(true)
     }
 }

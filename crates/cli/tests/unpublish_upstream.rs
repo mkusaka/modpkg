@@ -1,0 +1,244 @@
+//! npm/cli test/lib/commands/unpublish.js. Every request goes to an isolated loopback registry.
+#[path = "support/registry.rs"]
+mod registry;
+use serde_json::{Value, json};
+use std::{fs, net::TcpListener, path::Path, process::Command};
+const PKG: &str = "test-package";
+const SPEC: &str = "test-package@1.0.0";
+fn write(dir: &Path, manifest: Value) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+}
+fn single(name: &str, version: &str) -> Value {
+    json!({"name":name,"_rev":"1-old","versions":{(version):{"name":name,"version":version}},"dist-tags":{"latest":version}})
+}
+fn invoke(
+    dir: &Path,
+    args: &[&str],
+    replies: Vec<Value>,
+    ok: bool,
+) -> (String, Vec<(String, Value)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let replies = replies
+        .iter()
+        .map(|r| {
+            (
+                "200 OK",
+                serde_json::from_str(&r.to_string().replace("REGISTRY/", &url)).unwrap(),
+            )
+        })
+        .collect();
+    let server = registry::serve(listener, replies);
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("USERPROFILE", dir)
+        .env("NO_PROXY", "*")
+        .args(["unpublish", "--registry", &url, "--fetch-retries=0"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{args:?} {out:?}");
+    (
+        String::from_utf8(if ok { out.stdout } else { out.stderr })
+            .unwrap()
+            .replace("\r\n", "\n"),
+        server.join().unwrap(),
+    )
+}
+#[test]
+fn argument_and_manifest_errors() {
+    let d = tempfile::tempdir().unwrap();
+    for (args, msg) in [
+        (vec!["--force"], "EUSAGE"),
+        (
+            vec!["@npmcli/unpublish-test"],
+            "Refusing to delete entire project",
+        ),
+        (vec!["a", "b"], "EUSAGE"),
+        (vec!["a@>1.0.0"], "single version"),
+        (vec!["a@latest"], "single version"),
+    ] {
+        let (err, _) = invoke(d.path(), &args, vec![], false);
+        assert!(err.contains(msg), "{args:?} {err}");
+    }
+    fs::write(d.path().join("package.json"), "{ not valid json ]").unwrap();
+    for args in [vec!["--force"], vec![PKG, "--force"]] {
+        let (err, _) = invoke(d.path(), &args, vec![], false);
+        assert!(err.contains("Invalid package.json"), "{err}");
+    }
+    write(d.path(), json!({"name":PKG}));
+    assert!(
+        invoke(d.path(), &[], vec![], false)
+            .0
+            .contains("Refusing to delete entire project")
+    );
+}
+#[test]
+fn last_and_missing_versions() {
+    let d = tempfile::tempdir().unwrap();
+    let mut doc = single(PKG, "1.0.0");
+    let (err, _) = invoke(d.path(), &[SPEC], vec![doc.clone()], false);
+    assert!(
+        err.contains("Refusing to delete the last version of the package"),
+        "{err}"
+    );
+    doc["versions"] = json!({});
+    for args in [vec![SPEC], vec![SPEC, "--force"]] {
+        let (err, req) = invoke(d.path(), &args, vec![doc.clone()], false);
+        assert_eq!(req[0].0, "GET /test-package?write=true");
+        assert!(
+            err.contains("the registry returned no versions for test-package"),
+            "{err}"
+        );
+    }
+}
+#[test]
+fn forced_project_from_manifest() {
+    let d = tempfile::tempdir().unwrap();
+    for manifest in [json!({"name":PKG,"version":"1.0.0"}), json!({"name":PKG})] {
+        write(d.path(), manifest);
+        let (out, req) = invoke(
+            d.path(),
+            &["--force"],
+            vec![single(PKG, "1.0.0"), json!({})],
+            true,
+        );
+        assert_eq!(out, "- test-package\n");
+        assert_eq!(req[0].0, "GET /test-package?write=true");
+        assert_eq!(req[1].0, "DELETE /test-package/-rev/1-old");
+    }
+}
+#[test]
+fn dry_run_and_silent() {
+    let d = tempfile::tempdir().unwrap();
+    let mut doc = single(PKG, "1.0.0");
+    doc["versions"]["1.0.1"] =
+        json!({"dist":{"tarball":"REGISTRY/test-package/-/test-package-1.0.1.tgz"}});
+    doc["dist-tags"]["latest"] = "1.0.1".into();
+    let (out, req) = invoke(
+        d.path(),
+        &["test-package@1.0.1", "--dry-run"],
+        vec![doc.clone()],
+        true,
+    );
+    assert_eq!(out, "- test-package@1.0.1\n");
+    assert_eq!(req[0].0, "GET /test-package?write=true");
+    let mut updated = single(PKG, "1.0.0");
+    updated["_rev"] = "2-new".into();
+    fs::write(d.path().join(".npmrc"), "loglevel=silent\n").unwrap();
+    let (out, req) = invoke(
+        d.path(),
+        &["test-package@1.0.1", "--force"],
+        vec![doc, json!({}), updated, json!({})],
+        true,
+    );
+    assert_eq!(out, "");
+    assert_eq!(req[1].0, "PUT /test-package/-rev/1-old");
+    assert_eq!(req[1].1["dist-tags"]["latest"], "1.0.0");
+    assert!(req[1].1["versions"].get("1.0.1").is_none());
+    assert_eq!(
+        req[3].0,
+        "DELETE /test-package/-/test-package-1.0.1.tgz/-rev/2-new"
+    );
+}
+const MEMBERS: [(&str, &str, &str); 3] = [
+    ("workspace-a", "workspace-a", "1.2.3-a"),
+    ("workspace-b", "workspace-b", "1.2.3-b"),
+    ("workspace-c", "workspace-n", "1.2.3-n"),
+];
+fn workspaces() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        json!({"name":PKG,"version":"1.0.0","workspaces":["workspace-a","workspace-b","workspace-c"]}),
+    );
+    for (path, name, version) in MEMBERS {
+        write(&d.path().join(path), json!({"name":name,"version":version}));
+    }
+    d
+}
+fn packuments() -> Vec<Value> {
+    MEMBERS.iter().map(|(_, name, v)| single(name, v)).collect()
+}
+#[test]
+fn workspace_preflight_and_delete() {
+    let d = workspaces();
+    let (out, req) = invoke(
+        d.path(),
+        &["--workspaces", "--dry-run", "--force"],
+        packuments(),
+        true,
+    );
+    assert_eq!(out, "- workspace-a\n- workspace-b\n- workspace-n\n");
+    assert!(req.iter().all(|(method, _)| method.starts_with("GET ")));
+    let mut replies = packuments();
+    for doc in packuments() {
+        replies.extend([doc, json!({})]);
+    }
+    let (actual, req) = invoke(d.path(), &["--workspaces", "--force"], replies, true);
+    assert_eq!(actual, out);
+    for (i, (_, name, _)) in MEMBERS.iter().enumerate() {
+        assert_eq!(req[i].0, format!("GET /{name}?write=true"));
+        assert_eq!(req[i * 2 + 3].0, req[i].0);
+        assert_eq!(req[i * 2 + 4].0, format!("DELETE /{name}/-rev/1-old"));
+    }
+}
+#[test]
+fn workspace_constraints() {
+    let d = workspaces();
+    for (args, msg) in [
+        (
+            vec!["-w", "workspace-a", "workspace-a"],
+            "Refusing to delete entire project",
+        ),
+        (vec!["--workspaces"], "requires --force"),
+        (vec!["--workspaces", "--force", SPEC], "no package argument"),
+        (
+            vec!["--workspaces", "--force", "--dry-run", "--dry-run=false"],
+            "conflicting dry-run",
+        ),
+    ] {
+        let (err, _) = invoke(d.path(), &args, vec![], false);
+        assert!(err.contains(msg), "{err}");
+    }
+    let last = d.path().join("workspace-c");
+    write(&last, json!({"name":"workspace-n"}));
+    assert!(
+        invoke(d.path(), &["--workspaces", "--force"], vec![], false)
+            .0
+            .contains("exact member versions")
+    );
+    write(
+        &last,
+        json!({"name":"workspace-n","version":"1.2.3-n","publishConfig":{"registry":"http://127.0.0.1:1/"}}),
+    );
+    assert!(
+        invoke(d.path(), &["--workspaces", "--force"], vec![], false)
+            .0
+            .contains("EREGISTRY")
+    );
+}
+#[test]
+fn workspace_identity_and_revision() {
+    let d = workspaces();
+    for (field, value, error) in [
+        ("name", json!("other"), "EMANIFESTMISMATCH"),
+        ("versions", json!({}), "E404"),
+        ("_rev", json!("../incorrect"), "Invalid package revision"),
+    ] {
+        let mut docs = packuments();
+        docs[2][field] = value;
+        let (err, req) = invoke(d.path(), &["--workspaces", "--force"], docs, false);
+        assert!(err.contains(error), "{err}");
+        assert!(req.iter().all(|(method, _)| method.starts_with("GET ")));
+    }
+    let mut docs = packuments();
+    let mut changed = docs[0].clone();
+    changed["_rev"] = "2-new".into();
+    docs.push(changed);
+    let (err, req) = invoke(d.path(), &["--workspaces", "--force"], docs, false);
+    assert!(err.contains("ECONFLICT"), "{err}");
+    assert!(req.iter().all(|(method, _)| method.starts_with("GET ")));
+}

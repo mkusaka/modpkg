@@ -3,13 +3,14 @@
 mod approve_scripts;
 #[path = "deny_scripts.rs"]
 mod deny_scripts;
+mod writer;
 
 use modpkg_arborist::{Arborist, install_scripts::InstallScripts};
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
@@ -230,8 +231,8 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
         let mut summary = Vec::new();
         for (name, nodes) in groups {
             let changes = match mode {
-                "approve" => approve_scripts::approve(&mut policy, name, &nodes, pin),
-                "deny" => deny_scripts::deny(&mut policy, name),
+                "approve" => approve_scripts::approve(&mut policy, &nodes, pin, &root),
+                "deny" => deny_scripts::deny(&mut policy, &nodes, &root),
                 _ => nodes
                     .iter()
                     .map(|n| json!({"key":n.pin(),"change":"pending"}))

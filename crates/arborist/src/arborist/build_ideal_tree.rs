@@ -120,6 +120,7 @@ impl Arborist {
         let original = lock.and_then(|tree| tree.original.clone());
         let mut tree = Tree {
             unreviewed_scripts: Vec::new(),
+            peer_replacements: Vec::new(),
             trust_optional_peers: !self.save && update_names.is_empty() && self.removals.is_empty(),
             legacy_peer_deps: self.legacy_peer_deps,
             overlays: self.overlays.clone(),
@@ -358,6 +359,11 @@ impl Arborist {
                     requests = crate::place_dep::Requests::default();
                 }
                 let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
+                if self.install_strategy == crate::InstallStrategy::Hoisted
+                    && peers.refine_group(&mut tree, &from, &dep)?
+                {
+                    requests = crate::place_dep::Requests::default();
+                }
                 let placed = tree.place_dep_request(
                     &edge,
                     &dep,

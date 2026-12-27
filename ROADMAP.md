@@ -194,7 +194,7 @@ are insufficient to establish a speed improvement.
 ## Upstream inventory
 
 After the script policy, release age, peer and registry command batches the reviewed
-literal count is 2,672 of 4,727, leaving 2,055 unmapped.
+literal count is 2,756 of 4,727, leaving 1,971 unmapped.
 Eight dynamic sites have 46 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

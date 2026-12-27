@@ -28,22 +28,43 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
     {
         return Err("EUSAGE: conflicting dry-run options".into());
     }
-    if !dry
-        && (cfg.source("registry") != Some(modpkg_config::Source::Cli)
-            || selection.workspace_prefix.is_some())
-    {
-        return Err("ENOTSUP: use --dry-run or specify --registry for a single package".into());
-    }
+    silent |= cfg.get("loglevel") == Some("silent");
     if args.len() > 1 {
         return Err("EUSAGE: mod unpublish [package-spec] (--dry-run | --registry url)".into());
     }
-    for (_, path) in selection.targets {
+    let workspace = selection
+        .workspace_prefix
+        .as_ref()
+        .map(|p| p.canonicalize())
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut plans = Vec::new();
+    for (member, path) in selection.targets {
+        if path.join("package.json").is_symlink() {
+            return Err("Refusing symlinked package.json".into());
+        }
+        if let Some(prefix) = &workspace
+            && !path
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+                .starts_with(prefix)
+        {
+            return Err("Refusing workspace outside project".into());
+        }
         let manifest = if path
             .join("package.json")
             .try_exists()
             .map_err(|e| e.to_string())?
         {
-            PackageJson::load(&path)?.content
+            PackageJson::load(&path)
+                .map_err(|e| {
+                    if let Some(reason) = e.strip_prefix("EJSONPARSE:") {
+                        format!("EJSONPARSE: Invalid package.json:{reason}")
+                    } else {
+                        e
+                    }
+                })?
+                .content
         } else {
             Value::Null
         };
@@ -69,6 +90,33 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
                 "EUSAGE: Refusing to delete entire project. Run with --force to do this.".into(),
             );
         }
+        if !dry {
+            if cfg.source("registry") != Some(modpkg_config::Source::Cli)
+                || cfg.interpolated("registry")
+            {
+                return Err("ENOTSUP: use --dry-run or specify --registry".into());
+            }
+            if let Some(member) = member {
+                if !force
+                    || !args.is_empty()
+                    || member != name
+                    || manifest["name"] != name
+                    || spec.kind != Kind::Version
+                {
+                    return Err("EUSAGE: workspace unpublish requires --force, exact member versions and no package argument".into());
+                }
+                if cfg.registry_for(name).trim_end_matches('/')
+                    != cfg
+                        .get("registry")
+                        .unwrap_or_default()
+                        .trim_end_matches('/')
+                {
+                    return Err(
+                        "EREGISTRY: workspace scope does not match explicit registry".into(),
+                    );
+                }
+            }
+        }
         let registry = if manifest["name"] == name
             && cfg.source("registry") != Some(modpkg_config::Source::Cli)
         {
@@ -93,7 +141,26 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
             }
             raw
         };
-        let count = modpkg_libnpmpublish::unpublish(&spec, registry, &cfg, force, dry)?;
+        plans.push((spec, registry.to_owned()));
+    }
+    let prepared = plans
+        .iter()
+        .map(|(spec, registry)| {
+            let workspace_plan = (!dry && workspace.is_some())
+                .then(|| {
+                    modpkg_libnpmpublish::WorkspaceUnpublish::prepare(spec, registry, &cfg, force)
+                })
+                .transpose()?;
+            Ok::<_, String>((spec, registry, workspace_plan))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (spec, registry, workspace_plan) in prepared {
+        let name = spec.name.as_deref().ok_or("EUSAGE: missing package name")?;
+        let count = if let Some(plan) = workspace_plan {
+            plan.execute()?
+        } else {
+            modpkg_libnpmpublish::unpublish(spec, registry, &cfg, force, dry)?
+        };
         if !silent {
             if count == 1 || spec.kind != Kind::Version {
                 println!("- {name}")

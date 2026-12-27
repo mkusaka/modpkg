@@ -1,23 +1,13 @@
-//! Denials apply to every version of a dependency.
+//! Deny the selected script identities using the shared policy writer.
 use super::*;
-pub(super) fn deny(policy: &mut Value, name: &str) -> Vec<Value> {
-    let mut changes = Vec::new();
-    let map = policy.as_object_mut().unwrap();
-    map.retain(|key, _| {
-        if key != name
-            && npa(key, Path::new(".")).is_ok_and(|p| {
-                p.name.as_deref() == Some(name)
-                    && matches!(p.kind, Kind::Version | Kind::Range | Kind::Tag)
-            })
-        {
-            changes.push(json!({"key":key,"change":"removed-pinned-allow"}));
-            return false;
-        }
-        true
-    });
-    if map.get(name) != Some(&Value::Bool(false)) {
-        map.insert(name.into(), false.into());
-        changes.push(json!({"key":name,"change":"added"}));
+pub(super) fn deny(policy: &mut Value, nodes: &[&InstallScripts], root: &Path) -> Vec<Value> {
+    let subjects = nodes
+        .iter()
+        .map(|node| writer::Subject::from_node(node, root))
+        .collect::<Vec<_>>();
+    let result = writer::write(policy.as_object_mut().unwrap(), &subjects, false, false);
+    if let Some(warning) = result.warning {
+        eprintln!("mod warn deny-scripts {warning}");
     }
-    changes
+    result.changes
 }

@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 3656, "overlapping peerSets do not warn", "tests/competing_peers.rs::overlapping_peer_sets_choose_the_compatible_providers"]
+]

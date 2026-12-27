@@ -176,6 +176,7 @@ impl Arborist {
 #[derive(Debug)]
 pub struct Tree {
     pub unreviewed_scripts: Vec<serde_json::Value>,
+    peer_replacements: Vec<crate::Edge>,
     trust_optional_peers: bool,
     pub(crate) legacy_peer_deps: bool,
     overlays: Overlays,

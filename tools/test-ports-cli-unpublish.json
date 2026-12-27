@@ -1,0 +1,19 @@
+[
+  ["cli", "test/lib/commands/unpublish.js", 9, "no args --force success", "tests/unpublish_upstream.rs::forced_project_from_manifest"],
+  ["cli", "test/lib/commands/unpublish.js", 35, "no args --force missing package.json", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 49, "no args --force error reading package.json", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 66, "with args --force error reading package.json", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 83, "no force entire project", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 92, "too many args", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 102, "range", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 112, "tag", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 149, "unpublish <pkg>@version last version", "tests/unpublish_upstream.rs::last_and_missing_versions"],
+  ["cli", "test/lib/commands/unpublish.js", 169, "unpublish <pkg>@version of a packument with no versions", "tests/unpublish_upstream.rs::last_and_missing_versions"],
+  ["cli", "test/lib/commands/unpublish.js", 190, "unpublish <pkg>@version of a packument with no versions with --force", "tests/unpublish_upstream.rs::last_and_missing_versions"],
+  ["cli", "test/lib/commands/unpublish.js", 212, "no version found in package.json no force", "tests/unpublish_upstream.rs::argument_and_manifest_errors"],
+  ["cli", "test/lib/commands/unpublish.js", 229, "no version found in package.json with force", "tests/unpublish_upstream.rs::forced_project_from_manifest"],
+  ["cli", "test/lib/commands/unpublish.js", 274, "silent", "tests/unpublish_upstream.rs::dry_run_and_silent"],
+  ["cli", "test/lib/commands/unpublish.js", 331, "with package name no force", "tests/unpublish_upstream.rs::workspace_constraints"],
+  ["cli", "test/lib/commands/unpublish.js", 344, "all workspaces last version --force", "tests/unpublish_upstream.rs::workspace_preflight_and_delete"],
+  ["cli", "test/lib/commands/unpublish.js", 373, "dryRun with spec", "tests/unpublish_upstream.rs::dry_run_and_silent"]
+]
