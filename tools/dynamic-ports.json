@@ -5640,5 +5640,14 @@
         "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
       }
     ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/map.js",
+    "line": 41,
+    "expression": "f",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "matrix": "semver-map",
+    "rust": "tests/map.rs::tests_cover_published_files"
   }
 ]

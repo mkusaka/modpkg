@@ -167,7 +167,10 @@ fn missing_versions() {
         assert_eq!(result, Ok(0));
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].0, "GET /@npmcli%2fnpm-unpublish-test?write=true");
-        assert_eq!(calls[1].0, "DELETE /@npmcli%2fnpm-unpublish-test/-rev/1-old");
+        assert_eq!(
+            calls[1].0,
+            "DELETE /@npmcli%2fnpm-unpublish-test/-rev/1-old"
+        );
     }
 }
 

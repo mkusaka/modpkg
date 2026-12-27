@@ -35,7 +35,11 @@ fn compare(tree: &Tree, fixture: &str) {
         assert_eq!(node.edges_out.len(), edges.len(), "{location}");
         for (name, expected) in edges {
             let edge = &node.edges_out[name];
-            let spec = if edge.spec.is_empty() { "*" } else { &edge.spec };
+            let spec = if edge.spec.is_empty() {
+                "*"
+            } else {
+                &edge.spec
+            };
             assert_eq!(expected["spec"], spec, "{location} -> {name}");
             assert_eq!(expected["type"], edge.kind.as_str());
             assert_eq!(expected["to"].as_str(), edge.to.as_deref(), "{name}");

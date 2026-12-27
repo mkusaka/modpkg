@@ -1,0 +1,4 @@
+[
+  ["cli","test/lib/commands/publish.js",962,"does not abort when prerelease and force","tests/publish_upstream.rs::explicit_force_skips_version_lookup"],
+  ["cli","test/lib/commands/publish.js",1083,"ALLOWS publish when latest is HIGHER than publishing version and flag --force","tests/publish_upstream.rs::explicit_force_skips_version_lookup"]
+]

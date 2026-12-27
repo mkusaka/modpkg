@@ -337,10 +337,8 @@ impl Arborist {
         let mut repaired = HashSet::new();
         let mut visited = HashSet::new();
         let mut updated = Vec::new();
-        while let Some((from, peer_only)) = peer_queue
-            .pop_front()
-            .map(|loc| (loc, true))
-            .or_else(|| {
+        while let Some((from, peer_only)) =
+            peer_queue.pop_front().map(|loc| (loc, true)).or_else(|| {
                 pending
                     .pop_with_deferred(&mut deferred_members)
                     .map(|loc| (loc, false))

@@ -476,9 +476,9 @@ impl<'a> GitFetcher<'a> {
         if self.subdir.is_some()
             || !origin(&self.request)?.starts_with("file:///")
             || links.is_empty()
-            || links.iter().any(|(_, remote)| {
-                !validate_remote(remote).is_ok_and(|url| url.scheme() == "file")
-            })
+            || links
+                .iter()
+                .any(|(_, remote)| !validate_remote(remote).is_ok_and(|url| url.scheme() == "file"))
         {
             return Err("ENOTSUP: local gitlinks require explicit file URLs".into());
         }

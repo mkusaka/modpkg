@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/arborist-cmd.js", 128, "handle getWorkspaces raising an error", "src/commands/workspaces.rs::propagate_workspace_error"]
+]

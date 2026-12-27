@@ -63,7 +63,33 @@ def validate_target(crate, target):
         raise ValueError(f"Missing Rust test: {crate}/{target}")
 
 
-def dynamic_mappings():
+def semver_map_cases(inventory, key, target):
+    # node-semver/test/map.js uses package.json's coverage map and published
+    # files. Check both columns of the Rust fixture against the pinned tree.
+    row = next(r for r in inventory if r["crate"] == "node-semver")
+    expected = ("node-semver", "test/map.js", 41, "f", row["revision"])
+    if key != expected:
+        raise ValueError(f"Invalid SemVer map registration: {key}")
+    package = next(sources({**row, "upstream_tests": ["package.json"]}))
+    manifest = json.loads(package["source"])
+    paths = [manifest["tap"]["coverage-map"], *manifest["files"]]
+    repo = args.upstream / "node-semver"
+    if not (repo / ".git").exists():
+        repo = args.upstream / "references" / "node-semver"
+    files = subprocess.check_output(
+        ["git", "-C", repo, "ls-tree", "-r", "--name-only", row["revision"], "--", *paths],
+        text=True).splitlines()
+    published = sorted(path for path in files if path.endswith(".js"))
+    tests = sorted(path for path in row["upstream_tests"]
+                   if path.endswith(".js") and Path(path).parent != Path("test/integration"))
+    fixture = root / "crates/node-semver/tests/fixtures/map.in"
+    pairs = [line.split() for line in fixture.read_text().splitlines()]
+    if [(t, s) for t, s, _ in pairs] != list(zip(tests, published, strict=True)):
+        raise ValueError("SemVer test or published file inventory changed")
+    return [{"name": test.removeprefix("test/"), "rust": target} for test in tests]
+
+
+def dynamic_mappings(inventory):
     groups = {}
     matrices = json.loads((tools / "dynamic-matrices.json").read_text())
     for name, rows in matrices.items():
@@ -76,7 +102,11 @@ def dynamic_mappings():
             raise ValueError(f"SemVer fixture changed: {name}")
     for group in json.loads((tools / "dynamic-ports.json").read_text()):
         key = tuple(group[k] for k in ("crate", "file", "line", "expression", "revision"))
-        if group.get("matrix") == "can-place-dep":
+        if group.get("matrix") == "semver-map":
+            if "cases" in group:
+                raise ValueError(f"Invalid SemVer map registration: {key}")
+            cases = semver_map_cases(inventory, key, group["rust"])
+        elif group.get("matrix") == "can-place-dep":
             if key[:3] != ("arborist", "test/can-place-dep.js", 72) or "cases" in group:
                 raise ValueError(f"Invalid peer placement matrix: {key}")
             fixture = root / "crates/arborist/tests/fixtures/can-place-dep.json"
@@ -189,7 +219,7 @@ files = json.loads(subprocess.check_output(
     input=json.dumps([source for row in rows for source in sources(row)]).encode()))
 top_level = top_level_mappings()
 ports = mappings()
-dynamic = dynamic_mappings()
+dynamic = dynamic_mappings(rows)
 reviewed_groups = reviewed_cases = 0
 summary = {}
 for file in files:

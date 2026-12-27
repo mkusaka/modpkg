@@ -930,9 +930,9 @@ impl Arborist {
                     && meta["link"] != true
                     && (meta["integrity"].is_string()
                         || global.is_none()
-                            && lock.as_ref().is_some_and(|lock| {
-                                direct_registry_pin(lock, project, node, meta)
-                            }))
+                            && lock
+                                .as_ref()
+                                .is_some_and(|lock| direct_registry_pin(lock, project, node, meta)))
                     && meta["name"].as_str().unwrap_or(&node.name) == node.package_name()
                 {
                     metadata = meta.clone();

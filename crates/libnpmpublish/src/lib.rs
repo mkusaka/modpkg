@@ -544,14 +544,18 @@ fn upload(
     tag: &str,
     access: &str,
 ) -> Result<(), String> {
-    check_registry_versions(
-        base,
-        config,
-        &archive.manifest,
-        opts.tag.is_none()
-            && opts.default_tag.is_none()
-            && archive.manifest["publishConfig"]["tag"].is_null(),
-    )?;
+    // npm publish --force skips the version lookup. Destination, access,
+    // identity and private-package checks have already run in endpoint().
+    if !opts.force || opts.stage {
+        check_registry_versions(
+            base,
+            config,
+            &archive.manifest,
+            opts.tag.is_none()
+                && opts.default_tag.is_none()
+                && archive.manifest["publishConfig"]["tag"].is_null(),
+        )?;
+    }
     let payload = build_metadata(base, archive, opts, tag, access)?;
     let bytes = upload_metadata(target, config, &payload, opts.stage).map_err(|e| e.to_string())?;
     if opts.stage {

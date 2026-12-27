@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/commands/access.js", 138, "packages infer user", "src/commands/access.rs::packages_infer_user"]
+]

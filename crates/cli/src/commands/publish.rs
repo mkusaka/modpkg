@@ -97,7 +97,8 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
                 let (k, v) = s[2..].split_once('=').unwrap();
                 cli.insert(k.into(), v.into());
             }
-            "--force" => opts.force = true,
+            "--force" | "--force=true" => opts.force = true,
+            "--no-force" | "--force=false" => opts.force = false,
             "--silent" | "-s" => silent = true,
             "--tag" | "--access" | "--registry" => {
                 let value = iter
@@ -177,11 +178,11 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             return Err("ENOTSUP: use --dry-run or specify --registry explicitly".into());
         }
         if offline
-            || opts.force
+            || (stage && opts.force)
             || (stage && selection.targets.iter().any(|(name, _)| name.is_some()))
         {
             return Err(
-                "ENOTSUP: offline, forced and staged workspace uploads are unavailable".into(),
+                "ENOTSUP: offline uploads, forced staging and staged workspace uploads are unavailable".into(),
             );
         }
     }

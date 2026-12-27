@@ -338,6 +338,28 @@ mod arborist_cmd {
     use serde_json::json;
     use std::fs;
 
+    // npm/cli test/lib/arborist-cmd.js:128. Exercise an actual discovery
+    // failure and require the complete diagnostic to reach the caller.
+    #[test]
+    fn propagate_workspace_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let pkg = json!({"name":"root","workspaces":["a","b"]});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        for child in ["a", "b"] {
+            let path = root.join(child);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("package.json"), r#"{"name":"duplicate"}"#).unwrap();
+        }
+        let error = map_workspaces(&pkg, root, &[]).unwrap_err();
+        assert_eq!(error.code, "EDUPLICATEWORKSPACE");
+        let args = ["--workspace=a".to_owned(), "foo".to_owned()];
+        let Err(message) = select_at(&args, false, root.to_owned(), root) else {
+            panic!("workspace discovery unexpectedly succeeded");
+        };
+        assert_eq!(message, format!("{}: {}", error.code, error));
+    }
+
     #[test]
     fn workspaces_by_name_and_path() {
         let dir = tempfile::tempdir().unwrap();

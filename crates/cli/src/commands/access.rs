@@ -49,21 +49,35 @@ pub(super) fn endpoint(cfg: &Config, path: &str) -> Result<Url, String> {
     Ok(url)
 }
 pub(super) fn read(cfg: &Config, url: &Url) -> Result<Value, String> {
-    let bytes =
-        modpkg_npm_registry_fetch::get_with_config(url.as_str(), cfg).map_err(|e| e.to_string())?;
+    decode(modpkg_npm_registry_fetch::get_with_config(url.as_str(), cfg))
+}
+
+fn decode(response: std::io::Result<Vec<u8>>) -> Result<Value, String> {
+    let bytes = response.map_err(|e| e.to_string())?;
     serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid registry response".into())
 }
 
 pub(super) fn get_packages(cfg: &Config, owner: &str) -> Result<Value, String> {
-    let (scope, team) = entity(owner)?;
+    list_packages(cfg, Some(owner), modpkg_npm_registry_fetch::get_with_config)
+}
+
+fn list_packages(
+    cfg: &Config,
+    owner: Option<&str>,
+    mut fetch: impl FnMut(&str, &Config) -> std::io::Result<Vec<u8>>,
+) -> Result<Value, String> {
+    let owner = match owner {
+        Some(name) => name.to_owned(),
+        None => super::whoami::identity_with(cfg, &mut fetch)?,
+    };
+    let (scope, team) = entity(&owner)?;
     let path = match team {
         Some(team) => format!("-/team/{scope}/{team}/package"),
         None => format!("-/org/{scope}/package"),
     };
-    match read(cfg, &endpoint(cfg, &path)?) {
-        Err(e) if e.starts_with("E404:") => {
-            read(cfg, &endpoint(cfg, &format!("-/user/{scope}/package"))?)
-        }
+    let mut request = |path: &str| decode(fetch(endpoint(cfg, path)?.as_str(), cfg));
+    match request(&path) {
+        Err(e) if e.starts_with("E404:") => request(&format!("-/user/{scope}/package")),
         result => result,
     }
 }
@@ -123,11 +137,7 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
     let first = args.first().map(String::as_str);
     let data = match (command.as_str(), sub.as_str()) {
         ("ls" | "list", "packages") if args.len() <= 2 => {
-            let owner = match first {
-                Some(value) => value.to_owned(),
-                None => super::whoami::identity(&cfg)?,
-            };
-            get_packages(&cfg, &owner)?
+            list_packages(&cfg, first, modpkg_npm_registry_fetch::get_with_config)?
         }
         ("ls" | "list", "collaborators") if args.len() <= 2 => package_info(&cfg, first, false)?,
         ("get", "status") if args.len() <= 1 => package_info(&cfg, first, true)?,
@@ -180,6 +190,17 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
         }
         _ => return Err(usage.into()),
     };
+    output(&data, args.get(1).map(String::as_str), json, |line| {
+        println!("{line}")
+    })
+}
+
+fn output(
+    data: &Value,
+    filter: Option<&str>,
+    json: bool,
+    mut emit: impl FnMut(String),
+) -> Result<(), String> {
     let mut outputs = BTreeMap::new();
     for (item, val) in data.as_object().ok_or("invalid package access response")? {
         let permission = match val.as_str().ok_or("invalid package permission")? {
@@ -190,11 +211,11 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
         outputs.insert(item, permission);
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&outputs).unwrap());
+        emit(serde_json::to_string_pretty(&outputs).unwrap());
     } else {
         for (item, val) in outputs {
-            if args.get(1).is_none_or(|limit| item == limit) {
-                println!("{}: {}", item.escape_default(), val.escape_default());
+            if filter.is_none_or(|limit| item == limit) {
+                emit(format!("{}: {}", item.escape_default(), val.escape_default()));
             }
         }
     }
@@ -253,4 +274,63 @@ fn permissions(
     };
     submit(url.as_str(), cfg, body.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// npm/cli test/lib/commands/access.js. Supply both HTTPS responses locally
+// so that identity resolution uses the normal scoped-token checks without
+// transmitting a token or weakening authentication for loopback HTTP.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packages_infer_user() {
+        let root = tempfile::tempdir().unwrap();
+        let cfg = Config::load_from(
+            root.path(),
+            &Default::default(),
+            &[
+                ("registry".into(), "https://registry.invalid/".into()),
+                ("//registry.invalid/:_authToken".into(), "test-only".into()),
+                (
+                    "userconfig".into(),
+                    root.path().join("user.npmrc").display().to_string(),
+                ),
+            ]
+            .into(),
+            None,
+        )
+        .unwrap();
+        let mut requests = Vec::new();
+        let packages = list_packages(&cfg, None, |url, config| {
+            assert!(!modpkg_npm_registry_fetch::public_metadata(url, config).unwrap());
+            requests.push(url.to_owned());
+            let response = match url {
+                "https://registry.invalid/-/whoami" => json!({"username":"npm"}),
+                "https://registry.invalid/-/org/npm/package" => json!({
+                    "@npmcli/test-package": "read",
+                    "@npmcli/other-package": "write"
+                }),
+                _ => panic!("unexpected access request"),
+            };
+            Ok(response.to_string().into_bytes())
+        })
+        .unwrap();
+        assert_eq!(
+            requests,
+            [
+                "https://registry.invalid/-/whoami",
+                "https://registry.invalid/-/org/npm/package"
+            ]
+        );
+        let mut lines = Vec::new();
+        output(&packages, None, false, |line| lines.push(line)).unwrap();
+        assert_eq!(
+            lines,
+            [
+                "@npmcli/other-package: read-write",
+                "@npmcli/test-package: read-only"
+            ]
+        );
+    }
 }

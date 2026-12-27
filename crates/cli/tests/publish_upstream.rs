@@ -731,3 +731,42 @@ fn registry_metadata_comes_from_packed_bytes() {
     assert_eq!(manifest["readme"], "Packed contents");
     assert_eq!(manifest["contributors"], json!([{"name":"Packed Author"}]));
 }
+
+// npm/cli test/lib/commands/publish.js:962,1083.
+#[test]
+fn explicit_force_skips_version_lookup() {
+    for version in ["1.0.0-0", "99.0.0"] {
+        let d = tempfile::tempdir().unwrap();
+        let mock = Mock::new();
+        let mut pkg = package(version);
+        pkg["publishConfig"] = json!({"registry":mock.1});
+        write(d.path(), &pkg);
+        let (_, _, requests) = mock.run(
+            d.path(),
+            &["--force"],
+            vec![("201 Created", json!({}))],
+            true,
+        );
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, "PUT /@npmcli%2ftest-package");
+        assert_eq!(requests[0].1["dist-tags"], json!({"latest":version}));
+    }
+}
+
+#[test]
+fn force_keeps_private_and_destination_checks() {
+    let d = tempfile::tempdir().unwrap();
+    let mut pkg = package("1.0.0");
+    pkg["private"] = true.into();
+    write(d.path(), &pkg);
+    let (_, err, _) = Mock::new().run(d.path(), &["--force"], vec![], false);
+    assert!(err.contains("EPRIVATE"), "{err}");
+    pkg["private"] = false.into();
+    pkg["publishConfig"] = json!({"registry":"https://example.invalid/"});
+    write(d.path(), &pkg);
+    let (_, err, _) = Mock::new().run(d.path(), &["--force"], vec![], false);
+    assert!(err.contains("EREGISTRY"), "{err}");
+    write(d.path(), &package("1.0.0-0"));
+    let (_, err, _) = Mock::new().run(d.path(), &["--force", "--no-force"], vec![], false);
+    assert!(err.contains("prerelease"), "{err}");
+}

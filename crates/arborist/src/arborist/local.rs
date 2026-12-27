@@ -447,10 +447,7 @@ impl Arborist {
             let unnamed = pkg["name"].as_str().is_none_or(str::is_empty);
             let mut member = Node::new(&target, pkg)?;
             member.unnamed_local = unnamed;
-            if unnamed
-                && !edge.workspace()
-                && !super::bundles::names(&member.package)?.is_empty()
-            {
+            if unnamed && !edge.workspace() && !super::bundles::names(&member.package)?.is_empty() {
                 member.name.clone_from(&edge.name);
                 member.package["name"] = edge.name.clone().into();
             }

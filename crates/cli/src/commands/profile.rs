@@ -47,12 +47,18 @@ pub fn profile(args: &[String], json: bool) -> Result<(), String> {
                     "Enabling two-factor authentication is an interactive operation and {format} output mode is not available"
                 ));
             }
-            return Err("ENOTSUP: interactive two-factor authentication setup unavailable".into());
+            let mode = args
+                .first()
+                .map(String::as_str)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("auth-and-writes");
+            return check_tfa(&cfg, Some(mode));
         }
         "disable-2fa" | "disable-tfa" | "disable2fa" | "disabletfa" => {
-            return Err(
-                "ENOTSUP: interactive two-factor authentication changes unavailable".into(),
-            );
+            if !args.is_empty() {
+                return Err("EUSAGE: mod profile disable-2fa".into());
+            }
+            return check_tfa(&cfg, None);
         }
         other => {
             return Err(format!(
@@ -226,4 +232,111 @@ fn set(
         println!("Set {prop} to {}", printable(result));
     }
     Ok(())
+}
+
+// The noninteractive branches of npm profile enable2fa and disable2fa.
+// Only report an already satisfied request. No prompts, token creation,
+// credential changes or profile writes are available through this path.
+fn check_tfa(cfg: &modpkg_config::Config, mode: Option<&str>) -> Result<(), String> {
+    let message = tfa_status(cfg, mode, modpkg_npm_registry_fetch::get_with_config)?;
+    println!("{message}");
+    Ok(())
+}
+
+fn tfa_status(
+    cfg: &modpkg_config::Config,
+    mode: Option<&str>,
+    fetch: impl FnOnce(&str, &modpkg_config::Config) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
+    let registry = cfg.get("registry").ok_or("invalid registry")?;
+    let url = super::ping::endpoint(registry, "-/npm/v1/user")?;
+    modpkg_npm_registry_fetch::validate_remote_url(url.as_str()).map_err(|e| e.to_string())?;
+    if modpkg_npm_registry_fetch::public_metadata(url.as_str(), cfg).map_err(|e| e.to_string())? {
+        let action = if mode.is_some() { "enable" } else { "disable" };
+        return Err(format!(
+            "You need to be logged in to registry {}/ in order to {action} 2fa",
+            url.origin().ascii_serialization()
+        ));
+    }
+    let unsupported = "ENOTSUP: interactive two-factor authentication changes unavailable";
+    if cfg.source("registry") != Some(modpkg_config::Source::Cli)
+        || cfg.interpolated("registry")
+        || cfg.get("dry-run").is_some_and(|value| value != "false")
+    {
+        return Err(unsupported.into());
+    }
+    super::stage::checked_write(cfg, &url)?;
+    let bytes = fetch(url.as_str(), cfg).map_err(|e| e.to_string())?;
+    let profile: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid profile")?;
+    let tfa = profile.get("tfa").ok_or("Invalid profile response")?;
+    let disabled = tfa.is_null() || tfa.as_bool() == Some(false) || tfa["pending"] == true;
+    match mode {
+        None if disabled => Ok("Two factor authentication not enabled.".into()),
+        Some(name) if !disabled && tfa["mode"] == name => Ok(format!(
+            "Two factor authentication is already enabled and set to {name}"
+        )),
+        _ => Err(unsupported.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use modpkg_config::Config;
+
+    fn config(authenticated: bool) -> Config {
+        let root = tempfile::tempdir().unwrap();
+        let env = [
+            ("HOME".into(), root.path().display().to_string()),
+            ("PREFIX".into(), root.path().display().to_string()),
+        ]
+        .into();
+        let mut cli = std::collections::BTreeMap::new();
+        cli.insert("registry".into(), "https://registry.npmjs.org/".into());
+        if authenticated {
+            cli.insert("registry".into(), "https://registry.invalid/".into());
+            cli.insert("//registry.invalid/:_authToken".into(), "test-only".into());
+        }
+        Config::load_from(root.path(), &env, &cli, None).unwrap()
+    }
+
+    #[test]
+    fn missing_auth() {
+        let error = tfa_status(&config(false), Some("auth-only"), |_, _| {
+            panic!("anonymous setup must not send a request")
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "You need to be logged in to registry https://registry.npmjs.org/ in order to enable 2fa"
+        );
+    }
+
+    #[test]
+    fn not_enabled() {
+        for tfa in [Value::Null, json!({"pending":true}), json!(false)] {
+            let message = tfa_status(&config(true), None, |url, _| {
+                assert_eq!(url, "https://registry.invalid/-/npm/v1/user");
+                Ok(json!({"name":"foo","tfa":tfa}).to_string().into_bytes())
+            })
+            .unwrap();
+            assert_eq!(message, "Two factor authentication not enabled.");
+        }
+    }
+
+    #[test]
+    fn active_mode_never_changes() {
+        let profile = br#"{"tfa":{"mode":"auth-only","pending":false}}"#;
+        let cfg = config(true);
+        let message = tfa_status(&cfg, Some("auth-only"), |_, _| Ok(profile.to_vec())).unwrap();
+        assert_eq!(
+            message,
+            "Two factor authentication is already enabled and set to auth-only"
+        );
+        for mode in [None, Some("auth-and-writes")] {
+            let error = tfa_status(&cfg, mode, |_, _| Ok(profile.to_vec())).unwrap_err();
+            assert!(error.starts_with("ENOTSUP:"));
+        }
+    }
 }

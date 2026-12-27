@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/commands/profile.js", 588, "no auth found", "src/commands/profile.rs::missing_auth"],
+  ["cli", "test/lib/commands/profile.js", 953, "no tfa enabled", "src/commands/profile.rs::not_enabled"]
+]

@@ -22,7 +22,7 @@ fn display(username: String, json: bool) -> String {
     }
 }
 
-fn identity_with(
+pub(super) fn identity_with(
     cfg: &modpkg_config::Config,
     fetch: impl FnOnce(&str, &modpkg_config::Config) -> std::io::Result<Vec<u8>>,
 ) -> Result<String, String> {

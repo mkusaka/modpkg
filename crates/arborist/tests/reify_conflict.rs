@@ -17,7 +17,8 @@ fn bundled_file_dep_with_same_name_as_other_dep() {
         "dependencies":{"abbrev":"1.1.1"},
         "devDependencies":{(name):"file:."}
     });
-    let root = json!({"dependencies":{(alias):"file:fixtures-has-package-exports",(name):"^1.3.0"}});
+    let root =
+        json!({"dependencies":{(alias):"file:fixtures-has-package-exports",(name):"^1.3.0"}});
     fs::create_dir(dir.join(target)).unwrap();
     fs::write(dir.join(target).join("package.json"), local.to_string()).unwrap();
     fs::write(dir.join("package.json"), root.to_string()).unwrap();
