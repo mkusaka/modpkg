@@ -1,4 +1,4 @@
-//! Local directory and existing global package branches of npm link.
+//! Local directory, global registration and registry sources for npm link.
 mod review;
 use modpkg_config::{Config, Source};
 use modpkg_package_json::PackageJson;
@@ -129,35 +129,41 @@ fn file_spec(root: &Path, source: &Path) -> Result<String, String> {
 }
 
 pub fn link(args: &[String], json: bool) -> Result<(), String> {
-    let cfg = Config::load(Path::new(".")).map_err(|e| e.to_string())?;
+    let mut flags = Vec::new();
     let selected = super::workspaces::select_implicit(args)?;
     let mut save = false;
     let mut section = None;
-    let mut is_global = cfg.get("global") == Some("true");
-    let mut prefix = None;
-    let mut bins = cfg.get("bin-links") != Some("false");
-    let mut dry = cfg.get("dry-run") == Some("true");
-    let mut strict = cfg.get("strict-allow-scripts") == Some("true");
-    let mut ignore = cfg.get("ignore-scripts") == Some("true");
+    let mut global_flag = None;
     let mut allow_all = false;
+    let mut prefix = None;
     let mut specs = vec![];
     let mut it = selected.args.iter();
     while let Some(arg) = it.next() {
+        let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+        let flag = key.strip_prefix("--no-").or_else(|| key.strip_prefix("--"));
+        let takes_value = matches!(
+            key,
+            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
+        );
+        let boolean = matches!(
+            flag,
+            Some("bin-links" | "dry-run" | "offline" | "ignore-scripts" | "strict-allow-scripts")
+        );
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
-            "--no-bin-links" => bins = false,
-            "--dry-run" | "--dry-run=true" => dry = true,
-            "--no-dry-run" | "--dry-run=false" => dry = false,
-            "--ignore-scripts" | "--ignore-scripts=true" => ignore = true,
-            "--no-ignore-scripts" | "--ignore-scripts=false" => ignore = false,
-            "--strict-allow-scripts" | "--strict-allow-scripts=true" => strict = true,
-            "--no-strict-allow-scripts" | "--strict-allow-scripts=false" => strict = false,
-            "--dangerously-allow-all-scripts" => allow_all = true,
-            "--no-dangerously-allow-all-scripts" => allow_all = false,
-            "--offline" => {}
-            "--global" | "-g" | "--global=true" => is_global = true,
-            "--local" | "--no-global" | "--global=false" => is_global = false,
+            _ if takes_value && key == arg.as_str() => {
+                flags.push(arg.clone());
+                flags.push(it.next().ok_or("EUSAGE: missing value")?.clone());
+            }
+            "--dangerously-allow-all-scripts" | "--no-dangerously-allow-all-scripts" => {
+                allow_all = arg == "--dangerously-allow-all-scripts";
+                flags.push(arg.clone());
+            }
+            _ if takes_value || boolean => flags.push(arg.clone()),
+            "--no-audit" | "--no-fund" => flags.push(arg.clone()),
+            "--global" | "-g" | "--global=true" => global_flag = Some(true),
+            "--local" | "--no-global" | "--global=false" => global_flag = Some(false),
             "--save" | "--save=true" | "-S" => save = true,
             "--no-save" | "--save=false" => save = false,
             "-D" | "--save-dev" | "-P" | "--save-prod" | "-O" | "--save-optional"
@@ -174,7 +180,12 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             s => specs.push(s),
         }
     }
-    if is_global {
+    let cfg = super::ci::config(&flags)?;
+    let bins = cfg.get("bin-links") != Some("false");
+    let dry = cfg.get("dry-run") == Some("true");
+    let strict = cfg.get("strict-allow-scripts") == Some("true");
+    let ignore = cfg.get("ignore-scripts") == Some("true");
+    if global_flag.unwrap_or_else(|| cfg.get("global") == Some("true")) {
         return Err(
             "ELINKGLOBAL: link should never be --global.\nPlease re-run this command with --local"
                 .into(),
@@ -230,10 +241,21 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 if dir.join("package.json").is_symlink() {
                     return Err("Refusing symlinked package.json".into());
                 }
-                edits.push((dir, PackageJson::load(dir)?));
+                let pkg = PackageJson::load(dir)?;
+                for key in [
+                    "dependencies",
+                    "devDependencies",
+                    "optionalDependencies",
+                    "peerDependencies",
+                ] {
+                    if pkg.content.get(key).is_some_and(|v| !v.is_object()) {
+                        return Err(format!("Invalid {key}"));
+                    }
+                }
+                edits.push((dir, pkg));
             }
         }
-        let mut sources = vec![];
+        let mut plan = Vec::new();
         for arg in specs {
             let is_path = path_arg(arg);
             let source = if is_path {
@@ -241,6 +263,23 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             } else {
                 check(arg)?;
                 let path = global.join(arg);
+                if path
+                    .symlink_metadata()
+                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                {
+                    if prefix.is_symlink() || base.is_symlink() {
+                        return Err("EINVALIDLOCATION: symlink prefix".into());
+                    }
+                    let dest = local.join(arg);
+                    if local.is_symlink()
+                        || dest.parent().is_some_and(Path::is_symlink)
+                        || dest.symlink_metadata().is_ok()
+                    {
+                        return Err(format!("EEXIST: {}", dest.display()));
+                    }
+                    plan.push((arg.to_owned(), path, false, true));
+                    continue;
+                }
                 if PackageJson::load(&path)?.content["name"] != arg {
                     return Err("Package name mismatch".into());
                 }
@@ -254,17 +293,25 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             if is_path {
                 place(&source, &global, true, bins, true)?;
             }
-            for (dir, pkg) in &mut edits {
-                for key in [
-                    "dependencies",
-                    "devDependencies",
-                    "optionalDependencies",
-                    "peerDependencies",
-                ] {
-                    if pkg.content.get(key).is_some_and(|v| !v.is_object()) {
-                        return Err(format!("Invalid {key}"));
-                    }
+            plan.push((name, source, is_path, false));
+        }
+
+        // Resolve all existing inputs and check save targets before allowing
+        // a missing registry name to publish anything under the prefix.
+        let mut sources = Vec::new();
+        for (name, source, is_path, missing) in plan {
+            if missing {
+                super::global::install_for(&cfg, &base, &name, dry, Some(project))?;
+                if dry {
+                    linked.push(name);
+                    continue;
                 }
+                review.check(&source, false)?;
+                if place(&source, &local, false, bins, true)? != name {
+                    return Err("Package name mismatch".into());
+                }
+            }
+            for (dir, pkg) in &mut edits {
                 super::install::save_dep(
                     &mut pkg.content,
                     &name,

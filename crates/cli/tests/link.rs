@@ -18,6 +18,8 @@ fn scoped_registration_and_local_link() {
     let run = |dir: &std::path::Path, args: &[&str], ok: bool| {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(dir)
+            .env("npm_config_cache", prefix.with_file_name("cache"))
+            .env("npm_config_registry", "http://127.0.0.1:1/")
             .args(["link", "--prefix"])
             .arg(&prefix)
             .args(args)
@@ -43,7 +45,7 @@ fn scoped_registration_and_local_link() {
         "lib/node_modules/existing"
     }))
     .unwrap();
-    run(&lib, &["missing"], false);
+    run(&lib, &["--offline", "missing"], false);
 }
 
 #[test]

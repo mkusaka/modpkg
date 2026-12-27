@@ -30,7 +30,10 @@ on dda345b matched 87 projects in each of three modes. All 261 tree digests
 also matched b2b495e. There were 256 identical hidden locks and five cases
 without a node_modules directory on either side. The [Windows Rust job](https://github.com/mkusaka/modpkg/actions/runs/52178662354/job/161350618674)
 passed all 3,772 Nextest tests, including the formerly failing linked
-global prefix archive. That revision failed formatting.
+global prefix archive. The [Linux Rust job](https://github.com/mkusaka/modpkg/actions/runs/52178662354/job/161350618971)
+passed all 3,892 Nextest tests without skips, the plain and gzip archive
+matrix, and the shared dependency lifecycle comparisons. That revision
+failed formatting.
 
 [Platform comparison 52177913789](https://github.com/mkusaka/modpkg/actions/runs/52177913789)
 on 91f1e3d matched npm 12.2.3 in nine Windows and nine macOS arm64 runs.
@@ -417,8 +420,11 @@ boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and 
 Live console interruption during a Windows install still needs verification.
 Structured error reports do not yet drive every exit path. Global update
 planning supports nested repairs in the Arborist API, while the CLI still
-updates selected top-level packages. Link preflight covers existing sources,
-not installation of missing registry packages. The Emacs viewer uses an
+updates selected top-level packages. Link preflight covers existing sources
+and validates save targets before requesting absent registry names.
+Missing bare names use the global staging path with the project's script
+policy. Version-qualified link requests and atomic rollback across multiple
+global sources remain open. The Emacs viewer uses an
 escaped Lisp string and the upstream literal spelling remains unmapped.
 
 The inventory workflow separately validates 26 CycloneDX and 16 SPDX

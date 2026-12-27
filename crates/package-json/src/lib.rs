@@ -182,13 +182,16 @@ impl PackageJson {
             return Err(io::Error::other("No package.json to save to"));
         }
         let text = self.render().map_err(io::Error::other)?;
+        // An unchanged manifest does not require directory write access.
+        if let Some(original) = &self.original
+            && original.trim() == text.trim()
+        {
+            return Ok(());
+        }
         let parent = self.filename.parent().unwrap_or(Path::new("."));
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         temp.write_all(text.as_bytes())?;
         if let Some(original) = &self.original {
-            if original.trim() == text.trim() {
-                return Ok(());
-            }
             let meta = fs::symlink_metadata(&self.filename)?;
             if !meta.is_file()
                 || meta.permissions().readonly()

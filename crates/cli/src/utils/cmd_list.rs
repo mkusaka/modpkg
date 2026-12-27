@@ -597,7 +597,10 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
     while let Some(arg) = args.get_mut(index) {
         match arg.as_str() {
             "--" => {
-                if subcommand.is_none() && index + 1 < args.len() {
+                // Never promote a literal flag to an option before the separator.
+                let next = args.get(index + 1).map(String::as_str);
+                let action = matches!(next, Some("get" | "set" | "delete" | "fix"));
+                if subcommand.is_none() && action {
                     subcommand = Some(index + 1);
                 }
                 break;

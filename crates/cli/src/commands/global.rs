@@ -74,10 +74,27 @@ fn identical_payload(source: &Path, installed: &Path) -> io::Result<bool> {
 }
 
 fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(String, bool), String> {
+    install_for(cfg, base, spec, dry, None)
+}
+
+/// A missing npm link source uses the invoking project's script policy.
+/// Ordinary global installs resolve policy in their isolated staging root.
+pub(super) fn install_for(
+    cfg: &Config,
+    base: &Path,
+    spec: &str,
+    dry: bool,
+    link_project: Option<&Path>,
+) -> Result<(String, bool), String> {
     if spec.is_empty() {
         return Err("EUSAGE: Usage: mod install -g <package>".into());
     }
     let arg = npa(spec, Path::new(".")).map_err(|e| e.to_string())?;
+    if link_project.is_some()
+        && (arg.name.as_deref() != Some(spec) || !matches!(arg.kind, Kind::Range | Kind::Tag))
+    {
+        return Err("EINVALIDPACKAGENAME".into());
+    }
     let mut versionless = false;
     let (name, request, file) = match arg.kind {
         Kind::Directory => {
@@ -150,6 +167,9 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(io_error(e)),
     };
+    if link_project.is_some() && previous.is_some() {
+        return Err(format!("EEXIST: {}", target.display()));
+    }
     if !dry {
         super::link::directory(base)?;
     }
@@ -166,9 +186,13 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
     let root = json!({"private":true,"dependencies":{&name:request}});
     fs::write(dir.join("package.json"), root.to_string()).map_err(io_error)?;
     use crate::utils::resolve_allow_scripts::{Mode, policy};
+    let rules = match link_project {
+        Some(project) => policy(cfg, project, Mode::Project)?,
+        None => policy(cfg, dir, Mode::Global)?,
+    };
     let arb = Arborist::new_global(dir, &[])
         .map_err(|e| e.to_string())?
-        .with_script_policy(policy(cfg, dir, Mode::Global)?)
+        .with_script_policy(rules)
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
         if node.package["resolved"] == "file:source.tgz"

@@ -27,3 +27,79 @@ fn pkg_fix_and_validation() {
     assert!(!run().status.success());
     assert_eq!(fs::read_to_string(&file).unwrap(), invalid);
 }
+
+fn fix(root: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let home = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("npm_config_offline", "true")
+        .args(["pkg", "fix"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn ignores_extra_operands_but_validates_options_before_editing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let original = r#"{"name":"foo ","version":"v1.1.1"}"#;
+    for args in [
+        &["unused", "a=b"][..],
+        &["--json", "extra"],
+        &["--", "--force", "--unknown"],
+    ] {
+        fs::write(&path, original).unwrap();
+        let out = fix(root, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            r#"{"name":"foo","version":"1.1.1"}"#
+        );
+    }
+    fs::write(&path, original).unwrap();
+    assert!(!fix(root, &["extra", "--unknown"]).status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn no_op_needs_no_staging_file_or_directory_write_access() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let original = "{\"name\":\"foo\",\"version\":\"1.1.1\"}\n";
+    fs::write(&path, original).unwrap();
+    let dir = fs::File::open(root).unwrap();
+    let permissions = dir.metadata().unwrap().permissions();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o555)).unwrap();
+    // Directory mtime catches temporary file creation even as root.
+    dir.set_modified(std::time::UNIX_EPOCH).unwrap();
+    let before = dir.metadata().unwrap().modified().unwrap();
+    let out = fix(root, &[]);
+    fs::set_permissions(root, permissions).unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(dir.metadata().unwrap().modified().unwrap(), before);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn no_op_still_rejects_a_symlinked_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let original = r#"{"name":"foo","version":"1.1.1"}"#;
+    fs::write(root.join("source.json"), original).unwrap();
+    std::os::unix::fs::symlink("source.json", root.join("package.json")).unwrap();
+    let out = fix(root, &["extra"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(root.join("package.json").is_symlink());
+    let source = fs::read_to_string(root.join("source.json")).unwrap();
+    assert_eq!(source, original);
+}

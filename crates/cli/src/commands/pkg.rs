@@ -277,8 +277,7 @@ pub fn delete(args: &[String], json: bool) -> Result<(), String> {
 
 pub fn fix(args: &[String], json: bool) -> Result<(), String> {
     let selection = options(args, json)?.selection;
-    if !selection.args.is_empty() {
-        return Err("EUSAGE: pkg fix expects no arguments".into());
-    }
+    // npm fixes the selected manifests regardless of positional operands.
+    // options() still validates flags before any manifest can be edited.
     edit(selection, |pkg, _| pkg.fix())
 }

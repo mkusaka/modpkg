@@ -238,3 +238,13 @@ fn end_of_options_keeps_literal_fields_for_reads_and_edits() {
     let restored = std::fs::read_to_string(path).unwrap();
     assert_eq!(restored, r#"{"name":"literal"}"#);
 }
+
+#[test]
+fn literal_flags_cannot_switch_the_pkg_action_or_output_mode() {
+    for flag in ["--help", "--json", "--version", "-g"] {
+        let output = run(&["pkg", "--", flag]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("EUSAGE"));
+    }
+}
