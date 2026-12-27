@@ -1,4 +1,6 @@
 //! Shared CLI rendering and diagnostic utilities.
+#[path = "utils/cli_only_flag.rs"]
+pub mod cli_only_flag;
 #[path = "utils/display.rs"]
 pub mod display;
 #[path = "utils/error_message.rs"]

@@ -179,4 +179,20 @@ fn workspaces_and_dependencies() {
     assert_eq!(list(&["--no-workspaces"]), ["root"]);
     assert_eq!(list(&["-w", "a"]), ["root", "dog", "a"]);
     assert_eq!(list(&["-w", "b"]), ["root", "b"]);
+    let selected = report(
+        dir,
+        &[
+            "--package-lock-only",
+            "--workspace=a",
+            "--sbom-format=cyclonedx",
+            "--sbom-format",
+            "spdx",
+            "--sbom-type=application",
+        ],
+    );
+    let packages = selected["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 3);
+    assert_eq!(packages[0]["primaryPackagePurpose"], "APPLICATION");
+    let all = report(dir, &["--package-lock-only", "--sbom-format=spdx"]);
+    assert_eq!(all["packages"][0]["primaryPackagePurpose"], "LIBRARY");
 }

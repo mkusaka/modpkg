@@ -1,6 +1,7 @@
 //! Dependency selection and validation from npm/cli lib/commands/sbom.js.
 mod cyclonedx;
 mod spdx;
+use crate::base_cmd::flags::{Definition, Parsed};
 use modpkg_arborist::{Arborist, EdgeType, Flags, Node, Tree};
 use modpkg_npm_package_arg::{Kind, npa, resolve, to_purl};
 use serde_json::{Value, json};
@@ -256,11 +257,43 @@ pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
         .iter()
         .any(|s| matches!(s.as_str(), "--no-workspaces" | "--workspaces=false"));
     let selection = super::workspaces::select(args)?;
-    let mut format = None;
-    let mut package_type = "library";
+    let definitions = [
+        Definition {
+            key: "sbom-type",
+            default: Some("library"),
+            last_wins: true,
+            ..Default::default()
+        },
+        Definition {
+            key: "sbom-format",
+            last_wins: true,
+            ..Default::default()
+        },
+    ];
+    selection.dispatch(
+        &definitions,
+        |root, parsed| emit(root, parsed, disable, HashSet::new()),
+        |root, targets, parsed| {
+            let names = targets.into_iter().filter_map(|(name, _)| name).collect();
+            emit(root, parsed, disable, names)
+        },
+    )
+}
+
+fn emit(
+    root: std::path::PathBuf,
+    parsed: Parsed,
+    disable: bool,
+    names: HashSet<String>,
+) -> Result<(), String> {
+    let format = parsed.values["sbom-format"].as_deref();
+    let package_type = parsed.values["sbom-type"].as_deref().unwrap_or("library");
+    if !matches!(package_type, "library" | "application" | "framework") {
+        return Err("EUSAGE: unsupported sbom option --sbom-type".into());
+    }
     let mut frozen = false;
     let mut omit = Flags::default();
-    let mut iter = selection.args.iter();
+    let mut iter = parsed.rest.iter();
     while let Some(arg) = iter.next() {
         if arg == "--package-lock-only" {
             frozen = true;
@@ -276,10 +309,6 @@ pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
             ),
         };
         match key {
-            "--sbom-format" => format = Some(value),
-            "--sbom-type" if matches!(value, "library" | "application" | "framework") => {
-                package_type = value
-            }
             "--omit" if value == "dev" => omit.dev = true,
             "--omit" if value == "peer" => omit.peer = true,
             "--omit" if value == "optional" => omit.optional = true,
@@ -289,12 +318,6 @@ pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
     let Some(format @ ("spdx" | "cyclonedx")) = format else {
         return Err("EUSAGE: Must specify --sbom-format flag with one of: cyclonedx, spdx.".into());
     };
-    let root = super::prefix::local_prefix()?;
-    let names: HashSet<_> = selection
-        .targets
-        .into_iter()
-        .filter_map(|(name, _)| name)
-        .collect();
     if frozen
         && ["package-lock.json", "npm-shrinkwrap.json"]
             .iter()

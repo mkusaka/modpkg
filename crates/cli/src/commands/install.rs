@@ -437,8 +437,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             .any(|(_, dir)| Some(dir) == selection.workspace_prefix.as_ref());
     let mut arb = Arborist::new(".")
         .with_allow_unused_patches(
-            cfg.source("allow-unused-patches") == Some(modpkg_config::Source::Cli)
-                && cfg.get("allow-unused-patches") == Some("true"),
+            modpkg_cli::cli_only_flag::patch_relax_opts(&cfg).allow_unused_patches == Some(true),
         )
         .with_workspace_root(include_root)
         .with_save(persist || !run_root)

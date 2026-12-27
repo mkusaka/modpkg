@@ -379,8 +379,7 @@ pub(super) fn script_arborist(
     Ok(Arborist::new(".")
         .with_script_policy(policy(cfg, &cwd, Mode::Project)?)
         .with_allow_unused_patches(
-            cfg.source("allow-unused-patches") == Some(modpkg_config::Source::Cli)
-                && cfg.get("allow-unused-patches") == Some("true"),
+            modpkg_cli::cli_only_flag::patch_relax_opts(cfg).allow_unused_patches == Some(true),
         )
         .with_allow_all_scripts(bypass)
         .with_script_options(env, shell, cfg.get("foreground-scripts") == Some("true")))
@@ -517,8 +516,7 @@ pub(super) fn reify_selected(
     // A project .npmrc must not silently authorize skipping its own patches.
     if command == "install"
         && ideal.is_some()
-        && cfg.source("ignore-patch-failures") == Some(modpkg_config::Source::Cli)
-        && cfg.get("ignore-patch-failures") == Some("true")
+        && modpkg_cli::cli_only_flag::patch_relax_opts(cfg).ignore_patch_failures == Some(true)
     {
         arb = arb.with_ignore_patch_failures(modpkg_arborist::patched_dependencies::PatchPolicy {
             lockfile_version: cfg.get("lockfile-version").and_then(|s| s.parse().ok()),

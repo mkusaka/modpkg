@@ -1,0 +1,16 @@
+[
+  [
+    "cli",
+    "test/lib/npm.js",
+    565,
+    "command with definitions executes exec() without workspaces",
+    "src/commands/workspaces/dispatch.rs::definitions_without_workspaces"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    616,
+    "command with definitions executes execWorkspaces() with workspaces",
+    "src/commands/workspaces/dispatch.rs::definitions_with_workspaces"
+  ]
+]

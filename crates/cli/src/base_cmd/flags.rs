@@ -9,6 +9,9 @@ pub struct Definition {
     pub aliases: &'static [&'static str],
     pub short: &'static [&'static str],
     pub default: Option<&'static str>,
+    /// Config-backed scalar options use the last supplied value. Provider
+    /// flags reject duplicate values by default.
+    pub last_wins: bool,
 }
 
 pub struct Parsed {
@@ -52,7 +55,9 @@ pub fn parse(defs: &[Definition], argv: &[String]) -> Result<Parsed, String> {
                 !s.trim().is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control)
             })
             .ok_or_else(|| format!("EUSAGE: missing --{name} value"))?;
-        if raw.insert(name, value.to_owned()).is_some() {
+        if raw.insert(name, value.to_owned()).is_some()
+            && !defs.iter().any(|def| def.key == name && def.last_wins)
+        {
             return Err(format!("EUSAGE: duplicate --{name} option"));
         }
     }
@@ -115,6 +120,7 @@ mod tests {
             default: Some("everest"),
             aliases: &["peak", "summit"],
             short: &["m", "M"],
+            last_wins: false,
         }
     }
     fn id() -> Definition {

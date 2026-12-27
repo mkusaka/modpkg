@@ -449,7 +449,9 @@ mod installed_tests {
         ] {
             let mut stale = meta.clone();
             *stale.pointer_mut(pointer).unwrap() = json!("2.0.0");
-            let error = extensions.installed(pkg.clone(), || Some(stale)).unwrap_err();
+            let error = extensions
+                .installed(pkg.clone(), || Some(stale))
+                .unwrap_err();
             assert_eq!(error.code, "EEXTENSIONDUPDEP");
         }
         let mut forged = pkg;

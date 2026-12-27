@@ -5,6 +5,8 @@ mod rebuild;
 mod workspace_deps;
 mod workspace_modules;
 pub use rebuild::RebuildReport;
+mod actual_snapshot;
+pub use actual_snapshot::ActualSnapshot;
 mod build_ideal_tree;
 mod dedupe;
 mod deps_queue;

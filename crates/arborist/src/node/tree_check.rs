@@ -137,7 +137,10 @@ impl<'a> TreeCheck<'a> {
                 } else {
                     ("fsParent", "fsChildren")
                 };
-                relations.entry(key).or_default().push((up, &owner.location));
+                relations
+                    .entry(key)
+                    .or_default()
+                    .push((up, &owner.location));
                 let children = relations.entry(&owner.location).or_default();
                 children.push((down, key));
             }
@@ -175,7 +178,7 @@ impl<'a> TreeCheck<'a> {
         while let Some((key, via, kind)) = pending.pop() {
             let first = seen.insert(key);
             let visited = format!("seen={}", !first);
-            log.push(json!(["CHECK",key,via.node.location,kind,visited]));
+            log.push(json!(["CHECK", key, via.node.location, kind, visited]));
             if !first {
                 continue;
             }
@@ -257,7 +260,7 @@ impl<'a> TreeCheck<'a> {
                 .filter(|edge| edge.dev())
                 .map(|edge| {
                     let error = self.tree.edge_error(edge);
-                    json!(["dev",edge.name,edge.spec,error])
+                    json!(["dev", edge.name, edge.spec, error])
                 })
                 .collect();
             if !edges.is_empty() {

@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/utils/cli-only-flag.js", 11, "returns the value when set on the cli layer", "src/utils/cli_only_flag.rs::from_cli"],
+  ["cli", "test/lib/utils/cli-only-flag.js", 16, "returns undefined when resolved from any non-cli layer", "src/utils/cli_only_flag.rs::inherited_values"],
+  ["cli", "test/lib/utils/cli-only-flag.js", 23, "patchRelaxOpts maps the cli-only patch flags to arborist options", "src/utils/cli_only_flag.rs::patch_options"]
+]

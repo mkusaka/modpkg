@@ -1,4 +1,5 @@
 //! Workspace selection from npm/cli lib/utils/get-workspaces.js.
+mod dispatch;
 use globset::GlobBuilder;
 use modpkg_map_workspaces::{Workspaces, map_workspaces};
 use modpkg_package_json::PackageJson;

@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/load-actual.js", 69, "already loaded", "src/arborist/actual_snapshot.rs::already_loaded"],
+  ["arborist", "test/arborist/load-actual.js", 76, "already loading", "src/arborist/actual_snapshot.rs::already_loading"],
+  ["arborist", "test/arborist/load-actual.js", 92, "load a tree rooted on a different node", "tests/transplant.rs::transplant_linked_tree"],
+  ["arborist", "test/arborist/load-actual.js", 261, "transplant workspace targets, even if links not present", "tests/transplant.rs::transplant_unlinked_targets"]
+]
