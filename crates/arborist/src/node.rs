@@ -94,7 +94,12 @@ impl Node {
                     name.clone(),
                     Edge {
                         name: name.clone(),
-                        spec: spec.to_owned(),
+                        spec: crate::arborist::local::archive_request(
+                            &self.location,
+                            &self.package,
+                            spec,
+                        )
+                        .unwrap_or_else(|| spec.to_owned()),
                         raw_spec: spec.to_owned(),
                         override_key: None,
                         from: self.location.clone(),

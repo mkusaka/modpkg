@@ -67,7 +67,10 @@ cargo test --workspace --locked --doc
 - Options, diagnostics, output, edge cases and command coverage differ from npm.
   A successful local test suite does not certify npm compatibility.
 
-Known gaps include the linked install strategy, transitive local archives,
+Local archive dependencies can refer to other in-project archives relative to
+the parent archive. Parent traversal and symlinked archives are rejected.
+
+Known gaps include the linked install strategy,
 external symlink targets, binary patches, some workspace selections, and
 diagnostic and traversal order. Deep `ls` output can expand a shared package
 under a different parent. A locked optional peer conflict can be retained

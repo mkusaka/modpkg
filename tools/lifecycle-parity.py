@@ -103,11 +103,40 @@ def check(base, npm, mod, allow):
     print(f"allowScripts={allow}: {len(expected)} hooks, {len(left)} matching installation entries")
 
 
+def check_local_archives(base, npm, mod):
+    """Resolve a child next to its requesting archive while preserving raw edge specs."""
+    oracle, native = base / "npm", base / "mod"
+    vendor = oracle / "vendor"
+    vendor.mkdir(parents=True)
+    (oracle / "package.json").write_text(json.dumps({
+        "name": "root", "version": "1.0.0", "dependencies": {"parent": "file:vendor/parent.tgz"},
+    }))
+    for name, deps in [("leaf", {}), ("parent", {"leaf": "file:leaf.tgz"})]:
+        manifest = json.dumps({"name": name, "version": "1.0.0", "dependencies": deps}).encode()
+        with tarfile.open(vendor / f"{name}.tgz", "w:gz") as archive:
+            entry = tarfile.TarInfo("package/package.json")
+            entry.size = len(manifest)
+            archive.addfile(entry, io.BytesIO(manifest))
+    shutil.copytree(oracle, native)
+    for action in ["install", "ci"]:
+        for cwd, command in [(oracle, npm), (native, [mod])]:
+            subprocess.run([*command, action, "--offline", "--ignore-scripts", "--no-audit",
+                            "--no-fund", "--cache", str(cwd / "cache")],
+                           cwd=cwd, check=True, timeout=60, stdout=subprocess.PIPE)
+        left, right = snapshot(oracle), snapshot(native)
+        changes = [k for k in sorted(left.keys() | right.keys()) if left.get(k) != right.get(k)]
+        if changes or "node_modules/leaf/package.json" not in left:
+            raise ValueError(f"Transitive archive {action} failed: {changes}")
+        print(f"Transitive archive {action}: {len(left)} matching installation entries")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path)
     parser.add_argument("npm", type=Path, help="Path to the pinned npm-cli.js")
     args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temp:
+        check_local_archives(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
     for allow in [True, False]:
         with tempfile.TemporaryDirectory() as temp:
             check(Path(temp), ["node", args.npm.resolve()], args.mod.resolve(), allow)

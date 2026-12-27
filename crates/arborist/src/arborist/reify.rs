@@ -386,16 +386,6 @@ impl Arborist {
                 .filter(|url| url.starts_with("file:"));
             if let Some(spec) = local_tarball {
                 self.validate_tarball(spec)?;
-                let name = location
-                    .strip_prefix("node_modules/")
-                    .ok_or_else(|| Error::new("EINVALIDLOCATION", location))?;
-                if !root
-                    .edges_out
-                    .get(name)
-                    .is_some_and(|edge| super::local::is_tarball(&edge.spec))
-                {
-                    return Err(Error::new("EINVALIDLOCATION", location));
-                }
             }
             if local_tarball.is_none()
                 && !meta["resolved"]
@@ -418,8 +408,45 @@ impl Arborist {
 
     fn validate_graph(tree: &Tree, frozen: bool) -> Result<(), Error> {
         tree.validate_bundles()?;
+        // A file URL in the lock alone is not an authorization. Trace only
+        // matching archive edges from the project, excluding disconnected
+        // cycles and file requests originating in registry packages.
+        let mut archives = std::collections::HashSet::new();
+        let mut pending = vec![tree
+            .root()
+            .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?];
+        while let Some(parent) = pending.pop() {
+            for edge in parent
+                .edges_out
+                .values()
+                .filter(|e| super::local::is_tarball(&e.raw_spec))
+            {
+                let Some(node) = edge.to.as_deref().and_then(|to| tree.inventory.get(to)) else {
+                    continue;
+                };
+                let declared = if parent.location.is_empty() {
+                    edge.raw_spec == edge.spec
+                } else {
+                    super::local::archive_request(&parent.location, &parent.package, &edge.raw_spec)
+                        .as_deref()
+                        == Some(&edge.spec)
+                };
+                if declared && node.dep_valid(&edge.spec) && archives.insert(node.location.as_str())
+                {
+                    pending.push(node);
+                }
+            }
+        }
         let flags = tree.flags_for_install(Flags::default(), true);
         for (location, node) in tree.inventory.iter() {
+            if !node.is_top()
+                && node.package["resolved"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("file:"))
+                && !archives.contains(location)
+            {
+                return Err(Error::new("EINVALIDLOCATION", location));
+            }
             if !node.is_top()
                 && node.target.is_none()
                 && !tree.is_archive_member(node)

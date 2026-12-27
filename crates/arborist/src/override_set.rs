@@ -239,7 +239,12 @@ impl Tree {
             for edge in source.edges_out.values_mut() {
                 let child = rules.get_edge_rule(context, &edge.name, &edge.raw_spec);
                 let rule = rules.rule(child);
-                edge.spec.clone_from(&edge.raw_spec);
+                edge.spec = crate::arborist::local::archive_request(
+                    &location,
+                    &source.package,
+                    &edge.raw_spec,
+                )
+                .unwrap_or_else(|| edge.raw_spec.clone());
                 edge.override_key = None;
                 if rule.name == edge.name && rule.value != "*" {
                     let value = if let Some(name) = rule.value.strip_prefix('$') {

@@ -281,3 +281,28 @@ pub(crate) fn is_tarball(spec: &str) -> bool {
     (spec.starts_with("file:") || spec.starts_with("./"))
         && (spec.ends_with(".tgz") || spec.ends_with(".tar.gz"))
 }
+
+// A file dependency of an archive is relative to the archive's containing
+// directory. Keep raw_spec intact for serialization and override matching.
+pub(crate) fn archive_request(from: &str, package: &Value, raw: &str) -> Option<String> {
+    if from.is_empty() || !is_tarball(raw) {
+        return None;
+    }
+    let parent = package["resolved"].as_str()?.strip_prefix("file:")?;
+    if !is_tarball(package["resolved"].as_str()?) {
+        return None;
+    }
+    let mut path = Path::new(parent).parent()?.to_owned();
+    let relative = raw.strip_prefix("file:").unwrap_or(raw);
+    if relative.contains([':', '\\']) {
+        return None;
+    }
+    for component in Path::new(relative).components() {
+        match component {
+            Component::CurDir => (),
+            Component::Normal(name) => path.push(name),
+            _ => return None,
+        }
+    }
+    Some(format!("file:{}", path.to_str()?.replace('\\', "/")))
+}

@@ -218,3 +218,50 @@ fn lock_only_skips_tree_and_scripts() {
     assert!(root.join("package-lock.json").is_file());
     run(root, &["ci", "--offline"], true);
 }
+
+#[test]
+fn resolve_transitive_archive_from_parent_and_preserve_raw_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    fs::write(root.join("source/package.json"),r#"{"name":"parent","version":"1.0.0","dependencies":{"@test/foo":"file:test-foo-1.2.3.tgz"}}"#).unwrap();
+    run(
+        root,
+        &["pack", "./source", "--pack-destination", "vendor"],
+        true,
+    );
+    fs::write(root.join("package.json"),r#"{"name":"app","version":"1.0.0","dependencies":{"parent":"file:vendor/parent-1.0.0.tgz"}}"#).unwrap();
+    let denied = run(root, &["install", "--offline", "--allow-file=root"], false);
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("EALLOWFILE"),
+        "{denied:?}"
+    );
+    run(root, &["install", "--offline"], true);
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let pkg: Value = serde_json::from_slice(&lock).unwrap();
+    assert_eq!(
+        pkg["packages"]["node_modules/parent"]["dependencies"]["@test/foo"],
+        "file:test-foo-1.2.3.tgz"
+    );
+    assert_eq!(
+        pkg["packages"]["node_modules/@test/foo"]["resolved"],
+        "file:vendor/test-foo-1.2.3.tgz"
+    );
+    let hidden = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+    fs::remove_dir_all(root.join("node_modules")).unwrap();
+    run(root, &["ci", "--offline", "--allow-file=root"], false);
+    run(root, &["ci", "--offline"], true);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    assert_eq!(
+        fs::read(root.join("node_modules/.package-lock.json")).unwrap(),
+        hidden
+    );
+    assert_eq!(
+        fs::read(root.join("node_modules/@test/foo/test.js")).unwrap(),
+        b"fixture"
+    );
+    let mut bad = pkg;
+    bad["packages"]["node_modules/@test/foo"]["resolved"] = json!("file:vendor/parent-1.0.0.tgz");
+    fs::write(root.join("package-lock.json"), bad.to_string()).unwrap();
+    run(root, &["ci", "--offline"], false);
+}

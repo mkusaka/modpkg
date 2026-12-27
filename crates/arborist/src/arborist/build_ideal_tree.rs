@@ -170,10 +170,20 @@ impl Arborist {
                 }
                 let tarball = super::local::is_tarball(&edge.spec);
                 if tarball && !from.is_empty() {
-                    return Err(Error::new(
-                        "ENOTSUP",
-                        "Transitive local tarballs are unsupported",
-                    ));
+                    if super::local::archive_request(
+                        &from,
+                        &tree.inventory.nodes[&from].package,
+                        &edge.raw_spec,
+                    )
+                    .as_deref()
+                        != Some(&edge.spec)
+                    {
+                        return Err(Error::new(
+                            "ENOTSUP",
+                            "Local archives require a root or archive parent",
+                        ));
+                    }
+                    self.validate_tarball(&edge.spec)?;
                 }
                 let directory =
                     !tarball && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"));

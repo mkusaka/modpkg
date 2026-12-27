@@ -289,7 +289,10 @@ pub(super) fn extract_node(
         }
         modpkg_pacote::remote::tarball(cfg, url, sri)
     } else if url.starts_with("file:") {
-        if cfg.get("allow-file") == Some("none") {
+        if cfg.get("allow-file") == Some("none")
+            || (cfg.get("allow-file").unwrap_or("all") != "all"
+                && !node.edges_in.iter().any(|(from, _)| from.is_empty()))
+        {
             return Err(Error::new("EALLOWFILE", &node.name));
         }
         let bytes = modpkg_pacote::file::tarball(Path::new("."), url, sri)

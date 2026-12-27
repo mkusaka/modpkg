@@ -6,7 +6,22 @@ use serde_json::Value;
 use std::{fs, io::Write, path::Path};
 
 pub(super) fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, String> {
-    let mut f = tempfile::NamedTempFile::new_in(".").map_err(|e| e.to_string())?;
+    #[cfg(not(unix))]
+    let builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let mut builder = tempfile::Builder::new();
+    // npm creates new project files with the process umask. Existing files
+    // retain their original permissions when replaced.
+    #[cfg(unix)]
+    if matches!(
+        Path::new(path).file_name().and_then(|s| s.to_str()),
+        Some("package.json" | "package-lock.json")
+    ) && fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut f = builder.tempfile_in(".").map_err(|e| e.to_string())?;
     if let Ok(m) = fs::symlink_metadata(path) {
         if !m.is_file() {
             return Err(format!("Refusing to replace {path}"));
@@ -380,10 +395,11 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 if let Some(pkg) = selected.remove(&(edge.from.clone(), edge.name.clone())) {
                     return Ok(pkg);
                 }
-                if edge.from.is_empty()
-                    && (edge.spec.starts_with("file:") || edge.spec.starts_with("./"))
-                {
-                    if cfg.get("allow-file") == Some("none") {
+                if edge.spec.starts_with("file:") || edge.spec.starts_with("./") {
+                    if cfg.get("allow-file") == Some("none")
+                        || (!edge.from.is_empty()
+                            && cfg.get("allow-file").unwrap_or("all") != "all")
+                    {
                         return Err(Error::new("EALLOWFILE", &edge.name));
                     }
                     return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
