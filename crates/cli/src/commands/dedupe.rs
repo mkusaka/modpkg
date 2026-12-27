@@ -2,7 +2,8 @@
 use super::{ci, install};
 use crate::utils::reify_output;
 use crate::utils::reify_output::diff::{Details, Package};
-use modpkg_arborist::{Arborist, Shrinkwrap};
+use crate::utils::resolve_allow_scripts::project;
+use modpkg_arborist::Shrinkwrap;
 use std::collections::BTreeMap;
 use std::{fs, path::Path};
 pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
@@ -21,7 +22,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     if cfg.get("global") == Some("true") {
         return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
     }
-    let arb = Arborist::new(".");
+    let arb = project(&cfg, Path::new("."))?;
     let path = Path::new("package-lock.json");
     if path.is_symlink() {
         return Err("Refusing to read a symlinked lockfile".into());
@@ -132,4 +133,23 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn forwards_script_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pkg = json!({"name":"host","version":"1.0.0","allowScripts":{"canvas":true}});
+        std::fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let empty = Default::default();
+        let cfg = modpkg_config::Config::load_from(root, &empty, &empty, None).unwrap();
+        let arb = project(&cfg, root).unwrap();
+        assert_eq!(arb.path, root);
+        assert_eq!(arb.script_policy(), Some(&pkg["allowScripts"]));
+    }
 }

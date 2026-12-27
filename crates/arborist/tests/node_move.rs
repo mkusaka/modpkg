@@ -126,7 +126,9 @@ fn reject_cycles_collisions_and_external_links() {
     let old = source.lockfile_v3().unwrap();
     let a = "node_modules/a";
     assert!(source.reparent(a, "node_modules/b").is_err());
-    assert!(source.reparent(a, "node_modules/a/node_modules/child").is_err());
+    assert!(source
+        .reparent(a, "node_modules/a/node_modules/child")
+        .is_err());
     assert!(source.transfer_child(a, &mut target, "").is_err());
     assert_eq!(target.inventory.iter().len(), 1);
     assert_eq!(source.lockfile_v3().unwrap(), old);

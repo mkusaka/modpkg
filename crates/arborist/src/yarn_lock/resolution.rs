@@ -12,7 +12,10 @@ pub struct Resolution {
 }
 
 fn registry_url(url: &str) -> String {
-    for base in ["https://registry.yarnpkg.com/", "http://registry.yarnpkg.com/"] {
+    for base in [
+        "https://registry.yarnpkg.com/",
+        "http://registry.yarnpkg.com/",
+    ] {
         if let Some(path) = url.strip_prefix(base) {
             return format!("https://registry.npmjs.org/{path}");
         }
@@ -22,11 +25,13 @@ fn registry_url(url: &str) -> String {
 
 impl Shrinkwrap {
     pub(crate) fn no_npm_lock(root: &Path) -> bool {
-        ["package-lock.json", "npm-shrinkwrap.json"].iter().all(|name| {
-            root.join(name)
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        })
+        ["package-lock.json", "npm-shrinkwrap.json"]
+            .iter()
+            .all(|name| {
+                root.join(name)
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            })
     }
 
     /// A present but unreadable/invalid v1 document does not prevent npm installs.
@@ -141,7 +146,10 @@ impl YarnLock {
         pinned.spec = pin.into();
         let mut result = fetch(&pinned)?;
         if result["version"] != pin {
-            return Err(Error::new("ETARGET", "Unexpected version for yarn.lock pin"));
+            return Err(Error::new(
+                "ETARGET",
+                "Unexpected version for yarn.lock pin",
+            ));
         }
         if let Some(expected) = hint.integrity {
             let actual = result["integrity"]

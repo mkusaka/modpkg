@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/tracker.js", 4, "with progress", "src/tracker.rs::with_progress"],
+  ["arborist", "test/tracker.js", 20, "adds tracker", "src/tracker.rs::adds_tracker"],
+  ["arborist", "test/tracker.js", 66, "finishes tracker", "src/tracker.rs::finishes_tracker"]
+]

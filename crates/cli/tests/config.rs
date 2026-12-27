@@ -352,7 +352,11 @@ fn repair_rejects_project_registry() {
     let original = "_authToken=afaketoken";
     fs::write(&user, original).unwrap();
     fs::create_dir(root.join("project")).unwrap();
-    fs::write(root.join("project/.npmrc"), "registry=https://example.invalid/").unwrap();
+    fs::write(
+        root.join("project/.npmrc"),
+        "registry=https://example.invalid/",
+    )
+    .unwrap();
     let output = invoke(root, &["fix"]);
     assert!(!output.status.success());
     assert_eq!(fs::read_to_string(user).unwrap(), original);

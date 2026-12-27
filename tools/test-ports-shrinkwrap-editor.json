@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/shrinkwrap.js", 207, "lockfile", "tests/shrinkwrap_editor.rs::lookup_without_cached_packages"],
+  ["arborist", "test/shrinkwrap.js", 227, "load a legacy shrinkwrap without a package.json", "tests/shrinkwrap_editor.rs::legacy_without_manifest"],
+  ["arborist", "test/shrinkwrap.js", 1707, "shrinkwrap where root is a link node", "tests/shrinkwrap_editor.rs::linked_root"],
+  ["arborist", "test/shrinkwrap.js", 1859, "load should return error correctly when it cant access folder", "tests/shrinkwrap_editor.rs::inaccessible_directory"]
+]

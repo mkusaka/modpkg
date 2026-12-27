@@ -1,0 +1,16 @@
+[
+  [
+    "cli",
+    "test/lib/commands/dedupe.js",
+    98,
+    "dedupe threads allowScripts policy through to arborist",
+    "src/commands/dedupe.rs::forwards_script_policy"
+  ],
+  [
+    "cli",
+    "test/lib/commands/prune.js",
+    23,
+    "prune threads allowScripts policy through to arborist",
+    "src/commands/prune.rs::forwards_script_policy"
+  ]
+]

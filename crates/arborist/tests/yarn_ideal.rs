@@ -39,7 +39,10 @@ fn actual(fixture: &str, expected: &str) {
 
 #[test]
 fn install_types() {
-    actual("install-types", include_str!("fixtures/yarn/install-types.txt"));
+    actual(
+        "install-types",
+        include_str!("fixtures/yarn/install-types.txt"),
+    );
 }
 
 #[test]

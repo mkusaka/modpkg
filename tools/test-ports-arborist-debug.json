@@ -1,0 +1,10 @@
+[
+  ["arborist", "test/debug.js", 20, "debug does nothing when ARBORIST_DEBUG explicitly 0", "src/debug.rs::disabled"],
+  ["arborist", "test/debug.js", 32, "debug does nothing outside arborist folder", "src/debug.rs::outside_project"],
+  ["arborist", "test/debug.js", 46, "debug runs when cwd is arborist folder, no TTY coloring", "src/debug.rs::plain"],
+  ["arborist", "test/debug.js", 62, "debug runs when cwd is arborist folder, no TTY coloring", "src/debug.rs::terminal"],
+  ["arborist", "test/debug.js", 78, "debug runs when NODE_DEBUG contains \"arborist\"", "src/debug.rs::node_debug"],
+  ["arborist", "test/debug.js", 90, "debug runs when ARBORIST_DEBUG=1", "src/debug.rs::explicit"],
+  ["arborist", "test/debug.js", 102, "debug runs when testing arborist", "src/debug.rs::testing"],
+  ["arborist", "test/debug.js", 116, "debug runs when generating snapshots", "src/debug.rs::snapshots"]
+]

@@ -92,6 +92,10 @@ impl Arborist {
         self
     }
 
+    pub fn script_policy(&self) -> Option<&serde_json::Value> {
+        self.script_policy.as_ref()
+    }
+
     /// CLI clean installs expose an empty tree to lifecycle scripts. Keep
     /// the library default transactional for callers managing their own tree.
     pub fn with_clean_before_scripts(mut self) -> Self {

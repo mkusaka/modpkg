@@ -11,6 +11,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// An editor can only be obtained by loading or resetting its document.
+/// npm's runtime "run load() before getting or setting data" state is
+/// unrepresentable here. The same applies to edits, rendering and saving.
+///
+/// ```compile_fail,E0381
+/// use modpkg_arborist::shrinkwrap::LockfileEditor;
+/// fn uninitialized_editor() {
+///     let mut editor: LockfileEditor;
+///     let _ = editor.get("");
+/// }
+/// ```
 pub struct LockfileEditor {
     pub filename: PathBuf,
     pub loaded_from_disk: bool,
@@ -24,13 +35,35 @@ pub struct LockfileEditor {
 
 fn io_error(e: std::io::Error) -> Error {
     Error::new(
-        if e.kind() == ErrorKind::NotFound {
-            "ENOENT"
-        } else {
-            "EIO"
+        match e.kind() {
+            ErrorKind::NotFound => "ENOENT",
+            ErrorKind::PermissionDenied => "EACCES",
+            _ => "EIO",
         },
         e.to_string(),
     )
+}
+
+// An editor holds shrinkwrap metadata before loadVirtual assigns bundle
+// roots or supplies default folder names to unnamed link targets.
+fn editor_packages(data: &Value) -> Result<serde_json::Map<String, Value>, Error> {
+    let mut packages = legacy::migrate(data)?;
+    for (location, value) in &mut packages {
+        let Some(meta) = value.as_object_mut() else {
+            continue;
+        };
+        meta.shift_remove("from");
+        meta.shift_remove("bundleDependencies");
+        if !location.is_empty() && !location.starts_with("node_modules/") {
+            meta.shift_remove("name");
+        }
+        if let Some(bundled) = meta.get_mut("inBundle") {
+            if bundled.as_str() == Some("true") {
+                *bundled = true.into();
+            }
+        }
+    }
+    Ok(packages)
 }
 
 impl LockfileEditor {
@@ -59,14 +92,18 @@ impl LockfileEditor {
     pub fn load(root: &Path) -> Result<Self, Error> {
         let mut editor = Self::reset(root, false)?;
         editor.original_version = None;
-        if editor.filename.is_symlink() {
-            return Err(Error::new(
-                "EINVALIDLOCK",
-                "Refusing to open symlinked lockfile",
-            ));
-        }
-        if !editor.loaded_from_disk {
-            return Ok(editor);
+        // Path::is_file() alone treats permission failures as absence.
+        match editor.filename.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(Error::new(
+                    "EINVALIDLOCK",
+                    "Refusing to open symlinked lockfile",
+                ));
+            }
+            Ok(meta) if meta.is_file() => editor.loaded_from_disk = true,
+            Ok(_) => return Ok(editor),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(editor),
+            Err(e) => return Err(io_error(e)),
         }
         let text = fs::read_to_string(&editor.filename).map_err(io_error)?;
         let Ok(Value::Object(mut obj)) = serde_json::from_str(text.trim_start_matches('\u{feff}'))
@@ -84,7 +121,7 @@ impl LockfileEditor {
         editor.ancient_lockfile = editor.original_version.unwrap_or_default() < 2
             && obj.get("requires") != Some(&Value::Bool(true));
         if !obj.contains_key("packages") && obj.contains_key("dependencies") {
-            let mut packages = legacy::migrate(&Value::Object(obj.clone()))?;
+            let mut packages = editor_packages(&Value::Object(obj.clone()))?;
             let path = root.join("package.json");
             if path.is_symlink() {
                 return Err(Error::new(
@@ -137,6 +174,77 @@ impl LockfileEditor {
 
     pub fn data(&self) -> &Value {
         &self.data
+    }
+
+    /// Read cached v2+ metadata, falling back to the retained legacy table.
+    /// Only the requested entry and its link target populate the cache.
+    pub fn get(&mut self, location: &str) -> Result<Value, Error> {
+        if let Some(meta) = self.data["packages"].get(location) {
+            return Ok(meta.clone());
+        }
+        if !location.starts_with("node_modules/")
+            || self.data["dependencies"]
+                .as_object()
+                .is_none_or(|d| d.is_empty())
+        {
+            return Ok(json!({}));
+        }
+        let mut entries = editor_packages(&self.data)?;
+        let Some(meta) = entries.shift_remove(location) else {
+            return Ok(json!({}));
+        };
+        if meta["link"] == true {
+            if let Some(target) = meta["resolved"].as_str() {
+                if let Some(data) = entries.shift_remove(target) {
+                    self.data["packages"]
+                        .as_object_mut()
+                        .unwrap()
+                        .entry(target)
+                        .or_insert(data);
+                }
+            }
+        }
+        self.data["packages"][location] = meta.clone();
+        Ok(meta)
+    }
+
+    /// Rebase metadata on the actual target of a linked project. A detached
+    /// target keeps its existing graph flags when the link becomes the root.
+    pub fn add_link_root(&mut self, tree: &crate::Tree, location: &str) -> Result<(), Error> {
+        let link = tree
+            .link(location)
+            .ok_or_else(|| Error::new("EMISSINGTARGET", location))?;
+        let target = link.target();
+        let base = target.location.as_str();
+        let flags = tree.calc_dep_flags(Flags::default());
+        let mut packages = serde_json::Map::new();
+        for (path, node) in tree.inventory.iter() {
+            let relative = if path == base {
+                ""
+            } else if base.is_empty() {
+                path
+            } else if let Some(suffix) = path.strip_prefix(base).and_then(|p| p.strip_prefix('/')) {
+                suffix
+            } else {
+                continue;
+            };
+            let mut meta = Shrinkwrap::meta_from_node(node, flags[path])?;
+            if let Some(dest) = &node.target {
+                let rel = crate::relpath::relpath(Path::new(base), Path::new(dest));
+                meta["resolved"] = rel.into();
+            }
+            packages.insert(relative.into(), meta);
+        }
+        self.clear();
+        self.data["packages"] = Value::Object(packages);
+        self.data["name"] = target.package_name().into();
+        if let Some(version) = &target.version {
+            self.data["version"] = version.clone().into();
+        }
+        if flags[base].extraneous {
+            self.data["extraneous"] = true.into();
+        }
+        Ok(())
     }
 
     pub fn add(&mut self, node: &Node, flags: Flags) -> Result<(), Error> {

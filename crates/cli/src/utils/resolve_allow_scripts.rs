@@ -131,6 +131,11 @@ fn resolve(
         None => (Value::Null, None),
     })
 }
+pub fn project(cfg: &Config, root: &Path) -> Result<modpkg_arborist::Arborist, String> {
+    let scripts = policy(cfg, root, Mode::Project)?;
+    Ok(modpkg_arborist::Arborist::new(root).with_script_policy(scripts))
+}
+
 pub fn policy(cfg: &Config, prefix: &Path, mode: Mode) -> Result<Value, String> {
     resolve(cfg, prefix, mode, |message| {
         eprintln!("mod warn install-scripts {message}")

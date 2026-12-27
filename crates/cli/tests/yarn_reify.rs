@@ -81,7 +81,10 @@ fn setup(root: &Path, registry: &Registry) -> (String, Value) {
             yarn = yarn.replace(old, digest);
             let entry = &mut lock["packages"][&location];
             entry["integrity"] = digest.into();
-            let url = entry["resolved"].as_str().unwrap().replace(NPM, &registry.url);
+            let url = entry["resolved"]
+                .as_str()
+                .unwrap()
+                .replace(NPM, &registry.url);
             entry["resolved"] = url.into();
             // The shared mock registry includes an executable bin.js.
             entry["bin"]["mkdirp"] = "bin.js".into();
@@ -113,13 +116,18 @@ fn update_yarn_lock() {
         assert_eq!(data["name"], name);
         assert_eq!(data["version"], version);
     }
-    assert_eq!(fs::read_to_string(root.join("yarn.lock")).unwrap(), expected);
+    assert_eq!(
+        fs::read_to_string(root.join("yarn.lock")).unwrap(),
+        expected
+    );
 }
 
 #[test]
 fn yarn_lock_mkdirp() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("tap-testdir-reify-just-the-lockfile-yarn-lock-mkdirp");
+    let root = tmp
+        .path()
+        .join("tap-testdir-reify-just-the-lockfile-yarn-lock-mkdirp");
     let registry = registry();
     let (_, expected) = setup(&root, &registry);
     run(&root, &registry, &["install", "--package-lock-only"]);

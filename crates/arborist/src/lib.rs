@@ -3,6 +3,7 @@ pub mod add_rm_pkg_deps;
 pub mod arborist;
 pub mod case_insensitive_map;
 pub mod consistent_resolve;
+pub mod debug;
 mod diff;
 pub mod edge;
 mod from_path;
@@ -20,6 +21,7 @@ pub mod retire_path;
 pub mod script_allowed;
 pub mod shrinkwrap;
 pub mod spec_from_lock;
+pub mod tracker;
 pub mod yarn_lock;
 
 pub use arborist::{Arborist, InstallStrategy, RebuildReport, ReifyOptions, Tree};
