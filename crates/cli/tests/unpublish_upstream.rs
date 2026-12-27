@@ -455,7 +455,10 @@ fn scoped_publish_config_and_explicit_registry_precedence() {
         let worker = registry::serve(server, replies);
         let out = command.output().unwrap();
         assert!(out.status.success(), "{expected} {out:?}");
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), "- @npm/test-package\n");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "- @npm/test-package\n"
+        );
         let requests = worker.join().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(
@@ -502,9 +505,18 @@ fn scoped_changes_require_the_preview_destination() {
     let worker = registry::serve(server, replies);
     let out = run("selected");
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), "- @npm/test-package\n");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "- @npm/test-package\n"
+    );
     let requests = worker.join().unwrap();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].0, "GET /selected/@npm%2ftest-package?write=true");
-    assert_eq!(requests[1].0, "DELETE /selected/@npm%2ftest-package/-rev/1-old");
+    assert_eq!(
+        requests[0].0,
+        "GET /selected/@npm%2ftest-package?write=true"
+    );
+    assert_eq!(
+        requests[1].0,
+        "DELETE /selected/@npm%2ftest-package/-rev/1-old"
+    );
 }

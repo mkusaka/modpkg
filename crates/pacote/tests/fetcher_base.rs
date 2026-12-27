@@ -76,7 +76,10 @@ fn running_bin_runs_main_file() {
         let output = run(&[flag]);
         assert_eq!(output.status.code(), Some(0));
         assert!(output.stderr.is_empty());
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("{expected}\n"));
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{expected}\n")
+        );
     }
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 }

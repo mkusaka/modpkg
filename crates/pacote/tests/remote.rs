@@ -527,3 +527,75 @@ fn direct_metadata_size_boundary_and_one_request_scope() {
     assert!(!request.contains("x-request-id"));
     assert!(!request.contains("x-correlation-id"));
 }
+
+// npm/pacote v22.0.1 test/remote.js:53, adapted for independently pinned
+// content. Both upstream TAP snapshots contain the same packument. Native
+// dist.tarball keeps the actual HTTP URL rather than a file: display prefix.
+#[test]
+fn pinned_npm_mirror_retains_source_and_request_metadata() {
+    use modpkg_pacote::RemoteFetcher;
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, server) = serve_path("/abbrev.tgz", ABBREV.to_vec(), "200 OK");
+    let registry = url.strip_suffix("abbrev.tgz").unwrap();
+    let cfg = diagnostics_config(tmp.path(), registry);
+    let original = "https://registry.npmjs.org/abbrev.tgz";
+    let anonymous = resolve(None, original, tmp.path()).unwrap();
+    let named = resolve(Some("abbrev"), original, tmp.path()).unwrap();
+    let snapshot = include_str!("fixtures/abbrev-remote.json")
+        .replace("http://localhost:{PORT}/abbrev.tgz", &url);
+    let mut expected: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let manifest = &mut expected["versions"]["1.1.1"];
+    assert_eq!(manifest["dist"]["tarball"], format!("file:{url}"));
+    manifest["dist"]["tarball"] = json!(url);
+    let pin = manifest["_integrity"].as_str().unwrap().to_owned();
+    let headers = [
+        ("npm-session", "foobarbaz"),
+        ("npm-scope", "@npmcli"),
+        ("not-referer", "http://example.com"),
+    ];
+    let mut first = RemoteFetcher::new(&cfg, &anonymous)
+        .with_registry_mirror(&pin)
+        .unwrap()
+        .with_headers(&headers);
+    assert_eq!(first.packument("latest").unwrap(), expected);
+    let request = server.join().unwrap();
+    let host = registry.trim_start_matches("http://").trim_end_matches('/');
+    let version = env!("CARGO_PKG_VERSION");
+    let user_agent = format!("pacote/{version} modpkg");
+    let id = format!("remote:{url}");
+    for (name, value) in headers.into_iter().chain([
+        ("host", host),
+        ("accept", "*/*"),
+        ("connection", "keep-alive"),
+        ("pacote-version", version),
+        ("pacote-req-type", "tarball"),
+        ("pacote-pkg-id", id.as_str()),
+        ("user-agent", user_agent.as_str()),
+    ]) {
+        assert!(request.contains(&format!("\r\n{name}: {value}\r\n")), "{name}");
+    }
+    assert!(!request.contains("ambient"));
+    // The only listener is now closed. A second fetch must verify cache bytes.
+    let mut second = RemoteFetcher::new(&cfg, &named)
+        .with_registry_mirror(&pin)
+        .unwrap();
+    assert_eq!(second.packument("latest").unwrap(), expected);
+
+    let direct = resolve(None, &url, tmp.path()).unwrap();
+    assert!(RemoteFetcher::new(&cfg, &direct).with_registry_mirror(&pin).is_err());
+    assert!(RemoteFetcher::new(&cfg, &anonymous).with_registry_mirror("invalid").is_err());
+    let ambient = config(tmp.path(), &url, "root", true);
+    assert!(RemoteFetcher::new(&ambient, &anonymous).with_registry_mirror(&pin).is_err());
+    let home = tmp.path().display().to_string();
+    let denied = Config::load_from(
+        tmp.path(),
+        &BTreeMap::from([("HOME".into(), home.clone()), ("PREFIX".into(), home)]),
+        &BTreeMap::from([
+            ("registry".into(), registry.into()),
+            ("allow-remote".into(), "none".into()),
+            ("offline".into(), "true".into()),
+        ]),
+        None,
+    ).unwrap();
+    assert!(RemoteFetcher::new(&denied, &anonymous).with_registry_mirror(&pin).is_err());
+}

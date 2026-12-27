@@ -473,8 +473,8 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
                 .as_str()
                 .is_some_and(|p| patch_path(p).as_ref() == Ok(&file))
     });
-    let replace = !shared
-        && (map[&key] == path || (patches == "patches" && !entries.contains_key(&key)));
+    let replace =
+        !shared && (map[&key] == path || (patches == "patches" && !entries.contains_key(&key)));
     let original = write::previous(&path, replace, fs::read(&file))?;
     map[&key] = Value::String(path.clone());
     let orphan = update::remove_old(map.as_object_mut().unwrap(), marker.as_deref(), &key)?;

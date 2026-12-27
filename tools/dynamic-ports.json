@@ -8669,8 +8669,206 @@
       {
         "name": "none_lcAuthToken",
         "rust": "tests/scoped_credentials.rs::legacy_user_keys_are_collected"
+      },
+      {
+        "name": "nerfed_authToken",
+        "rust": "tests/scoped_credentials.rs::scoped_user_settings_round_trip"
+      },
+      {
+        "name": "nerfed_userpass",
+        "rust": "tests/scoped_credentials.rs::scoped_user_settings_round_trip"
+      },
+      {
+        "name": "nerfed_auth",
+        "rust": "tests/scoped_credentials.rs::scoped_user_settings_round_trip"
+      },
+      {
+        "name": "nerfed_mtls",
+        "rust": "tests/scoped_credentials.rs::scoped_user_settings_round_trip"
+      },
+      {
+        "name": "nerfed_mtlsAuthToken",
+        "rust": "tests/scoped_credentials.rs::scoped_user_settings_round_trip"
+      },
+      {
+        "name": "nerfed_mtlsUserPass",
+        "rust": "tests/scoped_credentials.rs::scoped_user_settings_round_trip"
+      },
+      {
+        "name": "none_emptyConfig",
+        "rust": "tests/scoped_credentials.rs::no_registry_settings"
+      },
+      {
+        "name": "none_noConfig",
+        "rust": "tests/scoped_credentials.rs::no_registry_settings"
       }
     ],
     "expectedCases": 15
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 787,
+    "expression": "name",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "allowed",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_native_review_and_overrides"
+      },
+      {
+        "name": "denied",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_native_review_and_overrides"
+      },
+      {
+        "name": "ignored",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_native_review_and_overrides"
+      },
+      {
+        "name": "dangerous override",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_native_review_and_overrides"
+      },
+      {
+        "name": "gypfile disabled",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_native_review_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 856,
+    "expression": "`${approved ? 'approved' : 'unreviewed'}, strict=${strictAllowScripts}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "unreviewed, strict=false",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_and_default_native_inference"
+      },
+      {
+        "name": "unreviewed, strict=true",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_and_default_native_inference"
+      },
+      {
+        "name": "approved, strict=false",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_and_default_native_inference"
+      },
+      {
+        "name": "approved, strict=true",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_and_default_native_inference"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1583,
+    "expression": "`strict=${strictAllowScripts}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "strict=false",
+        "rust": "tests/approved_bundled_dependency.rs::approved_registry_dependency_replaces_carrier_copy"
+      },
+      {
+        "name": "strict=true",
+        "rust": "tests/approved_bundled_dependency.rs::approved_registry_dependency_replaces_carrier_copy"
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/bin.js",
+    "line": 115,
+    "expression": "args.join(' ')",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "cases": [
+      {
+        "name": "--help",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "resolve foo@bar",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "resolve foo@bar --long",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "resolve string",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "resolve string --json",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "manifest bar@foo",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "packument paku@mint",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "tarball tar@ball file.tgz",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "extract npm@latest-6 folder --no-json",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "extract npm@latest-6 folder --json",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "blerg glorb glork",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      },
+      {
+        "name": "resolve fail",
+        "rust": "tests/bin.rs::main_output_snapshots"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 919,
+    "expression": "approved ? 'approved' : 'unreviewed'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "unreviewed",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_native_after_manifest_damage"
+      },
+      {
+        "name": "approved",
+        "rust": "src/arborist/rebuild/native_policy.rs::strict_native_after_manifest_damage"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 556,
+    "expression": "c",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "link-dep-empty",
+        "rust": "tests/reify_dry_run.rs::link_dep_empty"
+      },
+      {
+        "name": "link-meta-deps-empty",
+        "rust": "tests/reify_dry_run.rs::link_meta_deps_empty"
+      },
+      {
+        "name": "testing-bundledeps-empty",
+        "rust": "tests/reify_dry_run.rs::testing_bundledeps_empty"
+      }
+    ]
   }
 ]

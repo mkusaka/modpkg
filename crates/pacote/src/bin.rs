@@ -11,7 +11,10 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
 // npm/pacote v22.0.1 bin/index.js (ISC), with the native package version.
-pub const USAGE: &str = concat!("Pacote - The JavaScript Package Handler, v", env!("CARGO_PKG_VERSION"), "
+pub const USAGE: &str = concat!(
+    "Pacote - The JavaScript Package Handler, v",
+    env!("CARGO_PKG_VERSION"),
+    "
 
 Usage:
 
@@ -41,7 +44,8 @@ options passed to Pacote.  Additional flags for this executable:
   --help -h  Print this helpful text.
 
 For example '--cache=/path/to/folder' will use that folder as the cache.
-");
+"
+);
 
 pub fn parse_arg(arg: &str, home: &str) -> (String, Value) {
     let raw = arg.strip_prefix("--").unwrap_or(arg);
@@ -111,6 +115,40 @@ pub fn command(conf: &Value) -> Result<Command<'_>, String> {
             .ok_or("missing extraction directory".into()),
         other => Err(format!("bad command: {other}")),
     }
+}
+
+/// Side effects of pacote's main entry point. A streamed tarball requires
+/// no further writes, and a synchronous usage error does not request exit.
+#[derive(Debug, Default)]
+pub struct MainOutput {
+    pub stdout: Option<Value>,
+    pub stderr: Vec<String>,
+    pub exit_code: Option<u8>,
+}
+
+pub fn main(
+    args: &[String],
+    home: &str,
+    tty: bool,
+    fetch: impl FnOnce(&Value, Command<'_>, &str) -> Result<Option<Value>, String>,
+) -> MainOutput {
+    let conf = parse(args, home);
+    let mut output = MainOutput::default();
+    if conf["help"] != true && conf["h"] != true
+        && let Err(error) = command(&conf)
+        && error.starts_with("bad command: ")
+    {
+        output.stderr = vec![error, USAGE.to_owned()];
+        return output;
+    }
+    match run(&conf, tty, |cmd, spec| fetch(&conf, cmd, spec)) {
+        Ok(value) => output.stdout = value,
+        Err(error) => {
+            output.stderr.push(error);
+            output.exit_code = Some(1);
+        }
+    }
+    output
 }
 
 /// Return a raw string, a preformatted JSON string, or a structured value

@@ -57,3 +57,50 @@ fn updating_all_selects_new_flow_parser_and_tap() {
 fn updating_only_ink_respects_the_locked_flow_parser_and_tap() {
     compare("tap-and-flow", &fixture()["flow"], &["ink".to_owned()], 1);
 }
+
+#[test]
+fn named_updates_keep_shared_providers_and_their_legacy_pins() {
+    let data = fixture();
+    let case = &data["flow"];
+    let tmp = tempfile::tempdir().unwrap();
+    let root = case["root"].clone();
+    let lock = Shrinkwrap::from_json(case["lock"].clone()).unwrap();
+    let prior = Arborist::load_from_shrinkwrap(lock, Some(root.clone())).unwrap();
+    let updates = ["ink".to_owned()];
+    let arb = Arborist::new(tmp.path()).with_named_update(true);
+    let preview = arb
+        .preview_ideal_tree(root, Some(&prior), &updates, |edge| {
+            Ok(fetch(&case["metadata"], edge))
+        })
+        .unwrap();
+
+    let typed_consumers = ["typedarray-to-buffer", "write-file-atomic"];
+    for (name, version, consumers) in [
+        ("glob", "7.1.6", ["rimraf", "tap"]),
+        ("once", "1.4.0", ["glob", "inflight"]),
+        ("wrappy", "1.0.2", ["inflight", "once"]),
+        ("source-map-support", "0.5.16", ["async-hook-domain", "tap"]),
+        ("is-typedarray", "1.0.0", typed_consumers),
+        ("own-or", "1.0.0", ["own-or-env", "tap"]),
+    ] {
+        let location = format!("node_modules/{name}");
+        let provider = preview.inventory.get(&location).unwrap();
+        assert_eq!(provider.version(), version, "{name}");
+        let pin = prior.inventory.get(&location).unwrap();
+        assert_eq!(provider.package["resolved"], pin.package["resolved"]);
+        assert_eq!(provider.edges_in.len(), consumers.len());
+        for owner in consumers {
+            let from = format!("node_modules/{owner}");
+            let requester = preview.inventory.get(&from).unwrap();
+            let edge = &requester.edges_out[name];
+            assert_eq!(edge.to.as_ref(), Some(&location));
+            assert!(preview.edge_valid(edge));
+            assert!(provider.edges_in.contains(&(from, name.to_owned())));
+        }
+    }
+    let metadata = &case["metadata"]["source-map-support"];
+    assert_eq!(metadata["tags"]["latest"], "0.5.19");
+    let ink = "node_modules/ink";
+    assert_eq!(prior.inventory.get(ink).unwrap().version(), "2.6.0");
+    assert_eq!(preview.inventory.get(ink).unwrap().version(), "2.7.1");
+}

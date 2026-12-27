@@ -485,6 +485,8 @@ fn request_with_headers<T>(
                     }
                 }
                 request = request
+                    .header("connection", "keep-alive")
+                    .header("user-agent", concat!("pacote/", env!("CARGO_PKG_VERSION"), " modpkg"))
                     .header("pacote-req-type", "tarball")
                     .header("pacote-version", env!("CARGO_PKG_VERSION"))
                     .header("pacote-pkg-id", format!("remote:{current}"))

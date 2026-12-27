@@ -214,6 +214,7 @@ fn adding_an_unresolvable_optional_dep_is_ok() {
 #[test]
 fn case_variant_edges_keep_last_spelling_and_exact_key_order() {
     let pkg = json!({
+        "name":"fixture",
         "peerDependencies":{"a":"^1","b":"^1","Mix":"^1"},
         "dependencies":{"a":"1","other":"*","mix":"2"},
         "optionalDependencies":{"MIX":"3"},

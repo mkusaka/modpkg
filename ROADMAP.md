@@ -314,8 +314,8 @@ remain open.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,541 of 4,730, leaving 189 unmapped.
-283 dynamic sites have 2,999 reviewed cases tracked separately. The
+literal count is 4,545 of 4,730, leaving 185 unmapped.
+289 dynamic sites have 3,035 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
@@ -325,7 +325,9 @@ provider and remain pending. Strict patch rollback covers both
 new and overwritten generated patches. Unregistered custom paths still
 fail with EEXIST.
 Registered patches are tested for byte-exact rollback, including non-UTF-8 data.
-The config matrix covers six legacy-key diagnostics out of 15 fixtures.
+The config matrix covers 14 of 15 fixtures, including user-layer round trips
+with synthetic values. Placeholder migration remains excluded. The empty
+config case uses an HTTPS test scope for in-memory validation.
 Direct TAP skip and todo sites are also reported separately without subtracting
 them from either denominator. Of the 32 files, 28 exercise direct assertions
 and 4 are helpers in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a

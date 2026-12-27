@@ -26,9 +26,33 @@
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.2-unbundled.tgz",
             "integrity": "sha512-31xCnBkxXT/2AN/Gp+aVZHLulrOY6+DMhYm+3Cj70i7T9dY9YZ2mp5rDWtaXEDcyz7kfHO2Q36d4cDOdvd76Uw==",
             "dependencies": {
+              "async-hook-domain": "^1.1.3",
+              "bind-obj-methods": "^2.0.0",
+              "browser-process-hrtime": "^1.0.0",
+              "color-support": "^1.1.0",
+              "diff": "^4.0.1",
+              "esm": "^3.2.25",
+              "findit": "^2.0.0",
+              "flow-remove-types": "^2.112.0",
+              "foreground-child": "^1.3.3",
+              "fs-exists-cached": "^1.0.0",
+              "function-loop": "^1.0.2",
+              "glob": "^7.1.6",
               "ink": "^2.5.0",
+              "isexe": "^2.0.0",
+              "jackspeak": "^1.4.0",
+              "opener": "^1.5.1",
+              "own-or": "^1.0.0",
+              "own-or-env": "^1.0.1",
               "react": "^16.12.0",
-              "treport": "^1.0.0"
+              "rimraf": "^2.7.1",
+              "source-map-support": "^0.5.16",
+              "stack-utils": "^1.0.2",
+              "treport": "^1.0.0",
+              "trivial-deferred": "^1.0.1",
+              "which": "^2.0.2",
+              "write-file-atomic": "^3.0.1",
+              "yapool": "^1.0.0"
             }
           },
           "14.10.5": {
@@ -37,9 +61,33 @@
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
             "integrity": "sha512-8I8zMFEVu7e7RVcjK1GUNf1vW+6B9TRCZWGgif5siMBfvwTE9/EPN/7aH6W2r+WR2H2YHXcrCJ3XhRitYEVKfQ==",
             "dependencies": {
+              "async-hook-domain": "^1.1.3",
+              "bind-obj-methods": "^2.0.0",
+              "browser-process-hrtime": "^1.0.0",
+              "color-support": "^1.1.0",
+              "diff": "^4.0.1",
+              "esm": "^3.2.25",
+              "findit": "^2.0.0",
+              "flow-remove-types": "^2.112.0",
+              "foreground-child": "^1.3.3",
+              "fs-exists-cached": "^1.0.0",
+              "function-loop": "^1.0.2",
+              "glob": "^7.1.6",
               "ink": "^2.5.0",
+              "isexe": "^2.0.0",
+              "jackspeak": "^1.4.0",
+              "opener": "^1.5.1",
+              "own-or": "^1.0.0",
+              "own-or-env": "^1.0.1",
               "react": "^16.12.0",
-              "treport": "^1.0.1"
+              "rimraf": "^2.7.1",
+              "source-map-support": "^0.5.16",
+              "stack-utils": "^1.0.2",
+              "treport": "^1.0.1",
+              "trivial-deferred": "^1.0.1",
+              "which": "^2.0.2",
+              "write-file-atomic": "^3.0.1",
+              "yapool": "^1.0.0"
             }
           },
           "14.10.8": {
@@ -48,9 +96,33 @@
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.8.tgz",
             "integrity": "sha512-aamkWefJ0G8GGf9t5LWFtrNF5tfVd8ut/tDUianLF6N4621ERITIl0qkocWCVEnsM6hZnaMKa+SggSAaBlC2tA==",
             "dependencies": {
+              "async-hook-domain": "^1.1.3",
+              "bind-obj-methods": "^2.0.0",
+              "browser-process-hrtime": "^1.0.0",
+              "color-support": "^1.1.0",
+              "diff": "^4.0.1",
+              "esm": "^3.2.25",
+              "findit": "^2.0.0",
+              "flow-remove-types": "^2.112.0",
+              "foreground-child": "^1.3.3",
+              "fs-exists-cached": "^1.0.0",
+              "function-loop": "^1.0.2",
+              "glob": "^7.1.6",
               "ink": "^2.6.0",
+              "isexe": "^2.0.0",
+              "jackspeak": "^1.4.0",
+              "opener": "^1.5.1",
+              "own-or": "^1.0.0",
+              "own-or-env": "^1.0.1",
               "react": "^16.12.0",
-              "treport": "^1.0.2"
+              "rimraf": "^2.7.1",
+              "source-map-support": "^0.5.16",
+              "stack-utils": "^1.0.2",
+              "treport": "^1.0.2",
+              "trivial-deferred": "^1.0.1",
+              "which": "^2.0.2",
+              "write-file-atomic": "^3.0.1",
+              "yapool": "^1.0.0"
             }
           }
         }
@@ -151,11 +223,1368 @@
             }
           }
         }
+      },
+      "flow-remove-types": {
+        "tags": {
+          "latest": "2.136.0"
+        },
+        "versions": {
+          "2.114.0": {
+            "name": "flow-remove-types",
+            "version": "2.114.0",
+            "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.114.0.tgz",
+            "integrity": "sha512-ckon8RO7tFcVGW3Ll0jAWgULVrNa/cEN0JXp2I7XmzWT/GCQghSb+0312NjtAb+y3W9iXpPxkVMI86+SDU0E0Q==",
+            "dependencies": {
+              "flow-parser": "^0.114.0",
+              "pirates": "^3.0.2",
+              "vlq": "^0.2.1"
+            }
+          },
+          "2.136.0": {
+            "name": "flow-remove-types",
+            "version": "2.136.0",
+            "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.136.0.tgz",
+            "integrity": "sha512-VLmnyCbIx2thjuyidNeAMltxzpFxpFtx+6b0pYlpDz4O338HZPziRSDd2ytpk0/xRFbGrys38pscbmW3UbZtJw==",
+            "dependencies": {
+              "flow-parser": "^0.136.0",
+              "pirates": "^3.0.2",
+              "vlq": "^0.2.1"
+            }
+          }
+        }
+      },
+      "flow-parser": {
+        "tags": {
+          "latest": "0.136.0"
+        },
+        "versions": {
+          "0.114.0": {
+            "name": "flow-parser",
+            "version": "0.114.0",
+            "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.114.0.tgz",
+            "integrity": "sha512-Qt9HT3v507bCerJfp4FX4N5E7ysinBzxjpK1rL7bJ/Bw12puF6lva2MAIXYS1d83bV7BT/F7EDk+faJQY5MpRA=="
+          },
+          "0.136.0": {
+            "name": "flow-parser",
+            "version": "0.136.0",
+            "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.136.0.tgz",
+            "integrity": "sha512-PB2vYAqmz+dRikpx8TpNgRtBsyemP+7oQa0BcPZWnGABlJlB2WgJc/Lx0HeEPOUxDO/TxBbPaIHsffEIL9M6BQ=="
+          }
+        }
+      },
+      "async-hook-domain": {
+        "tags": {
+          "latest": "2.0.1"
+        },
+        "versions": {
+          "1.1.3": {
+            "name": "async-hook-domain",
+            "version": "1.1.3",
+            "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
+            "integrity": "sha512-ZovMxSbADV3+biB7oR1GL5lGyptI24alp0LWHlmz1OFc5oL47pz3EiIF6nXOkDW7yLqih4NtsiYduzdDW0i+Wg==",
+            "dependencies": {
+              "source-map-support": "^0.5.11"
+            }
+          },
+          "2.0.1": {
+            "name": "async-hook-domain",
+            "version": "2.0.1",
+            "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-2.0.1.tgz",
+            "integrity": "sha512-6mTfx94ihRvLTFNvToIzjV/x84IhSNJhP13DDE1won25inefPBRx0DZAx74OMyXaGsmzFVsc9psDArfXomrSZA=="
+          }
+        }
+      },
+      "balanced-match": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "balanced-match",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz"
+          }
+        }
+      },
+      "bind-obj-methods": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "bind-obj-methods",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/bind-obj-methods/-/bind-obj-methods-2.0.0.tgz",
+            "integrity": "sha512-3/qRXczDi2Cdbz6jE+W3IflJOutRVica8frpBn14de1mBOkzDo+6tY33kNhvkw54Kn3PzRRD2VnGbGPcTAk4sw=="
+          }
+        }
+      },
+      "brace-expansion": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "1.1.11": {
+            "name": "brace-expansion",
+            "version": "1.1.11",
+            "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+            "integrity": "sha512-iCuPHDFgrHX7H2vEI/5xpz07zSHB00TpugqhmYtVmMO6518mCuRMoOYFldEBl0g187ufozdaHgWKcYFb61qGiA==",
+            "dependencies": {
+              "balanced-match": "^1.0.0",
+              "concat-map": "0.0.1"
+            }
+          },
+          "2.0.0": {
+            "name": "brace-expansion",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.0.0.tgz",
+            "integrity": "sha512-A4GHY1GpcTnp+Elcwp1CbKHY6ZQwwVR7QdjZk4fPetEh7oNBfICu+eLvvVvTEMHgC+SGn+XiLAgGo0MnPPBGOg==",
+            "dependencies": {
+              "balanced-match": "^1.0.0"
+            }
+          }
+        }
+      },
+      "browser-process-hrtime": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "browser-process-hrtime",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/browser-process-hrtime/-/browser-process-hrtime-1.0.0.tgz",
+            "integrity": "sha512-9o5UecI3GhkpM6DrXr69PblIuWxPKk9Y0jHBRhdocZ2y7YECBFCsHm79Pr3OyR2AvjhDkabFJaDJMYRazHgsow=="
+          }
+        }
+      },
+      "buffer-from": {
+        "tags": {
+          "latest": "1.1.1"
+        },
+        "versions": {
+          "1.1.1": {
+            "name": "buffer-from",
+            "version": "1.1.1",
+            "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.1.tgz",
+            "integrity": "sha512-MQcXEUbCKtEo7bhqEs6560Hyd4XaovZlO/k9V3hjVUF/zwW7KBVdSK4gIt/bzwS9MbR5qob+F5jusZsb0YQK2A=="
+          }
+        }
+      },
+      "color-support": {
+        "tags": {
+          "latest": "1.1.3"
+        },
+        "versions": {
+          "1.1.3": {
+            "name": "color-support",
+            "version": "1.1.3",
+            "resolved": "https://registry.npmjs.org/color-support/-/color-support-1.1.3.tgz",
+            "integrity": "sha512-qiBjkpbMLO/HL68y+lh4q0/O1MZFj2RX6X/KmMa3+gJD3z+WwI1ZzDHysvqHGS3mP6mznPckpXmw1nI9cJjyRg=="
+          }
+        }
+      },
+      "concat-map": {
+        "tags": {
+          "latest": "0.0.1"
+        },
+        "versions": {
+          "0.0.1": {
+            "name": "concat-map",
+            "version": "0.0.1",
+            "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz"
+          }
+        }
+      },
+      "diff": {
+        "tags": {
+          "latest": "4.0.2"
+        },
+        "versions": {
+          "4.0.1": {
+            "name": "diff",
+            "version": "4.0.1",
+            "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.1.tgz",
+            "integrity": "sha512-s2+XdvhPCOF01LRQBC8hf4vhbVmI2CGS5aZnxLJlT5FtdhPCDFq80q++zK2KlrVorVDdL5BOGZ/VfLrVtYNF+Q=="
+          },
+          "4.0.2": {
+            "name": "diff",
+            "version": "4.0.2",
+            "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.2.tgz",
+            "integrity": "sha512-58lmxKSA4BNyLz+HHMUzlOEpg09FV+ev6ZMe3vJihgdxzgcwZ8VoEEPmALCZG9LmqfVoNMMKpttIYTVG6uDY7A=="
+          }
+        }
+      },
+      "esm": {
+        "tags": {
+          "latest": "3.2.25"
+        },
+        "versions": {
+          "3.2.25": {
+            "name": "esm",
+            "version": "3.2.25",
+            "resolved": "https://registry.npmjs.org/esm/-/esm-3.2.25.tgz",
+            "integrity": "sha512-U1suiZ2oDVWv4zPO56S0NcR5QriEahGtdN2OR6FiOG4WJvcjBVFB0qI4+eKoWFH483PKGuLuu6V8Z4T5g63UVA=="
+          }
+        }
+      },
+      "findit": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "findit",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/findit/-/findit-2.0.0.tgz"
+          }
+        }
+      },
+      "foreground-child": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "1.5.6": {
+            "name": "foreground-child",
+            "version": "1.5.6",
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz"
+          },
+          "2.0.0": {
+            "name": "foreground-child",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-2.0.0.tgz",
+            "integrity": "sha512-dCIq9FpEcyQyXKCkyzmlPTFNgrCzPudOe+mhvJU5zAtlBnGVy2yKxtfsxK2tQBThwq225jcvBjpw1Gr40uzZCA=="
+          }
+        }
+      },
+      "fs-exists-cached": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "fs-exists-cached",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/fs-exists-cached/-/fs-exists-cached-1.0.0.tgz"
+          }
+        }
+      },
+      "fs.realpath": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "fs.realpath",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz"
+          }
+        }
+      },
+      "function-loop": {
+        "tags": {
+          "latest": "1.0.2"
+        },
+        "versions": {
+          "1.0.2": {
+            "name": "function-loop",
+            "version": "1.0.2",
+            "resolved": "https://registry.npmjs.org/function-loop/-/function-loop-1.0.2.tgz",
+            "integrity": "sha512-Iw4MzMfS3udk/rqxTiDDCllhGwlOrsr50zViTOO/W6lS/9y6B1J0BD2VZzrnWUYBJsl3aeqjgR5v7bWWhZSYbA=="
+          }
+        }
+      },
+      "glob": {
+        "tags": {
+          "latest": "7.1.6",
+          "legacy": "4.5.3"
+        },
+        "versions": {
+          "7.1.6": {
+            "name": "glob",
+            "version": "7.1.6",
+            "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.6.tgz",
+            "integrity": "sha512-LwaxwyZ72Lk7vZINtNNrywX0ZuLyStrdDtabefZKAY5ZGJhVtgdznluResxNmPitE0SAO+O26sWTHeKSI2wMBA==",
+            "dependencies": {
+              "fs.realpath": "^1.0.0",
+              "inflight": "^1.0.4",
+              "inherits": "2",
+              "minimatch": "^3.0.4",
+              "once": "^1.3.0",
+              "path-is-absolute": "^1.0.0"
+            }
+          }
+        }
+      },
+      "imurmurhash": {
+        "tags": {
+          "latest": "0.1.4"
+        },
+        "versions": {
+          "0.1.4": {
+            "name": "imurmurhash",
+            "version": "0.1.4",
+            "resolved": "https://registry.npmjs.org/imurmurhash/-/imurmurhash-0.1.4.tgz"
+          }
+        }
+      },
+      "inflight": {
+        "tags": {
+          "latest": "1.0.6"
+        },
+        "versions": {
+          "1.0.6": {
+            "name": "inflight",
+            "version": "1.0.6",
+            "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+            "dependencies": {
+              "once": "^1.3.0",
+              "wrappy": "1"
+            }
+          }
+        }
+      },
+      "inherits": {
+        "tags": {
+          "latest": "2.0.4"
+        },
+        "versions": {
+          "2.0.4": {
+            "name": "inherits",
+            "version": "2.0.4",
+            "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+            "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ=="
+          }
+        }
+      },
+      "is-typedarray": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "is-typedarray",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/is-typedarray/-/is-typedarray-1.0.0.tgz"
+          }
+        }
+      },
+      "isexe": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "isexe",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz"
+          }
+        }
+      },
+      "jackspeak": {
+        "tags": {
+          "latest": "1.4.0"
+        },
+        "versions": {
+          "1.4.0": {
+            "name": "jackspeak",
+            "version": "1.4.0",
+            "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
+            "integrity": "sha512-VDcSunT+wcccoG46FtzuBAyQKlzhHjli4q31e1fIHGOsRspqNUFjVzGb+7eIFDlTvqLygxapDHPHS0ouT2o/tw=="
+          }
+        }
+      },
+      "minimatch": {
+        "tags": {
+          "latest": "3.0.4"
+        },
+        "versions": {
+          "3.0.4": {
+            "name": "minimatch",
+            "version": "3.0.4",
+            "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+            "integrity": "sha512-yJHVQEhyqPLUTgt9B83PXu6W3rx4MvvHvSUvToogpwoGDOUQ+yDrR0HRot+yOCdCO7u4hX3pWft6kWBBcqh0UA==",
+            "dependencies": {
+              "brace-expansion": "^1.1.7"
+            }
+          }
+        }
+      },
+      "node-modules-regexp": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "node-modules-regexp",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/node-modules-regexp/-/node-modules-regexp-1.0.0.tgz"
+          }
+        }
+      },
+      "once": {
+        "tags": {
+          "latest": "1.4.0"
+        },
+        "versions": {
+          "1.4.0": {
+            "name": "once",
+            "version": "1.4.0",
+            "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+            "dependencies": {
+              "wrappy": "1"
+            }
+          }
+        }
+      },
+      "opener": {
+        "tags": {
+          "latest": "1.5.2"
+        },
+        "versions": {
+          "1.5.1": {
+            "name": "opener",
+            "version": "1.5.1",
+            "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.1.tgz",
+            "integrity": "sha512-goYSy5c2UXE4Ra1xixabeVh1guIX/ZV/YokJksb6q2lubWu6UbvPQ20p542/sFIll1nl8JnCyK9oBaOcCWXwvA=="
+          },
+          "1.5.2": {
+            "name": "opener",
+            "version": "1.5.2",
+            "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.2.tgz",
+            "integrity": "sha512-ur5UIdyw5Y7yEj9wLzhqXiy6GZ3Mwx0yGI+5sMn2r0N0v3cKJvUmFH5yPP+WXh9e0xfyzyJX95D8l088DNFj7A=="
+          }
+        }
+      },
+      "own-or": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "own-or",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/own-or/-/own-or-1.0.0.tgz"
+          }
+        }
+      },
+      "own-or-env": {
+        "tags": {
+          "latest": "1.0.1"
+        },
+        "versions": {
+          "1.0.1": {
+            "name": "own-or-env",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/own-or-env/-/own-or-env-1.0.1.tgz",
+            "integrity": "sha512-y8qULRbRAlL6x2+M0vIe7jJbJx/kmUTzYonRAa2ayesR2qWLswninkVyeJe4x3IEXhdgoNodzjQRKAoEs6Fmrw==",
+            "dependencies": {
+              "own-or": "^1.0.0"
+            }
+          }
+        }
+      },
+      "path-is-absolute": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "1.0.1": {
+            "name": "path-is-absolute",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz"
+          },
+          "2.0.0": {
+            "name": "path-is-absolute",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-2.0.0.tgz",
+            "integrity": "sha512-ajROpjq1SLxJZsgSVCcVIt+ZebVH+PwJtPnVESjfg6JKwJGwAgHRC3zIcjvI0LnecjIHCJhtfNZ/Y/RregqyXg=="
+          }
+        }
+      },
+      "pirates": {
+        "tags": {
+          "latest": "4.0.1"
+        },
+        "versions": {
+          "3.0.2": {
+            "name": "pirates",
+            "version": "3.0.2",
+            "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
+            "integrity": "sha512-c5CgUJq6H2k6MJz72Ak1F5sN9n9wlSlJyEnwvpm9/y3WB4E3pHBDT2c6PEiS1vyJvq2bUxUAIu0EGf8Cx4Ic7Q==",
+            "dependencies": {
+              "node-modules-regexp": "^1.0.0"
+            }
+          },
+          "4.0.1": {
+            "name": "pirates",
+            "version": "4.0.1",
+            "resolved": "https://registry.npmjs.org/pirates/-/pirates-4.0.1.tgz",
+            "integrity": "sha512-WuNqLTbMI3tmfef2TKxlQmAiLHKtFhlsCZnPIpuv2Ow0RDVO8lfy1Opf4NUzlMXLjPl+Men7AuVdX6TA+s+uGA==",
+            "dependencies": {
+              "node-modules-regexp": "^1.0.0"
+            }
+          }
+        }
+      },
+      "rimraf": {
+        "tags": {
+          "latest": "3.0.2"
+        },
+        "versions": {
+          "2.7.1": {
+            "name": "rimraf",
+            "version": "2.7.1",
+            "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
+            "integrity": "sha512-uWjbaKIK3T1OSVptzX7Nl6PvQ3qAGtKEtVRjRuazjfL3Bx5eI409VZSqgND+4UNnmzLVdPj9FqFJNPqBZFve4w==",
+            "dependencies": {
+              "glob": "^7.1.3"
+            }
+          },
+          "3.0.2": {
+            "name": "rimraf",
+            "version": "3.0.2",
+            "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-3.0.2.tgz",
+            "integrity": "sha512-JZkJMZkAGFFPP2YqXZXPbMlMBgsxzE8ILs4lMIX/2o0L9UBw9O/Y3o6wFw/i9YLapcUJWwqbi3kdxIPdC62TIA==",
+            "dependencies": {
+              "glob": "^7.1.3"
+            }
+          }
+        }
+      },
+      "source-map-support": {
+        "tags": {
+          "latest": "0.5.19"
+        },
+        "versions": {
+          "0.5.16": {
+            "name": "source-map-support",
+            "version": "0.5.16",
+            "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.16.tgz",
+            "integrity": "sha512-efyLRJDr68D9hBBNIPWFjhpFzURh+KJykQwvMyW5UiZzYwoF6l4YMMDIJJEyFWxWCqfyxLzz6tSfUFR+kXXsVQ==",
+            "dependencies": {
+              "buffer-from": "^1.0.0"
+            }
+          },
+          "0.5.19": {
+            "name": "source-map-support",
+            "version": "0.5.19",
+            "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.19.tgz",
+            "integrity": "sha512-Wonm7zOCIJzBGQdB+thsPar0kYuCIzYvxZwlBa87yi/Mdjv7Tip2cyVbLj5o0cFPN4EVkuTwb3GDDyUx2DGnGw==",
+            "dependencies": {
+              "buffer-from": "^1.0.0"
+            }
+          }
+        }
+      },
+      "stack-utils": {
+        "tags": {
+          "latest": "2.0.2"
+        },
+        "versions": {
+          "1.0.2": {
+            "name": "stack-utils",
+            "version": "1.0.2",
+            "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-1.0.2.tgz",
+            "integrity": "sha512-MTX+MeG5U994cazkjd/9KNAapsHnibjMLnfXodlkXw76JEea0UiNzrqidzo1emMwk7w5Qhc9jd4Bn9TBb1MFwA=="
+          },
+          "2.0.2": {
+            "name": "stack-utils",
+            "version": "2.0.2",
+            "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-2.0.2.tgz",
+            "integrity": "sha512-0H7QK2ECz3fyZMzQ8rH0j2ykpfbnd20BFtfg/SqVC2+sCTtcw0aDTGB7dk+de4U4uUeuz6nOtJcrkFFLG1B0Rg=="
+          }
+        }
+      },
+      "trivial-deferred": {
+        "tags": {
+          "latest": "1.0.1"
+        },
+        "versions": {
+          "1.0.1": {
+            "name": "trivial-deferred",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/trivial-deferred/-/trivial-deferred-1.0.1.tgz"
+          }
+        }
+      },
+      "typedarray-to-buffer": {
+        "tags": {
+          "latest": "3.1.5"
+        },
+        "versions": {
+          "3.1.5": {
+            "name": "typedarray-to-buffer",
+            "version": "3.1.5",
+            "resolved": "https://registry.npmjs.org/typedarray-to-buffer/-/typedarray-to-buffer-3.1.5.tgz",
+            "integrity": "sha512-zdu8XMNEDepKKR+XYOXAVPtWui0ly0NtohUscw+UmaHiAWT8hrV1rr//H6V+0DvJ3OQ19S979M0laLfX8rm82Q==",
+            "dependencies": {
+              "is-typedarray": "^1.0.0"
+            }
+          }
+        }
+      },
+      "vlq": {
+        "tags": {
+          "latest": "1.0.1"
+        },
+        "versions": {
+          "0.2.3": {
+            "name": "vlq",
+            "version": "0.2.3",
+            "resolved": "https://registry.npmjs.org/vlq/-/vlq-0.2.3.tgz",
+            "integrity": "sha512-DRibZL6DsNhIgYQ+wNdWDL2SL3bKPlVrRiBqV5yuMm++op8W4kGFtaQfCs4KEJn0wBZcHVHJ3eoywX8983k1ow=="
+          },
+          "1.0.1": {
+            "name": "vlq",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/vlq/-/vlq-1.0.1.tgz",
+            "integrity": "sha512-gQpnTgkubC6hQgdIcRdYGDSDc+SaujOdyesZQMv6JlfQee/9Mp0Qhnys6WxDWvQnL5WZdT7o2Ul187aSt0Rq+w=="
+          }
+        }
+      },
+      "which": {
+        "tags": {
+          "latest": "2.0.2"
+        },
+        "versions": {
+          "2.0.2": {
+            "name": "which",
+            "version": "2.0.2",
+            "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+            "integrity": "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==",
+            "dependencies": {
+              "isexe": "^2.0.0"
+            }
+          }
+        }
+      },
+      "wrappy": {
+        "tags": {
+          "latest": "1.0.2"
+        },
+        "versions": {
+          "1.0.2": {
+            "name": "wrappy",
+            "version": "1.0.2",
+            "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz"
+          }
+        }
+      },
+      "write-file-atomic": {
+        "tags": {
+          "latest": "3.0.3"
+        },
+        "versions": {
+          "3.0.1": {
+            "name": "write-file-atomic",
+            "version": "3.0.1",
+            "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.1.tgz",
+            "integrity": "sha512-JPStrIyyVJ6oCSz/691fAjFtefZ6q+fP6tm+OS4Qw6o+TGQxNp1ziY2PgS+X/m0V8OWhZiO/m4xSj+Pr4RrZvw==",
+            "dependencies": {
+              "imurmurhash": "^0.1.4",
+              "is-typedarray": "^1.0.0",
+              "typedarray-to-buffer": "^3.1.5"
+            }
+          },
+          "3.0.3": {
+            "name": "write-file-atomic",
+            "version": "3.0.3",
+            "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.3.tgz",
+            "integrity": "sha512-AvHcyZ5JnSfq3ioSyjrBkH9yW4m7Ayk8/9My/DD9onKeu/94fwrMocemO2QAJFAlnnDN+ZDS+ZjAR5ua1/PV/Q==",
+            "dependencies": {
+              "imurmurhash": "^0.1.4",
+              "is-typedarray": "^1.0.0",
+              "typedarray-to-buffer": "^3.1.5"
+            }
+          }
+        }
+      },
+      "yapool": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "yapool",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/yapool/-/yapool-1.0.0.tgz"
+          }
+        }
       }
     },
     "snapshots": [
       {
         "children": {
+          "async-hook-domain": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "async-hook-domain",
+                "spec": "^1.1.3",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "source-map-support": {
+                "name": "source-map-support",
+                "spec": "^0.5.11",
+                "to": "node_modules/source-map-support",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/async-hook-domain",
+            "name": "async-hook-domain",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/async-hook-domain",
+            "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
+            "version": "1.1.3"
+          },
+          "balanced-match": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/brace-expansion",
+                "name": "balanced-match",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/balanced-match",
+            "name": "balanced-match",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/balanced-match",
+            "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "bind-obj-methods": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "bind-obj-methods",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/bind-obj-methods",
+            "name": "bind-obj-methods",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/bind-obj-methods",
+            "resolved": "https://registry.npmjs.org/bind-obj-methods/-/bind-obj-methods-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "brace-expansion": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/minimatch",
+                "name": "brace-expansion",
+                "spec": "^1.1.7",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "balanced-match": {
+                "name": "balanced-match",
+                "spec": "^1.0.0",
+                "to": "node_modules/balanced-match",
+                "type": "prod"
+              },
+              "concat-map": {
+                "name": "concat-map",
+                "spec": "0.0.1",
+                "to": "node_modules/concat-map",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/brace-expansion",
+            "name": "brace-expansion",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/brace-expansion",
+            "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+            "version": "1.1.11"
+          },
+          "browser-process-hrtime": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "browser-process-hrtime",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/browser-process-hrtime",
+            "name": "browser-process-hrtime",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/browser-process-hrtime",
+            "resolved": "https://registry.npmjs.org/browser-process-hrtime/-/browser-process-hrtime-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "buffer-from": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/source-map-support",
+                "name": "buffer-from",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/buffer-from",
+            "name": "buffer-from",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/buffer-from",
+            "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.1.tgz",
+            "version": "1.1.1"
+          },
+          "color-support": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "color-support",
+                "spec": "^1.1.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/color-support",
+            "name": "color-support",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/color-support",
+            "resolved": "https://registry.npmjs.org/color-support/-/color-support-1.1.3.tgz",
+            "version": "1.1.3"
+          },
+          "concat-map": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/brace-expansion",
+                "name": "concat-map",
+                "spec": "0.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/concat-map",
+            "name": "concat-map",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/concat-map",
+            "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz",
+            "version": "0.0.1"
+          },
+          "diff": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "diff",
+                "spec": "^4.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/diff",
+            "name": "diff",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/diff",
+            "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.2.tgz",
+            "version": "4.0.2"
+          },
+          "esm": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "esm",
+                "spec": "^3.2.25",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/esm",
+            "name": "esm",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/esm",
+            "resolved": "https://registry.npmjs.org/esm/-/esm-3.2.25.tgz",
+            "version": "3.2.25"
+          },
+          "findit": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "findit",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/findit",
+            "name": "findit",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/findit",
+            "resolved": "https://registry.npmjs.org/findit/-/findit-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "flow-parser": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "flow-parser",
+                "spec": "^0.136.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/flow-parser",
+            "name": "flow-parser",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/flow-parser",
+            "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.136.0.tgz",
+            "version": "0.136.0"
+          },
+          "flow-remove-types": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "flow-parser": {
+                "name": "flow-parser",
+                "spec": "^0.136.0",
+                "to": "node_modules/flow-parser",
+                "type": "prod"
+              },
+              "pirates": {
+                "name": "pirates",
+                "spec": "^3.0.2",
+                "to": "node_modules/pirates",
+                "type": "prod"
+              },
+              "vlq": {
+                "name": "vlq",
+                "spec": "^0.2.1",
+                "to": "node_modules/vlq",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/flow-remove-types",
+            "name": "flow-remove-types",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/flow-remove-types",
+            "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.136.0.tgz",
+            "version": "2.136.0"
+          },
+          "foreground-child": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "foreground-child",
+                "spec": "^1.3.3",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/foreground-child",
+            "name": "foreground-child",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/foreground-child",
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz",
+            "version": "1.5.6"
+          },
+          "fs-exists-cached": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "fs-exists-cached",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/fs-exists-cached",
+            "name": "fs-exists-cached",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/fs-exists-cached",
+            "resolved": "https://registry.npmjs.org/fs-exists-cached/-/fs-exists-cached-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "fs.realpath": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "fs.realpath",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/fs.realpath",
+            "name": "fs.realpath",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/fs.realpath",
+            "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "function-loop": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "function-loop",
+                "spec": "^1.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/function-loop",
+            "name": "function-loop",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/function-loop",
+            "resolved": "https://registry.npmjs.org/function-loop/-/function-loop-1.0.2.tgz",
+            "version": "1.0.2"
+          },
+          "glob": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/rimraf",
+                "name": "glob",
+                "spec": "^7.1.3",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "glob",
+                "spec": "^7.1.6",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "fs.realpath": {
+                "name": "fs.realpath",
+                "spec": "^1.0.0",
+                "to": "node_modules/fs.realpath",
+                "type": "prod"
+              },
+              "inflight": {
+                "name": "inflight",
+                "spec": "^1.0.4",
+                "to": "node_modules/inflight",
+                "type": "prod"
+              },
+              "inherits": {
+                "name": "inherits",
+                "spec": "2",
+                "to": "node_modules/inherits",
+                "type": "prod"
+              },
+              "minimatch": {
+                "name": "minimatch",
+                "spec": "^3.0.4",
+                "to": "node_modules/minimatch",
+                "type": "prod"
+              },
+              "once": {
+                "name": "once",
+                "spec": "^1.3.0",
+                "to": "node_modules/once",
+                "type": "prod"
+              },
+              "path-is-absolute": {
+                "name": "path-is-absolute",
+                "spec": "^1.0.0",
+                "to": "node_modules/path-is-absolute",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/glob",
+            "name": "glob",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/glob",
+            "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.6.tgz",
+            "version": "7.1.6"
+          },
+          "imurmurhash": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "imurmurhash",
+                "spec": "^0.1.4",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/imurmurhash",
+            "name": "imurmurhash",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/imurmurhash",
+            "resolved": "https://registry.npmjs.org/imurmurhash/-/imurmurhash-0.1.4.tgz",
+            "version": "0.1.4"
+          },
+          "inflight": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "inflight",
+                "spec": "^1.0.4",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "once": {
+                "name": "once",
+                "spec": "^1.3.0",
+                "to": "node_modules/once",
+                "type": "prod"
+              },
+              "wrappy": {
+                "name": "wrappy",
+                "spec": "1",
+                "to": "node_modules/wrappy",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/inflight",
+            "name": "inflight",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/inflight",
+            "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+            "version": "1.0.6"
+          },
+          "inherits": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "inherits",
+                "spec": "2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/inherits",
+            "name": "inherits",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/inherits",
+            "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+            "version": "2.0.4"
+          },
+          "is-typedarray": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/typedarray-to-buffer",
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/is-typedarray",
+            "name": "is-typedarray",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/is-typedarray",
+            "resolved": "https://registry.npmjs.org/is-typedarray/-/is-typedarray-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "isexe": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/which",
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/isexe",
+            "name": "isexe",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/isexe",
+            "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "jackspeak": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "jackspeak",
+                "spec": "^1.4.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/jackspeak",
+            "name": "jackspeak",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/jackspeak",
+            "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
+            "version": "1.4.0"
+          },
+          "minimatch": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "minimatch",
+                "spec": "^3.0.4",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "brace-expansion": {
+                "name": "brace-expansion",
+                "spec": "^1.1.7",
+                "to": "node_modules/brace-expansion",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/minimatch",
+            "name": "minimatch",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/minimatch",
+            "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+            "version": "3.0.4"
+          },
+          "node-modules-regexp": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/pirates",
+                "name": "node-modules-regexp",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/node-modules-regexp",
+            "name": "node-modules-regexp",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/node-modules-regexp",
+            "resolved": "https://registry.npmjs.org/node-modules-regexp/-/node-modules-regexp-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "once": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "once",
+                "spec": "^1.3.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/inflight",
+                "name": "once",
+                "spec": "^1.3.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "wrappy": {
+                "name": "wrappy",
+                "spec": "1",
+                "to": "node_modules/wrappy",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/once",
+            "name": "once",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/once",
+            "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+            "version": "1.4.0"
+          },
+          "opener": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "opener",
+                "spec": "^1.5.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/opener",
+            "name": "opener",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/opener",
+            "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.2.tgz",
+            "version": "1.5.2"
+          },
+          "own-or": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/own-or-env",
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/own-or",
+            "name": "own-or",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/own-or",
+            "resolved": "https://registry.npmjs.org/own-or/-/own-or-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "own-or-env": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "own-or-env",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "own-or": {
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "to": "node_modules/own-or",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/own-or-env",
+            "name": "own-or-env",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/own-or-env",
+            "resolved": "https://registry.npmjs.org/own-or-env/-/own-or-env-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "path-is-absolute": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "path-is-absolute",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/path-is-absolute",
+            "name": "path-is-absolute",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/path-is-absolute",
+            "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "pirates": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "pirates",
+                "spec": "^3.0.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "node-modules-regexp": {
+                "name": "node-modules-regexp",
+                "spec": "^1.0.0",
+                "to": "node_modules/node-modules-regexp",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/pirates",
+            "name": "pirates",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/pirates",
+            "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
+            "version": "3.0.2"
+          },
           "react": {
             "edgesIn": [
               {
@@ -170,6 +1599,76 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/react",
             "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
             "version": "15.7.0"
+          },
+          "rimraf": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "rimraf",
+                "spec": "^2.7.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "glob": {
+                "name": "glob",
+                "spec": "^7.1.3",
+                "to": "node_modules/glob",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/rimraf",
+            "name": "rimraf",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/rimraf",
+            "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
+            "version": "2.7.1"
+          },
+          "source-map-support": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/async-hook-domain",
+                "name": "source-map-support",
+                "spec": "^0.5.11",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "source-map-support",
+                "spec": "^0.5.16",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "buffer-from": {
+                "name": "buffer-from",
+                "spec": "^1.0.0",
+                "to": "node_modules/buffer-from",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/source-map-support",
+            "name": "source-map-support",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/source-map-support",
+            "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.19.tgz",
+            "version": "0.5.19"
+          },
+          "stack-utils": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "stack-utils",
+                "spec": "^1.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/stack-utils",
+            "name": "stack-utils",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/stack-utils",
+            "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-1.0.2.tgz",
+            "version": "1.0.2"
           },
           "tap": {
             "children": {
@@ -308,10 +1807,112 @@
               }
             ],
             "edgesOut": {
+              "async-hook-domain": {
+                "name": "async-hook-domain",
+                "spec": "^1.1.3",
+                "to": "node_modules/async-hook-domain",
+                "type": "prod"
+              },
+              "bind-obj-methods": {
+                "name": "bind-obj-methods",
+                "spec": "^2.0.0",
+                "to": "node_modules/bind-obj-methods",
+                "type": "prod"
+              },
+              "browser-process-hrtime": {
+                "name": "browser-process-hrtime",
+                "spec": "^1.0.0",
+                "to": "node_modules/browser-process-hrtime",
+                "type": "prod"
+              },
+              "color-support": {
+                "name": "color-support",
+                "spec": "^1.1.0",
+                "to": "node_modules/color-support",
+                "type": "prod"
+              },
+              "diff": {
+                "name": "diff",
+                "spec": "^4.0.1",
+                "to": "node_modules/diff",
+                "type": "prod"
+              },
+              "esm": {
+                "name": "esm",
+                "spec": "^3.2.25",
+                "to": "node_modules/esm",
+                "type": "prod"
+              },
+              "findit": {
+                "name": "findit",
+                "spec": "^2.0.0",
+                "to": "node_modules/findit",
+                "type": "prod"
+              },
+              "flow-remove-types": {
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "to": "node_modules/flow-remove-types",
+                "type": "prod"
+              },
+              "foreground-child": {
+                "name": "foreground-child",
+                "spec": "^1.3.3",
+                "to": "node_modules/foreground-child",
+                "type": "prod"
+              },
+              "fs-exists-cached": {
+                "name": "fs-exists-cached",
+                "spec": "^1.0.0",
+                "to": "node_modules/fs-exists-cached",
+                "type": "prod"
+              },
+              "function-loop": {
+                "name": "function-loop",
+                "spec": "^1.0.2",
+                "to": "node_modules/function-loop",
+                "type": "prod"
+              },
+              "glob": {
+                "name": "glob",
+                "spec": "^7.1.6",
+                "to": "node_modules/glob",
+                "type": "prod"
+              },
               "ink": {
                 "name": "ink",
                 "spec": "^2.5.0",
                 "to": "node_modules/tap/node_modules/ink",
+                "type": "prod"
+              },
+              "isexe": {
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "to": "node_modules/isexe",
+                "type": "prod"
+              },
+              "jackspeak": {
+                "name": "jackspeak",
+                "spec": "^1.4.0",
+                "to": "node_modules/jackspeak",
+                "type": "prod"
+              },
+              "opener": {
+                "name": "opener",
+                "spec": "^1.5.1",
+                "to": "node_modules/opener",
+                "type": "prod"
+              },
+              "own-or": {
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "to": "node_modules/own-or",
+                "type": "prod"
+              },
+              "own-or-env": {
+                "name": "own-or-env",
+                "spec": "^1.0.1",
+                "to": "node_modules/own-or-env",
                 "type": "prod"
               },
               "react": {
@@ -320,10 +1921,52 @@
                 "to": "node_modules/tap/node_modules/react",
                 "type": "prod"
               },
+              "rimraf": {
+                "name": "rimraf",
+                "spec": "^2.7.1",
+                "to": "node_modules/rimraf",
+                "type": "prod"
+              },
+              "source-map-support": {
+                "name": "source-map-support",
+                "spec": "^0.5.16",
+                "to": "node_modules/source-map-support",
+                "type": "prod"
+              },
+              "stack-utils": {
+                "name": "stack-utils",
+                "spec": "^1.0.2",
+                "to": "node_modules/stack-utils",
+                "type": "prod"
+              },
               "treport": {
                 "name": "treport",
                 "spec": "^1.0.0",
                 "to": "node_modules/tap/node_modules/treport",
+                "type": "prod"
+              },
+              "trivial-deferred": {
+                "name": "trivial-deferred",
+                "spec": "^1.0.1",
+                "to": "node_modules/trivial-deferred",
+                "type": "prod"
+              },
+              "which": {
+                "name": "which",
+                "spec": "^2.0.2",
+                "to": "node_modules/which",
+                "type": "prod"
+              },
+              "write-file-atomic": {
+                "name": "write-file-atomic",
+                "spec": "^3.0.1",
+                "to": "node_modules/write-file-atomic",
+                "type": "prod"
+              },
+              "yapool": {
+                "name": "yapool",
+                "spec": "^1.0.0",
+                "to": "node_modules/yapool",
                 "type": "prod"
               }
             },
@@ -332,6 +1975,160 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/tap",
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.2-unbundled.tgz",
             "version": "14.10.2-unbundled"
+          },
+          "trivial-deferred": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "trivial-deferred",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/trivial-deferred",
+            "name": "trivial-deferred",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/trivial-deferred",
+            "resolved": "https://registry.npmjs.org/trivial-deferred/-/trivial-deferred-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "typedarray-to-buffer": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "typedarray-to-buffer",
+                "spec": "^3.1.5",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "is-typedarray": {
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "to": "node_modules/is-typedarray",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/typedarray-to-buffer",
+            "name": "typedarray-to-buffer",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/typedarray-to-buffer",
+            "resolved": "https://registry.npmjs.org/typedarray-to-buffer/-/typedarray-to-buffer-3.1.5.tgz",
+            "version": "3.1.5"
+          },
+          "vlq": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "vlq",
+                "spec": "^0.2.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/vlq",
+            "name": "vlq",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/vlq",
+            "resolved": "https://registry.npmjs.org/vlq/-/vlq-0.2.3.tgz",
+            "version": "0.2.3"
+          },
+          "which": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "which",
+                "spec": "^2.0.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "isexe": {
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "to": "node_modules/isexe",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/which",
+            "name": "which",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/which",
+            "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+            "version": "2.0.2"
+          },
+          "wrappy": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/inflight",
+                "name": "wrappy",
+                "spec": "1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/once",
+                "name": "wrappy",
+                "spec": "1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/wrappy",
+            "name": "wrappy",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/wrappy",
+            "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+            "version": "1.0.2"
+          },
+          "write-file-atomic": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "write-file-atomic",
+                "spec": "^3.0.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "imurmurhash": {
+                "name": "imurmurhash",
+                "spec": "^0.1.4",
+                "to": "node_modules/imurmurhash",
+                "type": "prod"
+              },
+              "is-typedarray": {
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "to": "node_modules/is-typedarray",
+                "type": "prod"
+              },
+              "typedarray-to-buffer": {
+                "name": "typedarray-to-buffer",
+                "spec": "^3.1.5",
+                "to": "node_modules/typedarray-to-buffer",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/write-file-atomic",
+            "name": "write-file-atomic",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/write-file-atomic",
+            "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.3.tgz",
+            "version": "3.0.3"
+          },
+          "yapool": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "yapool",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/yapool",
+            "name": "yapool",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/yapool",
+            "resolved": "https://registry.npmjs.org/yapool/-/yapool-1.0.0.tgz",
+            "version": "1.0.0"
           }
         },
         "edgesOut": {
@@ -384,8 +2181,31 @@
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.2-unbundled.tgz",
             "integrity": "sha512-31xCnBkxXT/2AN/Gp+aVZHLulrOY6+DMhYm+3Cj70i7T9dY9YZ2mp5rDWtaXEDcyz7kfHO2Q36d4cDOdvd76Uw==",
             "dependencies": {
+              "async-hook-domain": "^1.1.3",
+              "bind-obj-methods": "^2.0.0",
+              "browser-process-hrtime": "^1.0.0",
+              "color-support": "^1.1.0",
+              "diff": "^4.0.1",
+              "esm": "^3.2.25",
+              "findit": "^2.0.0",
               "flow-remove-types": "^2.112.0",
-              "react": "^16.12.0"
+              "foreground-child": "^1.3.3",
+              "fs-exists-cached": "^1.0.0",
+              "function-loop": "^1.0.2",
+              "glob": "^7.1.6",
+              "isexe": "^2.0.0",
+              "jackspeak": "^1.4.0",
+              "opener": "^1.5.1",
+              "own-or": "^1.0.0",
+              "own-or-env": "^1.0.1",
+              "react": "^16.12.0",
+              "rimraf": "^2.7.1",
+              "source-map-support": "^0.5.16",
+              "stack-utils": "^1.0.2",
+              "trivial-deferred": "^1.0.1",
+              "which": "^2.0.2",
+              "write-file-atomic": "^3.0.1",
+              "yapool": "^1.0.0"
             }
           },
           "14.10.5": {
@@ -394,8 +2214,31 @@
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
             "integrity": "sha512-8I8zMFEVu7e7RVcjK1GUNf1vW+6B9TRCZWGgif5siMBfvwTE9/EPN/7aH6W2r+WR2H2YHXcrCJ3XhRitYEVKfQ==",
             "dependencies": {
+              "async-hook-domain": "^1.1.3",
+              "bind-obj-methods": "^2.0.0",
+              "browser-process-hrtime": "^1.0.0",
+              "color-support": "^1.1.0",
+              "diff": "^4.0.1",
+              "esm": "^3.2.25",
+              "findit": "^2.0.0",
               "flow-remove-types": "^2.112.0",
-              "react": "^16.12.0"
+              "foreground-child": "^1.3.3",
+              "fs-exists-cached": "^1.0.0",
+              "function-loop": "^1.0.2",
+              "glob": "^7.1.6",
+              "isexe": "^2.0.0",
+              "jackspeak": "^1.4.0",
+              "opener": "^1.5.1",
+              "own-or": "^1.0.0",
+              "own-or-env": "^1.0.1",
+              "react": "^16.12.0",
+              "rimraf": "^2.7.1",
+              "source-map-support": "^0.5.16",
+              "stack-utils": "^1.0.2",
+              "trivial-deferred": "^1.0.1",
+              "which": "^2.0.2",
+              "write-file-atomic": "^3.0.1",
+              "yapool": "^1.0.0"
             }
           },
           "14.10.8": {
@@ -404,8 +2247,31 @@
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.8.tgz",
             "integrity": "sha512-aamkWefJ0G8GGf9t5LWFtrNF5tfVd8ut/tDUianLF6N4621ERITIl0qkocWCVEnsM6hZnaMKa+SggSAaBlC2tA==",
             "dependencies": {
+              "async-hook-domain": "^1.1.3",
+              "bind-obj-methods": "^2.0.0",
+              "browser-process-hrtime": "^1.0.0",
+              "color-support": "^1.1.0",
+              "diff": "^4.0.1",
+              "esm": "^3.2.25",
+              "findit": "^2.0.0",
               "flow-remove-types": "^2.112.0",
-              "react": "^16.12.0"
+              "foreground-child": "^1.3.3",
+              "fs-exists-cached": "^1.0.0",
+              "function-loop": "^1.0.2",
+              "glob": "^7.1.6",
+              "isexe": "^2.0.0",
+              "jackspeak": "^1.4.0",
+              "opener": "^1.5.1",
+              "own-or": "^1.0.0",
+              "own-or-env": "^1.0.1",
+              "react": "^16.12.0",
+              "rimraf": "^2.7.1",
+              "source-map-support": "^0.5.16",
+              "stack-utils": "^1.0.2",
+              "trivial-deferred": "^1.0.1",
+              "which": "^2.0.2",
+              "write-file-atomic": "^3.0.1",
+              "yapool": "^1.0.0"
             }
           }
         }
@@ -499,7 +2365,9 @@
             "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.114.0.tgz",
             "integrity": "sha512-ckon8RO7tFcVGW3Ll0jAWgULVrNa/cEN0JXp2I7XmzWT/GCQghSb+0312NjtAb+y3W9iXpPxkVMI86+SDU0E0Q==",
             "dependencies": {
-              "flow-parser": "^0.114.0"
+              "flow-parser": "^0.114.0",
+              "pirates": "^3.0.2",
+              "vlq": "^0.2.1"
             }
           },
           "2.136.0": {
@@ -508,7 +2376,9 @@
             "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.136.0.tgz",
             "integrity": "sha512-VLmnyCbIx2thjuyidNeAMltxzpFxpFtx+6b0pYlpDz4O338HZPziRSDd2ytpk0/xRFbGrys38pscbmW3UbZtJw==",
             "dependencies": {
-              "flow-parser": "^0.136.0"
+              "flow-parser": "^0.136.0",
+              "pirates": "^3.0.2",
+              "vlq": "^0.2.1"
             }
           }
         }
@@ -531,11 +2401,839 @@
             "integrity": "sha512-PB2vYAqmz+dRikpx8TpNgRtBsyemP+7oQa0BcPZWnGABlJlB2WgJc/Lx0HeEPOUxDO/TxBbPaIHsffEIL9M6BQ=="
           }
         }
+      },
+      "async-hook-domain": {
+        "tags": {
+          "latest": "2.0.1"
+        },
+        "versions": {
+          "1.1.3": {
+            "name": "async-hook-domain",
+            "version": "1.1.3",
+            "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
+            "integrity": "sha512-ZovMxSbADV3+biB7oR1GL5lGyptI24alp0LWHlmz1OFc5oL47pz3EiIF6nXOkDW7yLqih4NtsiYduzdDW0i+Wg==",
+            "dependencies": {
+              "source-map-support": "^0.5.11"
+            }
+          },
+          "2.0.1": {
+            "name": "async-hook-domain",
+            "version": "2.0.1",
+            "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-2.0.1.tgz",
+            "integrity": "sha512-6mTfx94ihRvLTFNvToIzjV/x84IhSNJhP13DDE1won25inefPBRx0DZAx74OMyXaGsmzFVsc9psDArfXomrSZA=="
+          }
+        }
+      },
+      "balanced-match": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "balanced-match",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz"
+          }
+        }
+      },
+      "bind-obj-methods": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "bind-obj-methods",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/bind-obj-methods/-/bind-obj-methods-2.0.0.tgz",
+            "integrity": "sha512-3/qRXczDi2Cdbz6jE+W3IflJOutRVica8frpBn14de1mBOkzDo+6tY33kNhvkw54Kn3PzRRD2VnGbGPcTAk4sw=="
+          }
+        }
+      },
+      "brace-expansion": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "1.1.11": {
+            "name": "brace-expansion",
+            "version": "1.1.11",
+            "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+            "integrity": "sha512-iCuPHDFgrHX7H2vEI/5xpz07zSHB00TpugqhmYtVmMO6518mCuRMoOYFldEBl0g187ufozdaHgWKcYFb61qGiA==",
+            "dependencies": {
+              "balanced-match": "^1.0.0",
+              "concat-map": "0.0.1"
+            }
+          },
+          "2.0.0": {
+            "name": "brace-expansion",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.0.0.tgz",
+            "integrity": "sha512-A4GHY1GpcTnp+Elcwp1CbKHY6ZQwwVR7QdjZk4fPetEh7oNBfICu+eLvvVvTEMHgC+SGn+XiLAgGo0MnPPBGOg==",
+            "dependencies": {
+              "balanced-match": "^1.0.0"
+            }
+          }
+        }
+      },
+      "browser-process-hrtime": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "browser-process-hrtime",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/browser-process-hrtime/-/browser-process-hrtime-1.0.0.tgz",
+            "integrity": "sha512-9o5UecI3GhkpM6DrXr69PblIuWxPKk9Y0jHBRhdocZ2y7YECBFCsHm79Pr3OyR2AvjhDkabFJaDJMYRazHgsow=="
+          }
+        }
+      },
+      "buffer-from": {
+        "tags": {
+          "latest": "1.1.1"
+        },
+        "versions": {
+          "1.1.1": {
+            "name": "buffer-from",
+            "version": "1.1.1",
+            "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.1.tgz",
+            "integrity": "sha512-MQcXEUbCKtEo7bhqEs6560Hyd4XaovZlO/k9V3hjVUF/zwW7KBVdSK4gIt/bzwS9MbR5qob+F5jusZsb0YQK2A=="
+          }
+        }
+      },
+      "color-support": {
+        "tags": {
+          "latest": "1.1.3"
+        },
+        "versions": {
+          "1.1.3": {
+            "name": "color-support",
+            "version": "1.1.3",
+            "resolved": "https://registry.npmjs.org/color-support/-/color-support-1.1.3.tgz",
+            "integrity": "sha512-qiBjkpbMLO/HL68y+lh4q0/O1MZFj2RX6X/KmMa3+gJD3z+WwI1ZzDHysvqHGS3mP6mznPckpXmw1nI9cJjyRg=="
+          }
+        }
+      },
+      "concat-map": {
+        "tags": {
+          "latest": "0.0.1"
+        },
+        "versions": {
+          "0.0.1": {
+            "name": "concat-map",
+            "version": "0.0.1",
+            "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz"
+          }
+        }
+      },
+      "diff": {
+        "tags": {
+          "latest": "4.0.2"
+        },
+        "versions": {
+          "4.0.1": {
+            "name": "diff",
+            "version": "4.0.1",
+            "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.1.tgz",
+            "integrity": "sha512-s2+XdvhPCOF01LRQBC8hf4vhbVmI2CGS5aZnxLJlT5FtdhPCDFq80q++zK2KlrVorVDdL5BOGZ/VfLrVtYNF+Q=="
+          },
+          "4.0.2": {
+            "name": "diff",
+            "version": "4.0.2",
+            "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.2.tgz",
+            "integrity": "sha512-58lmxKSA4BNyLz+HHMUzlOEpg09FV+ev6ZMe3vJihgdxzgcwZ8VoEEPmALCZG9LmqfVoNMMKpttIYTVG6uDY7A=="
+          }
+        }
+      },
+      "esm": {
+        "tags": {
+          "latest": "3.2.25"
+        },
+        "versions": {
+          "3.2.25": {
+            "name": "esm",
+            "version": "3.2.25",
+            "resolved": "https://registry.npmjs.org/esm/-/esm-3.2.25.tgz",
+            "integrity": "sha512-U1suiZ2oDVWv4zPO56S0NcR5QriEahGtdN2OR6FiOG4WJvcjBVFB0qI4+eKoWFH483PKGuLuu6V8Z4T5g63UVA=="
+          }
+        }
+      },
+      "findit": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "findit",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/findit/-/findit-2.0.0.tgz"
+          }
+        }
+      },
+      "foreground-child": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "1.5.6": {
+            "name": "foreground-child",
+            "version": "1.5.6",
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz"
+          },
+          "2.0.0": {
+            "name": "foreground-child",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-2.0.0.tgz",
+            "integrity": "sha512-dCIq9FpEcyQyXKCkyzmlPTFNgrCzPudOe+mhvJU5zAtlBnGVy2yKxtfsxK2tQBThwq225jcvBjpw1Gr40uzZCA=="
+          }
+        }
+      },
+      "fs-exists-cached": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "fs-exists-cached",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/fs-exists-cached/-/fs-exists-cached-1.0.0.tgz"
+          }
+        }
+      },
+      "fs.realpath": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "fs.realpath",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz"
+          }
+        }
+      },
+      "function-loop": {
+        "tags": {
+          "latest": "1.0.2"
+        },
+        "versions": {
+          "1.0.2": {
+            "name": "function-loop",
+            "version": "1.0.2",
+            "resolved": "https://registry.npmjs.org/function-loop/-/function-loop-1.0.2.tgz",
+            "integrity": "sha512-Iw4MzMfS3udk/rqxTiDDCllhGwlOrsr50zViTOO/W6lS/9y6B1J0BD2VZzrnWUYBJsl3aeqjgR5v7bWWhZSYbA=="
+          }
+        }
+      },
+      "glob": {
+        "tags": {
+          "latest": "7.1.6",
+          "legacy": "4.5.3"
+        },
+        "versions": {
+          "7.1.6": {
+            "name": "glob",
+            "version": "7.1.6",
+            "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.6.tgz",
+            "integrity": "sha512-LwaxwyZ72Lk7vZINtNNrywX0ZuLyStrdDtabefZKAY5ZGJhVtgdznluResxNmPitE0SAO+O26sWTHeKSI2wMBA==",
+            "dependencies": {
+              "fs.realpath": "^1.0.0",
+              "inflight": "^1.0.4",
+              "inherits": "2",
+              "minimatch": "^3.0.4",
+              "once": "^1.3.0",
+              "path-is-absolute": "^1.0.0"
+            }
+          }
+        }
+      },
+      "imurmurhash": {
+        "tags": {
+          "latest": "0.1.4"
+        },
+        "versions": {
+          "0.1.4": {
+            "name": "imurmurhash",
+            "version": "0.1.4",
+            "resolved": "https://registry.npmjs.org/imurmurhash/-/imurmurhash-0.1.4.tgz"
+          }
+        }
+      },
+      "inflight": {
+        "tags": {
+          "latest": "1.0.6"
+        },
+        "versions": {
+          "1.0.6": {
+            "name": "inflight",
+            "version": "1.0.6",
+            "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+            "dependencies": {
+              "once": "^1.3.0",
+              "wrappy": "1"
+            }
+          }
+        }
+      },
+      "inherits": {
+        "tags": {
+          "latest": "2.0.4"
+        },
+        "versions": {
+          "2.0.4": {
+            "name": "inherits",
+            "version": "2.0.4",
+            "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+            "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ=="
+          }
+        }
+      },
+      "is-typedarray": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "is-typedarray",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/is-typedarray/-/is-typedarray-1.0.0.tgz"
+          }
+        }
+      },
+      "isexe": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "isexe",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz"
+          }
+        }
+      },
+      "jackspeak": {
+        "tags": {
+          "latest": "1.4.0"
+        },
+        "versions": {
+          "1.4.0": {
+            "name": "jackspeak",
+            "version": "1.4.0",
+            "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
+            "integrity": "sha512-VDcSunT+wcccoG46FtzuBAyQKlzhHjli4q31e1fIHGOsRspqNUFjVzGb+7eIFDlTvqLygxapDHPHS0ouT2o/tw=="
+          }
+        }
+      },
+      "minimatch": {
+        "tags": {
+          "latest": "3.0.4"
+        },
+        "versions": {
+          "3.0.4": {
+            "name": "minimatch",
+            "version": "3.0.4",
+            "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+            "integrity": "sha512-yJHVQEhyqPLUTgt9B83PXu6W3rx4MvvHvSUvToogpwoGDOUQ+yDrR0HRot+yOCdCO7u4hX3pWft6kWBBcqh0UA==",
+            "dependencies": {
+              "brace-expansion": "^1.1.7"
+            }
+          }
+        }
+      },
+      "node-modules-regexp": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "node-modules-regexp",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/node-modules-regexp/-/node-modules-regexp-1.0.0.tgz"
+          }
+        }
+      },
+      "once": {
+        "tags": {
+          "latest": "1.4.0"
+        },
+        "versions": {
+          "1.4.0": {
+            "name": "once",
+            "version": "1.4.0",
+            "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+            "dependencies": {
+              "wrappy": "1"
+            }
+          }
+        }
+      },
+      "opener": {
+        "tags": {
+          "latest": "1.5.2"
+        },
+        "versions": {
+          "1.5.1": {
+            "name": "opener",
+            "version": "1.5.1",
+            "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.1.tgz",
+            "integrity": "sha512-goYSy5c2UXE4Ra1xixabeVh1guIX/ZV/YokJksb6q2lubWu6UbvPQ20p542/sFIll1nl8JnCyK9oBaOcCWXwvA=="
+          },
+          "1.5.2": {
+            "name": "opener",
+            "version": "1.5.2",
+            "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.2.tgz",
+            "integrity": "sha512-ur5UIdyw5Y7yEj9wLzhqXiy6GZ3Mwx0yGI+5sMn2r0N0v3cKJvUmFH5yPP+WXh9e0xfyzyJX95D8l088DNFj7A=="
+          }
+        }
+      },
+      "own-or": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "own-or",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/own-or/-/own-or-1.0.0.tgz"
+          }
+        }
+      },
+      "own-or-env": {
+        "tags": {
+          "latest": "1.0.1"
+        },
+        "versions": {
+          "1.0.1": {
+            "name": "own-or-env",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/own-or-env/-/own-or-env-1.0.1.tgz",
+            "integrity": "sha512-y8qULRbRAlL6x2+M0vIe7jJbJx/kmUTzYonRAa2ayesR2qWLswninkVyeJe4x3IEXhdgoNodzjQRKAoEs6Fmrw==",
+            "dependencies": {
+              "own-or": "^1.0.0"
+            }
+          }
+        }
+      },
+      "path-is-absolute": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "1.0.1": {
+            "name": "path-is-absolute",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz"
+          },
+          "2.0.0": {
+            "name": "path-is-absolute",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-2.0.0.tgz",
+            "integrity": "sha512-ajROpjq1SLxJZsgSVCcVIt+ZebVH+PwJtPnVESjfg6JKwJGwAgHRC3zIcjvI0LnecjIHCJhtfNZ/Y/RregqyXg=="
+          }
+        }
+      },
+      "pirates": {
+        "tags": {
+          "latest": "4.0.1"
+        },
+        "versions": {
+          "3.0.2": {
+            "name": "pirates",
+            "version": "3.0.2",
+            "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
+            "integrity": "sha512-c5CgUJq6H2k6MJz72Ak1F5sN9n9wlSlJyEnwvpm9/y3WB4E3pHBDT2c6PEiS1vyJvq2bUxUAIu0EGf8Cx4Ic7Q==",
+            "dependencies": {
+              "node-modules-regexp": "^1.0.0"
+            }
+          },
+          "4.0.1": {
+            "name": "pirates",
+            "version": "4.0.1",
+            "resolved": "https://registry.npmjs.org/pirates/-/pirates-4.0.1.tgz",
+            "integrity": "sha512-WuNqLTbMI3tmfef2TKxlQmAiLHKtFhlsCZnPIpuv2Ow0RDVO8lfy1Opf4NUzlMXLjPl+Men7AuVdX6TA+s+uGA==",
+            "dependencies": {
+              "node-modules-regexp": "^1.0.0"
+            }
+          }
+        }
+      },
+      "rimraf": {
+        "tags": {
+          "latest": "3.0.2"
+        },
+        "versions": {
+          "2.7.1": {
+            "name": "rimraf",
+            "version": "2.7.1",
+            "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
+            "integrity": "sha512-uWjbaKIK3T1OSVptzX7Nl6PvQ3qAGtKEtVRjRuazjfL3Bx5eI409VZSqgND+4UNnmzLVdPj9FqFJNPqBZFve4w==",
+            "dependencies": {
+              "glob": "^7.1.3"
+            }
+          },
+          "3.0.2": {
+            "name": "rimraf",
+            "version": "3.0.2",
+            "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-3.0.2.tgz",
+            "integrity": "sha512-JZkJMZkAGFFPP2YqXZXPbMlMBgsxzE8ILs4lMIX/2o0L9UBw9O/Y3o6wFw/i9YLapcUJWwqbi3kdxIPdC62TIA==",
+            "dependencies": {
+              "glob": "^7.1.3"
+            }
+          }
+        }
+      },
+      "source-map-support": {
+        "tags": {
+          "latest": "0.5.19"
+        },
+        "versions": {
+          "0.5.16": {
+            "name": "source-map-support",
+            "version": "0.5.16",
+            "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.16.tgz",
+            "integrity": "sha512-efyLRJDr68D9hBBNIPWFjhpFzURh+KJykQwvMyW5UiZzYwoF6l4YMMDIJJEyFWxWCqfyxLzz6tSfUFR+kXXsVQ==",
+            "dependencies": {
+              "buffer-from": "^1.0.0"
+            }
+          },
+          "0.5.19": {
+            "name": "source-map-support",
+            "version": "0.5.19",
+            "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.19.tgz",
+            "integrity": "sha512-Wonm7zOCIJzBGQdB+thsPar0kYuCIzYvxZwlBa87yi/Mdjv7Tip2cyVbLj5o0cFPN4EVkuTwb3GDDyUx2DGnGw==",
+            "dependencies": {
+              "buffer-from": "^1.0.0"
+            }
+          }
+        }
+      },
+      "stack-utils": {
+        "tags": {
+          "latest": "2.0.2"
+        },
+        "versions": {
+          "1.0.2": {
+            "name": "stack-utils",
+            "version": "1.0.2",
+            "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-1.0.2.tgz",
+            "integrity": "sha512-MTX+MeG5U994cazkjd/9KNAapsHnibjMLnfXodlkXw76JEea0UiNzrqidzo1emMwk7w5Qhc9jd4Bn9TBb1MFwA=="
+          },
+          "2.0.2": {
+            "name": "stack-utils",
+            "version": "2.0.2",
+            "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-2.0.2.tgz",
+            "integrity": "sha512-0H7QK2ECz3fyZMzQ8rH0j2ykpfbnd20BFtfg/SqVC2+sCTtcw0aDTGB7dk+de4U4uUeuz6nOtJcrkFFLG1B0Rg=="
+          }
+        }
+      },
+      "trivial-deferred": {
+        "tags": {
+          "latest": "1.0.1"
+        },
+        "versions": {
+          "1.0.1": {
+            "name": "trivial-deferred",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/trivial-deferred/-/trivial-deferred-1.0.1.tgz"
+          }
+        }
+      },
+      "typedarray-to-buffer": {
+        "tags": {
+          "latest": "3.1.5"
+        },
+        "versions": {
+          "3.1.5": {
+            "name": "typedarray-to-buffer",
+            "version": "3.1.5",
+            "resolved": "https://registry.npmjs.org/typedarray-to-buffer/-/typedarray-to-buffer-3.1.5.tgz",
+            "integrity": "sha512-zdu8XMNEDepKKR+XYOXAVPtWui0ly0NtohUscw+UmaHiAWT8hrV1rr//H6V+0DvJ3OQ19S979M0laLfX8rm82Q==",
+            "dependencies": {
+              "is-typedarray": "^1.0.0"
+            }
+          }
+        }
+      },
+      "vlq": {
+        "tags": {
+          "latest": "1.0.1"
+        },
+        "versions": {
+          "0.2.3": {
+            "name": "vlq",
+            "version": "0.2.3",
+            "resolved": "https://registry.npmjs.org/vlq/-/vlq-0.2.3.tgz",
+            "integrity": "sha512-DRibZL6DsNhIgYQ+wNdWDL2SL3bKPlVrRiBqV5yuMm++op8W4kGFtaQfCs4KEJn0wBZcHVHJ3eoywX8983k1ow=="
+          },
+          "1.0.1": {
+            "name": "vlq",
+            "version": "1.0.1",
+            "resolved": "https://registry.npmjs.org/vlq/-/vlq-1.0.1.tgz",
+            "integrity": "sha512-gQpnTgkubC6hQgdIcRdYGDSDc+SaujOdyesZQMv6JlfQee/9Mp0Qhnys6WxDWvQnL5WZdT7o2Ul187aSt0Rq+w=="
+          }
+        }
+      },
+      "which": {
+        "tags": {
+          "latest": "2.0.2"
+        },
+        "versions": {
+          "2.0.2": {
+            "name": "which",
+            "version": "2.0.2",
+            "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+            "integrity": "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==",
+            "dependencies": {
+              "isexe": "^2.0.0"
+            }
+          }
+        }
+      },
+      "wrappy": {
+        "tags": {
+          "latest": "1.0.2"
+        },
+        "versions": {
+          "1.0.2": {
+            "name": "wrappy",
+            "version": "1.0.2",
+            "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz"
+          }
+        }
+      },
+      "write-file-atomic": {
+        "tags": {
+          "latest": "3.0.3"
+        },
+        "versions": {
+          "3.0.1": {
+            "name": "write-file-atomic",
+            "version": "3.0.1",
+            "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.1.tgz",
+            "integrity": "sha512-JPStrIyyVJ6oCSz/691fAjFtefZ6q+fP6tm+OS4Qw6o+TGQxNp1ziY2PgS+X/m0V8OWhZiO/m4xSj+Pr4RrZvw==",
+            "dependencies": {
+              "imurmurhash": "^0.1.4",
+              "is-typedarray": "^1.0.0",
+              "typedarray-to-buffer": "^3.1.5"
+            }
+          },
+          "3.0.3": {
+            "name": "write-file-atomic",
+            "version": "3.0.3",
+            "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.3.tgz",
+            "integrity": "sha512-AvHcyZ5JnSfq3ioSyjrBkH9yW4m7Ayk8/9My/DD9onKeu/94fwrMocemO2QAJFAlnnDN+ZDS+ZjAR5ua1/PV/Q==",
+            "dependencies": {
+              "imurmurhash": "^0.1.4",
+              "is-typedarray": "^1.0.0",
+              "typedarray-to-buffer": "^3.1.5"
+            }
+          }
+        }
+      },
+      "yapool": {
+        "tags": {
+          "latest": "1.0.0"
+        },
+        "versions": {
+          "1.0.0": {
+            "name": "yapool",
+            "version": "1.0.0",
+            "resolved": "https://registry.npmjs.org/yapool/-/yapool-1.0.0.tgz"
+          }
+        }
       }
     },
     "snapshots": [
       {
         "children": {
+          "async-hook-domain": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "async-hook-domain",
+                "spec": "^1.1.3",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "source-map-support": {
+                "name": "source-map-support",
+                "spec": "^0.5.11",
+                "to": "node_modules/source-map-support",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/async-hook-domain",
+            "name": "async-hook-domain",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/async-hook-domain",
+            "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
+            "version": "1.1.3"
+          },
+          "balanced-match": {
+            "edgesIn": [
+              {
+                "from": "node_modules/brace-expansion",
+                "name": "balanced-match",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/balanced-match",
+            "name": "balanced-match",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/balanced-match",
+            "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "bind-obj-methods": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "bind-obj-methods",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/bind-obj-methods",
+            "name": "bind-obj-methods",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/bind-obj-methods",
+            "resolved": "https://registry.npmjs.org/bind-obj-methods/-/bind-obj-methods-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "brace-expansion": {
+            "edgesIn": [
+              {
+                "from": "node_modules/minimatch",
+                "name": "brace-expansion",
+                "spec": "^1.1.7",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "balanced-match": {
+                "name": "balanced-match",
+                "spec": "^1.0.0",
+                "to": "node_modules/balanced-match",
+                "type": "prod"
+              },
+              "concat-map": {
+                "name": "concat-map",
+                "spec": "0.0.1",
+                "to": "node_modules/concat-map",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/brace-expansion",
+            "name": "brace-expansion",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/brace-expansion",
+            "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+            "version": "1.1.11"
+          },
+          "browser-process-hrtime": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "browser-process-hrtime",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/browser-process-hrtime",
+            "name": "browser-process-hrtime",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/browser-process-hrtime",
+            "resolved": "https://registry.npmjs.org/browser-process-hrtime/-/browser-process-hrtime-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "buffer-from": {
+            "edgesIn": [
+              {
+                "from": "node_modules/source-map-support",
+                "name": "buffer-from",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/buffer-from",
+            "name": "buffer-from",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/buffer-from",
+            "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.1.tgz",
+            "version": "1.1.1"
+          },
+          "color-support": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "color-support",
+                "spec": "^1.1.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/color-support",
+            "name": "color-support",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/color-support",
+            "resolved": "https://registry.npmjs.org/color-support/-/color-support-1.1.3.tgz",
+            "version": "1.1.3"
+          },
+          "concat-map": {
+            "edgesIn": [
+              {
+                "from": "node_modules/brace-expansion",
+                "name": "concat-map",
+                "spec": "0.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/concat-map",
+            "name": "concat-map",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/concat-map",
+            "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz",
+            "version": "0.0.1"
+          },
+          "diff": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "diff",
+                "spec": "^4.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/diff",
+            "name": "diff",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/diff",
+            "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.2.tgz",
+            "version": "4.0.2"
+          },
+          "esm": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "esm",
+                "spec": "^3.2.25",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/esm",
+            "name": "esm",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/esm",
+            "resolved": "https://registry.npmjs.org/esm/-/esm-3.2.25.tgz",
+            "version": "3.2.25"
+          },
+          "findit": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "findit",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/findit",
+            "name": "findit",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/findit",
+            "resolved": "https://registry.npmjs.org/findit/-/findit-2.0.0.tgz",
+            "version": "2.0.0"
+          },
           "flow-parser": {
             "edgesIn": [
               {
@@ -578,6 +3276,18 @@
                 "spec": "^0.136.0",
                 "to": "node_modules/flow-parser",
                 "type": "prod"
+              },
+              "pirates": {
+                "name": "pirates",
+                "spec": "^3.0.2",
+                "to": "node_modules/pirates",
+                "type": "prod"
+              },
+              "vlq": {
+                "name": "vlq",
+                "spec": "^0.2.1",
+                "to": "node_modules/vlq",
+                "type": "prod"
               }
             },
             "location": "node_modules/flow-remove-types",
@@ -585,6 +3295,184 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/flow-remove-types",
             "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.136.0.tgz",
             "version": "2.136.0"
+          },
+          "foreground-child": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "foreground-child",
+                "spec": "^1.3.3",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/foreground-child",
+            "name": "foreground-child",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/foreground-child",
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz",
+            "version": "1.5.6"
+          },
+          "fs-exists-cached": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "fs-exists-cached",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/fs-exists-cached",
+            "name": "fs-exists-cached",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/fs-exists-cached",
+            "resolved": "https://registry.npmjs.org/fs-exists-cached/-/fs-exists-cached-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "fs.realpath": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "fs.realpath",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/fs.realpath",
+            "name": "fs.realpath",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/fs.realpath",
+            "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "function-loop": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "function-loop",
+                "spec": "^1.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/function-loop",
+            "name": "function-loop",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/function-loop",
+            "resolved": "https://registry.npmjs.org/function-loop/-/function-loop-1.0.2.tgz",
+            "version": "1.0.2"
+          },
+          "glob": {
+            "edgesIn": [
+              {
+                "from": "node_modules/rimraf",
+                "name": "glob",
+                "spec": "^7.1.3",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "glob",
+                "spec": "^7.1.6",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "fs.realpath": {
+                "name": "fs.realpath",
+                "spec": "^1.0.0",
+                "to": "node_modules/fs.realpath",
+                "type": "prod"
+              },
+              "inflight": {
+                "name": "inflight",
+                "spec": "^1.0.4",
+                "to": "node_modules/inflight",
+                "type": "prod"
+              },
+              "inherits": {
+                "name": "inherits",
+                "spec": "2",
+                "to": "node_modules/inherits",
+                "type": "prod"
+              },
+              "minimatch": {
+                "name": "minimatch",
+                "spec": "^3.0.4",
+                "to": "node_modules/minimatch",
+                "type": "prod"
+              },
+              "once": {
+                "name": "once",
+                "spec": "^1.3.0",
+                "to": "node_modules/once",
+                "type": "prod"
+              },
+              "path-is-absolute": {
+                "name": "path-is-absolute",
+                "spec": "^1.0.0",
+                "to": "node_modules/path-is-absolute",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/glob",
+            "name": "glob",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/glob",
+            "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.6.tgz",
+            "version": "7.1.6"
+          },
+          "imurmurhash": {
+            "edgesIn": [
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "imurmurhash",
+                "spec": "^0.1.4",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/imurmurhash",
+            "name": "imurmurhash",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/imurmurhash",
+            "resolved": "https://registry.npmjs.org/imurmurhash/-/imurmurhash-0.1.4.tgz",
+            "version": "0.1.4"
+          },
+          "inflight": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "inflight",
+                "spec": "^1.0.4",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "once": {
+                "name": "once",
+                "spec": "^1.3.0",
+                "to": "node_modules/once",
+                "type": "prod"
+              },
+              "wrappy": {
+                "name": "wrappy",
+                "spec": "1",
+                "to": "node_modules/wrappy",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/inflight",
+            "name": "inflight",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/inflight",
+            "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+            "version": "1.0.6"
+          },
+          "inherits": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "inherits",
+                "spec": "2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/inherits",
+            "name": "inherits",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/inherits",
+            "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+            "version": "2.0.4"
           },
           "ink": {
             "edgesIn": [
@@ -614,6 +3502,227 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/ink",
             "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
             "version": "2.7.1"
+          },
+          "is-typedarray": {
+            "edgesIn": [
+              {
+                "from": "node_modules/typedarray-to-buffer",
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/is-typedarray",
+            "name": "is-typedarray",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/is-typedarray",
+            "resolved": "https://registry.npmjs.org/is-typedarray/-/is-typedarray-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "isexe": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/which",
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/isexe",
+            "name": "isexe",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/isexe",
+            "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "jackspeak": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "jackspeak",
+                "spec": "^1.4.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/jackspeak",
+            "name": "jackspeak",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/jackspeak",
+            "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
+            "version": "1.4.0"
+          },
+          "minimatch": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "minimatch",
+                "spec": "^3.0.4",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "brace-expansion": {
+                "name": "brace-expansion",
+                "spec": "^1.1.7",
+                "to": "node_modules/brace-expansion",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/minimatch",
+            "name": "minimatch",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/minimatch",
+            "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+            "version": "3.0.4"
+          },
+          "node-modules-regexp": {
+            "edgesIn": [
+              {
+                "from": "node_modules/pirates",
+                "name": "node-modules-regexp",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/node-modules-regexp",
+            "name": "node-modules-regexp",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/node-modules-regexp",
+            "resolved": "https://registry.npmjs.org/node-modules-regexp/-/node-modules-regexp-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "once": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "once",
+                "spec": "^1.3.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/inflight",
+                "name": "once",
+                "spec": "^1.3.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "wrappy": {
+                "name": "wrappy",
+                "spec": "1",
+                "to": "node_modules/wrappy",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/once",
+            "name": "once",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/once",
+            "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+            "version": "1.4.0"
+          },
+          "opener": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "opener",
+                "spec": "^1.5.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/opener",
+            "name": "opener",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/opener",
+            "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.2.tgz",
+            "version": "1.5.2"
+          },
+          "own-or": {
+            "edgesIn": [
+              {
+                "from": "node_modules/own-or-env",
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/own-or",
+            "name": "own-or",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/own-or",
+            "resolved": "https://registry.npmjs.org/own-or/-/own-or-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "own-or-env": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "own-or-env",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "own-or": {
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "to": "node_modules/own-or",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/own-or-env",
+            "name": "own-or-env",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/own-or-env",
+            "resolved": "https://registry.npmjs.org/own-or-env/-/own-or-env-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "path-is-absolute": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "path-is-absolute",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/path-is-absolute",
+            "name": "path-is-absolute",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/path-is-absolute",
+            "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "pirates": {
+            "edgesIn": [
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "pirates",
+                "spec": "^3.0.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "node-modules-regexp": {
+                "name": "node-modules-regexp",
+                "spec": "^1.0.0",
+                "to": "node_modules/node-modules-regexp",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/pirates",
+            "name": "pirates",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/pirates",
+            "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
+            "version": "3.0.2"
           },
           "react": {
             "edgesIn": [
@@ -665,6 +3774,73 @@
             "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
             "version": "0.24.0"
           },
+          "rimraf": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "rimraf",
+                "spec": "^2.7.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "glob": {
+                "name": "glob",
+                "spec": "^7.1.3",
+                "to": "node_modules/glob",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/rimraf",
+            "name": "rimraf",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/rimraf",
+            "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
+            "version": "2.7.1"
+          },
+          "source-map-support": {
+            "edgesIn": [
+              {
+                "from": "node_modules/async-hook-domain",
+                "name": "source-map-support",
+                "spec": "^0.5.11",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "source-map-support",
+                "spec": "^0.5.16",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "buffer-from": {
+                "name": "buffer-from",
+                "spec": "^1.0.0",
+                "to": "node_modules/buffer-from",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/source-map-support",
+            "name": "source-map-support",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/source-map-support",
+            "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.19.tgz",
+            "version": "0.5.19"
+          },
+          "stack-utils": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "stack-utils",
+                "spec": "^1.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/stack-utils",
+            "name": "stack-utils",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/stack-utils",
+            "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-1.0.2.tgz",
+            "version": "1.0.2"
+          },
           "tap": {
             "edgesIn": [
               {
@@ -675,16 +3851,154 @@
               }
             ],
             "edgesOut": {
+              "async-hook-domain": {
+                "name": "async-hook-domain",
+                "spec": "^1.1.3",
+                "to": "node_modules/async-hook-domain",
+                "type": "prod"
+              },
+              "bind-obj-methods": {
+                "name": "bind-obj-methods",
+                "spec": "^2.0.0",
+                "to": "node_modules/bind-obj-methods",
+                "type": "prod"
+              },
+              "browser-process-hrtime": {
+                "name": "browser-process-hrtime",
+                "spec": "^1.0.0",
+                "to": "node_modules/browser-process-hrtime",
+                "type": "prod"
+              },
+              "color-support": {
+                "name": "color-support",
+                "spec": "^1.1.0",
+                "to": "node_modules/color-support",
+                "type": "prod"
+              },
+              "diff": {
+                "name": "diff",
+                "spec": "^4.0.1",
+                "to": "node_modules/diff",
+                "type": "prod"
+              },
+              "esm": {
+                "name": "esm",
+                "spec": "^3.2.25",
+                "to": "node_modules/esm",
+                "type": "prod"
+              },
+              "findit": {
+                "name": "findit",
+                "spec": "^2.0.0",
+                "to": "node_modules/findit",
+                "type": "prod"
+              },
               "flow-remove-types": {
                 "name": "flow-remove-types",
                 "spec": "^2.112.0",
                 "to": "node_modules/flow-remove-types",
                 "type": "prod"
               },
+              "foreground-child": {
+                "name": "foreground-child",
+                "spec": "^1.3.3",
+                "to": "node_modules/foreground-child",
+                "type": "prod"
+              },
+              "fs-exists-cached": {
+                "name": "fs-exists-cached",
+                "spec": "^1.0.0",
+                "to": "node_modules/fs-exists-cached",
+                "type": "prod"
+              },
+              "function-loop": {
+                "name": "function-loop",
+                "spec": "^1.0.2",
+                "to": "node_modules/function-loop",
+                "type": "prod"
+              },
+              "glob": {
+                "name": "glob",
+                "spec": "^7.1.6",
+                "to": "node_modules/glob",
+                "type": "prod"
+              },
+              "isexe": {
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "to": "node_modules/isexe",
+                "type": "prod"
+              },
+              "jackspeak": {
+                "name": "jackspeak",
+                "spec": "^1.4.0",
+                "to": "node_modules/jackspeak",
+                "type": "prod"
+              },
+              "opener": {
+                "name": "opener",
+                "spec": "^1.5.1",
+                "to": "node_modules/opener",
+                "type": "prod"
+              },
+              "own-or": {
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "to": "node_modules/own-or",
+                "type": "prod"
+              },
+              "own-or-env": {
+                "name": "own-or-env",
+                "spec": "^1.0.1",
+                "to": "node_modules/own-or-env",
+                "type": "prod"
+              },
               "react": {
                 "name": "react",
                 "spec": "^16.12.0",
                 "to": "node_modules/react",
+                "type": "prod"
+              },
+              "rimraf": {
+                "name": "rimraf",
+                "spec": "^2.7.1",
+                "to": "node_modules/rimraf",
+                "type": "prod"
+              },
+              "source-map-support": {
+                "name": "source-map-support",
+                "spec": "^0.5.16",
+                "to": "node_modules/source-map-support",
+                "type": "prod"
+              },
+              "stack-utils": {
+                "name": "stack-utils",
+                "spec": "^1.0.2",
+                "to": "node_modules/stack-utils",
+                "type": "prod"
+              },
+              "trivial-deferred": {
+                "name": "trivial-deferred",
+                "spec": "^1.0.1",
+                "to": "node_modules/trivial-deferred",
+                "type": "prod"
+              },
+              "which": {
+                "name": "which",
+                "spec": "^2.0.2",
+                "to": "node_modules/which",
+                "type": "prod"
+              },
+              "write-file-atomic": {
+                "name": "write-file-atomic",
+                "spec": "^3.0.1",
+                "to": "node_modules/write-file-atomic",
+                "type": "prod"
+              },
+              "yapool": {
+                "name": "yapool",
+                "spec": "^1.0.0",
+                "to": "node_modules/yapool",
                 "type": "prod"
               }
             },
@@ -693,6 +4007,153 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap",
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.8.tgz",
             "version": "14.10.8"
+          },
+          "trivial-deferred": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "trivial-deferred",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/trivial-deferred",
+            "name": "trivial-deferred",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/trivial-deferred",
+            "resolved": "https://registry.npmjs.org/trivial-deferred/-/trivial-deferred-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "typedarray-to-buffer": {
+            "edgesIn": [
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "typedarray-to-buffer",
+                "spec": "^3.1.5",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "is-typedarray": {
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "to": "node_modules/is-typedarray",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/typedarray-to-buffer",
+            "name": "typedarray-to-buffer",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/typedarray-to-buffer",
+            "resolved": "https://registry.npmjs.org/typedarray-to-buffer/-/typedarray-to-buffer-3.1.5.tgz",
+            "version": "3.1.5"
+          },
+          "vlq": {
+            "edgesIn": [
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "vlq",
+                "spec": "^0.2.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/vlq",
+            "name": "vlq",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/vlq",
+            "resolved": "https://registry.npmjs.org/vlq/-/vlq-0.2.3.tgz",
+            "version": "0.2.3"
+          },
+          "which": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "which",
+                "spec": "^2.0.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "isexe": {
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "to": "node_modules/isexe",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/which",
+            "name": "which",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/which",
+            "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+            "version": "2.0.2"
+          },
+          "wrappy": {
+            "edgesIn": [
+              {
+                "from": "node_modules/inflight",
+                "name": "wrappy",
+                "spec": "1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/once",
+                "name": "wrappy",
+                "spec": "1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/wrappy",
+            "name": "wrappy",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/wrappy",
+            "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+            "version": "1.0.2"
+          },
+          "write-file-atomic": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "write-file-atomic",
+                "spec": "^3.0.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "imurmurhash": {
+                "name": "imurmurhash",
+                "spec": "^0.1.4",
+                "to": "node_modules/imurmurhash",
+                "type": "prod"
+              },
+              "is-typedarray": {
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "to": "node_modules/is-typedarray",
+                "type": "prod"
+              },
+              "typedarray-to-buffer": {
+                "name": "typedarray-to-buffer",
+                "spec": "^3.1.5",
+                "to": "node_modules/typedarray-to-buffer",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/write-file-atomic",
+            "name": "write-file-atomic",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/write-file-atomic",
+            "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.3.tgz",
+            "version": "3.0.3"
+          },
+          "yapool": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "yapool",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/yapool",
+            "name": "yapool",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/yapool",
+            "resolved": "https://registry.npmjs.org/yapool/-/yapool-1.0.0.tgz",
+            "version": "1.0.0"
           }
         },
         "edgesOut": {
@@ -729,6 +4190,193 @@
       },
       {
         "children": {
+          "async-hook-domain": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "async-hook-domain",
+                "spec": "^1.1.3",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "source-map-support": {
+                "name": "source-map-support",
+                "spec": "^0.5.11",
+                "to": "node_modules/source-map-support",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/async-hook-domain",
+            "name": "async-hook-domain",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/async-hook-domain",
+            "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
+            "version": "1.1.3"
+          },
+          "balanced-match": {
+            "edgesIn": [
+              {
+                "from": "node_modules/brace-expansion",
+                "name": "balanced-match",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/balanced-match",
+            "name": "balanced-match",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/balanced-match",
+            "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "bind-obj-methods": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "bind-obj-methods",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/bind-obj-methods",
+            "name": "bind-obj-methods",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/bind-obj-methods",
+            "resolved": "https://registry.npmjs.org/bind-obj-methods/-/bind-obj-methods-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "brace-expansion": {
+            "edgesIn": [
+              {
+                "from": "node_modules/minimatch",
+                "name": "brace-expansion",
+                "spec": "^1.1.7",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "balanced-match": {
+                "name": "balanced-match",
+                "spec": "^1.0.0",
+                "to": "node_modules/balanced-match",
+                "type": "prod"
+              },
+              "concat-map": {
+                "name": "concat-map",
+                "spec": "0.0.1",
+                "to": "node_modules/concat-map",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/brace-expansion",
+            "name": "brace-expansion",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/brace-expansion",
+            "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+            "version": "1.1.11"
+          },
+          "browser-process-hrtime": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "browser-process-hrtime",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/browser-process-hrtime",
+            "name": "browser-process-hrtime",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/browser-process-hrtime",
+            "resolved": "https://registry.npmjs.org/browser-process-hrtime/-/browser-process-hrtime-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "buffer-from": {
+            "edgesIn": [
+              {
+                "from": "node_modules/source-map-support",
+                "name": "buffer-from",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/buffer-from",
+            "name": "buffer-from",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/buffer-from",
+            "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.1.tgz",
+            "version": "1.1.1"
+          },
+          "color-support": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "color-support",
+                "spec": "^1.1.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/color-support",
+            "name": "color-support",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/color-support",
+            "resolved": "https://registry.npmjs.org/color-support/-/color-support-1.1.3.tgz",
+            "version": "1.1.3"
+          },
+          "concat-map": {
+            "edgesIn": [
+              {
+                "from": "node_modules/brace-expansion",
+                "name": "concat-map",
+                "spec": "0.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/concat-map",
+            "name": "concat-map",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/concat-map",
+            "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz",
+            "version": "0.0.1"
+          },
+          "diff": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "diff",
+                "spec": "^4.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/diff",
+            "name": "diff",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/diff",
+            "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.1.tgz",
+            "version": "4.0.1"
+          },
+          "esm": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "esm",
+                "spec": "^3.2.25",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/esm",
+            "name": "esm",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/esm",
+            "resolved": "https://registry.npmjs.org/esm/-/esm-3.2.25.tgz",
+            "version": "3.2.25"
+          },
+          "findit": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "findit",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/findit",
+            "name": "findit",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/findit",
+            "resolved": "https://registry.npmjs.org/findit/-/findit-2.0.0.tgz",
+            "version": "2.0.0"
+          },
           "flow-parser": {
             "edgesIn": [
               {
@@ -771,6 +4419,18 @@
                 "spec": "^0.114.0",
                 "to": "node_modules/flow-parser",
                 "type": "prod"
+              },
+              "pirates": {
+                "name": "pirates",
+                "spec": "^3.0.2",
+                "to": "node_modules/pirates",
+                "type": "prod"
+              },
+              "vlq": {
+                "name": "vlq",
+                "spec": "^0.2.1",
+                "to": "node_modules/vlq",
+                "type": "prod"
               }
             },
             "location": "node_modules/flow-remove-types",
@@ -778,6 +4438,184 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/flow-remove-types",
             "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.114.0.tgz",
             "version": "2.114.0"
+          },
+          "foreground-child": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "foreground-child",
+                "spec": "^1.3.3",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/foreground-child",
+            "name": "foreground-child",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/foreground-child",
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz",
+            "version": "1.5.6"
+          },
+          "fs-exists-cached": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "fs-exists-cached",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/fs-exists-cached",
+            "name": "fs-exists-cached",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/fs-exists-cached",
+            "resolved": "https://registry.npmjs.org/fs-exists-cached/-/fs-exists-cached-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "fs.realpath": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "fs.realpath",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/fs.realpath",
+            "name": "fs.realpath",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/fs.realpath",
+            "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "function-loop": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "function-loop",
+                "spec": "^1.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/function-loop",
+            "name": "function-loop",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/function-loop",
+            "resolved": "https://registry.npmjs.org/function-loop/-/function-loop-1.0.2.tgz",
+            "version": "1.0.2"
+          },
+          "glob": {
+            "edgesIn": [
+              {
+                "from": "node_modules/rimraf",
+                "name": "glob",
+                "spec": "^7.1.3",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "glob",
+                "spec": "^7.1.6",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "fs.realpath": {
+                "name": "fs.realpath",
+                "spec": "^1.0.0",
+                "to": "node_modules/fs.realpath",
+                "type": "prod"
+              },
+              "inflight": {
+                "name": "inflight",
+                "spec": "^1.0.4",
+                "to": "node_modules/inflight",
+                "type": "prod"
+              },
+              "inherits": {
+                "name": "inherits",
+                "spec": "2",
+                "to": "node_modules/inherits",
+                "type": "prod"
+              },
+              "minimatch": {
+                "name": "minimatch",
+                "spec": "^3.0.4",
+                "to": "node_modules/minimatch",
+                "type": "prod"
+              },
+              "once": {
+                "name": "once",
+                "spec": "^1.3.0",
+                "to": "node_modules/once",
+                "type": "prod"
+              },
+              "path-is-absolute": {
+                "name": "path-is-absolute",
+                "spec": "^1.0.0",
+                "to": "node_modules/path-is-absolute",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/glob",
+            "name": "glob",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/glob",
+            "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.6.tgz",
+            "version": "7.1.6"
+          },
+          "imurmurhash": {
+            "edgesIn": [
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "imurmurhash",
+                "spec": "^0.1.4",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/imurmurhash",
+            "name": "imurmurhash",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/imurmurhash",
+            "resolved": "https://registry.npmjs.org/imurmurhash/-/imurmurhash-0.1.4.tgz",
+            "version": "0.1.4"
+          },
+          "inflight": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "inflight",
+                "spec": "^1.0.4",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "once": {
+                "name": "once",
+                "spec": "^1.3.0",
+                "to": "node_modules/once",
+                "type": "prod"
+              },
+              "wrappy": {
+                "name": "wrappy",
+                "spec": "1",
+                "to": "node_modules/wrappy",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/inflight",
+            "name": "inflight",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/inflight",
+            "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+            "version": "1.0.6"
+          },
+          "inherits": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "inherits",
+                "spec": "2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/inherits",
+            "name": "inherits",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/inherits",
+            "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+            "version": "2.0.4"
           },
           "ink": {
             "edgesIn": [
@@ -807,6 +4645,227 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/ink",
             "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
             "version": "2.7.1"
+          },
+          "is-typedarray": {
+            "edgesIn": [
+              {
+                "from": "node_modules/typedarray-to-buffer",
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/is-typedarray",
+            "name": "is-typedarray",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/is-typedarray",
+            "resolved": "https://registry.npmjs.org/is-typedarray/-/is-typedarray-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "isexe": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/which",
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/isexe",
+            "name": "isexe",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/isexe",
+            "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "jackspeak": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "jackspeak",
+                "spec": "^1.4.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/jackspeak",
+            "name": "jackspeak",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/jackspeak",
+            "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
+            "version": "1.4.0"
+          },
+          "minimatch": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "minimatch",
+                "spec": "^3.0.4",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "brace-expansion": {
+                "name": "brace-expansion",
+                "spec": "^1.1.7",
+                "to": "node_modules/brace-expansion",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/minimatch",
+            "name": "minimatch",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/minimatch",
+            "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+            "version": "3.0.4"
+          },
+          "node-modules-regexp": {
+            "edgesIn": [
+              {
+                "from": "node_modules/pirates",
+                "name": "node-modules-regexp",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/node-modules-regexp",
+            "name": "node-modules-regexp",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/node-modules-regexp",
+            "resolved": "https://registry.npmjs.org/node-modules-regexp/-/node-modules-regexp-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "once": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "once",
+                "spec": "^1.3.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/inflight",
+                "name": "once",
+                "spec": "^1.3.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "wrappy": {
+                "name": "wrappy",
+                "spec": "1",
+                "to": "node_modules/wrappy",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/once",
+            "name": "once",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/once",
+            "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+            "version": "1.4.0"
+          },
+          "opener": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "opener",
+                "spec": "^1.5.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/opener",
+            "name": "opener",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/opener",
+            "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.1.tgz",
+            "version": "1.5.1"
+          },
+          "own-or": {
+            "edgesIn": [
+              {
+                "from": "node_modules/own-or-env",
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/own-or",
+            "name": "own-or",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/own-or",
+            "resolved": "https://registry.npmjs.org/own-or/-/own-or-1.0.0.tgz",
+            "version": "1.0.0"
+          },
+          "own-or-env": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "own-or-env",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "own-or": {
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "to": "node_modules/own-or",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/own-or-env",
+            "name": "own-or-env",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/own-or-env",
+            "resolved": "https://registry.npmjs.org/own-or-env/-/own-or-env-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "path-is-absolute": {
+            "edgesIn": [
+              {
+                "from": "node_modules/glob",
+                "name": "path-is-absolute",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/path-is-absolute",
+            "name": "path-is-absolute",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/path-is-absolute",
+            "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "pirates": {
+            "edgesIn": [
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "pirates",
+                "spec": "^3.0.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "node-modules-regexp": {
+                "name": "node-modules-regexp",
+                "spec": "^1.0.0",
+                "to": "node_modules/node-modules-regexp",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/pirates",
+            "name": "pirates",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/pirates",
+            "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
+            "version": "3.0.2"
           },
           "react": {
             "edgesIn": [
@@ -858,6 +4917,73 @@
             "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
             "version": "0.24.0"
           },
+          "rimraf": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "rimraf",
+                "spec": "^2.7.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "glob": {
+                "name": "glob",
+                "spec": "^7.1.3",
+                "to": "node_modules/glob",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/rimraf",
+            "name": "rimraf",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/rimraf",
+            "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
+            "version": "2.7.1"
+          },
+          "source-map-support": {
+            "edgesIn": [
+              {
+                "from": "node_modules/async-hook-domain",
+                "name": "source-map-support",
+                "spec": "^0.5.11",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "source-map-support",
+                "spec": "^0.5.16",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "buffer-from": {
+                "name": "buffer-from",
+                "spec": "^1.0.0",
+                "to": "node_modules/buffer-from",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/source-map-support",
+            "name": "source-map-support",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/source-map-support",
+            "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.16.tgz",
+            "version": "0.5.16"
+          },
+          "stack-utils": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "stack-utils",
+                "spec": "^1.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/stack-utils",
+            "name": "stack-utils",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/stack-utils",
+            "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-1.0.2.tgz",
+            "version": "1.0.2"
+          },
           "tap": {
             "edgesIn": [
               {
@@ -868,16 +4994,154 @@
               }
             ],
             "edgesOut": {
+              "async-hook-domain": {
+                "name": "async-hook-domain",
+                "spec": "^1.1.3",
+                "to": "node_modules/async-hook-domain",
+                "type": "prod"
+              },
+              "bind-obj-methods": {
+                "name": "bind-obj-methods",
+                "spec": "^2.0.0",
+                "to": "node_modules/bind-obj-methods",
+                "type": "prod"
+              },
+              "browser-process-hrtime": {
+                "name": "browser-process-hrtime",
+                "spec": "^1.0.0",
+                "to": "node_modules/browser-process-hrtime",
+                "type": "prod"
+              },
+              "color-support": {
+                "name": "color-support",
+                "spec": "^1.1.0",
+                "to": "node_modules/color-support",
+                "type": "prod"
+              },
+              "diff": {
+                "name": "diff",
+                "spec": "^4.0.1",
+                "to": "node_modules/diff",
+                "type": "prod"
+              },
+              "esm": {
+                "name": "esm",
+                "spec": "^3.2.25",
+                "to": "node_modules/esm",
+                "type": "prod"
+              },
+              "findit": {
+                "name": "findit",
+                "spec": "^2.0.0",
+                "to": "node_modules/findit",
+                "type": "prod"
+              },
               "flow-remove-types": {
                 "name": "flow-remove-types",
                 "spec": "^2.112.0",
                 "to": "node_modules/flow-remove-types",
                 "type": "prod"
               },
+              "foreground-child": {
+                "name": "foreground-child",
+                "spec": "^1.3.3",
+                "to": "node_modules/foreground-child",
+                "type": "prod"
+              },
+              "fs-exists-cached": {
+                "name": "fs-exists-cached",
+                "spec": "^1.0.0",
+                "to": "node_modules/fs-exists-cached",
+                "type": "prod"
+              },
+              "function-loop": {
+                "name": "function-loop",
+                "spec": "^1.0.2",
+                "to": "node_modules/function-loop",
+                "type": "prod"
+              },
+              "glob": {
+                "name": "glob",
+                "spec": "^7.1.6",
+                "to": "node_modules/glob",
+                "type": "prod"
+              },
+              "isexe": {
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "to": "node_modules/isexe",
+                "type": "prod"
+              },
+              "jackspeak": {
+                "name": "jackspeak",
+                "spec": "^1.4.0",
+                "to": "node_modules/jackspeak",
+                "type": "prod"
+              },
+              "opener": {
+                "name": "opener",
+                "spec": "^1.5.1",
+                "to": "node_modules/opener",
+                "type": "prod"
+              },
+              "own-or": {
+                "name": "own-or",
+                "spec": "^1.0.0",
+                "to": "node_modules/own-or",
+                "type": "prod"
+              },
+              "own-or-env": {
+                "name": "own-or-env",
+                "spec": "^1.0.1",
+                "to": "node_modules/own-or-env",
+                "type": "prod"
+              },
               "react": {
                 "name": "react",
                 "spec": "^16.12.0",
                 "to": "node_modules/react",
+                "type": "prod"
+              },
+              "rimraf": {
+                "name": "rimraf",
+                "spec": "^2.7.1",
+                "to": "node_modules/rimraf",
+                "type": "prod"
+              },
+              "source-map-support": {
+                "name": "source-map-support",
+                "spec": "^0.5.16",
+                "to": "node_modules/source-map-support",
+                "type": "prod"
+              },
+              "stack-utils": {
+                "name": "stack-utils",
+                "spec": "^1.0.2",
+                "to": "node_modules/stack-utils",
+                "type": "prod"
+              },
+              "trivial-deferred": {
+                "name": "trivial-deferred",
+                "spec": "^1.0.1",
+                "to": "node_modules/trivial-deferred",
+                "type": "prod"
+              },
+              "which": {
+                "name": "which",
+                "spec": "^2.0.2",
+                "to": "node_modules/which",
+                "type": "prod"
+              },
+              "write-file-atomic": {
+                "name": "write-file-atomic",
+                "spec": "^3.0.1",
+                "to": "node_modules/write-file-atomic",
+                "type": "prod"
+              },
+              "yapool": {
+                "name": "yapool",
+                "spec": "^1.0.0",
+                "to": "node_modules/yapool",
                 "type": "prod"
               }
             },
@@ -886,6 +5150,153 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap",
             "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
             "version": "14.10.5"
+          },
+          "trivial-deferred": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "trivial-deferred",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/trivial-deferred",
+            "name": "trivial-deferred",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/trivial-deferred",
+            "resolved": "https://registry.npmjs.org/trivial-deferred/-/trivial-deferred-1.0.1.tgz",
+            "version": "1.0.1"
+          },
+          "typedarray-to-buffer": {
+            "edgesIn": [
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "typedarray-to-buffer",
+                "spec": "^3.1.5",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "is-typedarray": {
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "to": "node_modules/is-typedarray",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/typedarray-to-buffer",
+            "name": "typedarray-to-buffer",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/typedarray-to-buffer",
+            "resolved": "https://registry.npmjs.org/typedarray-to-buffer/-/typedarray-to-buffer-3.1.5.tgz",
+            "version": "3.1.5"
+          },
+          "vlq": {
+            "edgesIn": [
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "vlq",
+                "spec": "^0.2.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/vlq",
+            "name": "vlq",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/vlq",
+            "resolved": "https://registry.npmjs.org/vlq/-/vlq-0.2.3.tgz",
+            "version": "0.2.3"
+          },
+          "which": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "which",
+                "spec": "^2.0.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "isexe": {
+                "name": "isexe",
+                "spec": "^2.0.0",
+                "to": "node_modules/isexe",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/which",
+            "name": "which",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/which",
+            "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+            "version": "2.0.2"
+          },
+          "wrappy": {
+            "edgesIn": [
+              {
+                "from": "node_modules/inflight",
+                "name": "wrappy",
+                "spec": "1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/once",
+                "name": "wrappy",
+                "spec": "1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/wrappy",
+            "name": "wrappy",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/wrappy",
+            "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+            "version": "1.0.2"
+          },
+          "write-file-atomic": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "write-file-atomic",
+                "spec": "^3.0.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "imurmurhash": {
+                "name": "imurmurhash",
+                "spec": "^0.1.4",
+                "to": "node_modules/imurmurhash",
+                "type": "prod"
+              },
+              "is-typedarray": {
+                "name": "is-typedarray",
+                "spec": "^1.0.0",
+                "to": "node_modules/is-typedarray",
+                "type": "prod"
+              },
+              "typedarray-to-buffer": {
+                "name": "typedarray-to-buffer",
+                "spec": "^3.1.5",
+                "to": "node_modules/typedarray-to-buffer",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/write-file-atomic",
+            "name": "write-file-atomic",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/write-file-atomic",
+            "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.1.tgz",
+            "version": "3.0.1"
+          },
+          "yapool": {
+            "edgesIn": [
+              {
+                "from": "node_modules/tap",
+                "name": "yapool",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/yapool",
+            "name": "yapool",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/yapool",
+            "resolved": "https://registry.npmjs.org/yapool/-/yapool-1.0.0.tgz",
+            "version": "1.0.0"
           }
         },
         "edgesOut": {
@@ -927,6 +5338,68 @@
       "lockfileVersion": 1,
       "requires": true,
       "dependencies": {
+        "async-hook-domain": {
+          "version": "1.1.3",
+          "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
+          "integrity": "sha512-ZovMxSbADV3+biB7oR1GL5lGyptI24alp0LWHlmz1OFc5oL47pz3EiIF6nXOkDW7yLqih4NtsiYduzdDW0i+Wg==",
+          "requires": {
+            "source-map-support": "^0.5.11"
+          }
+        },
+        "balanced-match": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz",
+          "integrity": "sha1-ibTRmasr7kneFk6gK4nORi1xt2c="
+        },
+        "bind-obj-methods": {
+          "version": "2.0.0",
+          "resolved": "https://registry.npmjs.org/bind-obj-methods/-/bind-obj-methods-2.0.0.tgz",
+          "integrity": "sha512-3/qRXczDi2Cdbz6jE+W3IflJOutRVica8frpBn14de1mBOkzDo+6tY33kNhvkw54Kn3PzRRD2VnGbGPcTAk4sw=="
+        },
+        "brace-expansion": {
+          "version": "1.1.11",
+          "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+          "integrity": "sha512-iCuPHDFgrHX7H2vEI/5xpz07zSHB00TpugqhmYtVmMO6518mCuRMoOYFldEBl0g187ufozdaHgWKcYFb61qGiA==",
+          "requires": {
+            "balanced-match": "^1.0.0",
+            "concat-map": "0.0.1"
+          }
+        },
+        "browser-process-hrtime": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/browser-process-hrtime/-/browser-process-hrtime-1.0.0.tgz",
+          "integrity": "sha512-9o5UecI3GhkpM6DrXr69PblIuWxPKk9Y0jHBRhdocZ2y7YECBFCsHm79Pr3OyR2AvjhDkabFJaDJMYRazHgsow=="
+        },
+        "buffer-from": {
+          "version": "1.1.1",
+          "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.1.tgz",
+          "integrity": "sha512-MQcXEUbCKtEo7bhqEs6560Hyd4XaovZlO/k9V3hjVUF/zwW7KBVdSK4gIt/bzwS9MbR5qob+F5jusZsb0YQK2A=="
+        },
+        "color-support": {
+          "version": "1.1.3",
+          "resolved": "https://registry.npmjs.org/color-support/-/color-support-1.1.3.tgz",
+          "integrity": "sha512-qiBjkpbMLO/HL68y+lh4q0/O1MZFj2RX6X/KmMa3+gJD3z+WwI1ZzDHysvqHGS3mP6mznPckpXmw1nI9cJjyRg=="
+        },
+        "concat-map": {
+          "version": "0.0.1",
+          "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz",
+          "integrity": "sha1-2Klr13/Wjfd5OnMDajug1UBdR3s="
+        },
+        "diff": {
+          "version": "4.0.1",
+          "resolved": "https://registry.npmjs.org/diff/-/diff-4.0.1.tgz",
+          "integrity": "sha512-s2+XdvhPCOF01LRQBC8hf4vhbVmI2CGS5aZnxLJlT5FtdhPCDFq80q++zK2KlrVorVDdL5BOGZ/VfLrVtYNF+Q=="
+        },
+        "esm": {
+          "version": "3.2.25",
+          "resolved": "https://registry.npmjs.org/esm/-/esm-3.2.25.tgz",
+          "integrity": "sha512-U1suiZ2oDVWv4zPO56S0NcR5QriEahGtdN2OR6FiOG4WJvcjBVFB0qI4+eKoWFH483PKGuLuu6V8Z4T5g63UVA=="
+        },
+        "findit": {
+          "version": "2.0.0",
+          "resolved": "https://registry.npmjs.org/findit/-/findit-2.0.0.tgz",
+          "integrity": "sha1-ZQnwEmr0wXhVHPqZOU4DLhOk1W4="
+        },
         "flow-parser": {
           "version": "0.114.0",
           "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.114.0.tgz",
@@ -937,8 +5410,62 @@
           "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.114.0.tgz",
           "integrity": "sha512-ckon8RO7tFcVGW3Ll0jAWgULVrNa/cEN0JXp2I7XmzWT/GCQghSb+0312NjtAb+y3W9iXpPxkVMI86+SDU0E0Q==",
           "requires": {
-            "flow-parser": "^0.114.0"
+            "flow-parser": "^0.114.0",
+            "pirates": "^3.0.2",
+            "vlq": "^0.2.1"
           }
+        },
+        "foreground-child": {
+          "version": "1.5.6",
+          "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz",
+          "integrity": "sha1-T9ca0t/elnibmApcCilZN8svXOk="
+        },
+        "fs-exists-cached": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/fs-exists-cached/-/fs-exists-cached-1.0.0.tgz",
+          "integrity": "sha1-zyVVTKBQ3EmuZla0HeQiWJidy84="
+        },
+        "fs.realpath": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz",
+          "integrity": "sha1-FQStJSMVjKpA20onh8sBQRmU6k8="
+        },
+        "function-loop": {
+          "version": "1.0.2",
+          "resolved": "https://registry.npmjs.org/function-loop/-/function-loop-1.0.2.tgz",
+          "integrity": "sha512-Iw4MzMfS3udk/rqxTiDDCllhGwlOrsr50zViTOO/W6lS/9y6B1J0BD2VZzrnWUYBJsl3aeqjgR5v7bWWhZSYbA=="
+        },
+        "glob": {
+          "version": "7.1.6",
+          "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.6.tgz",
+          "integrity": "sha512-LwaxwyZ72Lk7vZINtNNrywX0ZuLyStrdDtabefZKAY5ZGJhVtgdznluResxNmPitE0SAO+O26sWTHeKSI2wMBA==",
+          "requires": {
+            "fs.realpath": "^1.0.0",
+            "inflight": "^1.0.4",
+            "inherits": "2",
+            "minimatch": "^3.0.4",
+            "once": "^1.3.0",
+            "path-is-absolute": "^1.0.0"
+          }
+        },
+        "imurmurhash": {
+          "version": "0.1.4",
+          "resolved": "https://registry.npmjs.org/imurmurhash/-/imurmurhash-0.1.4.tgz",
+          "integrity": "sha1-khi5srkoojixPcT7a21XbyMUU+o="
+        },
+        "inflight": {
+          "version": "1.0.6",
+          "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+          "integrity": "sha1-Sb1jMdfQLQwJvJEKEHW6gWW1bfk=",
+          "requires": {
+            "once": "^1.3.0",
+            "wrappy": "1"
+          }
+        },
+        "inherits": {
+          "version": "2.0.4",
+          "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+          "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ=="
         },
         "ink": {
           "version": "2.6.0",
@@ -946,6 +5473,73 @@
           "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
           "requires": {
             "react-reconciler": "^0.24.0"
+          }
+        },
+        "is-typedarray": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/is-typedarray/-/is-typedarray-1.0.0.tgz",
+          "integrity": "sha1-5HnICFjfDBsR3dppQPlgEfzaSpo="
+        },
+        "isexe": {
+          "version": "2.0.0",
+          "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+          "integrity": "sha1-6PvzdNxVb/iUehDcsFctYz8s+hA="
+        },
+        "jackspeak": {
+          "version": "1.4.0",
+          "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
+          "integrity": "sha512-VDcSunT+wcccoG46FtzuBAyQKlzhHjli4q31e1fIHGOsRspqNUFjVzGb+7eIFDlTvqLygxapDHPHS0ouT2o/tw=="
+        },
+        "minimatch": {
+          "version": "3.0.4",
+          "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+          "integrity": "sha512-yJHVQEhyqPLUTgt9B83PXu6W3rx4MvvHvSUvToogpwoGDOUQ+yDrR0HRot+yOCdCO7u4hX3pWft6kWBBcqh0UA==",
+          "requires": {
+            "brace-expansion": "^1.1.7"
+          }
+        },
+        "node-modules-regexp": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/node-modules-regexp/-/node-modules-regexp-1.0.0.tgz",
+          "integrity": "sha1-jZ2+KJZKSsVxLpExZCEHxx6Q7EA="
+        },
+        "once": {
+          "version": "1.4.0",
+          "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
+          "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E=",
+          "requires": {
+            "wrappy": "1"
+          }
+        },
+        "opener": {
+          "version": "1.5.1",
+          "resolved": "https://registry.npmjs.org/opener/-/opener-1.5.1.tgz",
+          "integrity": "sha512-goYSy5c2UXE4Ra1xixabeVh1guIX/ZV/YokJksb6q2lubWu6UbvPQ20p542/sFIll1nl8JnCyK9oBaOcCWXwvA=="
+        },
+        "own-or": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/own-or/-/own-or-1.0.0.tgz",
+          "integrity": "sha1-Tod/vtqaLsgAD7wLyuOWRe6L+Nw="
+        },
+        "own-or-env": {
+          "version": "1.0.1",
+          "resolved": "https://registry.npmjs.org/own-or-env/-/own-or-env-1.0.1.tgz",
+          "integrity": "sha512-y8qULRbRAlL6x2+M0vIe7jJbJx/kmUTzYonRAa2ayesR2qWLswninkVyeJe4x3IEXhdgoNodzjQRKAoEs6Fmrw==",
+          "requires": {
+            "own-or": "^1.0.0"
+          }
+        },
+        "path-is-absolute": {
+          "version": "1.0.1",
+          "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz",
+          "integrity": "sha1-F0uSaHNVNP+8es5r9TpanhtcX18="
+        },
+        "pirates": {
+          "version": "3.0.2",
+          "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
+          "integrity": "sha512-c5CgUJq6H2k6MJz72Ak1F5sN9n9wlSlJyEnwvpm9/y3WB4E3pHBDT2c6PEiS1vyJvq2bUxUAIu0EGf8Cx4Ic7Q==",
+          "requires": {
+            "node-modules-regexp": "^1.0.0"
           }
         },
         "react": {
@@ -958,14 +5552,104 @@
           "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
           "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw=="
         },
+        "rimraf": {
+          "version": "2.7.1",
+          "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
+          "integrity": "sha512-uWjbaKIK3T1OSVptzX7Nl6PvQ3qAGtKEtVRjRuazjfL3Bx5eI409VZSqgND+4UNnmzLVdPj9FqFJNPqBZFve4w==",
+          "requires": {
+            "glob": "^7.1.3"
+          }
+        },
+        "source-map-support": {
+          "version": "0.5.16",
+          "resolved": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.16.tgz",
+          "integrity": "sha512-efyLRJDr68D9hBBNIPWFjhpFzURh+KJykQwvMyW5UiZzYwoF6l4YMMDIJJEyFWxWCqfyxLzz6tSfUFR+kXXsVQ==",
+          "requires": {
+            "buffer-from": "^1.0.0"
+          }
+        },
+        "stack-utils": {
+          "version": "1.0.2",
+          "resolved": "https://registry.npmjs.org/stack-utils/-/stack-utils-1.0.2.tgz",
+          "integrity": "sha512-MTX+MeG5U994cazkjd/9KNAapsHnibjMLnfXodlkXw76JEea0UiNzrqidzo1emMwk7w5Qhc9jd4Bn9TBb1MFwA=="
+        },
         "tap": {
           "version": "14.10.5",
           "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
           "integrity": "sha512-8I8zMFEVu7e7RVcjK1GUNf1vW+6B9TRCZWGgif5siMBfvwTE9/EPN/7aH6W2r+WR2H2YHXcrCJ3XhRitYEVKfQ==",
           "requires": {
+            "async-hook-domain": "^1.1.3",
+            "bind-obj-methods": "^2.0.0",
+            "browser-process-hrtime": "^1.0.0",
+            "color-support": "^1.1.0",
+            "diff": "^4.0.1",
+            "esm": "^3.2.25",
+            "findit": "^2.0.0",
             "flow-remove-types": "^2.112.0",
-            "react": "^16.12.0"
+            "foreground-child": "^1.3.3",
+            "fs-exists-cached": "^1.0.0",
+            "function-loop": "^1.0.2",
+            "glob": "^7.1.6",
+            "isexe": "^2.0.0",
+            "jackspeak": "^1.4.0",
+            "opener": "^1.5.1",
+            "own-or": "^1.0.0",
+            "own-or-env": "^1.0.1",
+            "react": "^16.12.0",
+            "rimraf": "^2.7.1",
+            "source-map-support": "^0.5.16",
+            "stack-utils": "^1.0.2",
+            "trivial-deferred": "^1.0.1",
+            "which": "^2.0.2",
+            "write-file-atomic": "^3.0.1",
+            "yapool": "^1.0.0"
           }
+        },
+        "trivial-deferred": {
+          "version": "1.0.1",
+          "resolved": "https://registry.npmjs.org/trivial-deferred/-/trivial-deferred-1.0.1.tgz",
+          "integrity": "sha1-N21NKdlR1jaKb3oK6FwvTV4GWPM="
+        },
+        "typedarray-to-buffer": {
+          "version": "3.1.5",
+          "resolved": "https://registry.npmjs.org/typedarray-to-buffer/-/typedarray-to-buffer-3.1.5.tgz",
+          "integrity": "sha512-zdu8XMNEDepKKR+XYOXAVPtWui0ly0NtohUscw+UmaHiAWT8hrV1rr//H6V+0DvJ3OQ19S979M0laLfX8rm82Q==",
+          "requires": {
+            "is-typedarray": "^1.0.0"
+          }
+        },
+        "vlq": {
+          "version": "0.2.3",
+          "resolved": "https://registry.npmjs.org/vlq/-/vlq-0.2.3.tgz",
+          "integrity": "sha512-DRibZL6DsNhIgYQ+wNdWDL2SL3bKPlVrRiBqV5yuMm++op8W4kGFtaQfCs4KEJn0wBZcHVHJ3eoywX8983k1ow=="
+        },
+        "which": {
+          "version": "2.0.2",
+          "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
+          "integrity": "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==",
+          "requires": {
+            "isexe": "^2.0.0"
+          }
+        },
+        "wrappy": {
+          "version": "1.0.2",
+          "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
+          "integrity": "sha1-tSQ9jz7BqjXxNkYFvA0QNuMKtp8="
+        },
+        "write-file-atomic": {
+          "version": "3.0.1",
+          "resolved": "https://registry.npmjs.org/write-file-atomic/-/write-file-atomic-3.0.1.tgz",
+          "integrity": "sha512-JPStrIyyVJ6oCSz/691fAjFtefZ6q+fP6tm+OS4Qw6o+TGQxNp1ziY2PgS+X/m0V8OWhZiO/m4xSj+Pr4RrZvw==",
+          "requires": {
+            "imurmurhash": "^0.1.4",
+            "is-typedarray": "^1.0.0",
+            "typedarray-to-buffer": "^3.1.5"
+          }
+        },
+        "yapool": {
+          "version": "1.0.0",
+          "resolved": "https://registry.npmjs.org/yapool/-/yapool-1.0.0.tgz",
+          "integrity": "sha1-9pPymjFbUNmp2iZGp6ZkXJaYW2o="
         }
       }
     }

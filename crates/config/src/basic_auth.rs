@@ -18,6 +18,17 @@ impl BasicCredentials {
     }
 }
 
+// In-memory, per-registry settings. Do not derive Debug or Serialize.
+#[derive(Default)]
+pub struct RegistryCredentials {
+    pub token: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub email: Option<String>,
+    pub certfile: Option<String>,
+    pub keyfile: Option<String>,
+}
+
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -149,6 +160,90 @@ impl Config {
             } else {
                 user.insert(key, vec![value]);
             }
+        }
+        self.session = std::sync::Arc::new(());
+        Ok(())
+    }
+}
+
+impl Config {
+    /// Read just one HTTPS scope in the user layer. Never look at parent
+    /// paths or load certificate contents. A client identity can accompany
+    /// either a token or a username/password pair.
+    pub fn user_credentials(&self, registry: &str) -> io::Result<RegistryCredentials> {
+        let prefix = scope(registry)?;
+        let field = |key: &str| {
+            self.layers
+                .get(&Source::User)?
+                .get(&format!("{prefix}:{key}"))?
+                .last()
+                .filter(|s| !s.is_empty())
+                .cloned()
+        };
+        let mut result = RegistryCredentials {
+            token: field("_authToken"),
+            email: field("email"),
+            ..Default::default()
+        };
+        if let (Some(cert), Some(key)) = (field("certfile"), field("keyfile")) {
+            result.certfile = Some(cert);
+            result.keyfile = Some(key);
+        }
+        if result.token.is_none() {
+            if let Some(basic) = self.basic_credentials(registry)? {
+                result.username = Some(basic.username);
+                result.password = Some(basic.password);
+            } else if let Some(auth) = field("_auth") {
+                let bytes = STANDARD.decode(auth).map_err(|_| invalid())?;
+                let pair = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+                let (name, password) = pair.split_once(':').ok_or_else(invalid)?;
+                result.username = Some(name.to_owned());
+                result.password = Some(password.to_owned());
+            }
+        }
+        Ok(result)
+    }
+
+    /// Replace only the selected in-memory scope. Validate the complete
+    /// proposal before clearing any keys. Email is a separate setting.
+    pub fn set_user_credentials(
+        &mut self,
+        registry: &str,
+        credentials: &RegistryCredentials,
+    ) -> io::Result<()> {
+        let prefix = scope(registry)?;
+        let literal = |s: &str| {
+            !s.is_empty()
+                && s.trim() == s
+                && !s.chars().any(char::is_control)
+                && !s.contains("${")
+        };
+        let mut fields = Vec::new();
+        match (&credentials.certfile, &credentials.keyfile) {
+            (Some(cert), Some(key)) if literal(cert) && literal(key) => {
+                fields.push(("certfile", cert.clone()));
+                fields.push(("keyfile", key.clone()));
+            }
+            (None, None) => {}
+            _ => return Err(invalid()),
+        }
+        match (&credentials.token, &credentials.username, &credentials.password) {
+            (Some(token), _, _) if literal(token) => fields.push(("_authToken", token.clone())),
+            (None, Some(name), Some(pass))
+                if literal(name) && !name.contains(':') && !pass.is_empty() =>
+            {
+                fields.push(("username", name.clone()));
+                fields.push(("_password", STANDARD.encode(pass)));
+            }
+            (None, Some(_), None) => return Err(io::Error::other("must include password")),
+            (None, None, Some(_)) => return Err(io::Error::other("must include username")),
+            (None, None, None) if !fields.is_empty() => {}
+            _ => return Err(invalid()),
+        }
+        self.clear_user_credentials(registry)?;
+        let user = self.layers.entry(Source::User).or_default();
+        for (name, value) in fields {
+            user.insert(format!("{prefix}:{name}"), vec![value]);
         }
         self.session = std::sync::Arc::new(());
         Ok(())

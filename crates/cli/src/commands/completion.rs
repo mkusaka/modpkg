@@ -12,6 +12,48 @@ const BASH: &str = r#"_mod_complete() {
 }
 complete -o default -F _mod_complete mod"#;
 
+// npm parses global options before looking up the command. Use that shape
+// for purely local command lists. Other providers (notably installed names)
+// still need their original prefix, depth and global options.
+fn static_words(previous: &[String]) -> Option<Vec<String>> {
+    let (program, tail) = previous.split_first()?;
+    let mut words = vec![program.clone()];
+    let mut args = tail.iter();
+    while let Some(arg) = args.next() {
+        if arg.starts_with('-') {
+            if modpkg_cli::npx::completion_takes_value(arg) {
+                args.next()?;
+            }
+            continue;
+        }
+        if words.len() == 1 {
+            let cmd = crate::utils::cmd_list::deref(arg)?;
+            if !matches!(
+                cmd,
+                "stage"
+                    | "trust"
+                    | "access"
+                    | "team"
+                    | "org"
+                    | "profile"
+                    | "token"
+                    | "cache"
+                    | "version"
+                    | "install-scripts"
+                    | "dist-tag"
+                    | "audit"
+                    | "patch"
+            ) {
+                return None;
+            }
+            words.push(cmd.to_owned());
+        } else {
+            words.push(arg.clone());
+        }
+    }
+    Some(words)
+}
+
 pub fn completion(args: &[String]) -> Result<(), String> {
     let Some(index) = env::var("COMP_CWORD")
         .ok()
@@ -31,10 +73,20 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let previous = previous.iter().map(|s| unescape(s)).collect::<Vec<_>>();
-    let previous = previous.as_slice();
     let word = words.get(index).map(String::as_str).unwrap_or_default();
     let partial = partial_word(word);
     let prefix = partial.as_str();
+    let positionals = static_words(&previous);
+    if positionals.is_some()
+        && env::var_os("COMP_LINE").is_some()
+        && !prefix.starts_with('-')
+        && previous.last().is_some_and(|word| word.starts_with('-'))
+    {
+        // npm does not complete values after a global option.
+        return Ok(());
+    }
+    let previous = positionals.as_deref().unwrap_or(&previous);
+    let index = previous.len();
     if index == 2
         && previous[1] == "completion"
         && let Some(home) = env::var_os("HOME")
@@ -468,11 +520,14 @@ fn trust(previous: &[String], prefix: &str) {
             flags
         }
     };
-    let dashes = &prefix[..prefix.len() - prefix.trim_start_matches('-').len()];
+    let body = prefix.trim_start_matches('-');
+    let dashes = &prefix[..prefix.len() - body.len()];
+    let no = &body[..body.len() - body.trim_start_matches("no-").len()];
+    let no = if no.is_empty() { "no-" } else { no };
     for name in names
         .into_iter()
         .map(|s| format!("{dashes}{s}"))
-        .chain(boolean.into_iter().map(|s| format!("{dashes}no-{s}")))
+        .chain(boolean.into_iter().map(|s| format!("{dashes}{no}{s}")))
     {
         if name.starts_with(prefix) {
             println!("{name}");

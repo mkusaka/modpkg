@@ -1,0 +1,208 @@
+//! Native build matrices from npm/cli workspaces/arborist/test/arborist/rebuild.js.
+#[path = "../../../tests/support/native_stub.rs"]
+mod native;
+use super::{Arborist, RebuildReport, ReifyOptions, Selection};
+use serde_json::json;
+use std::{fs, path::Path};
+
+fn fixture(spec: &str, disabled: bool) -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"project","dependencies":{"dep":spec}}).to_string(),
+    )
+    .unwrap();
+    let dep = root.join("node_modules/dep");
+    fs::create_dir_all(&dep).unwrap();
+    let mut pkg = json!({"name":"dep","version":"1.0.0"});
+    if disabled {
+        pkg["gypfile"] = false.into();
+    }
+    fs::write(dep.join("package.json"), pkg.to_string()).unwrap();
+    native::native_stub(&dep);
+    temp
+}
+
+fn assert_runs(root: &Path, report: &RebuildReport, expected: bool) {
+    let dep = root.join("node_modules/dep");
+    assert_eq!(report.scripts_run.len(), usize::from(expected));
+    assert_eq!(report.script_results.len(), usize::from(expected));
+    if expected {
+        let result = &report.script_results[0];
+        assert_eq!(result["event"], "install");
+        assert_eq!(result["pkg"]["scripts"]["install"], "node-gyp rebuild");
+        native::assert_native(&dep);
+    } else {
+        assert!(!dep.join("probe.json").exists());
+    }
+}
+
+#[test]
+fn strict_native_review_and_overrides() {
+    for (name, decision, expected) in [
+        ("allowed", Some(true), true),
+        ("denied", Some(false), false),
+        ("ignored", None, false),
+        ("dangerous override", None, true),
+        ("gypfile disabled", None, false),
+    ] {
+        let temp = fixture("1", name == "gypfile disabled");
+        let mut arb =
+            Arborist::new(temp.path()).with_allow_all_scripts(name == "dangerous override");
+        if let Some(value) = decision {
+            arb = arb.with_script_policy(json!({"dep":value}));
+        }
+        let options = ReifyOptions {
+            strict_allow_scripts: true,
+            ignore_scripts: name == "ignored",
+            ..Default::default()
+        };
+        let report = arb.rebuild(options, &[]).unwrap();
+        assert_runs(temp.path(), &report, expected);
+    }
+}
+
+#[test]
+fn strict_and_default_native_inference() {
+    for approved in [false, true] {
+        for strict in [false, true] {
+            let temp = fixture("*", true);
+            let mut arb = Arborist::new(temp.path());
+            if approved {
+                arb = arb.with_script_policy(json!({"dep":true}));
+            }
+            // Lock metadata omits gypfile even if the manifest disables it.
+            let mut tree = arb.load_actual().unwrap();
+            let mut dep = tree.inventory.delete("node_modules/dep").unwrap();
+            assert_eq!(dep.package["gypfile"], false);
+            dep.package.as_object_mut().unwrap().remove("gypfile");
+            tree.inventory.add(dep);
+            let options = ReifyOptions {
+                strict_allow_scripts: strict,
+                ..Default::default()
+            };
+            let result =
+                arb.rebuild_from_actual(options, Selection::default(), |_, _| true, |_| Ok(tree));
+            if strict && !approved {
+                let err = result.unwrap_err();
+                assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
+                assert!(err.message.contains("install: node-gyp rebuild"), "{err}");
+                assert!(!temp.path().join("node_modules/dep/probe.json").exists());
+            } else {
+                assert_runs(temp.path(), &result.unwrap(), approved);
+            }
+        }
+    }
+}
+
+#[test]
+fn approved_native_after_manifest_removal() {
+    let temp = fixture("1", false);
+    let root = temp.path();
+    let hidden = json!({
+        "name":"project",
+        "lockfileVersion":3,
+        "packages":{"node_modules/dep":{
+            "version":"1.0.0",
+            "resolved":"https://registry.npmjs.org/dep/-/dep-1.0.0.tgz"
+        }}
+    });
+    fs::write(
+        root.join("node_modules/.package-lock.json"),
+        hidden.to_string(),
+    )
+    .unwrap();
+    let arb = Arborist::new(root).with_script_policy(json!({"dep":true}));
+    let tree = arb.load_actual().unwrap();
+    let path = root.join("node_modules/dep/package.json");
+    fs::remove_file(&path).unwrap();
+    let options = ReifyOptions {
+        strict_allow_scripts: true,
+        ..Default::default()
+    };
+    let report = arb
+        .rebuild_from_actual(options, Selection::default(), |_, _| true, |_| Ok(tree))
+        .unwrap();
+    assert_runs(root, &report, true);
+    assert!(!path.exists());
+}
+
+#[test]
+fn strict_native_after_manifest_damage() {
+    for approved in [false, true] {
+        let temp = fixture("1", false);
+        let root = temp.path();
+        let mut arb = Arborist::new(root);
+        if approved {
+            arb = arb.with_script_policy(json!({"dep":true}));
+        }
+        let tree = arb.load_actual().unwrap();
+        let path = root.join("node_modules/dep/package.json");
+        fs::write(&path, "{").unwrap();
+        let options = ReifyOptions {
+            strict_allow_scripts: true,
+            ..Default::default()
+        };
+        let result =
+            arb.rebuild_from_actual(options, Selection::default(), |_, _| true, |_| Ok(tree));
+        if approved {
+            assert_runs(root, &result.unwrap(), true);
+        } else {
+            let err = result.unwrap_err();
+            assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
+            assert!(
+                err.message.contains("dep@1.0.0 (install: node-gyp rebuild)"),
+                "{err}"
+            );
+            assert!(!root.join("node_modules/dep/probe.json").exists());
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), "{");
+    }
+}
+
+// Unlike npm/cli rebuild.js:1039, a fresh extraction has no validated
+// package identity to reuse. Script approval cannot waive that check.
+#[test]
+fn invalid_extracted_manifest_rolls_back_before_native_build() {
+    for approved in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let project = json!({
+            "name":"project","version":"1.0.0","dependencies":{"dep":"1.0.0"}
+        });
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        let lock = json!({
+            "name":"project","version":"1.0.0","lockfileVersion":3,
+            "packages":{"":project,"node_modules/dep":{
+                "version":"1.0.0",
+                "resolved":"https://registry.npmjs.org/dep/-/dep-1.0.0.tgz",
+                "integrity":"sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk="
+            }}
+        });
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        let mut arb = Arborist::new(root).with_script_options(
+            Default::default(),
+            Some(root.join("must-not-run")),
+            false,
+        );
+        if approved {
+            arb = arb.with_script_policy(json!({"dep":true}));
+        }
+        let options = ReifyOptions {
+            strict_allow_scripts: true,
+            ..Default::default()
+        };
+        let mut extracted = false;
+        let result = arb.reify_with_options(options, |_, dest| {
+            extracted = true;
+            fs::create_dir_all(dest).unwrap();
+            fs::write(dest.join("binding.gyp"), "{}").unwrap();
+            fs::write(dest.join("package.json"), "{").unwrap();
+            Ok(())
+        });
+        assert!(extracted);
+        assert_eq!(result.unwrap_err().code, "EJSONPARSE");
+        assert!(!root.join("node_modules/dep").exists());
+    }
+}

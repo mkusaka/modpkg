@@ -345,8 +345,7 @@ impl Tree {
                                 && target.package_name() == edge.name
                         })
                 })
-            })
-            {
+            }) {
                 return true;
             }
             if !source.is_top() {

@@ -183,3 +183,32 @@ impl Arborist {
         Ok(preview)
     }
 }
+
+impl Arborist {
+    /// Plan a dry reify against the installed tree. Bundle discovery uses
+    /// the caller's verified extractor in a temporary directory only. No
+    /// lifecycle events, publication or project lock writes occur here.
+    pub fn preview_reify(
+        &self,
+        project: serde_json::Value,
+        lock: Option<&Tree>,
+        updates: &[String],
+        fetch: impl FnMut(&Edge) -> Result<serde_json::Value, Error>,
+        mut extract: impl FnMut(&Node, &std::path::Path) -> Result<(), Error>,
+    ) -> Result<(IdealPreview, crate::FilteredDiff), Error> {
+        let actual = self.load_actual_for_diff()?;
+        let mut preview = self.preview_ideal_tree(project, lock, updates, fetch)?;
+        let mut archives = Vec::new();
+        for (location, node) in preview.inventory.iter() {
+            if !node.inert() && preview.incomplete_bundle(node, false)? {
+                archives.push(location.to_owned());
+            }
+        }
+        for location in archives {
+            preview.0.load_bundle(&location, &mut extract, false, None)?;
+        }
+        preview.validate_bundle_layout(false, false)?;
+        let diff = crate::FilteredDiff::calculate(&actual, &preview, &[], &self.path)?;
+        Ok((preview, diff))
+    }
+}

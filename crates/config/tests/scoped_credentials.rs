@@ -1,5 +1,5 @@
 //! Synthetic @npmcli/config test/index.js:842 fixtures. No network requests.
-use modpkg_config::{Config, Origin, Source};
+use modpkg_config::{Config, Origin, RegistryCredentials, Source};
 use std::{collections::BTreeMap, fs};
 
 const DEFAULT: &str = "https://registry.example/";
@@ -119,4 +119,93 @@ fn clear_default_and_empty_configs() {
     assert!(config.get("//other.registry/:_authToken") == Some("other"));
     config.clear_user_credentials(OTHER).unwrap();
     assert!(config.get("//other.registry/:_authToken").is_none());
+}
+
+fn empty(settings: &RegistryCredentials) -> bool {
+    settings.token.is_none()
+        && settings.username.is_none()
+        && settings.password.is_none()
+        && settings.certfile.is_none()
+        && settings.keyfile.is_none()
+        && settings.email.is_none()
+}
+
+#[test]
+fn scoped_user_settings_round_trip() {
+    let token = "_authToken=0bad1de4";
+    let auth = "_auth=aGVsbG86d29ybGQ=";
+    let pair = "username=hello\n_password=d29ybGQ=\nemail=i@izs.me";
+    let tls = "certfile=/path/to/cert\nkeyfile=/path/to/key";
+    for (case, account, client) in [
+        ("nerfed_authToken", token, false),
+        ("nerfed_userpass", pair, false),
+        ("nerfed_auth", auth, false),
+        ("nerfed_mtls", "", true),
+        ("nerfed_mtlsAuthToken", token, true),
+        ("nerfed_mtlsUserPass", pair, true),
+    ] {
+        let ini = account
+            .lines()
+            .chain(tls.lines().filter(|_| client))
+            .map(|line| format!("//registry.example/:{line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (dir, mut config) = load(Some(&ini));
+        config.validate_auth().unwrap();
+        let check = |d: &RegistryCredentials, initial: bool| {
+            let basic = account == pair || account == auth;
+            assert!(d.username.as_deref() == basic.then_some("hello"), "{case}");
+            assert!(d.password.as_deref() == basic.then_some("world"), "{case}");
+            assert!(d.token.as_deref() == (account == token).then_some("0bad1de4"));
+            assert!(d.certfile.as_deref() == client.then_some("/path/to/cert"));
+            assert!(d.keyfile.as_deref() == client.then_some("/path/to/key"));
+            assert!(d.email.as_deref() == (initial && account == pair).then_some("i@izs.me"));
+        };
+        let d = config.user_credentials(DEFAULT).unwrap();
+        let o = config.user_credentials(OTHER).unwrap();
+        check(&d, true);
+        assert!(empty(&o));
+        for registry in [DEFAULT, OTHER] {
+            config.clear_user_credentials(registry).unwrap();
+            assert!(empty(&config.user_credentials(registry).unwrap()));
+        }
+        config.set_user_credentials(DEFAULT, &d).unwrap();
+        assert!(config.set_user_credentials(OTHER, &o).is_err());
+        check(&config.user_credentials(DEFAULT).unwrap(), false);
+        assert!(empty(&config.user_credentials(OTHER).unwrap()));
+        assert!(fs::read_to_string(dir.path().join("home/.npmrc")).unwrap() == ini);
+    }
+}
+
+#[test]
+fn no_registry_settings() {
+    for ini in [None, Some("")] {
+        let (dir, mut config) = load(ini);
+        if ini.is_none() {
+            let scope = "https://x.example/";
+            let mut proposal = RegistryCredentials {
+                username: Some("foo".into()),
+                email: Some("foo@example.invalid".into()),
+                ..Default::default()
+            };
+            let err = config.set_user_credentials(scope, &proposal).unwrap_err();
+            assert_eq!(err.to_string(), "must include password");
+            proposal.username = None;
+            proposal.password = Some("bar".into());
+            let err = config.set_user_credentials(scope, &proposal).unwrap_err();
+            assert_eq!(err.to_string(), "must include username");
+            proposal.username = Some("foo".into());
+            config.set_user_credentials(scope, &proposal).unwrap();
+            assert!(config.user_credentials(scope).unwrap().username.is_some());
+        }
+        config.validate_auth().unwrap();
+        for registry in [DEFAULT, OTHER] {
+            let settings = config.user_credentials(registry).unwrap();
+            assert!(empty(&settings));
+            config.clear_user_credentials(registry).unwrap();
+            assert!(empty(&config.user_credentials(registry).unwrap()));
+            assert!(config.set_user_credentials(registry, &settings).is_err());
+        }
+        assert_eq!(dir.path().join("home/.npmrc").exists(), ini.is_some());
+    }
 }

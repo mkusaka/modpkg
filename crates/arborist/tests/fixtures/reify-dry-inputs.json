@@ -1,0 +1,140 @@
+{
+  "link-dep-empty": {
+    "name": "@isaacs/testing-link-dep",
+    "version": "1.0.0",
+    "dependencies": {
+      "linked-dep": "file:target"
+    }
+  },
+  "link-meta-deps-empty": {
+    "dependencies": {
+      "@isaacs/testing-link-dep": "^1.0.0",
+      "@isaacs/testing-link-dev-dep": "^1.0.1"
+    }
+  },
+  "testing-bundledeps-empty": {
+    "name": "testing-bundledeps",
+    "version": "1.2.3",
+    "dependencies": {
+      "@isaacs/testing-bundledeps": "*"
+    }
+  },
+  "target": {
+    "name": "linked-dep",
+    "version": "1.2.3"
+  },
+  "registry": {
+    "@isaacs/testing-link-dep": [
+      {
+        "name": "@isaacs/testing-link-dep",
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-link-dep/-/testing-link-dep-1.0.0.tgz",
+        "integrity": "sha512-pcFALrJNXI/F0WXRtSUdyJEwdmUV6IwQrTmFwDASfNTv6/fZTyUgXpUtmKGrpFnvzj+mU/2U12lKOVjSErlFNg==",
+        "dependencies": {
+          "linked-dep": "file:target"
+        }
+      },
+      {
+        "name": "@isaacs/testing-link-dep",
+        "version": "2.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-link-dep/-/testing-link-dep-2.0.0.tgz",
+        "integrity": "sha512-VyX/5mlmQEUZKCQeMcKVZeJjnhqr+bclJFWVF2zMsu7hpEnwHWwdfr1V7z0JpiXZthkuu1qn64OV7dkQIacRIg==",
+        "dependencies": {
+          "linked-dep": "file:target"
+        }
+      }
+    ],
+    "@isaacs/testing-link-dev-dep": [
+      {
+        "name": "@isaacs/testing-link-dev-dep",
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-link-dev-dep/-/testing-link-dev-dep-1.0.0.tgz",
+        "integrity": "sha512-yE2jZ9tQgFuuZq7D0y2kMKE4L0Mbo5CrjJt5VeWLmpqblnSLFs4JArrqP72EGb5pu4TvJa2q5gen3WJDIAQ1/w==",
+        "devDependencies": {
+          "linked-dep": "file:target"
+        }
+      },
+      {
+        "name": "@isaacs/testing-link-dev-dep",
+        "version": "2.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-link-dev-dep/-/testing-link-dev-dep-2.0.0.tgz",
+        "integrity": "sha512-Y3DFq5N8UPHMUs0i19WdtSQ0GINYKtn0Up6yDMhi8cV4TKQhJbz36lQAyx3bOfh42vXUpJpGL5LxhmImrkperw==",
+        "devDependencies": {
+          "linked-dep": "file:target"
+        }
+      },
+      {
+        "name": "@isaacs/testing-link-dev-dep",
+        "version": "1.0.1",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-link-dev-dep/-/testing-link-dev-dep-1.0.1.tgz",
+        "integrity": "sha512-SHkefZXrqvzneMjVmbQym9s8GkljDZgFQpVBEQXM9uPhkzdC8vs4AidNDdBGJgGbDzAMdGA+YGt0p2d/YcnAtA==",
+        "devDependencies": {
+          "linked-dev-dep": "file:target"
+        }
+      },
+      {
+        "name": "@isaacs/testing-link-dev-dep",
+        "version": "2.0.1",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-link-dev-dep/-/testing-link-dev-dep-2.0.1.tgz",
+        "integrity": "sha512-fcLgzJK//jeRuXKQm1IOYgVWl7+6OgDZ0KJzuttGtlPFXHnpKq9onAW9I4kqh0ILLbxTrVVKXaFh+f0T3joqXQ==",
+        "devDependencies": {
+          "linked-dev-dep": "file:target"
+        }
+      }
+    ],
+    "@isaacs/testing-bundledeps": [
+      {
+        "name": "@isaacs/testing-bundledeps",
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-bundledeps/-/testing-bundledeps-1.0.0.tgz",
+        "integrity": "sha512-P8AF2FoTfHOPGY6W53FHVg9mza6ipzkppAwnbnNNkPaLQIEFTpx3U95ir1AKqmub7nTi115Qi6zHiqJzGe5Cqg==",
+        "dependencies": {
+          "@isaacs/testing-bundledeps-a": "*",
+          "@isaacs/testing-bundledeps-c": "*"
+        },
+        "bundleDependencies": [
+          "@isaacs/testing-bundledeps-a"
+        ]
+      }
+    ],
+    "@isaacs/testing-bundledeps-a": [
+      {
+        "name": "@isaacs/testing-bundledeps-a",
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-bundledeps-a/-/testing-bundledeps-a-1.0.0.tgz",
+        "integrity": "sha512-2b/w0tAsreSNReTbLmIf+1jtt8R0cvMgMCeLF4P2LAE6cmKw7aIjLPupeB+5R8dm1BoMUuZbzFCzw0P4vP6spw==",
+        "dependencies": {
+          "@isaacs/testing-bundledeps-b": "*"
+        }
+      }
+    ],
+    "@isaacs/testing-bundledeps-b": [
+      {
+        "name": "@isaacs/testing-bundledeps-b",
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-bundledeps-b/-/testing-bundledeps-b-1.0.0.tgz",
+        "integrity": "sha512-UDbCq7GHRDb743m4VBpnsui6hNeB3o08qe/FRnX9JFo0VHnLoXkdtvm/WurwABLxL/xw5wP/tfN2jF90EjQehQ=="
+      }
+    ],
+    "@isaacs/testing-bundledeps-c": [
+      {
+        "name": "@isaacs/testing-bundledeps-c",
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-bundledeps-c/-/testing-bundledeps-c-1.0.0.tgz",
+        "integrity": "sha512-eRCBm5V6bx5+7Qnp/b06LbXBdhltQX2UOI4j3aO1TkQT/QYKnWmbW1XPjCsAGZ9KnXgOYuh1SyROUQT/oy733g==",
+        "dependencies": {
+          "@isaacs/testing-bundledeps-b": "*"
+        }
+      },
+      {
+        "name": "@isaacs/testing-bundledeps-c",
+        "version": "2.0.0",
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-bundledeps-c/-/testing-bundledeps-c-2.0.0.tgz",
+        "integrity": "sha512-nwGzs5eUI+0/+CB2oF7ce3Xu070w38pB//NoV9I9RedeT/+Y4fiOcIbLXYzt/yVJkZEOmTYXa1lVsrTypPvtlA==",
+        "dependencies": {
+          "@isaacs/testing-bundledeps-b": "*"
+        }
+      }
+    ]
+  }
+}

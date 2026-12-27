@@ -26,11 +26,19 @@ impl<'a> Fetcher<'a> {
         let actual = kind_name(spec.kind);
         if reported != actual {
             let known = [
-                Kind::Version, Kind::Range, Kind::Tag, Kind::Alias,
-                Kind::Git, Kind::File, Kind::Directory, Kind::Remote,
+                Kind::Version,
+                Kind::Range,
+                Kind::Tag,
+                Kind::Alias,
+                Kind::Git,
+                Kind::File,
+                Kind::Directory,
+                Kind::Remote,
             ];
             if known.into_iter().any(|kind| kind_name(kind) == reported) {
-                return Err(format!("Wrong spec type ({reported}) for parsed {actual} request"));
+                return Err(format!(
+                    "Wrong spec type ({reported}) for parsed {actual} request"
+                ));
             }
             return Err(format!("Unknown spec type: {reported}"));
         }
@@ -106,7 +114,10 @@ impl FetchSource for FetcherBase<'_> {
     const NAME: &'static str = "FetcherBase";
 
     fn resolve(&mut self) -> Result<&str, String> {
-        self.resolved.as_deref().filter(|s| !s.is_empty()).ok_or_else(Self::unsupported)
+        self.resolved
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(Self::unsupported)
     }
 }
 

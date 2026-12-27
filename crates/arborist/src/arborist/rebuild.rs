@@ -1,6 +1,8 @@
 //! The preinstall, bins, install and postinstall queues of lib/arborist/rebuild.js.
 mod global_bins;
 mod global_owner;
+#[cfg(test)]
+mod native_policy;
 mod sibling;
 mod strict_links;
 use crate::{
@@ -906,12 +908,24 @@ impl Arborist {
         selection: Selection<'_>,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
+        self.rebuild_from_actual(options, selection, selected, Self::load_actual)
+    }
+
+    // npm rebuild consumes the loaded actual tree. Use the same metadata
+    // for script review and execution, including inferred native builds.
+    fn rebuild_from_actual(
+        &self,
+        options: ReifyOptions,
+        selection: Selection<'_>,
+        selected: impl Fn(&crate::Node, bool) -> bool,
+        load: impl FnOnce(&Self) -> Result<Tree, Error>,
+    ) -> Result<RebuildReport, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let global = selection
             .global_force
             .map(|force| GlobalBins::new(&self.path, &root, force))
             .transpose()?;
-        let (tree, siblings) = match self.load_actual() {
+        let (tree, siblings) = match load(self) {
             Ok(tree) => (tree, Default::default()),
             Err(error)
                 if error.code == "EINVALIDLOCATION"

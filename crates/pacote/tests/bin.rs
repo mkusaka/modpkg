@@ -37,30 +37,59 @@ fn parse_options() {
     assert_eq!(options(&["-h"])["help"], true);
 }
 
+fn response(info: &Value, cmd: Command<'_>, spec: &str) -> Result<Option<Value>, String> {
+    let value = match cmd {
+        Command::Resolve if spec == "fail" => return Err("fail".into()),
+        Command::Resolve if spec == "string" => json!("just a string"),
+        Command::Resolve => json!({"method":"resolve","spec":spec,"conf":info}),
+        Command::Manifest => {
+            json!({"method":"manifest","spec":spec,"conf":info,"_resolved":"manifest resolved","_integrity":"manifest integrity","_from":"manifest from"})
+        }
+        Command::Packument => json!({"method":"packument","spec":spec,"conf":info}),
+        Command::Tarball(Some(file)) => {
+            json!({"method":"tarball","spec":spec,"file":file,"conf":info})
+        }
+        Command::Tarball(None) => return Ok(None),
+        Command::Extract(dest) => {
+            json!({"method":"extract","spec":spec,"dest":dest,"conf":info})
+        }
+    };
+    Ok(Some(value))
+}
+
 fn mock(args: &[&str]) -> Result<Option<Value>, String> {
     let conf = options(args);
     run(&conf, false, |cmd, spec| {
         let mut info = conf.clone();
         info.as_object_mut().unwrap().shift_remove("_");
-        let value = match cmd {
-            Command::Resolve if spec == "fail" => return Err("fail".into()),
-            Command::Resolve if spec == "string" => json!("just a string"),
-            Command::Resolve => json!({"method":"resolve","spec":spec,"conf":info}),
-            Command::Manifest => {
-                json!({"method":"manifest","spec":spec,"conf":info,"_resolved":"manifest resolved","_integrity":"manifest integrity","_from":"manifest from"})
-            }
-            Command::Packument => json!({"method":"packument","spec":spec,"conf":info}),
-            Command::Tarball(Some(file)) => {
-                json!({"method":"tarball","spec":spec,"file":file,"conf":info})
-            }
-            Command::Tarball(None) => return Ok(None),
-            Command::Extract(dest) => {
-                json!({"method":"extract","spec":spec,"dest":dest,"conf":info})
-            }
-        };
-        Ok(Some(value))
+        response(&info, cmd, spec)
     })
 }
+
+// npm/pacote v22.0.1 test/bin.js:115. The independent TAP snapshots in
+// tap-snapshots/test/bin.js.test.cjs are represented as JSON. Errors
+// carry their message, and the fixture uses npm's {HOME} substitution.
+#[test]
+fn main_output_snapshots() {
+    let raw = include_str!("fixtures/pacote-main.json")
+        .replace("{VERSION}", env!("CARGO_PKG_VERSION"));
+    let fixtures: Value = serde_json::from_str(&raw).unwrap();
+    let cases = fixtures.as_object().unwrap();
+    assert_eq!(cases.len(), 12);
+    for (name, expected) in cases {
+        let args = name.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let result = modpkg_pacote::bin::main(&args, "{HOME}", false, response);
+        let log: Vec<_> = result.stdout.into_iter().map(|value| [value]).collect();
+        let errors: Vec<_> = result.stderr.into_iter().map(|message| [message]).collect();
+        let exit: Vec<_> = result.exit_code.into_iter().collect();
+        assert_eq!(
+            json!({"loglog":log,"errorlog":errors,"exitlog":exit}),
+            *expected,
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn help() {
     for flag in ["--help", "-h"] {

@@ -915,7 +915,7 @@ impl Arborist {
             if inert.contains(&loc) || self.outside_selection(&loc) {
                 continue;
             }
-            tree.load_bundle(&loc, &mut extract, false)?;
+            tree.load_bundle(&loc, &mut extract, false, None)?;
         }
         self.validate_graph(tree, true)?;
         if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
@@ -1471,20 +1471,35 @@ impl Arborist {
                         crate::diff::retain_payload(&self.path, location, &dest, &pkg)
                             .map_err(io_error)?;
                     }
-                    let nested = super::bundles::children(&dest, location)?;
-                    if super::bundles::names(&pkg)? != super::bundles::names(&node.package)?
-                        || nested.iter().any(|name| {
-                            let key = format!("{location}/node_modules/{name}");
-                            !tree
-                                .inventory
-                                .get(&key)
-                                .is_some_and(|child| tree.is_archive_member(child))
-                        })
-                    {
-                        return Err(Error::new(
-                            "ENOTSUP",
-                            format!("Unexpected node_modules at {location}"),
-                        ));
+                    let declared = super::bundles::names(&node.package)?;
+                    let unexpected = || {
+                        Error::new("ENOTSUP", format!("Unexpected node_modules at {location}"))
+                    };
+                    if super::bundles::names(&pkg)? != declared {
+                        return Err(unexpected());
+                    }
+                    // Only discard carrier copies in private staging. A
+                    // separately pinned direct child will be extracted at
+                    // the next depth, before any build queues are created.
+                    for name in super::bundles::children(&dest, location)? {
+                        let key = format!("{location}/node_modules/{name}");
+                        let child = tree.inventory.get(&key).ok_or_else(unexpected)?;
+                        if tree.is_archive_member(child) {
+                            continue;
+                        }
+                        let independent = !declared.is_empty()
+                            && !node.bundles(&name)
+                            && child.target.is_none()
+                            && child.package["integrity"].is_string()
+                            && node.edges_out.get(&name).is_some_and(|edge| {
+                                edge.prod() && edge.to.as_deref() == Some(key.as_str())
+                            })
+                            && !tree.registry_package_names(child).is_empty();
+                        if !independent {
+                            return Err(unexpected());
+                        }
+                        fs::remove_dir_all(dest.join("node_modules").join(name))
+                            .map_err(io_error)?;
                     }
                     staged.push(super::rebuild::Task {
                         location: location.to_owned(),

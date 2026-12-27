@@ -1,0 +1,37 @@
+{
+  "dist-tags": {
+    "latest": "1.1.1"
+  },
+  "name": "abbrev",
+  "versions": {
+    "1.1.1": {
+      "_from": "https://registry.npmjs.org/abbrev.tgz",
+      "_id": "abbrev@1.1.1",
+      "_integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+      "_resolved": "http://localhost:{PORT}/abbrev.tgz",
+      "author": "Isaac Z. Schlueter <i@izs.me>",
+      "description": "Like ruby's abbrev module, but in js",
+      "devDependencies": {
+        "tap": "^10.1"
+      },
+      "dist": {
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        "tarball": "file:http://localhost:{PORT}/abbrev.tgz"
+      },
+      "files": [
+        "abbrev.js"
+      ],
+      "license": "ISC",
+      "main": "abbrev.js",
+      "name": "abbrev",
+      "repository": "http://github.com/isaacs/abbrev-js",
+      "scripts": {
+        "postpublish": "git push origin --all; git push origin --tags",
+        "postversion": "npm publish",
+        "preversion": "npm test",
+        "test": "tap test.js --100"
+      },
+      "version": "1.1.1"
+    }
+  }
+}

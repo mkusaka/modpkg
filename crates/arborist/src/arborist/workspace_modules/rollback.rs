@@ -654,7 +654,8 @@ impl super::Publication for DeniedRecovery {
         if self.remove && source.join("dep").is_symlink() && owner.ends_with("stage") {
             return Err(denied("cannot remove link"));
         }
-        if !self.remove && source == backup(owner) && (owner.ends_with("a") || owner.ends_with("b")) {
+        if !self.remove && source == backup(owner) && (owner.ends_with("a") || owner.ends_with("b"))
+        {
             return Err(denied("cannot restore"));
         }
         super::rename_directory(source, target)
@@ -670,8 +671,7 @@ fn strict_rollback_fails_to_remove_a_new_link() {
     fs::create_dir(root.join("dep")).unwrap();
     symlink(&root.join("dep"), &stage.join("node_modules/dep"));
     let mut ops = DeniedRecovery { remove: true };
-    let err = super::publish_with(&root, &stage, &BTreeSet::new(), rejected, &mut ops)
-        .unwrap_err();
+    let err = super::publish_with(&root, &stage, &BTreeSet::new(), rejected, &mut ops).unwrap_err();
     assert_eq!(err.code, "EREIFYROLLBACK");
     let detail = err.rollback.as_ref().unwrap();
     assert_eq!(detail.cause.code, "ESTRICTALLOWSCRIPTS");

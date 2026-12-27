@@ -1,7 +1,8 @@
 // Partial projections of npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js
 // :204 and :725 (ISC). Use checkout 7acc37758c66bd6c7fb04d80e21b61c2e886a71a.
 // node tools/ideal-tap-fixtures.cjs /path/to/npm-cli > crates/arborist/tests/fixtures/ideal-tap.json
-// Only the peer conflict and the independent update branches are included.
+// Include shared, multilevel and locked branches. Skip transitive branches
+// with unprojected hoisting competitors, plus tap's bundled ink descendants.
 // Do not derive registry candidates from expected placements or vice versa.
 'use strict'
 const fs = require('node:fs')
@@ -32,6 +33,25 @@ const versions = {
   treport: ['1.0.2'],
   'flow-remove-types': ['2.114.0', '2.136.0'],
   'flow-parser': ['0.114.0', '0.136.0'],
+}
+// Candidate pairs come from the previous lock and the registry's latest
+// tag, even when the latter is outside the dependency's requested range.
+const flowLock = json('tap-and-flow/package-lock.json')
+const branches = [
+  'async-hook-domain', 'balanced-match', 'bind-obj-methods', 'brace-expansion',
+  'browser-process-hrtime', 'buffer-from', 'color-support', 'concat-map',
+  'diff', 'esm', 'findit', 'foreground-child',
+  'fs-exists-cached', 'fs.realpath', 'function-loop', 'glob',
+  'imurmurhash', 'inflight', 'inherits', 'is-typedarray',
+  'isexe', 'jackspeak', 'minimatch', 'node-modules-regexp',
+  'once', 'opener', 'own-or', 'own-or-env',
+  'path-is-absolute', 'pirates', 'rimraf', 'source-map-support',
+  'stack-utils', 'trivial-deferred', 'typedarray-to-buffer', 'vlq',
+  'which', 'wrappy', 'write-file-atomic', 'yapool',
+]
+for (const name of branches) {
+  const pack = json('registry-mocks/content/' + name + '.json')
+  versions[name] = [...new Set([flowLock.dependencies[name].version, pack['dist-tags'].latest])]
 }
 const registry = {}
 for (const [name, pins] of Object.entries(versions)) {
@@ -80,12 +100,46 @@ function project (name, titles, keep) {
     return node
   }
   const snapshots = titles.map(title => prune(expected(title)))
+  // Reject incomplete projections instead of silently losing a provider or
+  // keeping reverse edges originating in an excluded branch.
+  for (const root of snapshots) {
+    const nodes = new Map()
+    function visit (node) {
+      nodes.set(node.location, node)
+      for (const child of Object.values(node.children || {})) visit(child)
+    }
+    visit(root)
+    for (const node of nodes.values()) {
+      const source = node.location
+        ? metadata[node.name].versions[node.version]
+        : json(name + '/package.json')
+      const declared = {
+        ...source.dependencies, ...source.devDependencies, ...source.peerDependencies,
+      }
+      const edges = node.edgesOut || {}
+      if (Object.keys(declared).length !== Object.keys(edges).length) {
+        throw new Error('Incomplete declarations at ' + node.location)
+      }
+      for (const edge of Object.values(edges)) {
+        const provider = nodes.get(edge.to)
+        if (declared[edge.name] !== edge.spec ||
+            !provider?.edgesIn?.some(e => e.from === node.location && e.spec === edge.spec)) {
+          throw new Error('Missing provider of ' + edge.name + ' at ' + node.location)
+        }
+      }
+      for (const edge of node.edgesIn || []) {
+        if (nodes.get(edge.from)?.edgesOut?.[edge.name]?.to !== node.location) {
+          throw new Error('Unexpected consumer of ' + node.location + ' at ' + edge.from)
+        }
+      }
+    }
+  }
   return { root: json(name + '/package.json'), metadata, snapshots }
 }
 
 const collision = project('tap-react15-collision', [
   'tap vs react15 > build ideal tree with tap collision',
-], (_, name) => ['tap', 'react', 'ink', 'react-reconciler', 'treport'].includes(name))
+], (_, name) => Object.hasOwn(versions, name))
 const flow = project('tap-and-flow', [
   'update tap and flow > update everything',
   'update tap and flow > update ink',
@@ -93,7 +147,7 @@ const flow = project('tap-and-flow', [
   if (parent === 'tap' && ['ink', 'react-reconciler'].includes(name)) return false
   return name !== 'treport' && Object.hasOwn(versions, name)
 })
-flow.lock = json('tap-and-flow/package-lock.json')
+flow.lock = flowLock
 for (const [name, pkg] of Object.entries(flow.lock.dependencies)) {
   if (!flow.metadata[name]) {
     delete flow.lock.dependencies[name]

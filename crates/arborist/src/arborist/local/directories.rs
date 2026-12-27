@@ -47,8 +47,7 @@ impl Directories {
             || edge.override_key.is_some()
             || edge.workspace()
             || !root.edges_out.values().any(|member| {
-                member.workspace()
-                    && member.spec.strip_prefix("file:") == Some(edge.from.as_str())
+                member.workspace() && member.spec.strip_prefix("file:") == Some(edge.from.as_str())
             })
         {
             return None;

@@ -183,6 +183,7 @@ impl Tree {
         location: &str,
         extract: &mut impl FnMut(&Node, &Path) -> Result<(), Error>,
         global_archive: bool,
+        replacements: Option<&mut HashSet<String>>,
     ) -> Result<(), Error> {
         let node = &self.inventory.nodes[location];
         if names(&node.package)?.is_empty() {
@@ -231,8 +232,34 @@ impl Tree {
             &mut reached,
             global_archive,
         )?;
-        if let Some(extra) = extracted.into_iter().find(|loc| !reached.contains(loc)) {
-            return Err(invalid(extra));
+        // A carrier can include a copy of a direct dependency that is
+        // outside its declared bundle closure. Discard its metadata and
+        // reserve the same slot for a fresh registry resolution. Frozen
+        // loads cannot invent additional requests.
+        let mut changed = false;
+        let mut replacements = replacements;
+        for extra in extracted.into_iter().filter(|loc| !reached.contains(loc)) {
+            let Some(slots) = &mut replacements else {
+                return Err(invalid(extra));
+            };
+            let child = &self.inventory.nodes[&extra];
+            let owner = &self.inventory.nodes[location];
+            if extra != format!("{location}/node_modules/{}", child.name)
+                || !owner
+                    .edges_out
+                    .get(&child.name)
+                    .is_some_and(|edge| edge.prod())
+                || owner.bundles(&child.name)
+                || child.package_name() != child.name
+            {
+                return Err(invalid(extra));
+            }
+            self.inventory.delete(&extra);
+            slots.insert(extra);
+            changed = true;
+        }
+        if changed {
+            self.resolve_edges();
         }
         Ok(())
     }

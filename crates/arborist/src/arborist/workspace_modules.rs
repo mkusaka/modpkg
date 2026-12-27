@@ -334,7 +334,8 @@ impl Swap {
             // staging location. Never move files into a changed destination.
             self.validate_stage_parent()?;
             vacant(&self.source)?;
-            ops.rename(&self.current, &self.source).map_err(recovery_error)?;
+            ops.rename(&self.current, &self.source)
+                .map_err(recovery_error)?;
         }
         Ok(())
     }

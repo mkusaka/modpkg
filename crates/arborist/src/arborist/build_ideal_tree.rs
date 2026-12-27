@@ -348,6 +348,7 @@ impl Arborist {
         let mut deferred_peers = VecDeque::new();
         let mut failures = Vec::<(Edge, Error)>::new();
         let mut repaired = HashSet::new();
+        let mut replacements = HashSet::new();
         let mut visited = HashSet::new();
         let mut updated = Vec::new();
         drop(init);
@@ -374,7 +375,7 @@ impl Arborist {
                     && (tree.incomplete_bundle(source, true)?
                         || self.linked && tree.implicit_bundle(source)?)
                 {
-                    tree.load_bundle(&from, extract, false)?;
+                    tree.load_bundle(&from, extract, false, Some(&mut replacements))?;
                     requests = crate::place_dep::Requests::default();
                     mutated = true;
                 }
@@ -625,6 +626,13 @@ impl Arborist {
                     visited.retain(|(loc, _, _)| tree.inventory.get(loc).is_some());
                     requests = crate::place_dep::Requests::default();
                 }
+                let strategy = if !replacements.is_empty()
+                    && replacements.contains(&crate::can_place_dep::child_location(&from, &name))
+                {
+                    crate::InstallStrategy::Nested
+                } else {
+                    self.install_strategy
+                };
                 let placement = tree.place_dep_request(
                     &edge,
                     &dep,
@@ -637,7 +645,7 @@ impl Arborist {
                     },
                     &mut requests,
                     &constraints,
-                    self.install_strategy,
+                    strategy,
                 );
                 let mut placed = placement.inspect_err(|error| {
                     if error.code == "ERESOLVE" {
@@ -670,7 +678,12 @@ impl Arborist {
                 mutated = true;
                 if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
                     if let Some(extract) = &mut extract {
-                        tree.load_bundle(&placed, extract, global_archive)?;
+                        tree.load_bundle(
+                            &placed,
+                            extract,
+                            global_archive,
+                            Some(&mut replacements),
+                        )?;
                         requests = crate::place_dep::Requests::default();
                     }
                 }

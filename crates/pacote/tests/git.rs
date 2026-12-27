@@ -877,7 +877,7 @@ mod local_packages {
     fn origins() -> modpkg_hosted_git_info::HostRegistry {
         use modpkg_hosted_git_info::{Host, HostRegistry};
         let mut registry = HostRegistry::default();
-        for provider in ["localhost", "localhostssh"] {
+        for provider in ["localhost", "localhostssh", "localhosthttps"] {
             registry.add_host(Host {
                 provider,
                 domain: provider,
@@ -1115,6 +1115,50 @@ mod local_packages {
         let out = tempfile::tempdir().unwrap();
         let result = source.extract(out.path()).unwrap();
         assert_eq!(result["resolved"], format!("{url}#{sha}"));
+        let bytes = fs::read(out.path().join("package.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"name":"repo", "version":"1.0.0"})
+        );
+    }
+
+    // npm/pacote test/git.js:592. Only the mock provider determines the
+    // transport. No credentials, live endpoint or SSH process is involved.
+    #[test]
+    fn failed_primary_extraction_never_uses_the_alternate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("no-repo-here");
+        let url = url::Url::from_file_path(&missing).unwrap().to_string();
+        let registry = origins();
+        let cfg = Config::default();
+        let shortcut = "localhosthttps:no-repo-here/x";
+        let mut source = GitFetcher::from_hosted_targets(
+            &cfg,
+            &registry,
+            shortcut,
+            |host| {
+                assert_eq!(host.render("shortcut", true, true), shortcut);
+                Ok(Some(url.clone()))
+            },
+            |_| panic!("a failing primary must not change transport"),
+        )
+        .unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let error = source.extract(dest.path()).unwrap_err();
+        assert_eq!(error, "EGIT: An unknown git error occurred");
+        assert!(source.resolved_sha().is_none());
+        assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 0);
+
+        // Inspect the same local ls-remote failure at the git boundary.
+        // The public pacote error deliberately omits command arguments.
+        let failure = modpkg_git::revs(&url, true).unwrap_err();
+        let details = failure
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<modpkg_git::GitFailure>()
+            .unwrap();
+        assert_eq!(details.args[0], "--no-replace-objects");
+        assert!(details.args.ends_with(&["ls-remote".into(), "--".into(), url.into()]));
     }
 
     #[test]
@@ -1518,7 +1562,10 @@ mod preparation_cycles {
     ) -> io::Result<Value> {
         let helper = parent.parent().unwrap().join("installer.sh");
         let mut child = Command::new("/bin/sh");
-        child.env_clear().env("npm_config_global", "true").arg(&helper);
+        child
+            .env_clear()
+            .env("npm_config_global", "true")
+            .arg(&helper);
         ctx.configure_install(&mut child, cwd);
         let output = child.output()?;
         assert!(output.status.success(), "{output:?}");
@@ -1634,7 +1681,10 @@ mod preparation_cycles {
             #[cfg(unix)]
             {
                 assert_eq!(argv[0], "/bin/sh");
-                assert_eq!(argv[1], json!(parent.parent().unwrap().join("installer.sh")));
+                assert_eq!(
+                    argv[1],
+                    json!(parent.parent().unwrap().join("installer.sh"))
+                );
                 assert_eq!(argv[2], "install");
             }
             #[cfg(not(unix))]

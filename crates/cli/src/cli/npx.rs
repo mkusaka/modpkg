@@ -199,6 +199,33 @@ pub fn normalize(args: &[String]) -> Invocation {
     Invocation { argv, warnings }
 }
 
+// npm and npx deliberately assign different meanings to -p and -n.
+fn npm_shorthand(key: &str) -> &'static [&'static str] {
+    match key {
+        "p" => &["--parseable"],
+        "n" => &["--no-yes"],
+        _ => shorthand(key),
+    }
+}
+
+/// Determine which words are option values without expanding or executing
+/// the command line. Shell completion only needs the remaining positionals.
+pub fn completion_takes_value(flag: &str) -> bool {
+    let key = flag.trim_start_matches('-');
+    if key.contains('=') || key.starts_with("no-") {
+        return false;
+    }
+    let expanded = npm_shorthand(key);
+    let key = match expanded {
+        [] => key,
+        [only] => only.trim_start_matches('-'),
+        _ => return false,
+    };
+    !key.starts_with("no-")
+        && !SWITCHES.contains(&key)
+        && modpkg_config::Config::definition_names().any(|name| name == key)
+}
+
 /// Render the npm flag table using the same expansions as the npx adapter.
 /// In npm itself, -p and -n keep their normal config meanings.
 pub fn shorthands() -> String {
@@ -245,11 +272,7 @@ pub fn shorthands() -> String {
         "iwr",
         "ws",
     ] {
-        let expansion = match key {
-            "p" => "--parseable".to_owned(),
-            "n" => "--no-yes".to_owned(),
-            _ => shorthand(key).join(" "),
-        };
+        let expansion = npm_shorthand(key).join(" ");
         let dash = if key.len() == 1 { "-" } else { "--" };
         rows.push((expansion, format!("{dash}{key}")));
     }

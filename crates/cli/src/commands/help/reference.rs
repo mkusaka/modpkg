@@ -136,7 +136,10 @@ pub(super) fn subcommand_usage(name: &str, action: &str) -> Result<String, Strin
                 _ => "",
             };
             let marker = if required { suffix } else { "" };
-            labels.push((format!("  --{key}\n"), format!("  --{key}{alias}{marker}\n")));
+            labels.push((
+                format!("  --{key}\n"),
+                format!("  --{key}{alias}{marker}\n"),
+            ));
         }
         keys.push(key);
     }

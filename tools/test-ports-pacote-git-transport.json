@@ -1,0 +1,5 @@
+[
+  ["pacote","test/git.js",206,"spawn daemon","tests/git_daemon.rs::spawn_daemon"],
+  ["pacote","test/git.js",592,"fail, but do not fall through to sshurl","tests/git.rs::failed_primary_extraction_never_uses_the_alternate"],
+  ["pacote","test/git.js",713,"fall back to ssh url if https url fails or is missing","tests/git.rs::explicit_secondary_when_primary_is_missing"]
+]

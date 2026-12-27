@@ -72,6 +72,7 @@ pub struct RemoteFetcher<'a> {
     spec: &'a PackageSpec,
     metadata: Option<Value>,
     pin: Option<String>,
+    mirror: Option<String>,
     headers: &'a [(&'a str, &'a str)],
 }
 
@@ -82,6 +83,7 @@ impl<'a> RemoteFetcher<'a> {
             spec,
             metadata: None,
             pin: None,
+            mirror: None,
             headers: &[],
         }
     }
@@ -103,10 +105,46 @@ impl<'a> RemoteFetcher<'a> {
         self
     }
 
+    /// Fetch a pinned public npm tarball through a caller-selected registry.
+    /// This is an explicit operation: ordinary direct URLs never change
+    /// origin, and no .npmrc or inherited environment can select the mirror.
+    pub fn with_registry_mirror(mut self, pin: &str) -> Result<Self, String> {
+        let denied = "EALLOWREMOTE: expected a pinned npm tarball and explicit registry";
+        let config = self.config;
+        let original = self.spec.fetch_spec.as_deref().ok_or(denied)?;
+        if self.spec.kind != Kind::Remote
+            || !modpkg_npm_registry_fetch::in_registry("https://registry.npmjs.org/", original)
+            || config.source("registry") != Some(modpkg_config::Source::Cli)
+            || config.interpolated("registry")
+        {
+            return Err(denied.into());
+        }
+        allowed(config, original).map_err(|e| e.to_string())?;
+        Integrity::parse(pin).map_err(|e| e.to_string())?;
+        let registry = config.get("registry").ok_or(denied)?;
+        let mode = config.get("replace-registry-host").unwrap_or("npmjs");
+        let target = registry_resolved(original, registry, mode).ok_or(denied)?;
+        if !modpkg_npm_registry_fetch::in_registry(registry, &target) {
+            return Err(denied.into());
+        }
+        allowed(config, &target).map_err(|e| e.to_string())?;
+        self.mirror = Some(target);
+        Ok(self.with_integrity(pin))
+    }
+
     pub fn manifest(&mut self) -> Result<&Value, String> {
         if self.metadata.is_none() {
-            let mut doc =
-                manifest_with_pin(self.config, self.spec, self.pin.as_deref(), self.headers)?;
+            let mirrored = self.mirror.as_ref().map(|target| {
+                let mut request = self.spec.clone();
+                request.fetch_spec = Some(target.clone());
+                request
+            });
+            let mut doc = manifest_with_pin(
+                self.config,
+                mirrored.as_ref().unwrap_or(self.spec),
+                self.pin.as_deref(),
+                self.headers,
+            )?;
             doc["_id"] = format!(
                 "{}@{}",
                 doc["name"].as_str().unwrap(),

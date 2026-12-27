@@ -1,0 +1,128 @@
+{
+  "--help": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "Pacote - The JavaScript Package Handler, v{VERSION}\n\nUsage:\n\n  pacote resolve <spec>\n    Resolve a specifier and output the fully resolved target\n    Returns integrity and from if '--long' flag is set.\n\n  pacote manifest <spec>\n    Fetch a manifest and print to stdout\n\n  pacote packument <spec>\n    Fetch a full packument and print to stdout\n\n  pacote tarball <spec> [<filename>]\n    Fetch a package tarball and save to <filename>\n    If <filename> is missing or '-', the tarball will be streamed to stdout.\n\n  pacote extract <spec> <folder>\n    Extract a package to the destination folder.\n\nConfiguration values all match the names of configs passed to npm, or\noptions passed to Pacote.  Additional flags for this executable:\n\n  --long     Print an object from 'resolve', including integrity and spec.\n  --json     Print result objects as JSON rather than node's default.\n             (This is the default if stdout is not a TTY.)\n  --help -h  Print this helpful text.\n\nFor example '--cache=/path/to/folder' will use that folder as the cache.\n"
+      ]
+    ]
+  },
+  "resolve foo@bar": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "{\n  \"method\": \"resolve\",\n  \"spec\": \"foo@bar\",\n  \"conf\": {\n    \"_\": [\n      \"resolve\",\n      \"foo@bar\"\n    ],\n    \"cache\": \"{HOME}/.npm/_cacache\"\n  }\n}"
+      ]
+    ]
+  },
+  "resolve foo@bar --long": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "{\n  \"resolved\": \"manifest resolved\",\n  \"integrity\": \"manifest integrity\",\n  \"from\": \"manifest from\"\n}"
+      ]
+    ]
+  },
+  "resolve string": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "just a string"
+      ]
+    ]
+  },
+  "resolve string --json": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "\"just a string\""
+      ]
+    ]
+  },
+  "manifest bar@foo": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "{\n  \"method\": \"manifest\",\n  \"spec\": \"bar@foo\",\n  \"conf\": {\n    \"_\": [\n      \"manifest\",\n      \"bar@foo\"\n    ],\n    \"cache\": \"{HOME}/.npm/_cacache\"\n  },\n  \"_resolved\": \"manifest resolved\",\n  \"_integrity\": \"manifest integrity\",\n  \"_from\": \"manifest from\"\n}"
+      ]
+    ]
+  },
+  "packument paku@mint": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "{\n  \"method\": \"packument\",\n  \"spec\": \"paku@mint\",\n  \"conf\": {\n    \"_\": [\n      \"packument\",\n      \"paku@mint\"\n    ],\n    \"cache\": \"{HOME}/.npm/_cacache\"\n  }\n}"
+      ]
+    ]
+  },
+  "tarball tar@ball file.tgz": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "{\n  \"method\": \"tarball\",\n  \"spec\": \"tar@ball\",\n  \"file\": \"file.tgz\",\n  \"conf\": {\n    \"_\": [\n      \"tarball\",\n      \"tar@ball\",\n      \"file.tgz\"\n    ],\n    \"cache\": \"{HOME}/.npm/_cacache\"\n  }\n}"
+      ]
+    ]
+  },
+  "extract npm@latest-6 folder --no-json": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        {
+          "conf": {
+            "_": [
+              "extract",
+              "npm@latest-6",
+              "folder"
+            ],
+            "cache": "{HOME}/.npm/_cacache",
+            "json": false
+          },
+          "dest": "folder",
+          "method": "extract",
+          "spec": "npm@latest-6"
+        }
+      ]
+    ]
+  },
+  "extract npm@latest-6 folder --json": {
+    "errorlog": [],
+    "exitlog": [],
+    "loglog": [
+      [
+        "{\n  \"method\": \"extract\",\n  \"spec\": \"npm@latest-6\",\n  \"dest\": \"folder\",\n  \"conf\": {\n    \"_\": [\n      \"extract\",\n      \"npm@latest-6\",\n      \"folder\"\n    ],\n    \"cache\": \"{HOME}/.npm/_cacache\",\n    \"json\": true\n  }\n}"
+      ]
+    ]
+  },
+  "blerg glorb glork": {
+    "errorlog": [
+      [
+        "bad command: blerg"
+      ],
+      [
+        "Pacote - The JavaScript Package Handler, v{VERSION}\n\nUsage:\n\n  pacote resolve <spec>\n    Resolve a specifier and output the fully resolved target\n    Returns integrity and from if '--long' flag is set.\n\n  pacote manifest <spec>\n    Fetch a manifest and print to stdout\n\n  pacote packument <spec>\n    Fetch a full packument and print to stdout\n\n  pacote tarball <spec> [<filename>]\n    Fetch a package tarball and save to <filename>\n    If <filename> is missing or '-', the tarball will be streamed to stdout.\n\n  pacote extract <spec> <folder>\n    Extract a package to the destination folder.\n\nConfiguration values all match the names of configs passed to npm, or\noptions passed to Pacote.  Additional flags for this executable:\n\n  --long     Print an object from 'resolve', including integrity and spec.\n  --json     Print result objects as JSON rather than node's default.\n             (This is the default if stdout is not a TTY.)\n  --help -h  Print this helpful text.\n\nFor example '--cache=/path/to/folder' will use that folder as the cache.\n"
+      ]
+    ],
+    "exitlog": [],
+    "loglog": []
+  },
+  "resolve fail": {
+    "errorlog": [
+      [
+        "fail"
+      ]
+    ],
+    "exitlog": [
+      1
+    ],
+    "loglog": []
+  }
+}

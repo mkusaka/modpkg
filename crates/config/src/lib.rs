@@ -1,7 +1,7 @@
 //! Rust port of @npmcli/config. The caller provides a resolved project root.
 mod auth_repair;
 mod basic_auth;
-pub use basic_auth::BasicCredentials;
+pub use basic_auth::{BasicCredentials, RegistryCredentials};
 pub mod definition;
 mod definitions;
 mod diagnostics;

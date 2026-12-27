@@ -131,7 +131,10 @@ fn detach_and_restore_nested_targets() {
     assert_eq!(tree.links_in("link-target").len(), 1);
     let child = tree.link(THIRD).unwrap().target();
     assert_eq!(child.location, "link-target/packages/link3");
-    assert_eq!(tree.fs_parent_of(&child.location).unwrap().location, packages);
+    assert_eq!(
+        tree.fs_parent_of(&child.location).unwrap().location,
+        packages
+    );
 
     let mut link = tree.set_link_target(LINK, None).unwrap().unwrap();
     assert!(tree.inventory.get(LINK).is_none());
