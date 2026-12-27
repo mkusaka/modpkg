@@ -194,6 +194,12 @@ impl NpmExtension {
             ..Default::default()
         })
     }
+    pub(crate) fn check_root(&self, path: &Path) -> Result<(), Error> {
+        if self.file.is_some() && self.root != path {
+            return Err(path_error("extension belongs to a different project"));
+        }
+        Ok(())
+    }
     pub fn source(&self) -> Option<&Source> {
         self.file.as_ref()
     }
@@ -298,7 +304,11 @@ impl crate::Arborist {
     ) -> Result<(crate::Tree, Value), Error> {
         let mut changed = HashMap::new();
         if extension.source().is_some()
-            && self.path.canonicalize().map_err(|e| path_error(e.to_string()))? != extension.root
+            && self
+                .path
+                .canonicalize()
+                .map_err(|e| path_error(e.to_string()))?
+                != extension.root
         {
             return Err(path_error("extension belongs to a different project"));
         }
@@ -312,7 +322,10 @@ impl crate::Arborist {
                 original["name"].as_str().unwrap_or_default().to_owned(),
                 original["version"].as_str().unwrap_or_default().to_owned(),
             );
-            changed.entry(key).or_insert_with(Vec::new).push((original, change));
+            changed
+                .entry(key)
+                .or_insert_with(Vec::new)
+                .push((original, change));
             Ok(result)
         })?;
         let mut lock = self.lockfile_for_install(&tree, None, false)?;
@@ -325,7 +338,10 @@ impl crate::Arborist {
                 if node.is_top() || node.target.is_some() || node.package["inBundle"] == true {
                     continue;
                 }
-                let key = (node.package_name().to_owned(), node.version.clone().unwrap_or_default());
+                let key = (
+                    node.package_name().to_owned(),
+                    node.version.clone().unwrap_or_default(),
+                );
                 if let Some(entry) = changed.get(&key).and_then(|entries| {
                     entries.iter().find(|(original, _)| {
                         original["resolved"] == node.package["resolved"]
@@ -338,7 +354,14 @@ impl crate::Arborist {
             run.annotate(&mut lock, true);
             self.extension_run = Some(Box::new(run));
         }
-        let tree = self.reify_tree(tree, options, extract)?;
+        let mut tree = self.reify_tree(tree, options, extract)?;
+        if let Some(run) = self.extension_run {
+            for (loc, (_, change)) in run.changes {
+                if let Some(node) = tree.inventory.nodes.get_mut(&loc) {
+                    node.package["npmExtensionApplied"] = change.applied;
+                }
+            }
+        }
         Ok((tree, lock))
     }
 }

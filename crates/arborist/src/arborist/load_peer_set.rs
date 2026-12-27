@@ -492,6 +492,46 @@ impl crate::Arborist {
     }
 }
 
+// A provider may have already placed its plugin before a later peer
+// narrows the provider range. The old plugin's back edge disappears with
+// its only parent. Never retire a shared, nested, linked or locked branch.
+fn private_plugin(tree: &Tree, old: &Node, new: &Node) -> Option<String> {
+    if tree.original.is_some() || old.edges_out.len() != 1 || new.edges_out.len() != 1 {
+        return None;
+    }
+    let child = old.edges_out.values().next()?;
+    let replacement = new.edges_out.get(&child.name)?;
+    let location = child.to.as_deref()?;
+    let plugin = tree.inventory.get(location)?;
+    if child.kind != crate::EdgeType::Prod
+        || replacement.kind != crate::EdgeType::Prod
+        || !tree.edge_valid(child)
+        || Range::parse(&replacement.spec).is_err()
+        || plugin.dep_valid(&replacement.spec)
+        || location.contains("/node_modules/")
+        || plugin.target.is_some()
+        || plugin.name != plugin.package_name()
+        || plugin.package["resolved"].as_str().is_some_and(|url| {
+            !url.starts_with("https://") && !url.starts_with("http://")
+        })
+        || plugin.package["inBundle"] == true
+        || plugin.edges_in.len() != 1
+        || plugin.edges_in[0].0 != old.location
+        || plugin.edges_out.len() != 1
+        || tree.inventory.iter().any(|(k, _)| {
+            k.strip_prefix(location)
+                .is_some_and(|s| s.starts_with("/node_modules/"))
+        })
+    {
+        return None;
+    }
+    let back = plugin.edges_out.get(&old.name)?;
+    (back.kind == crate::EdgeType::Peer
+        && back.to.as_deref() == Some(old.location.as_str())
+        && tree.edge_valid(back))
+    .then(|| location.to_owned())
+}
+
 impl PeerSet {
     // #3933: a child can narrow peers that its parent already requested.
     // Consider the candidate versions together: replacing one at a time
@@ -503,6 +543,7 @@ impl PeerSet {
         from: &str,
         dep: &Node,
         strict: bool,
+        pending: &mut super::deps_queue::DepsQueue,
     ) -> Result<bool, Error> {
         if from.is_empty()
             || dep.edges_out.is_empty()
@@ -547,9 +588,13 @@ impl PeerSet {
             return Ok(false);
         }
         let mut warnings = Vec::new();
+        let mut retire = None;
         for (loc, new) in &replacements {
             let old = &tree.inventory.nodes[loc];
-            if old.edges_out.values().any(|e| !e.peer())
+            if replacements.len() == 1 {
+                retire = private_plugin(tree, old, new);
+            }
+            if retire.is_none() && old.edges_out.values().any(|e| !e.peer())
                 || tree.inventory.iter().any(|(k, _)| {
                     k.strip_prefix(loc)
                         .is_some_and(|s| s.starts_with("/node_modules/"))
@@ -558,6 +603,9 @@ impl PeerSet {
                 return Ok(false);
             }
             for (from, name) in &old.edges_in {
+                if retire.as_ref() == Some(from) {
+                    continue;
+                }
                 let request = &tree.inventory.nodes[from].edges_out[name];
                 if new.dep_valid(&request.spec) {
                     continue;
@@ -568,6 +616,9 @@ impl PeerSet {
                     return Ok(false);
                 }
                 warnings.push(request.clone());
+            }
+            if retire.is_some() {
+                continue;
             }
             for request in new.edges_out.values() {
                 let key = crate::can_place_dep::child_location("", &request.name);
@@ -581,7 +632,13 @@ impl PeerSet {
                 }
             }
         }
+        if let Some(location) = retire {
+            tree.inventory.delete(&location);
+        }
         for node in replacements.into_values() {
+            if node.edges_out.values().any(|edge| !edge.peer()) {
+                pending.push(node.location.clone());
+            }
             tree.inventory.add(node);
         }
         tree.peer_replacements.extend(warnings);

@@ -316,6 +316,10 @@ impl Arborist {
         let mut requests = crate::place_dep::Requests::default();
         let mut pending = super::deps_queue::DepsQueue::default();
         pending.push(String::new());
+        // A filtered install resolves the requested workspace closure first.
+        // Other members still populate the public lock, but must not take
+        // a hoisted slot merely because their path sorts first.
+        let mut deferred_members = super::deps_queue::DepsQueue::default();
         // Place each new peer group before processing unrelated branches.
         // Otherwise two competing consumers can both be hoisted while their
         // incompatible providers are still waiting on the ordinary queue.
@@ -328,6 +332,7 @@ impl Arborist {
             .pop_front()
             .map(|loc| (loc, true))
             .or_else(|| pending.pop().map(|loc| (loc, false)))
+            .or_else(|| deferred_members.pop().map(|loc| (loc, false)))
         {
             let Some(source) = tree.inventory.get(&from) else {
                 continue;
@@ -410,7 +415,14 @@ impl Arborist {
                 if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_installable(&edge) {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
-                        pending.push(next);
+                        if edge.kind == crate::EdgeType::Workspace
+                            && !self.overlays.is_empty()
+                            && !self.overlays.contains_key(&next)
+                        {
+                            deferred_members.push(next);
+                        } else {
+                            pending.push(next);
+                        }
                     }
                     continue;
                 }
@@ -543,7 +555,13 @@ impl Arborist {
                 }
                 let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
                 if self.install_strategy == crate::InstallStrategy::Hoisted
-                    && peers.refine_group(&mut tree, &from, &dep, self.strict_peer_deps)?
+                    && peers.refine_group(
+                        &mut tree,
+                        &from,
+                        &dep,
+                        self.strict_peer_deps,
+                        &mut pending,
+                    )?
                 {
                     requests = crate::place_dep::Requests::default();
                 }

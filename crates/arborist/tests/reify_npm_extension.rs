@@ -19,6 +19,18 @@ fn source(format: &str) -> String {
     }
 }
 
+fn trusted(root: &Path) -> Result<NpmExtension, Error> {
+    let bin = if cfg!(windows) { "node.exe" } else { "node" };
+    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(bin))
+        .find(|p| p.is_file())
+        .unwrap();
+    let mut extension = NpmExtension::new(root, None)?;
+    extension.load_trusted(&node)?;
+    Ok(extension)
+}
+
 fn install(
     root: &Path,
     format: &str,
@@ -30,17 +42,12 @@ fn install(
     pkg["dependencies"] = json!({"foo":"1.0.0"});
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let file = root.join(format!(".npm-extension.{format}"));
-    fs::write(file, source(format)).unwrap();
+    if !file.exists() {
+        fs::write(file, source(format)).unwrap();
+    }
     let mut extension = NpmExtension::default();
     if !ignore {
-        let bin = if cfg!(windows) { "node.exe" } else { "node" };
-        let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(bin))
-            .find(|p| p.is_file())
-            .unwrap();
-        extension = NpmExtension::new(root, None)?;
-        extension.load_trusted(&node)?;
+        extension = trusted(root)?;
     }
     Arborist::new(root).reify_with_extension(
         pkg,
@@ -149,4 +156,47 @@ fn reject_changed_archive_before_publish() {
     let error = install(tmp.path(), "cjs", json!({}), false, true).unwrap_err();
     assert_eq!(error.code, "EINVALIDPACKAGEDATA");
     assert!(!tmp.path().join("node_modules/foo").exists());
+}
+
+#[test]
+fn explain_transformed_edges() {
+    for field in ["dependencies", "optionalDependencies"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path();
+        let code = source("cjs").replace("pkg.dependencies", &format!("pkg.{field}"));
+        fs::write(path.join(".npm-extension.cjs"), code).unwrap();
+        let (tree, _) = install(path, "cjs", json!({}), false, false).unwrap();
+        let foo = tree.inventory.get("node_modules/foo").unwrap();
+        let explanation = foo.explain_edge(&foo.edges_out["bar"], None, None);
+        assert_eq!(
+            explanation["npmExtension"],
+            json!({"extensionPoint":"transformManifest","field":field})
+        );
+    }
+}
+
+#[test]
+fn derive_only_transformed_provenance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    fs::write(path.join(".npm-extension.cjs"), source("cjs")).unwrap();
+    let pkg = json!({"name":"root","dependencies":{"foo":"^1.0.0","qux":"^1.0.0"}});
+    fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+    for name in ["foo", "qux"] {
+        let dir = path.join("node_modules").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({"name":name,"version":"1.0.0"});
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    }
+    let tree = Arborist::new(path)
+        .load_actual_with_extension(&mut trusted(path).unwrap())
+        .unwrap();
+    let foo = tree.inventory.get("node_modules/foo").unwrap();
+    assert_eq!(
+        foo.package["npmExtensionApplied"],
+        json!({"extensionPoint":"transformManifest","dependencies":["bar"]})
+    );
+    assert_eq!(foo.edges_out["bar"].spec, "^1.0.0");
+    let qux = tree.inventory.get("node_modules/qux").unwrap();
+    assert!(qux.package.get("npmExtensionApplied").is_none());
 }

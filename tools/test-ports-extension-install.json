@@ -9,6 +9,20 @@
   [
     "arborist",
     "test/arborist/reify-npm-extension.js",
+    90,
+    "explain annotates the transform-created edge",
+    "tests/reify_npm_extension.rs::explain_transformed_edges"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    99,
+    "explain annotates an edge created in a non-first field",
+    "tests/reify_npm_extension.rs::explain_transformed_edges"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
     119,
     "does not rewrite the installed dependency package.json",
     "tests/reify_npm_extension.rs::cjs_lock_and_manifest"
@@ -40,5 +54,12 @@
     173,
     "ignore-extension disables the transform and records no state",
     "tests/reify_npm_extension.rs::ignored_extension_has_no_provenance"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    228,
+    "loadActual re-derives provenance only for transformed installed deps",
+    "tests/reify_npm_extension.rs::derive_only_transformed_provenance"
   ]
 ]

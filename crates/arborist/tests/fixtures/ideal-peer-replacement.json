@@ -1,0 +1,85 @@
+{
+  "@pmmmwh/react-refresh-webpack-plugin": [
+    {
+      "name": "@pmmmwh/react-refresh-webpack-plugin",
+      "version": "0.4.3",
+      "resolved": "https://registry.npmjs.org/@pmmmwh/react-refresh-webpack-plugin/-/react-refresh-webpack-plugin-0.4.3.tgz",
+      "peerDependencies": {
+        "react-refresh": ">=0.8.3 <0.10.0",
+        "webpack": ">=4.43.0 <6.0.0",
+        "webpack-dev-server": "3.x"
+      },
+      "peerDependenciesMeta": {
+        "webpack-dev-server": {
+          "optional": true
+        }
+      }
+    }
+  ],
+  "webpack-dev-server": [
+    {
+      "name": "webpack-dev-server",
+      "version": "3.11.0",
+      "resolved": "https://registry.npmjs.org/webpack-dev-server/-/webpack-dev-server-3.11.0.tgz",
+      "dependencies": {
+        "webpack-dev-middleware": "^3.7.2"
+      },
+      "peerDependencies": {
+        "webpack": "^4.0.0 || ^5.0.0"
+      }
+    }
+  ],
+  "webpack-dev-middleware": [
+    {
+      "name": "webpack-dev-middleware",
+      "version": "3.7.2",
+      "resolved": "https://registry.npmjs.org/webpack-dev-middleware/-/webpack-dev-middleware-3.7.2.tgz",
+      "peerDependencies": {
+        "webpack": "^4.0.0"
+      }
+    }
+  ],
+  "webpack": [
+    {
+      "name": "webpack",
+      "version": "4.44.2",
+      "resolved": "https://registry.npmjs.org/webpack/-/webpack-4.44.2.tgz",
+      "dependencies": {
+        "terser-webpack-plugin": "^1.4.3"
+      }
+    },
+    {
+      "name": "webpack",
+      "version": "5.3.2",
+      "resolved": "https://registry.npmjs.org/webpack/-/webpack-5.3.2.tgz",
+      "dependencies": {
+        "terser-webpack-plugin": "^5.0.3"
+      }
+    }
+  ],
+  "terser-webpack-plugin": [
+    {
+      "name": "terser-webpack-plugin",
+      "version": "1.4.5",
+      "resolved": "https://registry.npmjs.org/terser-webpack-plugin/-/terser-webpack-plugin-1.4.5.tgz",
+      "peerDependencies": {
+        "webpack": "^4.0.0"
+      }
+    },
+    {
+      "name": "terser-webpack-plugin",
+      "version": "5.0.3",
+      "resolved": "https://registry.npmjs.org/terser-webpack-plugin/-/terser-webpack-plugin-5.0.3.tgz",
+      "peerDependencies": {
+        "webpack": "^5.1.0"
+      }
+    }
+  ],
+  "react-refresh": [
+    {
+      "name": "react-refresh",
+      "version": "0.9.0",
+      "resolved": "https://registry.npmjs.org/react-refresh/-/react-refresh-0.9.0.tgz"
+    }
+  ]
+}

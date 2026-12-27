@@ -230,6 +230,7 @@ pub(super) fn select_at(
 /// npm/cli ls filters only edges originating at the project root. Explain
 /// uses the same selection as seeds for a transitive dependency walk.
 pub struct Scope {
+    pub(super) requested: Vec<String>,
     names: std::collections::HashSet<String>,
     include_root: bool,
     enabled: bool,
@@ -249,6 +250,11 @@ impl Selection {
             .is_none_or(|root| self.targets.iter().any(|(_, path)| path == root));
         let enabled = enabled(args);
         Scope {
+            // A removed member is no longer in the selected workspace map.
+            // Retain literal selectors for comparison with the old lock.
+            requested: options(args, false)
+                .map(|opts| opts.filters.into_iter().map(str::to_owned).collect())
+                .unwrap_or_default(),
             names,
             include_root,
             enabled,

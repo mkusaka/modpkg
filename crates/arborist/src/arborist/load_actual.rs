@@ -282,7 +282,7 @@ impl Arborist {
         files: bool,
         bin_dirs: Option<&mut HashSet<PathBuf>>,
     ) -> Result<Tree, Error> {
-        self.scan_with_bundles(root, files, bin_dirs, &HashMap::new(), None)
+        self.scan_with_bundles(root, files, bin_dirs, &HashMap::new(), None, None)
     }
 
     /// PackWalker may include an explicitly bundled sibling via its logical
@@ -292,14 +292,25 @@ impl Arborist {
             return self.load_actual();
         }
         let root = self.path.canonicalize().map_err(io_error)?;
-        self.scan_with_bundles(&root, false, None, links, None)
+        self.scan_with_bundles(&root, false, None, links, None, None)
     }
 
     /// A global prefix is a container, not a project. Read neither its
     /// manifest nor its locks. Filter only direct children before descent.
     pub fn load_global_actual(&self, include: impl Fn(&str) -> bool) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
-        self.scan_with_bundles(&root, false, None, &HashMap::new(), Some(&include))
+        self.scan_with_bundles(&root, false, None, &HashMap::new(), Some(&include), None)
+    }
+
+    /// Recompute transform provenance from the installed manifests without
+    /// trusting a prior lock or treating a lock hash as permission to run JS.
+    pub fn load_actual_with_extension(
+        &self,
+        extension: &mut crate::npm_extension::NpmExtension,
+    ) -> Result<Tree, Error> {
+        let root = self.path.canonicalize().map_err(io_error)?;
+        extension.check_root(&root)?;
+        self.scan_with_bundles(&root, false, None, &HashMap::new(), None, Some(extension))
     }
 
     fn scan_with_bundles(
@@ -309,11 +320,13 @@ impl Arborist {
         mut bin_dirs: Option<&mut HashSet<PathBuf>>,
         links: &HashMap<String, PathBuf>,
         global: Option<&dyn Fn(&str) -> bool>,
+        mut extension: Option<&mut crate::npm_extension::NpmExtension>,
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         let mut extensions = PackageExtensions::default();
         let hidden = std::cell::OnceCell::<Option<Value>>::new();
         let mut applied = HashMap::new();
+        let mut transformed = HashMap::new();
         let mut seen = HashSet::new();
         let mut queue = vec![root.to_owned()];
         while let Some(path) = queue.pop() {
@@ -364,6 +377,17 @@ impl Arborist {
                 }
             }
             let mut node = load_fs_node(&target, &actual, false)?;
+            if let Some(worker) = extension.as_deref_mut() {
+                if let Some(fields) = node.package.as_object_mut() {
+                    fields.shift_remove("npmExtensionApplied");
+                }
+                if node.in_node_modules().is_some() && node.errors.is_empty() {
+                    if let Some(change) = worker.apply(&node.package, false)? {
+                        transformed.insert(target.clone(), change.applied);
+                        node = Node::new(&target, change.pkg)?;
+                    }
+                }
+            }
             if target.is_empty() {
                 extensions = PackageExtensions::new(node.package.get("packageExtensions"))?;
             } else if extensions.hash.is_some()
@@ -431,6 +455,16 @@ impl Arborist {
             }
             let packages = module_children(root, &modules, files)?;
             queue.extend(packages.into_iter().rev());
+        }
+        if extension.is_some() {
+            for node in inventory.nodes.values_mut() {
+                let target = node.target.as_ref().unwrap_or(&node.location);
+                if let Some(meta) = transformed.get(target) {
+                    node.package["npmExtensionApplied"] = meta.clone();
+                } else if let Some(fields) = node.package.as_object_mut() {
+                    fields.shift_remove("npmExtensionApplied");
+                }
+            }
         }
         if !applied.is_empty() {
             for node in inventory.nodes.values_mut() {

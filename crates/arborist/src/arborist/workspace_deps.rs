@@ -56,6 +56,76 @@ impl Tree {
         selected
     }
 
+    /// Collect root module entries owned by explicitly selected workspaces
+    /// that disappeared from the new project manifest. An old lock alone does
+    /// not prove ownership: the actual link and target must still match it.
+    pub fn removed_workspace_packages(&self, actual: &Tree, filters: &[String]) -> IndexSet<String> {
+        let mut removed = IndexSet::new();
+        let (Some(root), Some(lock)) = (self.root(), &self.original) else {
+            return removed;
+        };
+        let candidates: Vec<_> = filters
+            .iter()
+            .filter(|name| !root.edges_out.contains_key(name.as_str()))
+            .filter_map(|name| {
+                let loc = format!("node_modules/{name}");
+                let link = actual.inventory.get(&loc)?;
+                let target = link.target.as_deref()?;
+                let meta = lock.packages.get(&loc)?;
+                (self.inventory.get(&loc).is_none()
+                    && !target.is_empty()
+                    && link.name == name.as_str()
+                    && link.package_name() == name.as_str()
+                    && link.errors.is_empty()
+                    && meta["link"] == true
+                    && meta["resolved"] == target)
+                    .then_some(link)
+            })
+            .collect();
+        if candidates.is_empty() {
+            return removed;
+        }
+        let Ok(prior) = crate::Arborist::load_from_shrinkwrap(lock.as_ref().clone(), None) else {
+            return removed;
+        };
+        let mut names = Vec::new();
+        for link in candidates {
+            if prior
+                .inventory
+                .get(&link.location)
+                .is_some_and(|old| prior.is_workspace(old))
+            {
+                removed.insert(link.location.clone());
+                names.push(link.name.as_str());
+            }
+        }
+        if names.is_empty() {
+            return removed;
+        }
+        let closure = prior.workspace_dependency_set(&names, false, |_, _| {});
+        for &loc in &closure {
+            let (Some(old), Some(node)) = (prior.inventory.get(loc), actual.inventory.get(loc))
+            else {
+                continue;
+            };
+            if node.in_node_modules() == Some("")
+                && node.target.is_none()
+                && node.errors.is_empty()
+                && self.inventory.get(loc).is_none()
+                && node.package_name() == old.package_name()
+                && node.version == old.version
+                && !node.edges_in.is_empty()
+                && node
+                    .edges_in
+                    .iter()
+                    .all(|(from, _)| closure.contains(from.as_str()))
+            {
+                removed.insert(loc.to_owned());
+            }
+        }
+        removed
+    }
+
     /// Follow only paths from the root that do not pass through a workspace.
     /// A shared dependency remains selected even when a workspace uses it.
     pub fn exclude_workspaces_dependency_set(&self) -> IndexSet<&str> {

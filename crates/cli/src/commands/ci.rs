@@ -520,6 +520,9 @@ pub(super) fn reify_selected(
                 && let Some(previous) = &actual
                 && let Some(old) = scope.dependencies(previous)
             {
+                if command == "install" {
+                    selected.extend(tree.removed_workspace_packages(previous, &scope.requested));
+                }
                 selected.extend(
                     old.into_iter()
                         .filter(|loc| tree.inventory.get(loc).is_none())

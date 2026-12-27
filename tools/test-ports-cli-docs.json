@@ -1,0 +1,16 @@
+[
+  [
+    "cli",
+    "test/lib/docs.js",
+    19,
+    "shorthands",
+    "tests/docs_reference.rs::shorthands"
+  ],
+  [
+    "cli",
+    "test/lib/docs.js",
+    23,
+    "config",
+    "tests/docs_reference.rs::config"
+  ]
+]

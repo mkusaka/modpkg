@@ -370,6 +370,14 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
             if manual::show(key, section, viewer)? {
                 return Ok(());
             }
+            if key == "shorthands" && section.is_none_or(|n| n == 7) {
+                println!("{}", modpkg_cli::npx::shorthands());
+                return Ok(());
+            }
+            if key == "config" && section == Some(7) {
+                print!("{}", modpkg_config::definition::markdown()?);
+                return Ok(());
+            }
             let matcher = manual::matcher(key);
             let Some((cmd, usage, description)) = COMMANDS
                 .iter()

@@ -364,6 +364,18 @@ impl crate::Node {
         error: Option<&str>,
     ) -> Value {
         let mut result = edge.explain(from, self.bundles(&edge.name), error);
+        let transform = &self.package["npmExtensionApplied"];
+        if transform["extensionPoint"] == crate::npm_extension::EXTENSION_POINT {
+            if let Some(field) = FIELDS.iter().find(|field| {
+                transform[**field]
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|name| name == &edge.name))
+            }) {
+                result["npmExtension"] = json!({
+                    "extensionPoint":crate::npm_extension::EXTENSION_POINT,"field":field
+                });
+            }
+        }
         let applied = &self.package["packageExtensionsApplied"];
         if let Some(selector) = applied["selector"].as_str() {
             if let Some(field) = FIELDS.iter().find(|field| {

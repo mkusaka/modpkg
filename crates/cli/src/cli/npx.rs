@@ -198,3 +198,27 @@ pub fn normalize(args: &[String]) -> Invocation {
     }
     Invocation { argv, warnings }
 }
+
+/// Render the npm flag table using the same expansions as the npx adapter.
+/// In npm itself, -p and -n keep their normal config meanings.
+pub fn shorthands() -> String {
+    let mut rows = Vec::new();
+    for key in [
+        "a", "c", "f", "g", "L", "l", "m", "C", "S", "B", "D", "E", "O", "P", "?", "h", "H", "v",
+        "w", "y", "enjoy-by", "d", "dd", "ddd", "q", "quiet", "s", "silent", "verbose", "desc",
+        "help", "local", "n", "no", "p", "porcelain", "readonly", "reg", "iwr", "ws",
+    ] {
+        let expansion = match key {
+            "p" => "--parseable".to_owned(),
+            "n" => "--no-yes".to_owned(),
+            _ => shorthand(key).join(" "),
+        };
+        let dash = if key.len() == 1 { "-" } else { "--" };
+        rows.push((expansion, format!("{dash}{key}")));
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows.into_iter()
+        .map(|(value, key)| format!("* `{key}`: `{value}`"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
