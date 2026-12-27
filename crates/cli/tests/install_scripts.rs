@@ -101,7 +101,10 @@ fn no_pin_and_prune_dry_run() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), dry);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        dry
+    );
     assert_eq!(fs::read(&file).unwrap(), bytes);
     fs::write(root.join(".npmrc"), "dry-run=true\n").unwrap();
     assert_eq!(run(root, &["install-scripts", "prune"]), dry);

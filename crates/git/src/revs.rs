@@ -105,7 +105,8 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Result<Command> {
 /// Never pass package data as command options. Remote operations use revs and checkout.
 pub fn spawn(args: &[&str]) -> Result<Vec<u8>> {
     let dir = tempfile::tempdir()?;
-    let url = Url::from_directory_path(dir.path()).map_err(|_| Error::other("EGIT: invalid path"))?;
+    let url =
+        Url::from_directory_path(dir.path()).map_err(|_| Error::other("EGIT: invalid path"))?;
     let mut command = git(dir.path(), &url)?;
     let rest = args.strip_prefix(&["--no-replace-objects"]).unwrap_or(args);
     command.env("GIT_ALLOW_PROTOCOL", "").args(rest);
