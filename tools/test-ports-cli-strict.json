@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/commands/ci.js", 508, "still rejects a required unreviewed package", "../arborist/tests/reify.rs::strict_ci_skips_orphan_under_local_package"],
+  ["cli", "test/lib/commands/ci.js", 520, "strict ci reports a policy error, not a parse error, for an unreadable stale manifest", "tests/ci.rs::strict_ci_with_unreadable_stale_manifest"]
+]

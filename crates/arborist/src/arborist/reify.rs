@@ -209,13 +209,32 @@ impl Arborist {
         // removed from the lock. They have no parent to resolve them from.
         let mut orphans = Vec::new();
         for (path, meta) in &lock.packages {
-            if meta["extraneous"] == true
-                && path.starts_with("node_modules/")
-                && path
-                    .match_indices("/node_modules/")
-                    .any(|(i, _)| !lock.packages.contains_key(&path[..i]))
+            if meta["extraneous"] != true {
+                continue;
+            }
+            let relative = if path.starts_with("node_modules/") {
+                path.as_str()
+            } else if let Some((base, _)) = path.split_once("/node_modules/") {
+                // Only consider local packages actually linked by this project.
+                if !lock.packages.contains_key(base)
+                    || !lock
+                        .packages
+                        .values()
+                        .any(|p| p["link"] == true && p["resolved"] == base)
+                {
+                    continue;
+                }
+                self.local_package(base)?;
+                &path[base.len() + 1..]
+            } else {
+                continue;
+            };
+            let offset = path.len() - relative.len();
+            if relative
+                .match_indices("/node_modules/")
+                .any(|(i, _)| !lock.packages.contains_key(&path[..offset + i]))
             {
-                validate_parents(path, |_| true)?;
+                validate_parents(relative, |_| true)?;
                 orphans.push(path.clone());
             }
         }
@@ -223,6 +242,10 @@ impl Arborist {
             .into_iter()
             .filter_map(|path| lock.packages.shift_remove(&path).map(|meta| (path, meta)))
             .collect();
+        if options.strict_allow_scripts && !options.ignore_scripts {
+            let preview = self.read_virtual(lock.clone(), Some(pkg.clone()))?;
+            preview.preflight_scripts(self, options)?;
+        }
         self.validate_lock(&lock, options, &Default::default(), true)?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
         if let Some(original) = &mut tree.original {

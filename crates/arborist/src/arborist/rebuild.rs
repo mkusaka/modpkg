@@ -273,3 +273,103 @@ impl Arborist {
         tree.build_queues(self, tasks, options, &project.package["allowScripts"])
     }
 }
+
+impl Tree {
+    // npm/cli lib/utils/strict-allow-scripts-preflight.js. Only the lock
+    // and project supply identities. Disk state can provide script text,
+    // never an approval or a replacement identity.
+    pub(super) fn preflight_scripts(
+        &self,
+        arb: &Arborist,
+        options: ReifyOptions,
+    ) -> Result<(), Error> {
+        let policy = &self
+            .root()
+            .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?
+            .package["allowScripts"];
+        let flags = self.calc_dep_flags(Flags::default());
+        let inert = self.inert(options)?;
+        let mut unreviewed = Vec::new();
+        for (loc, node) in self.inventory.iter() {
+            if node.is_top()
+                || node.target.is_some()
+                || flags[loc].extraneous
+                || inert.contains(loc)
+                || self.is_archive_member(node)
+            {
+                continue;
+            }
+            let path = arb.path.join(loc);
+            let task = Task {
+                location: loc.into(),
+                path: path.clone(),
+                manifest: node.package.clone(),
+                metadata: node.package.clone(),
+                flags: flags[loc],
+                link: false,
+            };
+            if self.script_decision(&task, policy).is_some() {
+                continue;
+            }
+            let mut scripts = Vec::new();
+            let events = ["preinstall", "install", "postinstall"];
+            let collect = |p: &Value| {
+                events
+                    .iter()
+                    .filter_map(|event| {
+                        p["scripts"][event]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(|s| format!("{event}: {s}"))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            scripts.extend(collect(&node.package));
+            let safe = super::reify::validate_parents(loc, |_| true).is_ok()
+                && path
+                    .ancestors()
+                    .take_while(|p| *p != arb.path)
+                    .all(|p| !p.is_symlink());
+            if safe
+                && node.package["gypfile"] != false
+                && !["preinstall", "install"].iter().any(|e| {
+                    node.package["scripts"][e]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty())
+                })
+                && path
+                    .join("binding.gyp")
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file())
+            {
+                scripts.push("install: node-gyp rebuild".to_owned());
+            }
+            if scripts.is_empty() && node.package["hasInstallScript"] == true {
+                if safe
+                    && path
+                        .join("package.json")
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file())
+                {
+                    if let Ok(pkg) = super::reify::read_manifest(&path) {
+                        scripts.extend(collect(&pkg));
+                    }
+                }
+                if scripts.is_empty() {
+                    scripts.push("install: (install scripts present)".into());
+                }
+            }
+            if !scripts.is_empty() {
+                let label = node.version.as_ref().map_or_else(
+                    || node.package_name().to_owned(),
+                    |v| format!("{}@{v}", node.package_name()),
+                );
+                unreviewed.push(format!("  {label} ({})", scripts.join("; ")));
+            }
+        }
+        if !unreviewed.is_empty() {
+            return Err(Error::new("ESTRICTALLOWSCRIPTS", format!("--strict-allow-scripts: {} package(s) have install scripts not covered by allowScripts:\n{}\nApprove or deny them with mod install-scripts.",unreviewed.len(),unreviewed.join("\n"))));
+        }
+        Ok(())
+    }
+}

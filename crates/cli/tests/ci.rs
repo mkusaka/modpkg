@@ -429,3 +429,37 @@ fn offline_version_only_replays_indexed_tarball() {
     version_only_ci(false, true);
     version_only_ci(true, true);
 }
+
+// npm/cli test/lib/commands/ci.js:520. The stale package is not an
+// authority for identity, but its build marker must be detected before ci.
+#[test]
+fn strict_ci_with_unreadable_stale_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"project","version":"1.0.0","dependencies":{"dep":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"),json!({"name":"project","version":"1.0.0","lockfileVersion":3,"packages":{"":pkg,"node_modules/dep":{"version":"1.0.0","resolved":"https://registry.npmjs.org/dep/-/dep-1.0.0.tgz"}}}).to_string()).unwrap();
+    let dep = root.join("node_modules/dep");
+    fs::create_dir_all(&dep).unwrap();
+    fs::write(dep.join("package.json"), "{").unwrap();
+    fs::write(dep.join("binding.gyp"), "{}").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "ci",
+            "--offline",
+            "--strict-allow-scripts",
+            "--no-audit",
+            "--no-fund",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        message.contains("ESTRICTALLOWSCRIPTS")
+            && message.contains("dep@1.0.0 (install: node-gyp rebuild)"),
+        "{out:?}"
+    );
+    assert!(dep.join("binding.gyp").is_file());
+}

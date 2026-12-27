@@ -1518,3 +1518,42 @@ fn frozen_tree_discards_marked_orphans_but_still_checks_paths() {
     p.write(&lock);
     assert_eq!(p.0.frozen_tree().unwrap_err().code, "EINVALIDLOCATION");
 }
+
+// npm/cli test/fixtures/allow-scripts-orphan.js and test/lib/commands/ci.js.
+#[test]
+fn strict_ci_skips_orphan_under_local_package() {
+    for workspace in [true, false] {
+        for deny in [true, false] {
+            let p = Project::new("workspace-orphan");
+            let mut pkg = json!({"name":"root","version":"1.0.0"});
+            if workspace {
+                pkg["workspaces"] = json!(["app"])
+            } else {
+                pkg["dependencies"] = json!({"app":"file:app"})
+            }
+            let app = json!({"name":"app","version":"1.0.0","dependencies":{"abbrev":"1.0.0"}});
+            fs::create_dir(p.0.path.join("app")).unwrap();
+            fs::write(p.0.path.join("app/package.json"), app.to_string()).unwrap();
+            let orphan = "app/node_modules/abbrev/node_modules/orphan";
+            let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg,"app":app,"node_modules/app":{"link":true,"resolved":"app"},"node_modules/abbrev":{"version":"1.0.0","resolved":"https://registry.npmjs.org/abbrev/-/abbrev-1.0.0.tgz","integrity":"sha512-fixture"},(orphan):{"version":"1.0.0","resolved":"https://registry.npmjs.org/orphan/-/orphan-1.0.0.tgz","hasInstallScript":true,"extraneous":true}}});
+            if deny {
+                pkg["allowScripts"] = json!({"orphan":false});
+            }
+            fs::write(p.0.path.join("package.json"), pkg.to_string()).unwrap();
+            p.write(&lock);
+            let mut opts = modpkg_arborist::ReifyOptions::default();
+            for strict in [false, true] {
+                opts.strict_allow_scripts = strict;
+                let tree = p.0.frozen_tree_with_options(opts).unwrap();
+                assert!(tree.inventory.get("node_modules/abbrev").is_some());
+                assert!(tree.inventory.get(orphan).is_none());
+            }
+            lock["packages"]["node_modules/abbrev"]["hasInstallScript"] = json!(true);
+            p.write(&lock);
+            let error = p.0.frozen_tree_with_options(opts).unwrap_err();
+            assert_eq!(error.code, "ESTRICTALLOWSCRIPTS");
+            assert!(error.message.contains("1 package(s) have install scripts not covered by allowScripts:\n  abbrev@1.0.0"),"{error}");
+            p.assert_preserved();
+        }
+    }
+}
