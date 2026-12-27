@@ -186,6 +186,10 @@ impl Selection {
 }
 
 impl Scope {
+    pub(super) fn includes_root(&self) -> bool {
+        self.include_root
+    }
+
     pub fn filtered(&self) -> bool {
         !self.enabled || !self.names.is_empty()
     }

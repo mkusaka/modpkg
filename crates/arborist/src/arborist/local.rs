@@ -418,6 +418,15 @@ pub(crate) fn archive_request(from: &str, package: &Value, raw: &str) -> Option<
     if from.is_empty() || !is_tarball(raw) {
         return None;
     }
+    // A linked workspace is rooted at the package directory itself. This
+    // only normalizes an edge. The ideal and frozen paths authorize it
+    // separately, using the verified workspace membership and archive path.
+    if !from
+        .split('/')
+        .any(|part| part.eq_ignore_ascii_case("node_modules"))
+    {
+        return relative_request(Path::new(from), raw).map(|path| format!("file:{path}"));
+    }
     let parent = package["resolved"].as_str()?.strip_prefix("file:")?;
     if !is_tarball(package["resolved"].as_str()?) {
         return None;

@@ -1,0 +1,214 @@
+//! Store keys and links compared with npm 12.2.3 createIsolatedTree().
+use modpkg_arborist::{Arborist, Flags, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+
+fn load(packages: Value) -> Tree {
+    let lock =
+        Shrinkwrap::from_json(json!({"lockfileVersion":3,"requires":true,"packages":packages}))
+            .unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+fn reg(name: &str, deps: Value) -> Value {
+    json!({"name":name,"version":"1.0.0","dependencies":deps,"resolved":format!("https://registry.npmjs.org/{name}/-/{name}-1.0.0.tgz")})
+}
+
+#[test]
+fn cycles_aliases_local_and_workspace_proxies() {
+    let tree = load(json!({
+        "":{"name":"proj","version":"1.0.0","dependencies":{"a":"1","alias":"npm:c@1","foo":"file:foo"},"workspaces":["ws/*"]},
+        "node_modules/a":reg("a",json!({"b":"1","ws":"1"})),
+        "node_modules/b":reg("b",json!({"a":"1"})),
+        "node_modules/alias":reg("c",json!({})),
+        "node_modules/ws":{"link":true,"resolved":"ws/ws"},
+        "ws/ws":{"name":"ws","version":"1.0.0","dependencies":{"b":"1"}},
+        "node_modules/foo":{"link":true,"resolved":"foo"},
+        "foo":{"name":"foo","version":"1.0.0","dependencies":{"b":"1"}}
+    }));
+    let original = tree.lockfile_v3().unwrap();
+    let plan = tree
+        .isolated_tree(Flags::default(), &Default::default())
+        .unwrap();
+    let a = "node_modules/.store/a@1.0.0-BlI2bZIWFGDxZ2FMRX0QCQ/node_modules";
+    let b = "node_modules/.store/b@1.0.0-GZABvhTSutpIHlZ3T5t_mA/node_modules";
+    let c = "node_modules/.store/c@1.0.0-8YFyQTIB5XxLu5yMMKWeig/node_modules";
+    assert_eq!(plan.packages.len(), 3);
+    assert_eq!(plan.links.len(), 8);
+    assert_eq!(plan.links["node_modules/a"], format!("{a}/a"));
+    assert_eq!(plan.links["node_modules/alias"], format!("{c}/c"));
+    assert_eq!(plan.links["node_modules/foo"], "foo");
+    assert_eq!(plan.links[&format!("{a}/ws")], "ws/ws");
+    assert_eq!(plan.links[&format!("{b}/a")], format!("{a}/a"));
+    for parent in [a, "foo/node_modules", "ws/ws/node_modules"] {
+        assert_eq!(plan.links[&format!("{parent}/b")], format!("{b}/b"));
+    }
+    assert!(!plan.links.contains_key("node_modules/ws"));
+    assert_eq!(plan.packages[&format!("{c}/c")], "node_modules/alias");
+    assert_eq!(tree.lockfile_v3().unwrap(), original);
+}
+
+#[test]
+fn patch_integrity_scoped_paths_and_duplicate_aliases() {
+    let mut pkg = json!({"name":"@scope/x","version":"1.2.3","resolved":"https://registry.npmjs.org/@scope/x/-/x-1.2.3.tgz"});
+    for expected in ["AE-aA78xztAWlRNwGogzuw", "tvq-rS_KdHtKvMinyP7azg+patch"] {
+        let tree = load(json!({
+            "":{"dependencies":{"alias":"npm:@scope/x@1","@scope/x":"1"}},
+            "node_modules/alias":pkg,
+            "node_modules/@scope/x":pkg,
+        }));
+        let plan = tree
+            .isolated_tree(Flags::default(), &Default::default())
+            .unwrap();
+        assert_eq!(plan.packages.len(), 1);
+        for loc in ["node_modules/alias", "node_modules/@scope/x"] {
+            assert_eq!(
+                plan.links[loc],
+                format!("node_modules/.store/@scope/x@1.2.3-{expected}/node_modules/@scope/x")
+            );
+        }
+        pkg["patched"] = json!({"integrity":"sha512-example","path":"example.patch"});
+    }
+}
+
+#[test]
+fn implicit_workspace_links_and_shared_dev_dependency_are_omitted() {
+    let tree = load(json!({
+        "":{"workspaces":["ws/*"],"devDependencies":{"ws":"*","lib":"1"}},
+        "node_modules/ws":{"link":true,"resolved":"ws/ws"},
+        "ws/ws":{"name":"ws","version":"1.0.0","dependencies":{"lib":"1"}},
+        "node_modules/lib":reg("lib",json!({})),
+    }));
+    let plan = tree
+        .isolated_tree(
+            Flags {
+                dev: true,
+                ..Default::default()
+            },
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!(plan.packages.len(), 1);
+    assert_eq!(plan.links.len(), 1);
+    assert!(plan.links.contains_key("ws/ws/node_modules/lib"));
+}
+
+#[test]
+fn reject_unsafe_manifest_and_version_paths() {
+    for (name, version) in [
+        ("../x", "1.0.0"),
+        ("foo", "../../bar"),
+        ("@scope/../x", "1"),
+        ("safe", "a\\b"),
+    ] {
+        let tree = load(
+            json!({"":{"dependencies":{"foo":"*"}},"node_modules/foo":{"name":name,"version":version}}),
+        );
+        assert_eq!(
+            tree.isolated_tree(Flags::default(), &Default::default())
+                .unwrap_err()
+                .code,
+            "EINVALIDLOCATION"
+        );
+    }
+}
+
+#[test]
+fn missing_resolution_hashes_as_null() {
+    let tree = load(
+        json!({"":{"dependencies":{"missing":"1"}},"node_modules/missing":{"version":"1.0.0"}}),
+    );
+    let plan = tree
+        .isolated_tree(Flags::default(), &Default::default())
+        .unwrap();
+    assert_eq!(
+        plan.links["node_modules/missing"],
+        "node_modules/.store/missing@1.0.0-fJvrq6q28lDRO62Oeb1nLg/node_modules/missing"
+    );
+}
+
+// isolated-mode.js:1401. A shared descendant belongs to whichever dependency
+// reaches it first, even though the completed branch records are sorted.
+#[test]
+fn manifest_and_lock_order_match_npm_traversal() {
+    let base = "http://127.0.0.1:36533";
+    for (deps, key) in [
+        (
+            json!({"foo":"2.0.0","cat":"2.0.0"}),
+            "_t6OYynYgfi_8fQ7iE6u0Q",
+        ),
+        (
+            json!({"cat":"2.0.0","foo":"2.0.0"}),
+            "i4hK1MiTa3_QMG_Wj7wS1g",
+        ),
+    ] {
+        let tree = load(json!({
+            "":{"dependencies":{"bar":"*"}},
+            "node_modules/bar":{"version":"1.0.0","resolved":format!("{base}/bar/1.0.0.tar"),"dependencies":deps},
+            "node_modules/bar/node_modules/foo":{"version":"2.0.0","resolved":format!("{base}/foo/2.0.0.tar"),"peerDependencies":{"cat":"*"}},
+            "node_modules/bar/node_modules/cat":{"version":"2.0.0","resolved":format!("{base}/cat/2.0.0.tar")}
+        }));
+        let plan = tree
+            .isolated_tree(Default::default(), &Default::default())
+            .unwrap();
+        assert_eq!(
+            plan.links["node_modules/bar"],
+            format!("node_modules/.store/bar@1.0.0-{key}/node_modules/bar")
+        );
+    }
+}
+
+#[test]
+fn project_bundle_and_registry_consumer_get_separate_copies() {
+    let tree = load(json!({
+        "":{"dependencies":{"which":"1","isexe":"^1"},"bundleDependencies":["isexe"]},
+        "node_modules/which":reg("which",json!({"isexe":"^1"})),
+        "node_modules/isexe":reg("isexe",json!({}))
+    }));
+    let plan = tree
+        .isolated_tree(Default::default(), &Default::default())
+        .unwrap();
+    assert_eq!(plan.packages.len(), 3);
+    assert_eq!(plan.packages["node_modules/isexe"], "node_modules/isexe");
+    assert!(!plan.links.contains_key("node_modules/isexe"));
+    assert_eq!(
+        plan.packages
+            .values()
+            .filter(|&v| v == "node_modules/isexe")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn meta_only_peer_resolves_existing_provider() {
+    let tree = load(json!({
+        "":{"dependencies":{"dep":"1","provider":"1"}},
+        "node_modules/dep":{"version":"1.0.0","peerDependenciesMeta":{"provider":{"optional":true},"absent":{"optional":true}}},
+        "node_modules/provider":reg("provider",json!({}))
+    }));
+    let plan = tree
+        .isolated_tree(Default::default(), &Default::default())
+        .unwrap();
+    let folder = plan.links["node_modules/dep"].strip_suffix("/dep").unwrap();
+    assert_eq!(
+        plan.links[&format!("{folder}/provider")],
+        plan.links["node_modules/provider"]
+    );
+    assert!(!plan.links.contains_key(&format!("{folder}/absent")));
+}
+
+#[test]
+fn archive_children_follow_the_store_parent_without_own_store_key() {
+    let tree = load(json!({
+        "":{"name":"foo","version":"1.2.3","dependencies":{"which":"1.0.0"}},
+        "node_modules/which":{"version":"1.0.0","resolved":"http://127.0.0.1:36533/which/1.0.0.tar","dependencies":{"isexe":"^1.0.0"},"bundleDependencies":["isexe"]},
+        "node_modules/which/node_modules/isexe":{"version":"1.0.0","inBundle":true},
+    }));
+    let plan = tree
+        .isolated_tree(Default::default(), &Default::default())
+        .unwrap();
+    let parent = "node_modules/.store/which@1.0.0-A6ymcpq4-vhQWBbsgafGsw/node_modules/which";
+    assert_eq!(plan.links.len(), 1);
+    assert_eq!(plan.packages.len(), 1);
+    assert_eq!(plan.links["node_modules/which"], parent);
+}

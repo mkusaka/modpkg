@@ -6,6 +6,8 @@ license = "ISC"
 publish = false
 
 [dependencies]
+base64 = "0.22"
+sha3 = "0.10.8"
 modpkg-pacote = { path = "../pacote" }
 icu_collator = "2.4"
 icu_locale_core = "2.4"

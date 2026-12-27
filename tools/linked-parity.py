@@ -1,0 +1,151 @@
+"""Compare npm's linked install layout and strategy switches on a loopback registry."""
+import argparse
+import base64
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tarfile
+import tempfile
+import threading
+from urllib.parse import unquote
+
+tree = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
+VERSION = "1.0.0"
+STEPS = [
+    ("install", "linked"),
+    ("install", "linked"),
+    ("ci", "linked"),
+    ("install", "hoisted"),
+    ("install", "linked"),
+    ("ci", "linked", "--omit=dev", "--omit=optional"),
+    ("install", "linked", "--omit=dev", "--omit=optional"),
+    ("ci", "hoisted"),
+    ("ci", "linked"),
+]
+
+
+def registry(port):
+    routes = {}
+    for name, deps in [
+        ("leaf", {}), ("tool", {"leaf": VERSION}),
+        ("@scope/extra", {}), ("real-package", {}), ("dev-only", {}), ("optional", {}),
+        ("plugin", {}), ("host", {}), ("cycle-a", {"cycle-b": VERSION}), ("cycle-b", {"cycle-a": VERSION}),
+    ]:
+        pkg = {"name": name, "version": VERSION, "license": "MIT", "bin": {name.split("/")[-1]: "cli.js"}}
+        if name == "plugin":
+            pkg["peerDependencies"] = {"host": VERSION}
+        if deps:
+            pkg["dependencies"] = deps
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w:gz") as archive:
+            for path, body in [("package.json", json.dumps(pkg)), ("cli.js", f"#!/usr/bin/env node\nconsole.log('{name}')\n")]:
+                entry = tarfile.TarInfo("package/" + path)
+                entry.size = len(body.encode())
+                entry.mode = 0o755 if path == "cli.js" else 0o644
+                archive.addfile(entry, io.BytesIO(body.encode()))
+        path = f"/{name}/-/{name.split('/')[-1]}-{VERSION}.tgz"
+        blob = data.getvalue()
+        routes[path] = (blob, "application/octet-stream")
+        digest = base64.b64encode(hashlib.sha512(blob).digest()).decode()
+        pkg["dist"] = {"integrity": "sha512-" + digest, "tarball": f"http://127.0.0.1:{port}{path}"}
+        doc = {"name": name, "dist-tags": {"latest": VERSION}, "versions": {VERSION: pkg}}
+        routes["/" + name] = (json.dumps(doc).encode(), "application/json")
+    return routes
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if unquote(self.path) not in self.server.routes:
+            self.send_error(404)
+            return
+        data, kind = self.server.routes[unquote(self.path)]
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_):
+        pass
+
+
+def setup(root):
+    member = root / "packages/member"
+    member.mkdir(parents=True)
+    project = {"name": "app", "version": VERSION, "workspaces": ["packages/*"],
+               "dependencies": {"tool": VERSION, "member": "*"}}
+    project["dependencies"].update({"@scope/extra": VERSION, "renamed": "npm:real-package@1.0.0",
+                                    "plugin": VERSION, "host": VERSION, "cycle-a": VERSION})
+    project["devDependencies"] = {"dev-only": VERSION}
+    project["optionalDependencies"] = {"optional": VERSION}
+    child = {"name": "member", "version": VERSION, "dependencies": {"tool": VERSION}}
+    for path, pkg in [(root, project), (member, child)]:
+        (path / "package.json").write_text(json.dumps(pkg, indent=2) + "\n")
+
+
+def run(root, cmd, env, action, strategy, *flags):
+    result = subprocess.run([*cmd, action, f"--install-strategy={strategy}", *flags, "--ignore-scripts",
+                             "--no-audit", "--no-fund"], cwd=root, env=env,
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise AssertionError((cmd, action, strategy, result.stderr))
+    entries = tree["snapshot"](root)
+    for key in ("node_modules/.bin/tool", "node_modules/member"):
+        if not (root / key).is_symlink() or not (root / key).exists():
+            raise AssertionError(f"{cmd}: missing or broken link {key}")
+    if not os.access(root / "node_modules/.bin/tool", os.X_OK):
+        raise AssertionError(f"{cmd}: tool is not executable")
+    for name, group in [("dev-only", "dev"), ("optional", "optional")]:
+        if (root / "node_modules" / name).exists() == (f"--omit={group}" in flags):
+            raise AssertionError(f"{cmd}: unexpected {name} presence for {flags}")
+    if strategy == "linked":
+        for key in ("node_modules/tool", "packages/member/node_modules/tool", "node_modules/@scope/extra",
+                    "node_modules/renamed", "node_modules/cycle-a", "node_modules/plugin"):
+            link = root / key
+            if not link.is_symlink() or not link.resolve(strict=True).is_relative_to(root / "node_modules/.store"):
+                raise AssertionError(f"{cmd}: expected store link at {key}")
+    return entries
+
+
+def compare(args, base, port):
+    roots = [base / name / "app" for name in ("npm", "mod")]
+    commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
+    envs = []
+    for root in roots:
+        setup(root)
+        home = root.parent
+        envs.append(dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
+                         npm_config_registry=f"http://127.0.0.1:{port}/", npm_config_update_notifier="false",
+                         npm_config_fetch_retries="0", npm_config_userconfig=str(home / ".npmrc")))
+    if subprocess.check_output(commands[0] + ["--version"], cwd=roots[0], env=envs[0], text=True).strip() != "12.2.3":
+        raise RuntimeError("Expected npm 12.2.3")
+    for i, step in enumerate(STEPS, 1):
+        a, b = (run(root, cmd, env, *step) for root, cmd, env in zip(roots, commands, envs))
+        changes = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+        if changes:
+            locks = {key: tree["lock_difference"](*roots, key) for key in ("package-lock.json", tree["HIDDEN"])}
+            raise AssertionError((i, step, locks, [(k, a.get(k), b.get(k)) for k in changes[:12]]))
+        print(i, *step, tree["summary"](a), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("oracle", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.routes = registry(server.server_port)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            compare(args, Path(tmp), server.server_port)
+        finally:
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

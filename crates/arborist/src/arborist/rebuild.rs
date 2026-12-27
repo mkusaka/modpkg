@@ -37,6 +37,7 @@ pub(super) fn expand_bin_directory(path: &Path, manifest: &mut Value) -> Result<
     Ok(())
 }
 
+#[derive(Clone)]
 pub(super) struct Task {
     pub location: String,
     pub path: PathBuf,

@@ -18,7 +18,7 @@ fn install_strategy_flags_and_invalid_strategies() {
     run(&["install", "--legacy-bundling"], true);
     run(&["ci", "--global-style"], true);
     let before = fs::read(root.path().join("package-lock.json")).unwrap();
-    assert!(run(&["install", "--install-strategy=linked"], false).contains("ENOTSUP"));
+    run(&["install", "--install-strategy=linked"], true);
     assert!(run(&["ci", "--install-strategy", "missing"], false).contains("EUSAGE"));
     assert_eq!(
         fs::read(root.path().join("package-lock.json")).unwrap(),

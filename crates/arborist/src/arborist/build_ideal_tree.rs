@@ -200,7 +200,11 @@ impl Arborist {
             if !visited.insert((from.clone(), source.version.clone(), peer_only)) {
                 continue;
             }
-            if !peer_only && lock.is_some() && tree.incomplete_registry_bundle(source)? {
+            if !peer_only
+                && lock.is_some()
+                && (tree.incomplete_registry_bundle(source)?
+                    || self.linked && tree.implicit_bundle(source)?)
+            {
                 tree.load_bundle(&from, &mut extract)?;
                 requests = crate::place_dep::Requests::default();
                 mutated = true;
@@ -229,17 +233,15 @@ impl Arborist {
                 }
                 let tarball = super::local::is_tarball(&edge.spec);
                 if tarball && !from.is_empty() {
-                    if super::local::archive_request(
-                        &from,
-                        &tree.inventory.nodes[&from].package,
-                        &edge.raw_spec,
-                    )
-                    .as_deref()
-                        != Some(&edge.spec)
+                    let parent = &tree.inventory.nodes[&from];
+                    if parent.is_top() && !tree.is_workspace(parent)
+                        || super::local::archive_request(&from, &parent.package, &edge.raw_spec)
+                            .as_deref()
+                            != Some(&edge.spec)
                     {
                         return Err(Error::new(
                             "ENOTSUP",
-                            "Local archives require a root or archive parent",
+                            "Local archives require a project, workspace or archive parent",
                         ));
                     }
                     self.validate_tarball(&edge.spec)?;

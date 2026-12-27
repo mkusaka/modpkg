@@ -47,6 +47,7 @@ jobs:
           oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           python3 tools/test-tree-parity.py
           python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
+          python3 tools/linked-parity.py target/debug/mod "$oracle"
           python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2
           python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --production
           python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --install

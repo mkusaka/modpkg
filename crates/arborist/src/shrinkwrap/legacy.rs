@@ -343,6 +343,15 @@ impl Tree {
         requested: Option<u64>,
         omit_registry_resolved: bool,
     ) -> Result<Value, Error> {
+        self.lockfile_for_strategy(requested, omit_registry_resolved, false)
+    }
+
+    pub(crate) fn lockfile_for_strategy(
+        &self,
+        requested: Option<u64>,
+        omit_registry_resolved: bool,
+        linked: bool,
+    ) -> Result<Value, Error> {
         if requested.is_some_and(|v| !(1..=3).contains(&v)) {
             return Err(Error::new(
                 "ELOCKFILEVERSION",
@@ -350,6 +359,22 @@ impl Tree {
             ));
         }
         let mut lock = self.package_table()?;
+        // Linked installs unpack child packages with the parent. Keep
+        // explicit archive members from an existing hoisted lock, but do
+        // not introduce new records for freshly inspected bundled children.
+        if linked {
+            if let Some(packages) = lock["packages"].as_object_mut() {
+                packages.retain(|loc, _| {
+                    self.original
+                        .as_ref()
+                        .is_some_and(|old| old.packages.contains_key(loc))
+                        || !self
+                            .inventory
+                            .get(loc)
+                            .is_some_and(|n| self.is_archive_member(n))
+                });
+            }
+        }
         if omit_registry_resolved {
             // Preserve explicit remote URLs, local sources and workspace links.
             // Derive registry provenance from incoming requests, never the host.
@@ -399,7 +424,9 @@ impl Tree {
         let mut locations: Vec<_> = self
             .inventory
             .iter()
-            .filter(|(_, node)| !node.is_top())
+            .filter(|(loc, node)| {
+                !node.is_top() && (packages.get(*loc).is_some() || !self.is_archive_member(node))
+            })
             .collect();
         // Descendants of a workspace are physically under its target, but
         // serialized as children of the link in v1.

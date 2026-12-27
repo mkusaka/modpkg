@@ -48,6 +48,9 @@ The counts do not establish runtime coverage or compatibility.
 Add a row to tools/test-ports.json or tools/test-ports-CRATE.json after
 comparing the pinned test and its assertions to the Rust port. The five fields
 are crate, JS path, one-based line, exact title and crate-relative Rust test.
+For an integration test in a different crate, prefix the test path with the
+target crate directory and a colon, e.g. `cli:tests/isolated_mode.rs::simple_dependency`.
+The inventory counts the mapping against the original upstream crate.
 One Rust test may check several upstream cases. Keep one row per upstream site.
 For example, the lifecycle order fixture uses a local archive instead of a
 mock registry and checks dependency presence at each script event.

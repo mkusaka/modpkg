@@ -1,4 +1,5 @@
 mod bundles;
+pub mod isolated_reifier;
 mod load_peer_set;
 mod rebuild;
 mod workspace_modules;
@@ -25,6 +26,7 @@ pub enum InstallStrategy {
     Hoisted,
     Nested,
     Shallow,
+    Linked,
 }
 
 impl std::str::FromStr for InstallStrategy {
@@ -34,10 +36,7 @@ impl std::str::FromStr for InstallStrategy {
             "hoisted" => Ok(Self::Hoisted),
             "nested" => Ok(Self::Nested),
             "shallow" => Ok(Self::Shallow),
-            "linked" => Err(crate::Error::new(
-                "ENOTSUP",
-                "Linked install strategy is unsupported",
-            )),
+            "linked" => Ok(Self::Linked),
             _ => Err(crate::Error::new(
                 "EUSAGE",
                 format!("Unknown install strategy: {s}"),
@@ -58,6 +57,7 @@ pub struct Arborist {
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
+    linked: bool,
     prefer_dedupe: bool,
     pub path: PathBuf,
     pub(crate) allow_unused_patches: bool,
@@ -140,7 +140,13 @@ impl Arborist {
     }
 
     pub fn with_install_strategy(mut self, strategy: InstallStrategy) -> Self {
-        self.install_strategy = strategy;
+        // Linked installation keeps the ordinary hoisted ideal tree and lock.
+        self.linked = strategy == InstallStrategy::Linked;
+        self.install_strategy = if self.linked {
+            InstallStrategy::Hoisted
+        } else {
+            strategy
+        };
         self
     }
 
@@ -176,6 +182,7 @@ impl Arborist {
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
+            linked: false,
             prefer_dedupe: false,
             allow_unused_patches: false,
             removals: Default::default(),

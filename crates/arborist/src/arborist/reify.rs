@@ -1,4 +1,5 @@
 //! Frozen registry subset of reify. Stage a clean tree before replacing the old one.
+mod linked;
 mod scheduler;
 use super::workspace_modules as workspace;
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
@@ -615,7 +616,7 @@ impl Arborist {
     }
 
     fn validate_graph(&self, tree: &Tree, frozen: bool) -> Result<(), Error> {
-        tree.validate_bundles()?;
+        let deferred = tree.validate_bundle_layout(self.linked && frozen)?;
         // A file URL in the lock alone is not an authorization. Trace only
         // matching archive edges from the project, excluding disconnected
         // cycles and file requests originating in registry packages.
@@ -623,6 +624,11 @@ impl Arborist {
         let mut pending = vec![tree
             .root()
             .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?];
+        pending.extend(
+            tree.inventory
+                .iter()
+                .filter_map(|(_, n)| (n.is_top() && tree.is_workspace(n)).then_some(n)),
+        );
         while let Some(parent) = pending.pop() {
             for edge in parent
                 .edges_out
@@ -695,6 +701,9 @@ impl Arborist {
             }
             for edge in node.edges_out.values() {
                 edge.check_remote()?;
+                if deferred.contains(location) && node.bundles(&edge.name) {
+                    continue;
+                }
                 // Frozen installs trust optional peer ranges in existing locks.
                 if (frozen && edge.kind == crate::EdgeType::PeerOptional)
                     || tree.locked_optional_peer(edge)
@@ -715,6 +724,40 @@ impl Arborist {
         Ok(())
     }
 
+    // Load archive metadata only after validating all locked locations,
+    // origins and direct declarations. Run the full checks before staging.
+    fn hydrate_linked_bundles(
+        &self,
+        tree: &mut Tree,
+        options: ReifyOptions,
+        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if !self.linked {
+            return Ok(());
+        }
+        let mut pending = Vec::new();
+        for (loc, node) in tree.inventory.iter() {
+            if tree.implicit_bundle(node)? {
+                pending.push(loc.to_owned());
+            }
+        }
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let inert = tree.inert(options)?;
+        for loc in pending {
+            if inert.contains(&loc) || self.outside_selection(&loc) {
+                continue;
+            }
+            tree.load_bundle(&loc, &mut extract)?;
+        }
+        self.validate_graph(tree, true)?;
+        if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
+            tree.preflight_scripts(self, options)?;
+        }
+        Ok(())
+    }
+
     pub fn reify(
         &self,
         extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
@@ -727,7 +770,8 @@ impl Arborist {
         options: ReifyOptions,
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
-        let tree = self.frozen_tree_with_options(options)?;
+        let mut tree = self.frozen_tree_with_options(options)?;
+        self.hydrate_linked_bundles(&mut tree, options, &mut extract)?;
         self.install_tree(tree, options, false, 1, |jobs| {
             jobs.iter().map(|(n, d)| extract(n, d)).collect()
         })
@@ -812,6 +856,9 @@ impl Arborist {
             }
             None => {
                 let mut tree = self.frozen_tree_with_options(options)?;
+                self.hydrate_linked_bundles(&mut tree, options, |node, path| {
+                    extract(node, path, false)
+                })?;
                 tree.inflate_legacy(&[], &mut fetch);
                 tree
             }
@@ -981,7 +1028,15 @@ impl Arborist {
         {
             tree.preflight_scripts(self, options)?;
         }
-        if incremental && self.unchanged(&tree, options, &flags, &inert) {
+        if incremental
+            && !self.linked
+            && self
+                .path
+                .join("node_modules/.store")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            && self.unchanged(&tree, options, &flags, &inert)
+        {
             if !inert.is_empty() {
                 for location in &inert {
                     tree.inventory.delete(location);
@@ -1013,7 +1068,8 @@ impl Arborist {
         let modules = stage.0.join("node_modules");
         fs::create_dir(&modules).map_err(io_error)?;
         let current = self.path.join("node_modules");
-        let has_modules = incremental && current.symlink_metadata().is_ok_and(|m| m.is_dir());
+        let has_modules =
+            incremental && !self.linked && current.symlink_metadata().is_ok_and(|m| m.is_dir());
         let uncached = has_modules
             && current
                 .join(".package-lock.json")
@@ -1175,7 +1231,14 @@ impl Arborist {
                 } else {
                     self.local_package(target)?.1
                 };
-                super::local::link_directory(location, target, &stage.0, workspaces.is_empty())?;
+                if !self.linked {
+                    super::local::link_directory(
+                        location,
+                        target,
+                        &stage.0,
+                        workspaces.is_empty(),
+                    )?;
+                }
                 staged.push(super::rebuild::Task {
                     location: location.to_owned(),
                     manifest,
@@ -1260,6 +1323,21 @@ impl Arborist {
             }
             self.finish_install(&tree, options)
         };
+        if self.linked {
+            let base = self.path.canonicalize().map_err(io_error)?;
+            let plan = tree.isolated_tree_at(&base, options.omit, &inert)?;
+            let layout = linked::Layout {
+                plan,
+                tree: &tree,
+                arb: self,
+                options,
+                project: &project,
+                declared: &declared,
+            };
+            let unreviewed = layout.publish(&stage.0, staged, hidden, incremental, finish)?;
+            tree.unreviewed_scripts = unreviewed;
+            return Ok((tree, false));
+        }
         let mut active = workspaces.clone();
         if incremental && self.frozen_locations.is_some() {
             active.retain(|name| !self.outside_selection(name));

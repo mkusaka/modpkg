@@ -91,6 +91,76 @@ pub(super) fn preserve_linked(root: &Path, stage: &Path, location: &str) -> Resu
     Ok(())
 }
 
+/// Preserve unmanaged npm link entries during an incremental linked install.
+/// Decide ownership from the link text, including for dangling links. Never
+/// inspect the target or adopt an external package into the install graph.
+pub(super) fn preserve_external_links(
+    root: &Path,
+    stage: &Path,
+    declared: &BTreeSet<String>,
+) -> Result<(), Error> {
+    check(root, declared)?;
+    let root = root.canonicalize().map_err(io_error)?;
+    for location in std::iter::once("").chain(declared.iter().map(String::as_str)) {
+        let modules = root.join(location).join("node_modules");
+        if !directory(&modules)? {
+            continue;
+        }
+        let dest = stage.join(location).join("node_modules");
+        directory(&dest)?;
+        let mut pending = vec![(modules, dest, true)];
+        while let Some((from, to, top)) = pending.pop() {
+            for entry in fs::read_dir(&from).map_err(io_error)? {
+                let entry = entry.map_err(io_error)?;
+                let name = entry.file_name();
+                if name.as_encoded_bytes().starts_with(b".") {
+                    continue;
+                }
+                let kind = entry.file_type().map_err(io_error)?;
+                let path = to.join(&name);
+                if top && name.as_encoded_bytes().starts_with(b"@") {
+                    if kind.is_dir() {
+                        directory(&path)?;
+                        pending.push((entry.path(), path, false));
+                    }
+                    continue;
+                }
+                if !kind.is_symlink() {
+                    continue;
+                }
+                match path.symlink_metadata() {
+                    Ok(_) => continue,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(io_error(e)),
+                }
+                let target = fs::read_link(entry.path()).map_err(io_error)?;
+                let mut resolved = PathBuf::new();
+                for part in from.join(&target).components() {
+                    if part == std::path::Component::ParentDir {
+                        resolved.pop();
+                    } else {
+                        resolved.push(part);
+                    }
+                }
+                if resolved.starts_with(&root) {
+                    continue;
+                }
+                fs::create_dir_all(&to).map_err(io_error)?;
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(target, path).map_err(io_error)?;
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::{symlink_dir, FileTypeExt};
+                    if kind.is_symlink_dir() {
+                        symlink_dir(target, path).map_err(io_error)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn split<'a>(
     location: &'a str,
     workspaces: &BTreeSet<String>,
@@ -341,6 +411,7 @@ pub(super) fn preserve_unmanaged(
                 if top
                     && (name.eq_ignore_ascii_case(std::ffi::OsStr::new(".package-lock.json"))
                         || name.eq_ignore_ascii_case(std::ffi::OsStr::new(".bin"))
+                        || name.eq_ignore_ascii_case(std::ffi::OsStr::new(".store"))
                         || incremental && !name.as_encoded_bytes().starts_with(b"."))
                 {
                     continue;
@@ -414,7 +485,17 @@ pub(super) fn preserve_unselected(
             if !source.is_symlink() || target.is_empty() {
                 return Err(invalid(&source));
             }
-            arb.local_package(target)?;
+            if arb.linked && target.starts_with("node_modules/.store/") {
+                if stage.join(loc).symlink_metadata().is_ok() {
+                    continue;
+                }
+                if !matches!(actual.inventory.get(target),Some(package) if package.is_in_store() && package.target.is_none())
+                {
+                    return Err(invalid(&source));
+                }
+            } else {
+                arb.local_package(target)?;
+            }
             super::local::link_directory(loc, target, stage, false)?;
             kept.insert(target.clone());
         } else {
@@ -465,7 +546,7 @@ pub(super) fn preserve_unselected(
     Ok(())
 }
 
-fn copy_unselected(source: &Path, dest: &Path, base: &Path) -> Result<(), Error> {
+pub(super) fn copy_unselected(source: &Path, dest: &Path, base: &Path) -> Result<(), Error> {
     let meta = source.symlink_metadata().map_err(io_error)?;
     if meta.is_symlink() {
         let target = fs::read_link(source).map_err(io_error)?;

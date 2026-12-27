@@ -42,6 +42,11 @@ def sources(row):
 
 def validate_target(crate, target):
     path, function = target.split("::")
+    # End-to-end tests can exercise a library through the CLI.
+    if ":" in path:
+        crate, path = path.split(":", 1)
+        if not re.fullmatch(r"[a-z0-9-]+", crate):
+            raise ValueError(f"Invalid test crate: {target}")
     text = (root / "crates" / crate / path).read_text()
     if not re.search(r"#\[test\]\s+fn\s+" + re.escape(function) + r"\s*\(", text):
         raise ValueError(f"Missing Rust test: {crate}/{target}")

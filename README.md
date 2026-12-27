@@ -80,7 +80,7 @@ Local archive dependencies can refer to other in-project archives relative to
 the parent archive. Leading parent components can reach siblings inside the
 project. Escaping the project and symlinked archives are rejected.
 
-Known gaps include the linked install strategy,
+Use `--install-strategy=linked` for the isolated store layout. Known gaps include
 external symlink targets, binary patches, some workspace selections, and
 diagnostic and traversal order. Deep `ls` output can expand a shared package
 under a different parent. A locked optional peer conflict can be retained

@@ -1,0 +1,357 @@
+//! RFC 0042 placement plan from npm/cli lib/arborist/isolated-reifier.js.
+use crate::{Error, Flags, Tree};
+use indexmap::{IndexMap, IndexSet};
+
+/// Installation paths are relative to the project, using '/' on all platforms.
+#[derive(Debug, Default)]
+pub struct IsolatedTree {
+    /// Physical package locations mapped to the source node in the ideal tree.
+    pub packages: IndexMap<String, String>,
+    /// Physical link locations mapped to physical package or local targets.
+    pub links: IndexMap<String, String>,
+    /// Project-relative workspace and local directory targets.
+    pub workspaces: IndexSet<String>,
+}
+
+use crate::{EdgeType, Node};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use sha3::{
+    digest::{ExtendableOutput, Update, XofReader},
+    Shake256,
+};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::Path,
+};
+
+struct Dependency<'a> {
+    name: &'a str,
+    target: &'a str,
+}
+
+struct Proxy<'a> {
+    node: &'a Node,
+    dependencies: Vec<Dependency<'a>>,
+    resolved: String,
+}
+
+fn check_name(name: &str) -> Result<(), Error> {
+    let loc = format!("node_modules/{name}");
+    super::reify::validate_parents(&loc, |candidate| candidate == loc)
+}
+
+fn check_local(loc: &str) -> Result<(), Error> {
+    if !loc.is_empty()
+        && loc.split('/').any(|p| {
+            p.starts_with('.')
+                || p.is_empty()
+                || p.contains(['\\', ':', '\0'])
+                || p.eq_ignore_ascii_case("node_modules")
+        })
+    {
+        return Err(Error::new("EINVALIDLOCATION", loc));
+    }
+    Ok(())
+}
+
+fn check_version(version: &str) -> Result<(), Error> {
+    if version.contains(['/', '\\', ':', '\0']) || version.chars().any(char::is_control) {
+        return Err(Error::new("EINVALIDLOCATION", version));
+    }
+    Ok(())
+}
+
+fn declared(root: &Node, name: &str, omit: Flags) -> bool {
+    [
+        ("dependencies", false),
+        ("devDependencies", omit.dev),
+        ("optionalDependencies", omit.optional),
+        ("peerDependencies", omit.peer),
+    ]
+    .iter()
+    .any(|(field, skip)| !*skip && root.package[*field].get(name).is_some())
+}
+
+fn resolved(node: &Node, base: &Path) -> String {
+    match node.package["resolved"].as_str() {
+        Some(raw) if raw.starts_with("file:") => format!("file:{}", base.join(&raw[5..]).display()),
+        Some(raw) if !raw.is_empty() => raw.into(),
+        _ => "null".into(),
+    }
+}
+
+type Graph<'a> = IndexMap<&'a str, Proxy<'a>>;
+
+/// Port of getKey. treeverse visits each proxy once, assigning shared
+/// descendants to the first branch that reached them (including cycles).
+fn get_key(graph: &Graph<'_>, start: &str) -> String {
+    let node = graph[start].node;
+    let mut seen = HashSet::new();
+    let mut stack = vec![(start, 0)];
+    let mut branch = String::new();
+    let mut deps = Vec::new();
+    while let Some((loc, len)) = stack.pop() {
+        if !seen.insert(loc) {
+            continue;
+        }
+        branch.truncate(len);
+        let proxy = &graph[loc];
+        let next = proxy.node;
+        if !branch.is_empty() {
+            branch.push_str("->");
+        }
+        branch.push_str(next.package_name());
+        branch.push('@');
+        // npm workspace proxies expose no version property.
+        branch.push_str(if next.is_top() {
+            "undefined"
+        } else {
+            next.version.as_deref().unwrap_or("")
+        });
+        let mut record = format!("{branch}::{}", proxy.resolved);
+        if let Some(integrity) = next.package["patched"]["integrity"].as_str() {
+            record.push_str("::patch:");
+            record.push_str(integrity);
+        }
+        deps.push(record);
+        for child in proxy.dependencies.iter().rev() {
+            stack.push((child.target, branch.len()));
+        }
+    }
+    deps.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    let mut hash = Shake256::default();
+    hash.update(deps.join(",").as_bytes());
+    let mut digest = [0u8; 16];
+    hash.finalize_xof().read(&mut digest);
+    let suffix = if node.package["patched"].is_object() {
+        "+patch"
+    } else {
+        ""
+    };
+    format!(
+        "{}@{}-{}{suffix}",
+        node.package_name(),
+        node.version.as_deref().unwrap_or(""),
+        URL_SAFE_NO_PAD.encode(digest)
+    )
+}
+
+impl Tree {
+    pub fn isolated_tree(
+        &self,
+        omit: Flags,
+        inert: &IndexSet<String>,
+    ) -> Result<IsolatedTree, Error> {
+        self.isolated_tree_at(Path::new(""), omit, inert)
+    }
+
+    /// Build a physical layout without mutating the logical graph or touching
+    /// disk. Supply the project directory for file: archive store identities.
+    pub fn isolated_tree_at(
+        &self,
+        base: &Path,
+        omit: Flags,
+        inert: &IndexSet<String>,
+    ) -> Result<IsolatedTree, Error> {
+        let root = self
+            .root()
+            .ok_or_else(|| Error::new("EUSAGE", "Missing project root"))?;
+        let mut plan = IsolatedTree::default();
+        let mut graph = Graph::new();
+        let mut queue = VecDeque::from([root]);
+        let mut bundles = VecDeque::new();
+        for (loc, node) in self.inventory.iter() {
+            if node.is_top()
+                && !loc.is_empty()
+                && self.is_workspace(node)
+                && !node.inert()
+                && !inert.contains(loc)
+            {
+                queue.push_back(node);
+            }
+        }
+        while let Some(node) = queue.pop_front() {
+            let loc = node.location.as_str();
+            if graph.contains_key(loc) {
+                continue;
+            }
+            let owner = loc.is_empty() || self.is_workspace(node);
+            if node.is_top() {
+                check_local(loc)?;
+                if !loc.is_empty() {
+                    plan.workspaces.insert(loc.into());
+                }
+            } else {
+                check_name(node.package_name())?;
+                check_version(node.version.as_deref().unwrap_or(""))?;
+            }
+            let bundled = super::bundles::names(&node.package)?;
+            let mut required = Vec::new();
+            let mut local = Vec::new();
+            let mut optional = Vec::new();
+            let mut names = HashSet::new();
+            let mut add = |to: &str, is_optional: bool, meta_only: bool| -> Result<(), Error> {
+                if inert.contains(to) {
+                    return Ok(());
+                }
+                let Some(link) = self.inventory.get(to) else {
+                    return Ok(());
+                };
+                let target = link.target.as_deref().unwrap_or(to);
+                let Some(dep) = self.inventory.get(target) else {
+                    return Err(Error::new("EMISSINGTARGET", target));
+                };
+                if dep.inert()
+                    || inert.contains(target)
+                    || self.is_archive_member(dep)
+                    || (meta_only && dep.is_top())
+                {
+                    return Ok(());
+                }
+                let name = if dep.is_top() {
+                    dep.package_name()
+                } else {
+                    dep.name.as_str()
+                };
+                check_name(name)?;
+                let edge = Dependency {
+                    name,
+                    target: dep.location.as_str(),
+                };
+                if is_optional {
+                    optional.push(edge);
+                } else if dep.is_top() {
+                    local.push(edge);
+                } else {
+                    required.push(edge);
+                }
+                queue.push_back(dep);
+                Ok(())
+            };
+            for edge in node.edges_out.values() {
+                let Some(to) = edge.to.as_deref() else {
+                    continue;
+                };
+                if owner
+                    && (edge.kind == EdgeType::Dev && omit.dev
+                        || edge.optional() && omit.optional
+                        || edge.peer() && omit.peer)
+                {
+                    continue;
+                }
+                if loc.is_empty() && edge.workspace() && !declared(root, &edge.name, omit) {
+                    continue;
+                }
+                if bundled.contains(&edge.name) {
+                    if node.is_top() {
+                        bundles.push_back(to);
+                    }
+                    continue;
+                }
+                add(to, edge.optional(), false)?;
+                names.insert(edge.name.as_str());
+            }
+            for field in ["peerDependencies", "peerDependenciesMeta"] {
+                if field == "peerDependencies" && !self.legacy_peer_deps {
+                    continue;
+                }
+                if let Some(entries) = node.package[field].as_object() {
+                    let meta = field == "peerDependenciesMeta";
+                    for (name, entry) in entries {
+                        if meta && entry["optional"] != true || !names.insert(name.as_str()) {
+                            continue;
+                        }
+                        if let Some(to) = self.resolve(loc, name).filter(|to| to != loc) {
+                            add(&to, meta, meta)?;
+                        }
+                    }
+                }
+            }
+            required.extend(local);
+            required.extend(optional);
+            graph.insert(
+                loc,
+                Proxy {
+                    node,
+                    dependencies: required,
+                    resolved: resolved(node, base),
+                },
+            );
+        }
+        let mut paths = HashMap::new();
+        for (loc, proxy) in &graph {
+            let node = proxy.node;
+            let (folder, path) = if node.is_top() {
+                let folder = if loc.is_empty() {
+                    "node_modules".into()
+                } else {
+                    format!("{loc}/node_modules")
+                };
+                (folder, loc.to_string())
+            } else {
+                let folder = format!("node_modules/.store/{}/node_modules", get_key(&graph, loc));
+                let path = format!("{folder}/{}", node.package_name());
+                plan.packages
+                    .entry(path.clone())
+                    .or_insert_with(|| loc.to_string());
+                (folder, path)
+            };
+            paths.insert(*loc, (folder, path));
+        }
+        // Project and workspace bundles stay at their logical locations.
+        // Bundles inside registry archives arrive with the parent extraction.
+        while let Some(loc) = bundles.pop_front() {
+            let Some(node) = self.inventory.get(loc) else {
+                continue;
+            };
+            if inert.contains(loc)
+                || node.inert()
+                || node.is_top()
+                || node.target.is_some()
+                || self.is_archive_member(node)
+                || plan.packages.contains_key(loc)
+            {
+                continue;
+            }
+            let relative = if let Some((parent, _)) = loc.split_once("/node_modules/") {
+                if plan.workspaces.contains(parent) {
+                    &loc[parent.len() + 1..]
+                } else {
+                    loc
+                }
+            } else {
+                loc
+            };
+            super::reify::validate_parents(relative, |_| true)?;
+            plan.packages.insert(loc.to_string(), loc.to_string());
+            bundles.extend(
+                node.edges_out
+                    .values()
+                    .filter_map(|edge| edge.to.as_deref()),
+            );
+        }
+        let mut used: HashSet<_> = plan
+            .packages
+            .keys()
+            .map(|loc| loc.to_ascii_lowercase())
+            .collect();
+        for (loc, proxy) in &graph {
+            let folder = &paths[loc].0;
+            for dep in &proxy.dependencies {
+                let link = format!("{folder}/{}", dep.name);
+                let target = &paths[dep.target].1;
+                if link == *target || plan.links.get(&link) == Some(target) {
+                    continue;
+                }
+                if !used.insert(link.to_ascii_lowercase()) {
+                    return Err(Error::new(
+                        "EINVALIDLOCATION",
+                        format!("Conflicting isolated link at {link}"),
+                    ));
+                }
+                plan.links.insert(link, target.clone());
+            }
+        }
+        Ok(plan)
+    }
+}

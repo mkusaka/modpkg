@@ -848,8 +848,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let lock_file = if !use_lock {
         None
     } else {
-        let resolved = ideal
+        let resolved = arb
             .lockfile_for_install(
+                &ideal,
                 lock_version,
                 cfg.get("omit-lockfile-registry-resolved") == Some("true"),
             )

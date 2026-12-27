@@ -104,6 +104,54 @@ impl Tree {
         Ok(missing && !self.registry_package_names(node).is_empty())
     }
 
+    // npm linked locks describe bundled archives without their embedded
+    // packages. Never treat a partially populated bundle as implicit.
+    pub(super) fn implicit_bundle(&self, node: &Node) -> Result<bool, Error> {
+        if node.is_top()
+            || node.target.is_some()
+            || self.is_archive_member(node)
+            || !node.package["integrity"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        {
+            return Ok(false);
+        }
+        let bundled = names(&node.package)?;
+        if bundled.is_empty()
+            || !bundled.iter().all(|name| {
+                node.edges_out.contains_key(name)
+                    && self
+                        .inventory
+                        .get(&format!("{}/node_modules/{name}", node.location))
+                        .is_none()
+            })
+        {
+            return Ok(false);
+        }
+        if self.incomplete_registry_bundle(node)? {
+            return Ok(true);
+        }
+        if !node.package["resolved"]
+            .as_str()
+            .is_some_and(super::local::is_tarball)
+        {
+            return Ok(false);
+        }
+        // No permission to read a local archive can originate from a lock
+        // URL or registry manifest alone, including in incremental installs.
+        Ok(node.edges_in.iter().any(|(from, name)| {
+            let parent = &self.inventory.nodes[from];
+            let edge = &parent.edges_out[name];
+            (from.is_empty() || parent.is_top() && self.is_workspace(parent))
+                && super::local::is_tarball(&edge.raw_spec)
+                && node.dep_valid(&edge.spec)
+                && (from.is_empty() && edge.spec == edge.raw_spec
+                    || super::local::archive_request(from, &parent.package, &edge.raw_spec)
+                        .as_deref()
+                        == Some(edge.spec.as_str()))
+        }))
+    }
+
     pub(super) fn load_bundle(
         &mut self,
         location: &str,
@@ -256,9 +304,18 @@ impl Tree {
     // A lockfile cannot make an arbitrary package a bundle member by setting
     // inBundle. It must be reachable from one of the archive's selected roots.
     pub(super) fn validate_bundles(&self) -> Result<(), Error> {
+        self.validate_bundle_layout(false).map(|_| ())
+    }
+
+    pub(super) fn validate_bundle_layout(&self, linked: bool) -> Result<HashSet<String>, Error> {
+        let mut deferred = HashSet::new();
         let mut reached = HashSet::new();
         for (_, node) in self.inventory.iter() {
             if node.is_top() || node.target.is_some() || self.is_archive_member(node) {
+                continue;
+            }
+            if linked && self.implicit_bundle(node)? {
+                deferred.insert(node.location.clone());
                 continue;
             }
             self.validate_archive(node, &mut reached)?;
@@ -269,7 +326,7 @@ impl Tree {
                 return Err(invalid(loc));
             }
         }
-        Ok(())
+        Ok(deferred)
     }
 }
 
@@ -334,5 +391,16 @@ impl Tree {
             }
         }
         bundled
+    }
+}
+
+impl crate::Arborist {
+    pub fn lockfile_for_install(
+        &self,
+        tree: &Tree,
+        requested: Option<u64>,
+        omit_registry_resolved: bool,
+    ) -> Result<Value, Error> {
+        tree.lockfile_for_strategy(requested, omit_registry_resolved, self.linked)
     }
 }

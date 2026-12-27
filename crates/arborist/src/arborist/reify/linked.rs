@@ -1,0 +1,304 @@
+//! Materialize the linked plan without mutating the logical ideal tree.
+use super::{io_error, workspace, Arborist, Error, Path, PathBuf, ReifyOptions, Tree, Value};
+use crate::arborist::{isolated_reifier::IsolatedTree, rebuild::Task};
+use serde_json::json;
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    fs,
+};
+
+pub(super) struct Layout<'a> {
+    pub plan: IsolatedTree,
+    pub tree: &'a Tree,
+    pub arb: &'a Arborist,
+    pub options: ReifyOptions<'a>,
+    pub project: &'a Value,
+    pub declared: &'a BTreeSet<String>,
+}
+
+// Links must be relative to their final parent, including links between
+// siblings in .store. Never resolve through an existing installation.
+fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
+    let source = Path::new(location).parent().unwrap();
+    let to = Path::new(target);
+    let common = source
+        .components()
+        .zip(to.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut relative = PathBuf::new();
+    for _ in source.components().skip(common) {
+        relative.push("..");
+    }
+    relative.extend(to.components().skip(common));
+    let dest = stage.join(location);
+    fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(relative, dest);
+    #[cfg(windows)]
+    let result = std::os::windows::fs::symlink_dir(relative, dest);
+    result.map_err(io_error)
+}
+
+impl Layout<'_> {
+    fn hidden(&self, logical: &Value) -> Result<Value, Error> {
+        let mut hidden = json!({"lockfileVersion":3,"requires":true,"packages":{}});
+        let packages = &mut hidden["packages"];
+        for (physical, source) in &self.plan.packages {
+            if physical.starts_with("node_modules/.store/") {
+                let (slot, _) = physical
+                    .split_once("/node_modules/")
+                    .ok_or_else(|| Error::new("EINVALIDLOCATION", physical))?;
+                packages[slot] = json!({});
+            }
+            let mut entry = logical["packages"][source].clone();
+            if let Some(obj) = entry.as_object_mut() {
+                // Synthetic store nodes carry optional, but not the ideal
+                // graph's development, peer or bundle provenance.
+                if physical.starts_with("node_modules/.store/") {
+                    // npm's isolated proxy copies package metadata. A virtual
+                    // node keeps integrity on the node, outside that metadata.
+                    if self
+                        .tree
+                        .original
+                        .as_ref()
+                        .and_then(|lock| lock.packages.get(source))
+                        .is_some_and(|old| {
+                            old.get("resolved") == obj.get("resolved")
+                                && old.get("version") == obj.get("version")
+                        })
+                    {
+                        obj.shift_remove("integrity");
+                    }
+                    for field in [
+                        "dev",
+                        "devOptional",
+                        "peer",
+                        "inBundle",
+                        "bundleDependencies",
+                        "bundledDependencies",
+                    ] {
+                        obj.shift_remove(field);
+                    }
+                }
+                if self
+                    .tree
+                    .inventory
+                    .get(source)
+                    .is_some_and(|node| node.package_name() != node.name)
+                {
+                    obj.shift_remove("name");
+                }
+            }
+            packages[physical] = entry;
+        }
+        for (location, target) in &self.plan.links {
+            packages[location] = json!({"resolved":target,"link":true});
+        }
+        for location in &self.plan.workspaces {
+            packages[location] = logical["packages"][location].clone();
+        }
+        Ok(hidden)
+    }
+
+    pub(super) fn publish(
+        &self,
+        stage: &Path,
+        mut tasks: Vec<Task>,
+        logical: Value,
+        incremental: bool,
+        finish: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Vec<Value>, Error> {
+        let root = &self.arb.path;
+        let mut hidden = self.hidden(&logical)?;
+        let active: BTreeSet<_> = self
+            .plan
+            .workspaces
+            .iter()
+            .chain(self.declared)
+            .filter(|location| !incremental || !self.arb.outside_selection(location))
+            .cloned()
+            .collect();
+        workspace::check(root, &active)?;
+        let destination = tempfile::tempdir_in(stage).map_err(io_error)?;
+        let dest = destination.path();
+        fs::create_dir(dest.join("node_modules")).map_err(io_error)?;
+        let mut reverse: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (physical, logical) in &self.plan.packages {
+            reverse.entry(logical).or_default().push(physical);
+        }
+        // Detach nested packages first. A discarded duplicate must not remain
+        // visible inside its old parent's private node_modules directory.
+        tasks.sort_by_key(|t| std::cmp::Reverse(t.location.matches('/').count()));
+        let mut installed = Vec::new();
+        let mut seen = HashSet::new();
+        for mut task in tasks {
+            // A registry packument may declare a bin that is omitted from
+            // the tarball manifest. BinLinks still validates each actual file.
+            if !task.link && task.manifest["bin"].is_null() && !task.metadata["bin"].is_null() {
+                task.manifest["bin"] = task.metadata["bin"].clone();
+            }
+            let location = &task.location;
+            if task.link {
+                let Some(target) = self
+                    .tree
+                    .inventory
+                    .get(location)
+                    .and_then(|n| n.target.as_ref())
+                else {
+                    continue;
+                };
+                if !self.plan.workspaces.contains(target) || !seen.insert(target) {
+                    continue;
+                }
+                task.path = root.join(target);
+            } else {
+                let Some(paths) = reverse.get(location.as_str()) else {
+                    // Archive members move with their package. They participate
+                    // in rebuild queues, but have no separate store slot.
+                    if self
+                        .tree
+                        .inventory
+                        .get(location)
+                        .is_some_and(|n| self.tree.is_archive_member(n))
+                    {
+                        for (idx, _) in location.rmatch_indices("/node_modules/") {
+                            if let Some(parents) = reverse.get(&location[..idx]) {
+                                for parent in parents {
+                                    installed.push(Task {
+                                        path: root.join(parent).join(&location[idx + 1..]),
+                                        ..task.clone()
+                                    });
+                                }
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    fs::remove_dir_all(&task.path).map_err(io_error)?;
+                    continue;
+                };
+                // A bundled package can also be required by a store entry.
+                // Keep those two payloads independent, including lifecycle edits.
+                for (index, physical) in paths.iter().enumerate() {
+                    let target = dest.join(physical);
+                    fs::create_dir_all(target.parent().unwrap()).map_err(io_error)?;
+                    if index + 1 == paths.len() {
+                        fs::rename(&task.path, &target).map_err(io_error)?;
+                        task.path = root.join(physical);
+                    } else {
+                        let base = task.path.canonicalize().map_err(io_error)?;
+                        workspace::copy_unselected(&task.path, &target, &base)?;
+                        installed.push(Task {
+                            path: root.join(physical),
+                            ..task.clone()
+                        });
+                    }
+                }
+            }
+            installed.push(task);
+        }
+        for (location, target) in &self.plan.links {
+            link(dest, location, target)?;
+        }
+        for path in active.difference(self.declared) {
+            workspace::preserve_linked(root, dest, path)?;
+        }
+        if incremental || self.arb.clean_before_scripts {
+            workspace::preserve_unmanaged(root, dest, self.declared, incremental)?;
+        }
+        workspace::retain_workspace_dirs(root, dest, &active)?;
+        if let Some(selected) = self.arb.frozen_locations.as_ref().filter(|_| incremental) {
+            // Out-of-scope workspaces remain at their original locations.
+            // Retain their backing store without copying over a newly built slot.
+            if !selected.contains("") || self.declared.difference(&active).next().is_some() {
+                preserve_store(root, dest)?;
+            }
+            if !selected.contains("") {
+                workspace::preserve_unselected(self.arb, dest, &mut hidden)?;
+            }
+        }
+        if incremental {
+            workspace::preserve_external_links(root, dest, self.declared)?;
+        }
+        let mut unreviewed = Vec::new();
+        workspace::publish(root, dest, &active, || {
+            if !self.options.no_bin_links {
+                let mut bins = modpkg_bin_links::BinLinks::default();
+                let manifests: HashMap<_, _> =
+                    installed.iter().map(|t| (&t.path, &t.manifest)).collect();
+                for (location, target) in &self.plan.links {
+                    if let Some(manifest) = manifests.get(&root.join(target)) {
+                        bins.link(&root.join(location), manifest, false, false, false)
+                            .map_err(io_error)?;
+                    }
+                }
+            }
+            // Workspace executables belong to the consuming links, never to
+            // an arbitrary .bin directory next to a workspace source folder.
+            for task in &mut installed {
+                if task.link {
+                    task.manifest["bin"] = Value::Null;
+                    task.manifest["directories"] = Value::Null;
+                }
+            }
+            unreviewed = self
+                .tree
+                .build_queues(
+                    self.arb,
+                    installed,
+                    self.options,
+                    &self.project["allowScripts"],
+                )?
+                .unreviewed_scripts;
+            let reference = fs::read(root.join("package.json")).map_err(io_error)?;
+            Tree::write_hidden(&hidden, &root.join("node_modules"), &reference)?;
+            finish()
+        })?;
+        Ok(unreviewed)
+    }
+}
+
+fn preserve_store(root: &Path, dest: &Path) -> Result<(), Error> {
+    let old = root.join("node_modules/.store");
+    let new = dest.join("node_modules/.store");
+    match old.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(meta) if meta.is_dir() => {}
+        _ => return Err(Error::new("EINVALIDLOCATION", "Invalid linked store")),
+    }
+    let base = root.canonicalize().map_err(io_error)?;
+    if !old.canonicalize().map_err(io_error)?.starts_with(&base) {
+        return Err(Error::new(
+            "EINVALIDLOCATION",
+            "Invalid linked store parent",
+        ));
+    }
+    fs::create_dir_all(&new).map_err(io_error)?;
+    for item in fs::read_dir(&old).map_err(io_error)? {
+        let item = item.map_err(io_error)?;
+        if !item.file_type().map_err(io_error)?.is_dir() {
+            continue;
+        }
+        let target = new.join(item.file_name());
+        if target
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            workspace::copy_unselected(&item.path(), &target, &base)?;
+        } else if item.file_name().as_encoded_bytes().starts_with(b"@") {
+            for slot in fs::read_dir(item.path()).map_err(io_error)? {
+                let slot = slot.map_err(io_error)?;
+                let to = target.join(slot.file_name());
+                if slot.file_type().map_err(io_error)?.is_dir()
+                    && to
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    workspace::copy_unselected(&slot.path(), &to, &base)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}

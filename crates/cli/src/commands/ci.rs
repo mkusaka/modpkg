@@ -406,6 +406,7 @@ pub(super) fn reify_selected(
         extract_with_cache(cfg, &root, node, dest, reuse.then_some(&cache))
     };
     let mut arb = script_arborist(cfg, command)?
+        .with_install_strategy(strategy(cfg)?)
         .with_strict_peer_deps(strict_peers(cfg))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     if command == "ci" {
@@ -459,6 +460,9 @@ pub(super) fn reify_selected(
                         .filter(|loc| tree.inventory.get(loc).is_none())
                         .map(str::to_owned),
                 );
+            }
+            if scope.includes_root() {
+                selected.insert(String::new());
             }
             arb = arb.with_frozen_locations(selected);
         }
@@ -551,69 +555,125 @@ pub(super) fn reify_selected(
                     .as_ref()
                     .is_some_and(|locations| locations.contains(loc))
         };
-        for (loc, n) in tree
-            .inventory
-            .iter()
-            .filter(|(k, _)| k.starts_with("node_modules/") || k.contains("/node_modules/"))
-        {
-            if omitted(loc) || tree.is_archive_member(n) {
-                continue;
+        if strategy(cfg)? == modpkg_arborist::InstallStrategy::Linked {
+            let plan = tree
+                .isolated_tree_at(
+                    &cwd,
+                    options.omit,
+                    inert.as_ref().unwrap_or(&Default::default()),
+                )
+                .map_err(|e| e.to_string())?;
+            for (physical, source) in &plan.packages {
+                if omitted(source)
+                    || actual
+                        .as_ref()
+                        .is_some_and(|old| old.inventory.get(physical).is_some())
+                {
+                    continue;
+                }
+                let Some(n) = tree.inventory.get(source) else {
+                    continue;
+                };
+                let name = n.package_name();
+                if show_diff {
+                    println!("add {name} {}", n.version.as_deref().unwrap_or("undefined"));
+                }
+                added += 1;
+                if json {
+                    let mut item = describe(n);
+                    item["name"] = name.into();
+                    item["path"] = serde_json::json!(cwd.join(physical));
+                    add.push(item);
+                }
             }
-            match actual.as_ref().and_then(|t| t.inventory.get(loc)) {
-                None => {
+            if let Some(old) = actual {
+                for (loc, n) in old.inventory.iter() {
+                    if n.is_top()
+                        || n.target.is_some()
+                        || plan.packages.contains_key(loc)
+                        || plan.links.contains_key(loc)
+                        || arb.outside_selection(loc)
+                    {
+                        continue;
+                    }
                     if show_diff {
                         println!(
-                            "add {} {}",
+                            "remove {} {}",
                             n.name,
                             n.version.as_deref().unwrap_or("undefined")
                         );
                     }
-                    added += 1;
-                    if json {
-                        add.push(describe(n));
-                    }
-                }
-                Some(old)
-                    if old.version != n.version
-                        || old.package_name() != n.package_name()
-                        || old.target != n.target =>
-                {
-                    if show_diff {
-                        println!(
-                            "change {} {} => {}",
-                            old.name,
-                            old.version.as_deref().unwrap_or("undefined"),
-                            n.version.as_deref().unwrap_or("undefined")
-                        );
-                    }
-                    changed += 1;
-                    if json {
-                        change.push(serde_json::json!({"from":describe(old),"to":describe(n)}));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(old) = actual {
-            for (loc, node) in old.inventory.iter() {
-                // Unlike ci, a workspace install keeps the existing payload
-                // outside its selection even though it is not reified.
-                if command != "ci" && arb.outside_selection(loc) {
-                    continue;
-                }
-                if (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))
-                    && (tree.inventory.get(loc).is_none() || omitted(loc))
-                {
-                    if show_diff {
-                        println!(
-                            "remove {} {}",
-                            node.name,
-                            node.version.as_deref().unwrap_or("undefined")
-                        );
-                    }
                     removed += 1;
                     if json {
-                        remove.push(describe(node));
+                        remove.push(describe(n));
+                    }
+                }
+            }
+        } else {
+            for (loc, n) in tree
+                .inventory
+                .iter()
+                .filter(|(k, _)| k.starts_with("node_modules/") || k.contains("/node_modules/"))
+            {
+                if omitted(loc) || tree.is_archive_member(n) {
+                    continue;
+                }
+                match actual.as_ref().and_then(|t| t.inventory.get(loc)) {
+                    None => {
+                        if show_diff {
+                            println!(
+                                "add {} {}",
+                                n.name,
+                                n.version.as_deref().unwrap_or("undefined")
+                            );
+                        }
+                        added += 1;
+                        if json {
+                            add.push(describe(n));
+                        }
+                    }
+                    Some(old)
+                        if old.version != n.version
+                            || old.package_name() != n.package_name()
+                            || old.target != n.target =>
+                    {
+                        if show_diff {
+                            println!(
+                                "change {} {} => {}",
+                                old.name,
+                                old.version.as_deref().unwrap_or("undefined"),
+                                n.version.as_deref().unwrap_or("undefined")
+                            );
+                        }
+                        changed += 1;
+                        if json {
+                            change.push(serde_json::json!({"from":describe(old),"to":describe(n)}));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(old) = actual {
+                for (loc, node) in old.inventory.iter() {
+                    // Unlike ci, a workspace install keeps the existing payload
+                    // outside its selection even though it is not reified.
+                    if command != "ci" && arb.outside_selection(loc) {
+                        continue;
+                    }
+                    if (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))
+                        && (tree.inventory.get(loc).is_none() || omitted(loc))
+                    {
+                        if show_diff {
+                            println!(
+                                "remove {} {}",
+                                node.name,
+                                node.version.as_deref().unwrap_or("undefined")
+                            );
+                        }
+                        removed += 1;
+                        if json {
+                            remove.push(describe(node));
+                        }
                     }
                 }
             }

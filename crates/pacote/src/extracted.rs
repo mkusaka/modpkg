@@ -36,13 +36,31 @@ impl ExtractionCache {
         if data.len() > 4 * 1024 * 1024 || pin.len() > 4096 {
             return super::extract(data, dest);
         }
+        // A weaker alternate digest or SRI metadata can vary by alias. Use
+        // the preferred digest only as a lookup hint. The full archive byte
+        // comparison below remains mandatory, including for multi-pin SRIs.
+        let normalized = if pin.bytes().any(|b| b == b'?' || b.is_ascii_whitespace()) {
+            modpkg_ssri::Integrity::parse(pin)
+                .ok()
+                .map(|sri| sri.preferred().to_string())
+        } else {
+            None
+        };
+        let hint = normalized.as_deref().unwrap_or(pin);
         let slot = {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            if entries.len() >= 8 && !entries.contains_key(pin) {
+            if let Some(slot) = entries.get(hint) {
+                Arc::clone(slot)
+            } else if entries.len() >= 8 {
                 drop(entries);
                 return super::extract(data, dest);
+            } else {
+                Arc::clone(
+                    entries
+                        .entry(normalized.unwrap_or_else(|| pin.to_owned()))
+                        .or_default(),
+                )
             }
-            Arc::clone(entries.entry(pin.to_owned()).or_default())
         };
         let cached = slot.get_or_init(|| {
             let dir = tempfile::tempdir().ok()?;
@@ -174,6 +192,41 @@ mod tests {
                 i.to_string()
             );
         }
+    }
+
+    #[test]
+    fn equivalent_sri_hints_share_one_slot_but_distinct_archives_never_share_files() {
+        let cache = ExtractionCache::default();
+        let data = include_bytes!("../tests/fixtures/abbrev-1.1.1.tgz");
+        let primary = modpkg_ssri::from_data(data, "sha512").unwrap().to_string();
+        let weak = modpkg_ssri::from_data(data, "sha256").unwrap();
+        for pin in [
+            primary.clone(),
+            format!("{weak} {primary}"),
+            format!("{primary}?alias"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            modpkg_ssri::Integrity::parse(&pin)
+                .unwrap()
+                .check_data(data)
+                .unwrap();
+            cache.extract(&pin, data, dir.path()).unwrap();
+            assert!(dir.path().join("abbrev.js").is_file());
+        }
+
+        // A single SRI value can authorize either of two different archives.
+        let other = include_bytes!("../tests/fixtures/bin-good.tgz");
+        let alternate = modpkg_ssri::from_data(other, "sha512").unwrap();
+        let pin = format!("{primary} {alternate}");
+        modpkg_ssri::Integrity::parse(&pin)
+            .unwrap()
+            .check_data(other)
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        cache.extract(&pin, other, dir.path()).unwrap();
+        assert!(dir.path().join("script.js").is_file());
+        assert!(!dir.path().join("abbrev.js").exists());
+        assert_eq!(cache.entries.lock().unwrap().len(), 1);
     }
 
     #[test]

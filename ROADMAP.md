@@ -281,8 +281,8 @@ I/O measurements remain open.
 
 ## Upstream inventory
 
-After the linked folder, registry, search and reify output batches the reviewed
-literal count is 3,265 of 4,727, leaving 1,462 unmapped.
+After the linked folder, registry, search, reify output and isolated mode batches the reviewed
+literal count is 3,322 of 4,727, leaving 1,405 unmapped.
 32 dynamic sites have 936 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
@@ -307,3 +307,17 @@ See [test port review](tools/test-ports.md) and the
 [live inventory workflow](https://github.com/mkusaka/modpkg/actions/workflows/ports.yml).
 Update this roadmap with evidence when closing a gate. Record the tested
 revision and any exclusions when reporting a result.
+
+### Linked installations and extraction reuse
+
+The isolated store uses SHAKE256 keys. The Linux comparison in
+`tools/linked-parity.py` covers nine transitions, including strategy changes,
+omissions, clean and repeated installs, with exact files, modes, link targets
+and both locks against npm 12.2.3. Two upstream cases using external directories
+remain open. Lifecycle tests cover recovery after a failed script.
+
+In a three-run Linux debug comparison with mixed integrity expressions
+(12 packages, two unique archives, 64 extra 8 KiB files each), extracted
+cache reuse reduced median block outputs from 17,840 to 15,760 cold and
+16,648 to 14,568 warm. Cold GETs remained at two and warm GETs at zero.
+All trees matched. Timing results are too noisy for a speed claim.

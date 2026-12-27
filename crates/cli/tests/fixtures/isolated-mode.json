@@ -1,0 +1,2174 @@
+{
+  "214": {
+    "title": "most simple happy scenario",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "which@1.0.0": {
+          "isexe@1.0.0": {}
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "260": {
+    "title": "simple peer dependencies scenarios",
+    "graph": {
+      "registry": [
+        {
+          "name": "tsutils",
+          "version": "1.0.0",
+          "dependencies": {},
+          "peerDependencies": {
+            "typescript": "*"
+          }
+        },
+        {
+          "name": "typescript",
+          "version": "1.0.0",
+          "dependencies": {
+            "baz": "*"
+          }
+        },
+        {
+          "name": "baz",
+          "version": "2.0.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "tsutils": "1.0.0",
+          "typescript": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "tsutils@1.0.0": {
+          "typescript@1.0.0 (peer)": {
+            "baz@2.0.0": {}
+          }
+        },
+        "typescript@1.0.0": {
+          "baz@2.0.0": {}
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "313": {
+    "title": "peer dependencies with legacyPeerDeps",
+    "graph": {
+      "registry": [
+        {
+          "name": "phpegjs",
+          "version": "1.0.0",
+          "peerDependencies": {
+            "pegjs": "*",
+            "missing": "*"
+          }
+        },
+        {
+          "name": "pegjs",
+          "version": "2.0.0"
+        },
+        {
+          "name": "adapter",
+          "version": "1.0.0",
+          "dependencies": {
+            "pegjs": "*"
+          },
+          "peerDependencies": {
+            "pegjs": "*"
+          }
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "phpegjs": "1.0.0",
+          "pegjs": "2.0.0",
+          "adapter": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "phpegjs@1.0.0": {
+          "pegjs@2.0.0 (peer)": {}
+        },
+        "pegjs@2.0.0": {},
+        "adapter@1.0.0": {
+          "pegjs@2.0.0": {}
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      5,
+      7
+    ]
+  },
+  "417": {
+    "title": "reinstall repairs a wrong-but-existing top-level symlink target",
+    "graph": {
+      "registry": [
+        {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        {
+          "name": "a",
+          "version": "2.0.0"
+        },
+        {
+          "name": "b",
+          "version": "1.0.0",
+          "dependencies": {
+            "a": "2.0.0"
+          }
+        }
+      ],
+      "root": {
+        "name": "myroot",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "1.0.0",
+          "b": "1.0.0"
+        }
+      }
+    }
+  },
+  "453": {
+    "title": "Lock file is same in hoisted and in isolated mode",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "2.0.2"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "2.0.2"
+        }
+      }
+    }
+  },
+  "481": {
+    "title": "Basic workspaces setup",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "which",
+          "version": "2.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "dog",
+        "version": "1.2.3",
+        "dependencies": {
+          "bar": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "2.0.0"
+          }
+        },
+        {
+          "name": "baz",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "2.0.0",
+            "bar": "*"
+          }
+        },
+        {
+          "name": "cat",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "1.0.0"
+          }
+        },
+        {
+          "name": "fish",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "1.0.0",
+            "cat": "*"
+          }
+        },
+        {
+          "name": "catfish",
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "resolved": {
+      "dog@1.2.3 (root)": {
+        "bar@1.0.0 (workspace)": {
+          "which@2.0.0": {
+            "isexe@1.0.0": {}
+          }
+        }
+      },
+      "bar@1.0.0 (workspace)": {
+        "which@2.0.0": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "baz@1.0.0 (workspace)": {
+        "bar@1.0.0 (workspace)": {
+          "which@2.0.0": {
+            "isexe@1.0.0": {}
+          }
+        },
+        "which@2.0.0": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "cat@1.0.0 (workspace)": {
+        "which@1.0.0": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "fish@1.0.0 (workspace)": {
+        "cat@1.0.0 (workspace)": {
+          "which@1.0.0": {
+            "isexe@1.0.0": {}
+          }
+        },
+        "which@1.0.0": {
+          "isexe@1.0.0": {}
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "557": {
+    "title": "resolved versions are the same on isolated and in hoisted mode",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "which",
+          "version": "2.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "dog",
+        "version": "1.2.3",
+        "dependencies": {
+          "bar": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "2.0.0"
+          }
+        },
+        {
+          "name": "baz",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "2.0.0",
+            "bar": "*"
+          }
+        },
+        {
+          "name": "cat",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "1.0.0"
+          }
+        },
+        {
+          "name": "fish",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "1.0.0",
+            "cat": "*"
+          }
+        },
+        {
+          "name": "catfish",
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "resolved": {
+      "dog@1.2.3 (root)": {
+        "bar@1.0.0 (workspace)": {
+          "which@2.0.0": {
+            "isexe@1.0.0": {}
+          }
+        }
+      },
+      "bar@1.0.0 (workspace)": {
+        "which@2.0.0": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "baz@1.0.0 (workspace)": {
+        "bar@1.0.0 (workspace)": {
+          "which@2.0.0": {
+            "isexe@1.0.0": {}
+          }
+        },
+        "which@2.0.0": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "cat@1.0.0 (workspace)": {
+        "which@1.0.0": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "fish@1.0.0 (workspace)": {
+        "cat@1.0.0 (workspace)": {
+          "which@1.0.0": {
+            "isexe@1.0.0": {}
+          }
+        },
+        "which@1.0.0": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "catfish@1.0.0": {}
+    },
+    "rules": [
+      7,
+      7
+    ]
+  },
+  "639": {
+    "title": "peer dependency chain",
+    "graph": {
+      "registry": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "dependencies": {
+            "baz": "^1.0.0"
+          },
+          "peerDependencies": {
+            "boat": "*"
+          }
+        },
+        {
+          "name": "baz",
+          "version": "1.0.0",
+          "peerDependencies": {
+            "boat": "*"
+          }
+        },
+        {
+          "name": "boat",
+          "version": "3.0.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "bar": "1.0.0",
+          "boat": "^3.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "bar@1.0.0": {
+          "baz@1.0.0": {
+            "boat@3.0.0 (peer)": {}
+          },
+          "boat@3.0.0 (peer)": {}
+        },
+        "boat@3.0.0": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "682": {
+    "title": "failing optional deps are not installed",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "os": [
+            "npmOS"
+          ]
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "optionalDependencies": {
+          "which": "1.0.0"
+        }
+      }
+    }
+  },
+  "705": {
+    "title": "Optional deps are installed when possible",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "optionalDependencies": {
+          "which": "1.0.0"
+        }
+      }
+    }
+  },
+  "729": {
+    "title": "bundled dependencies of external packages",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          },
+          "bundleDependencies": [
+            "isexe"
+          ],
+          "bundledDeps": [
+            {
+              "name": "isexe",
+              "version": "1.0.0"
+            }
+          ]
+        },
+        {
+          "name": "isexe",
+          "version": "1.1.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "which@1.0.0": {
+          "isexe@1.0.0": {}
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "772": {
+    "title": "bundled dependencies of internal packages",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.1.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0",
+          "isexe": "^1.0.0"
+        },
+        "bundleDependencies": [
+          "isexe"
+        ]
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "which@1.0.0": {
+          "isexe@1.1.0": {}
+        },
+        "isexe@1.1.0": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      7
+    ]
+  },
+  "819": {
+    "title": "nested bundled dependencies of internal packages",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.1.0",
+          "dependencies": {
+            "bar": "*"
+          }
+        },
+        {
+          "name": "bar",
+          "version": "3.0.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0",
+          "isexe": "^1.0.0"
+        },
+        "bundleDependencies": [
+          "isexe"
+        ]
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "which@1.0.0": {
+          "isexe@1.1.0": {
+            "bar@3.0.0": {}
+          }
+        },
+        "isexe@1.1.0": {},
+        "bar@3.0.0": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      7
+    ]
+  },
+  "871": {
+    "title": "nested bundled dependencies of workspaces",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "2.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "dog",
+        "version": "1.2.3"
+      },
+      "workspaces": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "2.0.0"
+          },
+          "bundleDependencies": [
+            "which"
+          ]
+        }
+      ]
+    },
+    "resolved": {
+      "dog@1.2.3 (root)": {
+        "which@2.0.0": {},
+        "isexe@1.0.0": {}
+      },
+      "bar@1.0.0 (workspace)": {
+        "which@2.0.0": {},
+        "isexe@1.0.0": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      5,
+      7
+    ]
+  },
+  "922": {
+    "title": "nested bundled dependencies of workspaces with conflicting isolated dep",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "3.0.0",
+          "dependencies": {
+            "isexe": "^2.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "2.0.0"
+        },
+        {
+          "name": "which",
+          "version": "2.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "dog",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "3.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "2.0.0"
+          },
+          "bundleDependencies": [
+            "which"
+          ]
+        }
+      ]
+    },
+    "resolved": {
+      "dog@1.2.3 (root)": {
+        "which@3.0.0": {
+          "isexe@2.0.0": {}
+        }
+      },
+      "bar@1.0.0 (workspace)": {
+        "which@2.0.0": {
+          "isexe@1.0.0": {}
+        },
+        "isexe@1.0.0": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      5,
+      7
+    ]
+  },
+  "979": {
+    "title": "adding a dependency",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        },
+        {
+          "name": "bar",
+          "version": "2.2.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "which@1.0.0": {
+          "isexe@1.0.0": {}
+        },
+        "bar@2.2.0": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "1025": {
+    "title": "removing a dependency",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        },
+        {
+          "name": "bar",
+          "version": "2.2.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0",
+          "bar": "^2.0.0"
+        }
+      }
+    }
+  },
+  "1057": {
+    "title": "circular dependencies",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "1.0.0"
+          }
+        },
+        {
+          "name": "bar",
+          "version": "1.2.6"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0",
+          "bar": "1.2.6"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "which@1.0.0": {
+          "isexe@1.0.0": "(back 1)"
+        },
+        "bar@1.2.6": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "1097": {
+    "title": "circular peer dependencies",
+    "graph": {
+      "registry": [
+        {
+          "name": "cat",
+          "version": "1.0.0",
+          "peerDependencies": {
+            "bar": "*"
+          }
+        },
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "peerDependencies": {
+            "cat": "*"
+          }
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "cat": "1.0.0",
+          "bar": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "cat@1.0.0": {
+          "bar@1.0.0": "(back 1)"
+        },
+        "bar@1.0.0": {
+          "cat@1.0.0": "(back 1)"
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "1138": {
+    "title": "peer dependency on parent",
+    "graph": {
+      "registry": [
+        {
+          "name": "cat",
+          "version": "1.0.0",
+          "dependencies": {
+            "bar": "*"
+          }
+        },
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "peerDependencies": {
+            "cat": "*"
+          }
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "cat": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "cat@1.0.0": {
+          "bar@1.0.0": "(back 1)"
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "1176": {
+    "title": "scoped package",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "@foo/isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "@foo/isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "foo@1.2.3 (root)": {
+        "which@1.0.0": {
+          "@foo/isexe@1.0.0": {}
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      7
+    ]
+  },
+  "1220": {
+    "title": "scoped workspace packages",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "@scope/package-a": "*",
+          "@scope/package-b": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "@scope/package-a",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "1.0.0"
+          }
+        },
+        {
+          "name": "@scope/package-b",
+          "version": "1.0.0",
+          "dependencies": {
+            "@scope/package-a": "*"
+          }
+        }
+      ]
+    },
+    "resolved": {
+      "myproject@1.0.0 (root)": {
+        "@scope/package-a@1.0.0 (workspace)": {
+          "which@1.0.0": {}
+        },
+        "@scope/package-b@1.0.0 (workspace)": {
+          "@scope/package-a@1.0.0 (workspace)": {
+            "which@1.0.0": {}
+          }
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      7
+    ]
+  },
+  "1269": {
+    "title": "aliased packages in workspace",
+    "graph": {
+      "registry": [
+        {
+          "name": "custom-prettier",
+          "version": "3.0.3",
+          "dependencies": {
+            "isexe": "1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "prettier": "npm:custom-prettier@3.0.3"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "my-pkg",
+          "version": "1.0.0",
+          "dependencies": {
+            "prettier": "npm:custom-prettier@3.0.3"
+          }
+        }
+      ]
+    },
+    "resolved": {
+      "myproject@1.0.0 (root)": {
+        "prettier@3.0.3": {
+          "isexe@1.0.0": {}
+        }
+      },
+      "my-pkg@1.0.0 (workspace)": {
+        "prettier@3.0.3": {
+          "isexe@1.0.0": {}
+        }
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      7
+    ]
+  },
+  "1327": {
+    "title": "failing optional peer deps are not installed",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "os": [
+            "npmOS"
+          ]
+        },
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "peerDependencies": {
+            "which": "*"
+          },
+          "peerDependenciesMeta": {
+            "which": {
+              "optional": true
+            }
+          }
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "optionalDependencies": {
+          "which": "1.0.0",
+          "bar": "*"
+        }
+      }
+    }
+  },
+  "1349": {
+    "title": "optional peer declared only in peerDependenciesMeta is materialized when provided",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0"
+        },
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "peerDependenciesMeta": {
+            "which": {
+              "optional": true
+            }
+          }
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3"
+      },
+      "workspaces": [
+        {
+          "name": "app",
+          "version": "1.0.0",
+          "dependencies": {
+            "bar": "*",
+            "which": "1.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "1376": {
+    "title": "optional peer declared only in peerDependenciesMeta is omitted when not provided",
+    "graph": {
+      "registry": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "peerDependenciesMeta": {
+            "which": {
+              "optional": true
+            }
+          }
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3"
+      },
+      "workspaces": [
+        {
+          "name": "app",
+          "version": "1.0.0",
+          "dependencies": {
+            "bar": "*"
+          }
+        }
+      ]
+    }
+  },
+  "1401": {
+    "title": "virtual packages",
+    "graph": {
+      "registry": [
+        {
+          "name": "foo",
+          "version": "1.0.0"
+        },
+        {
+          "name": "foo",
+          "version": "2.0.0",
+          "peerDependencies": {
+            "cat": "*"
+          }
+        },
+        {
+          "name": "cat",
+          "version": "1.0.0"
+        },
+        {
+          "name": "cat",
+          "version": "2.0.0"
+        },
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "dependencies": {
+            "foo": "2.0.0",
+            "cat": "2.0.0"
+          }
+        },
+        {
+          "name": "baz",
+          "version": "1.0.0",
+          "dependencies": {
+            "foo": "2.0.0",
+            "cat": "1.0.0"
+          }
+        }
+      ],
+      "root": {
+        "name": "toor",
+        "version": "1.2.3",
+        "dependencies": {
+          "foo": "1.0.0",
+          "bar": "*",
+          "baz": "*",
+          "cat": "1.0.0"
+        }
+      }
+    },
+    "resolved": {
+      "toor@1.2.3 (root)": {
+        "foo@1.0.0": {},
+        "bar@1.0.0": {
+          "foo@2.0.0": {
+            "cat@2.0.0 (peer)": {}
+          },
+          "cat@2.0.0": {}
+        },
+        "baz@1.0.0": {
+          "foo@2.0.0": {
+            "cat@1.0.0 (peer)": {}
+          },
+          "cat@1.0.0": {}
+        },
+        "cat@1.0.0": {}
+      }
+    },
+    "rules": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "1454": {
+    "title": "postinstall scripts are run",
+    "graph": {
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      },
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "scripts": {
+            "postinstall": "node -e \"require('fs').writeFileSync('postInstallRanWhich','')\""
+          }
+        }
+      ],
+      "workspaces": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "scripts": {
+            "postinstall": "node -e \"require('fs').writeFileSync('postInstallRanBar','')\""
+          }
+        }
+      ]
+    }
+  },
+  "1482": {
+    "title": "postinstall scripts run once for store packages",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "scripts": {
+            "postinstall": "node -e \"var c=0;try{c=+fs.readFileSync('postinstall-count','utf8')}catch(e){};fs.writeFileSync('postinstall-count',String(c+1))\""
+          }
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0"
+        },
+        "allowScripts": {
+          "which": true
+        }
+      }
+    }
+  },
+  "1512": {
+    "title": "workspace-filtered install with linked strategy",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "2.0.0"
+        }
+      ],
+      "root": {
+        "name": "myroot",
+        "version": "1.0.0"
+      },
+      "workspaces": [
+        {
+          "name": "ws-a",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "2.0.0"
+          }
+        },
+        {
+          "name": "ws-b",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "2.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "1568": {
+    "title": "bins are installed",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "bin": "./bin.js"
+        }
+      ],
+      "root": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "bar",
+          "version": "1.0.0",
+          "dependencies": {
+            "which": "1.0.0"
+          },
+          "bin": "./bin.js"
+        }
+      ]
+    }
+  },
+  "1602": {
+    "title": "file: dependency with linked strategy",
+    "graph": {
+      "root": {
+        "name": "project1",
+        "version": "1.0.0",
+        "dependencies": {
+          "project2": "file:./project2"
+        }
+      },
+      "registry": []
+    }
+  },
+  "1696": {
+    "title": "workspace file: dependency on a non-workspace local package with linked strategy",
+    "graph": {
+      "registry": [],
+      "root": {
+        "name": "mono",
+        "version": "1.0.0"
+      },
+      "workspaces": [
+        {
+          "name": "ws-a",
+          "version": "1.0.0",
+          "dependencies": {
+            "local-dep": "file:../../local-dep"
+          }
+        }
+      ]
+    }
+  },
+  "1791": {
+    "title": "subsequent linked install is a no-op",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "bin": "./bin.js",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    }
+  },
+  "1832": {
+    "title": "workspace links are not affected by store resolved fix",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "abbrev": "1.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "mypkg",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "1.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "1865": {
+    "title": "idempotent install with cross-workspace deps (diamond pattern)",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "2.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "workspace-x": "*",
+          "workspace-y": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "workspace-x",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "2.0.0",
+            "workspace-y": "*"
+          }
+        },
+        {
+          "name": "workspace-y",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "2.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "1902": {
+    "title": "orphaned store entries are cleaned up on dependency update",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "which",
+          "version": "2.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    }
+  },
+  "1944": {
+    "title": "orphaned scoped store entries are cleaned up on dependency update",
+    "graph": {
+      "registry": [
+        {
+          "name": "@scope/which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "@scope/which",
+          "version": "2.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "@scope/which": "1.0.0"
+        }
+      }
+    }
+  },
+  "1988": {
+    "title": "orphaned scoped store entries leave no empty scope directory when last dep is removed",
+    "graph": {
+      "registry": [
+        {
+          "name": "@scope/which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "@scope/which": "1.0.0"
+        }
+      }
+    }
+  },
+  "2023": {
+    "title": "orphaned store entries are cleaned up on dependency removal",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    }
+  },
+  "2064": {
+    "title": "orphaned link inside workspace node_modules is cleaned up on dependency removal",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "4.0.0"
+        }
+      ],
+      "root": {
+        "name": "root",
+        "version": "1.0.0"
+      },
+      "workspaces": [
+        {
+          "name": "a",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "^4.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "2100": {
+    "title": "orphaned link in declared-workspace node_modules is cleaned up when last dep is removed",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "4.0.0"
+        }
+      ],
+      "root": {
+        "name": "root",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "a",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "^4.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "2137": {
+    "title": "orphan sweep is skipped on dryRun and packageLockOnly linked installs",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "4.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "abbrev": "^4.0.0"
+        }
+      }
+    }
+  },
+  "2180": {
+    "title": "orphan sweep is scoped to in-filter workspaces during workspace-filtered linked install",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "4.0.0"
+        },
+        {
+          "name": "which",
+          "version": "4.0.0"
+        }
+      ],
+      "root": {
+        "name": "myroot",
+        "version": "1.0.0",
+        "dependencies": {
+          "ws-c": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "ws-a",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "4.0.0",
+            "which": "4.0.0"
+          }
+        },
+        {
+          "name": "ws-b",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "4.0.0"
+          }
+        },
+        {
+          "name": "ws-c",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "4.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "2248": {
+    "title": "orphan sweep includes root node_modules when --include-workspace-root is set",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "4.0.0"
+        },
+        {
+          "name": "which",
+          "version": "4.0.0"
+        }
+      ],
+      "root": {
+        "name": "myroot",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "4.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "ws-a",
+          "version": "1.0.0",
+          "dependencies": {
+            "abbrev": "4.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "2296": {
+    "title": "hand-made symlink inside the project root is intentionally swept by linked install",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "4.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "abbrev": "^4.0.0"
+        }
+      }
+    }
+  },
+  "2333": {
+    "title": "orphaned workspace self-link in root node_modules is cleaned up when workspace is undeclared",
+    "graph": {
+      "registry": [],
+      "root": {
+        "name": "root",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "*",
+          "b": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "a",
+          "version": "1.0.0"
+        },
+        {
+          "name": "b",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "2374": {
+    "title": "unmanaged symlinks (e.g. npm link) in node_modules are preserved across reify",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "4.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "abbrev": "^4.0.0"
+        }
+      }
+    }
+  },
+  "2415": {
+    "title": "orphaned scoped top-level link is cleaned up when only one of two scoped deps is removed",
+    "graph": {
+      "registry": [
+        {
+          "name": "@scope/a",
+          "version": "1.0.0"
+        },
+        {
+          "name": "@scope/b",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "@scope/a": "1.0.0",
+          "@scope/b": "1.0.0"
+        }
+      }
+    }
+  },
+  "2451": {
+    "title": "store symlinks are updated when hash changes after adding a dep",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        },
+        {
+          "name": "abbrev",
+          "version": "2.0.0"
+        }
+      ],
+      "root": {
+        "name": "myproject",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0"
+        }
+      }
+    }
+  },
+  "2621": {
+    "title": "undeclared workspaces are not hoisted to root node_modules",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myapp",
+        "version": "1.0.0",
+        "dependencies": {
+          "ws-a": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "ws-a",
+          "version": "1.0.0",
+          "dependencies": {
+            "ws-b": "*",
+            "which": "1.0.0"
+          }
+        },
+        {
+          "name": "ws-b",
+          "version": "1.0.0"
+        },
+        {
+          "name": "ws-c",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "2669": {
+    "title": "undeclared workspaces do not get a self-link in their own node_modules",
+    "graph": {
+      "registry": [
+        {
+          "name": "abbrev",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myapp",
+        "version": "1.0.0",
+        "dependencies": {
+          "@scope/a": "*"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "@scope/a",
+          "version": "1.0.0",
+          "dependencies": {
+            "@scope/test": "*",
+            "abbrev": "1.0.0"
+          }
+        },
+        {
+          "name": "@scope/test",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "2713": {
+    "title": "omit dev dependencies with linked strategy",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        },
+        {
+          "name": "eslint",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myapp",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0"
+        },
+        "devDependencies": {
+          "eslint": "1.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "mylib",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "1.0.0"
+          },
+          "devDependencies": {
+            "eslint": "1.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "2755": {
+    "title": "omit dev deps from root even when shared with workspace prod deps",
+    "graph": {
+      "registry": [
+        {
+          "name": "typescript",
+          "version": "5.0.0"
+        },
+        {
+          "name": "which",
+          "version": "1.0.0",
+          "dependencies": {
+            "isexe": "^1.0.0"
+          }
+        },
+        {
+          "name": "isexe",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myapp",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0",
+          "mylib": "1.0.0"
+        },
+        "devDependencies": {
+          "typescript": "5.0.0",
+          "devtool": "1.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "mylib",
+          "version": "1.0.0",
+          "dependencies": {
+            "typescript": "5.0.0"
+          }
+        },
+        {
+          "name": "devtool",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "2814": {
+    "title": "omit optional dependencies with linked strategy",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0"
+        },
+        {
+          "name": "fsevents",
+          "version": "1.0.0"
+        }
+      ],
+      "root": {
+        "name": "myapp",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0"
+        },
+        "optionalDependencies": {
+          "fsevents": "1.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "mylib",
+          "version": "1.0.0",
+          "dependencies": {
+            "fsevents": "1.0.0"
+          }
+        }
+      ]
+    }
+  },
+  "2851": {
+    "title": "omit peer dependencies with linked strategy",
+    "graph": {
+      "registry": [
+        {
+          "name": "which",
+          "version": "1.0.0"
+        },
+        {
+          "name": "react",
+          "version": "18.0.0"
+        }
+      ],
+      "root": {
+        "name": "myapp",
+        "version": "1.0.0",
+        "dependencies": {
+          "which": "1.0.0"
+        },
+        "peerDependencies": {
+          "react": "18.0.0"
+        }
+      },
+      "workspaces": [
+        {
+          "name": "mylib",
+          "version": "1.0.0",
+          "dependencies": {
+            "react": "18.0.0"
+          }
+        }
+      ]
+    }
+  }
+}
