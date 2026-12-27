@@ -46,14 +46,59 @@ fn body_to_options(item: &Value) -> Value {
     values
 }
 
+const USAGE: &str = "Usage: mod trust <list|github|gitlab|circleci|revoke>";
+
+fn usage(action: &str) -> Result<&'static str, String> {
+    match action {
+        "list" => Ok("[package] [--json]"),
+        "github" => Ok(
+            "[package] --file <workflow> [--repository <owner/repo>] [--environment <name>] [--allow-publish] [--allow-stage-publish] [--yes]",
+        ),
+        "gitlab" => Ok(
+            "[package] --file <pipeline> [--project <group/project>] [--environment <name>] [--allow-publish] [--allow-stage-publish] [--yes]",
+        ),
+        "circleci" => Ok(
+            "[package] --org-id <uuid> --project-id <uuid> --pipeline-definition-id <uuid> --vcs-origin <origin> [--context-id <uuid>...] [--allow-publish] [--allow-stage-publish] [--yes]",
+        ),
+        "revoke" => Ok("[package] --id <trust-id>"),
+        _ => {
+            let valid = |c: u8| c.is_ascii_alphanumeric() || c == b'-';
+            let name = if action.bytes().all(valid) {
+                action
+            } else {
+                "(invalid)"
+            };
+            Err(format!("EUSAGE: Unknown subcommand: {name}\n\n{USAGE}"))
+        }
+    }
+}
+
 pub fn trust(args: &[String], json: bool) -> Result<(), String> {
-    let (flags, rest) = policy::Flags::parse(args)?;
+    let (flags, mut rest) = policy::Flags::parse(args)?;
+    let mut help = None;
+    rest.retain(|arg| {
+        match arg.as_str() {
+            "--usage" | "--usage=true" | "--help" | "-h" => help = Some(true),
+            "--no-usage" | "--usage=false" => help = Some(false),
+            _ => return true,
+        }
+        false
+    });
     let (cfg, args) = super::config::parse_options(&rest)?;
-    let action = args
-        .first()
-        .map(String::as_str)
-        .filter(|s| matches!(*s, "list" | "github" | "gitlab" | "circleci" | "revoke"))
-        .ok_or("EUSAGE: mod trust <list|github|gitlab|circleci|revoke>")?;
+    let help = help.unwrap_or_else(|| cfg.get("usage") == Some("true"));
+    let action = args.first().map(String::as_str).unwrap_or_default();
+    if action.is_empty() {
+        if help {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        return Err(format!("EUSAGE: {USAGE}"));
+    };
+    let options = usage(action)?;
+    if help {
+        println!("Usage: mod trust {action} {options}");
+        return Ok(());
+    }
     crate::base_cmd::flags::positionals(&args[1..], Some(1), &mut cfg.diagnostics())?;
     let manifest = modpkg_package_json::PackageJson::load(&super::prefix::local_prefix()?)
         .ok()

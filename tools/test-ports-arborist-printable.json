@@ -1,0 +1,12 @@
+[
+  ["arborist", "test/printable.js", 29, "extraneous tree", "tests/printable.rs::extraneous_tree"],
+  ["arborist", "test/printable.js", 81, "variations", "tests/printable.rs::variations"],
+  ["arborist", "test/printable.js", 155, "do not recurse forever", "tests/printable.rs::do_not_recurse_forever"],
+  ["arborist", "test/printable.js", 219, "virtual roots are shown with their sourceReference", "tests/printable.rs::virtual_root"],
+  ["arborist", "test/printable.js", 232, "broken links do not break the printing", "tests/printable.rs::broken_links"],
+  ["arborist", "test/printable.js", 249, "show workspaces in printable node output", "tests/printable.rs::show_workspaces"],
+  ["arborist", "test/printable.js", 293, "show bundle info", "tests/printable.rs::show_bundle_info"],
+  ["arborist", "test/printable.js", 389, "show overrides", "tests/printable.rs::show_overrides"],
+  ["arborist", "test/node.js", 2169, "extraneous tree", "tests/printable.rs::extraneous_tree"],
+  ["arborist", "test/node.js", 2220, "variations", "tests/printable.rs::variations"]
+]

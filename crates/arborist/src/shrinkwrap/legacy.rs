@@ -183,9 +183,11 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                 meta.insert("resolved".into(), resolved.into());
             } else if dep["version"].as_str().is_some_and(|s| {
                 s.contains("://") && !s.starts_with("https://") && !s.starts_with("http://")
-            }) && crate::spec_from_lock::spec_from_lock(name, dep, Path::new(".")).is_none()
+            }) && crate::spec_from_lock::spec_from_lock(name, dep, Path::new("."))
+                .is_none()
             {
                 meta.shift_remove("version");
+                meta.shift_remove("resolved");
             }
             if let Some(bundled) = meta.shift_remove("bundled") {
                 meta.insert("inBundle".into(), bundled);
@@ -217,14 +219,16 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                     // declared top-level slot. Do not synthesize an empty
                     // target or consult the filesystem for such aliases.
                     let candidate = path.strip_prefix("./").unwrap_or(path);
-                    let sibling = candidate.strip_prefix("node_modules/").is_some_and(|other| {
-                        other != name
-                            && deps
-                                .get(other)
-                                .and_then(|p| p["version"].as_str())
-                                .is_some_and(|v| modpkg_node_semver::SemVer::parse(v).is_ok())
-                            && resolve(Some(other), "*", Path::new(".")).is_ok()
-                    });
+                    let sibling = candidate
+                        .strip_prefix("node_modules/")
+                        .is_some_and(|other| {
+                            other != name
+                                && deps
+                                    .get(other)
+                                    .and_then(|p| p["version"].as_str())
+                                    .is_some_and(|v| modpkg_node_semver::SemVer::parse(v).is_ok())
+                                && resolve(Some(other), "*", Path::new(".")).is_ok()
+                        });
                     if parent.is_empty() && sibling {
                         packages.insert(loc, json!({"resolved":candidate, "link":true}));
                         continue;

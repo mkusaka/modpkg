@@ -3,7 +3,8 @@ pub(super) use modpkg_npm_registry_fetch::endpoint;
 use serde_json::{Value, json};
 use std::time::Instant;
 pub fn ping(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, rest) = super::config::parse_options(args)?;
+    let args = super::workspaces::unscoped_args(args)?;
+    let (cfg, rest) = super::config::parse_options(&args)?;
     if !rest.is_empty() {
         return Err("EUSAGE: mod ping".into());
     }

@@ -4804,5 +4804,54 @@
         "rust": "src/commands/version.rs::prerelease_node_versions"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/bugs.js",
+    "line": 84,
+    "expression": "pkg",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": ".",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "nobugs",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "nullbugs",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "bugsobj-nourl",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "bugsurl",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "bugsobj",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "repourl",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "repoobj",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "mailtest",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      },
+      {
+        "name": "secondmailtest",
+        "rust": "tests/bugs.rs::open_bugs_urls_and_emails"
+      }
+    ]
   }
 ]

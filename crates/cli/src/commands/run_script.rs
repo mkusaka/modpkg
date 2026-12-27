@@ -156,6 +156,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
         }
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    crate::base_cmd::validate_extension_source(&cfg)?;
     let json = cfg.get("json") == Some("true");
     let parseable = cfg.get("parseable") == Some("true");
     let flags = Flags {

@@ -39,6 +39,13 @@ impl PartialEq for Context {
 impl Eq for Context {}
 
 impl Context {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.rules.ruleset(self.id).into_values().map(move |id| {
+            let rule = self.rules.rule(id);
+            (rule.key.as_str(), rule.value.as_str())
+        })
+    }
+
     pub(crate) fn conflicts_with(&self, other: &Self) -> bool {
         self.rules.conflicts_with(self.id, &other.rules, other.id)
     }

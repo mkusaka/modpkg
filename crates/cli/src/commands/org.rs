@@ -3,8 +3,10 @@ use super::access::{endpoint, entity, read};
 
 pub fn org(args: &[String], json: bool) -> Result<(), String> {
     let (cfg, fields, silent) = super::access::membership_options(args)?;
-    let usage =
-        "EUSAGE: mod org ls <organization> [user] | set <org> <user> [role] | rm <org> <user>";
+    let usage = concat!(
+        "EUSAGE: Usage: mod org ls <organization> [user] | ",
+        "set <org> <user> [role] | rm <org> <user>"
+    );
     if fields
         .first()
         .is_some_and(|v| matches!(v.as_str(), "ls" | "list" | "add" | "set" | "rm"))

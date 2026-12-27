@@ -41,13 +41,14 @@ fn check(tree: &Tree) {
             assert_eq!(node.package["resolved"], *url, "{loc}");
         }
     }
-    for (name, target) in [
-        ("symlink", "abbrev-link-target"),
-        ("symlink-in-tree", "node_modules/abbrev"),
+    for (name, target, resolved) in [
+        ("symlink", "abbrev-link-target", "file:../abbrev-link-target"),
+        ("symlink-in-tree", "node_modules/abbrev", "file:abbrev"),
     ] {
         let loc = format!("node_modules/{name}");
         let link = tree.link(&loc).unwrap();
         assert_eq!(link.target().location, target);
+        assert_eq!(link.resolved().as_deref(), Some(resolved));
     }
     let root = tree.root().unwrap();
     assert_eq!(root.edges_out.len(), 10);

@@ -1,7 +1,8 @@
 //! npm/cli lib/commands/team.js and libnpmteam.
 use super::access::{endpoint, entity, read};
 pub fn team(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, fields, silent) = super::access::membership_options(args)?;
+    let args = super::workspaces::unscoped_args(args)?;
+    let (cfg, fields, silent) = super::access::membership_options(&args)?;
     let usage = "EUSAGE: mod team ls <org>[:team] | create|destroy <org>:<team> | add|rm <org>:<team> <user>";
     let [command, raw, rest @ ..] = fields.as_slice() else {
         return Err(usage.into());

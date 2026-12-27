@@ -1,0 +1,51 @@
+[
+  [
+    "cli",
+    "test/lib/npm.js",
+    38,
+    "rejects extension-file from a disallowed config source",
+    "tests/npm_loading.rs::reject_environment_extension"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    49,
+    "accepts extension-file from project config",
+    "tests/npm_loading.rs::accept_project_extension"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    111,
+    "--no-workspaces with --workspace",
+    "tests/npm_loading.rs::no_workspaces_with_workspace"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    140,
+    "workspace-aware configs and commands",
+    "tests/npm_loading.rs::workspace_aware_run_script"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    362,
+    "aliases and typos",
+    "src/utils/cmd_list.rs::aliases_and_typos"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    373,
+    "explicit workspace rejection",
+    "tests/npm_loading.rs::explicit_workspace_rejection"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    401,
+    "implicit workspace rejection",
+    "tests/npm_loading.rs::implicit_workspace_rejection"
+  ]
+]

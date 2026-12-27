@@ -11,6 +11,7 @@ mod ideal_requests;
 mod inflate;
 mod load_actual;
 mod load_virtual;
+mod lockfile_string;
 pub(crate) mod local;
 mod prune;
 mod reify;
@@ -60,6 +61,8 @@ pub struct Arborist {
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
+    lockfile_version: Option<u64>,
+    replace_registry_host: Option<String>,
     linked: bool,
     prefer_dedupe: bool,
     pub path: PathBuf,
@@ -210,6 +213,8 @@ impl Arborist {
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
+            lockfile_version: None,
+            replace_registry_host: None,
             linked: false,
             prefer_dedupe: false,
             allow_unused_patches: false,

@@ -467,7 +467,7 @@ pub fn help_search(args: &[String]) -> Result<(), String> {
         }
         println!("{cmd}{}{counts}", " ".repeat(spaces));
         if long {
-            println!("{}\n{}", "-".repeat(80), search.highlight(&content))
+            println!("{}\n{}", "-".repeat(80), search.highlight(content))
         }
     }
     if !long {

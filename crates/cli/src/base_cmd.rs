@@ -50,11 +50,30 @@ impl std::fmt::Debug for ConfigError {
     }
 }
 
+// npm loads executable extension settings only from the project or CLI.
+// Validate provenance before consulting any path, without reading the file.
+pub fn validate_extension_source(cfg: &Config) -> Result<(), ConfigError> {
+    let source = match cfg.source("extension-file") {
+        Some(Source::Environment) => "env",
+        Some(Source::Builtin) => "builtin",
+        Some(Source::Global) => "global",
+        Some(Source::User) => "user",
+        Some(Source::Default | Source::Project | Source::Cli) | None => return Ok(()),
+    };
+    Err(ConfigError {
+        message: format!(
+            "ENPMEXTENSIONCONFIG: `extension-file` may only be set in project config or on the command line, not from {source} config"
+        ),
+        unknown_configs: Vec::new(),
+    })
+}
+
 pub fn validate_cli(
     cfg: &Config,
     unknown: &[&str],
     mut warn: impl FnMut(String),
 ) -> Result<(), ConfigError> {
+    validate_extension_source(cfg)?;
     let mut unknown_configs = vec![];
     let mut diagnostics = cfg.diagnostics();
     let mut flags = vec![];

@@ -115,6 +115,7 @@ fn package_url(command: &str, mani: &Value) -> Result<String, String> {
                 .or_else(|| {
                     bugs["email"]
                         .as_str()
+                        .filter(|email| !email.is_empty())
                         .map(|email| format!("mailto:{email}"))
                 })
                 .or_else(hosted)

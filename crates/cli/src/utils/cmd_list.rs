@@ -145,9 +145,15 @@ pub(crate) const NAMES: &[(&str, &str)] = &[
     ("ogr", "org"),
 ];
 
+// Help and completion fall back to a literal topic for unknown names.
 pub fn deref(name: &str) -> Option<&'static str> {
+    command(name).ok()
+}
+
+fn command(name: &str) -> Result<&'static str, &'static str> {
+    const UNKNOWN: &str = "EUNKNOWNCOMMAND";
     if name.is_empty() {
-        return None;
+        return Err(UNKNOWN);
     }
     // Almost all commands already use their lowercase npm spelling.
     let mut expanded = String::new();
@@ -165,10 +171,13 @@ pub fn deref(name: &str) -> Option<&'static str> {
     };
     let mut matches = NAMES.iter().filter(|(n, _)| n.starts_with(normalized));
     if let Some((_, command)) = NAMES.iter().find(|(n, _)| *n == normalized) {
-        return Some(command);
+        return Ok(command);
     }
-    let (_, command) = matches.next()?;
-    matches.next().is_none().then_some(*command)
+    let (_, command) = matches.next().ok_or(UNKNOWN)?;
+    if matches.next().is_some() {
+        return Err(UNKNOWN);
+    }
+    Ok(command)
 }
 
 fn exec_takes_value(arg: &str) -> bool {
@@ -388,6 +397,25 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn aliases_and_typos() {
+        for name in ["thisisnotacommand", "", "birthday"] {
+            assert_eq!(command(name), Err("EUNKNOWNCOMMAND"));
+        }
+        for (input, expected) in [
+            ("it", "install-test"),
+            ("installTe", "install-test"),
+            ("access", "access"),
+            ("auth", "owner"),
+            ("run-script", "run"),
+        ] {
+            assert_eq!(command(input), Ok(expected));
+            let mut args = vec![input.to_owned()];
+            normalize(&mut args).unwrap();
+            assert_eq!(args, [expected]);
+        }
+    }
+
     #[test]
     fn direct_names_win_over_prefixes() {
         for &(a, b) in NAMES {

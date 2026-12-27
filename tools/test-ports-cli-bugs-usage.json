@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/commands/bugs.js", 49, "usage", "tests/bugs.rs::usage"]
+]

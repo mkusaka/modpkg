@@ -12,6 +12,7 @@ pub mod link;
 pub mod node;
 pub mod npm_extension;
 pub mod package_extensions;
+pub mod printable;
 pub mod query_selector_all;
 pub mod registry_resolved;
 pub mod relpath;

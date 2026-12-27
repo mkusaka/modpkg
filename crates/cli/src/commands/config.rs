@@ -113,6 +113,8 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
     let cfg = Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
     if validate {
         crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
+    } else {
+        crate::base_cmd::validate_extension_source(&cfg)?;
     }
     Ok((cfg, fields))
 }

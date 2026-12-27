@@ -296,8 +296,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,973 of 4,730, leaving 757 unmapped.
-189 dynamic sites have 2,288 reviewed cases tracked separately. The
+literal count is 4,005 of 4,730, leaving 725 unmapped.
+190 dynamic sites have 2,298 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 27 exercise direct assertions,
 4 are helpers and 1 awaits review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a

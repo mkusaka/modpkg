@@ -1,0 +1,51 @@
+[
+  [
+    "cli",
+    "test/lib/npm.js",
+    430,
+    "implicit workspace accept",
+    "tests/npm_dispatch.rs::implicit_workspace_accept"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    454,
+    "no subcommand provided",
+    "tests/npm_dispatch.rs::no_subcommand_provided"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    463,
+    "unknown subcommand",
+    "tests/npm_dispatch.rs::unknown_subcommand"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    472,
+    "subcommand help with --usage",
+    "tests/npm_dispatch.rs::subcommand_help_with_usage"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    486,
+    "command calls exec again - covers else branch at line 207",
+    "tests/npm_dispatch.rs::get_delegates_to_config"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    520,
+    "command without subcommands",
+    "tests/npm_dispatch.rs::command_without_subcommands"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    526,
+    "command with workspaces support",
+    "tests/npm_dispatch.rs::command_with_workspaces_support"
+  ]
+]

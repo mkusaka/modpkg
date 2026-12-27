@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/index.js", 226, "lockfileVersion config validation", "tests/lockfile_string.rs::lockfile_version"],
+  ["arborist", "test/arborist/index.js", 240, "valid replaceRegistryHost values", "tests/lockfile_string.rs::registry_host"],
+  ["arborist", "test/arborist/index.js", 249, "valid global/installStrategy values", "tests/lockfile_string.rs::install_strategies"],
+  ["arborist", "test/arborist/index.js", 261, "returns the lockfile contents as a string without writing to disk", "tests/lockfile_string.rs::without_writing"],
+  ["arborist", "test/arborist/index.js", 284, "reuses an already-built ideal tree", "tests/lockfile_string.rs::reuse_ideal_tree"],
+  ["arborist", "test/arborist/index.js", 300, "respects lockfileVersion option", "tests/lockfile_string.rs::respects_version"],
+  ["arborist", "test/arborist/index.js", 314, "does not modify an existing lockfile on disk", "tests/lockfile_string.rs::preserves_existing_lock"]
+]
