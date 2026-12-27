@@ -1,5 +1,6 @@
 //! Data integrity subset of npm/ssri v14.0.0, lib/index.js.
 mod integrity_stream;
+pub mod metadata;
 use base64::{Engine, engine::general_purpose::STANDARD};
 pub use integrity_stream::{IntegrityStream, StreamResult, from_stream};
 use sha1::Sha1;
