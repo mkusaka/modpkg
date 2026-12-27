@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1382, "inflate an ancient lockfile by hitting the registry", "tests/ancient_sax.rs::inflate_an_ancient_lockfile_by_hitting_the_registry"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1423, "warn for ancient lockfile, even if we use v1", "tests/ancient_sax.rs::warn_for_ancient_lockfile_even_when_writing_v1"],
+  ["arborist", "test/arborist/reify.js", 1714, "reify properly with all deps when lockfile is ancient", "tests/ancient_sax.rs::reify_all_ancient_dependencies"]
+]

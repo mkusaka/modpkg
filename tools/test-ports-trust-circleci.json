@@ -1,0 +1,19 @@
+[
+  ["cli","test/lib/commands/trust/circleci.js",8,"circleci with all options provided","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",51,"circleci without optional context-id","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",93,"circleci with multiple context-ids","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",137,"circleci missing required org-id","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",164,"circleci missing required project-id","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",191,"circleci missing required pipeline-definition-id","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",218,"circleci missing required vcs-origin","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",245,"circleci with invalid org-id uuid format","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",273,"circleci with invalid vcs-origin format","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",301,"circleci with vcs-origin containing scheme prefix","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",329,"circleci missing package name","tests/trust.rs::circleci_required_options"],
+  ["cli","test/lib/commands/trust/circleci.js",355,"bodyToOptions with all fields","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",382,"bodyToOptions without optional context_ids","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",402,"optionsToBody with all fields","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",424,"optionsToBody without optional contextIds","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",440,"optionsToBody with multiple contextIds","tests/trust.rs::circleci_round_trip"],
+  ["cli","test/lib/commands/trust/circleci.js",463,"getVcsOriginUrl generates correct URL","src/commands/trust/display.rs::circleci_origin_url"]
+]

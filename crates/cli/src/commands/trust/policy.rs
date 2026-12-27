@@ -140,8 +140,11 @@ impl Flags {
             for key in fields {
                 let value = self.require(key)?;
                 if key == "vcs-origin" {
+                    if value.contains("://") {
+                        return Err("vcs-origin must not include a scheme".into());
+                    }
                     if !valid_entity(value, 3) {
-                        return Err("Invalid CircleCI vcs-origin".into());
+                        return Err("vcs-origin must be in format 'provider/owner/repo'".into());
                     }
                 } else {
                     super::super::stage::validate_uuid(value)
@@ -224,7 +227,14 @@ impl Flags {
                 }
             })?;
             if !valid_entity(&entity, 2) || github && entity.split('/').count() != 2 {
-                return Err("Invalid provider repository".into());
+                let format = if github {
+                    "owner/repository"
+                } else {
+                    "group/project or group/subgroup/project"
+                };
+                return Err(format!(
+                    "{provider_entity} must be specified in the format {format}"
+                ));
             }
             claims = if github {
                 json!({"repository":entity,"workflow_ref":{"file":file}})

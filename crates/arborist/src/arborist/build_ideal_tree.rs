@@ -272,8 +272,17 @@ impl Arborist {
         };
         tree.resolve_edges();
         tree.apply_overrides()?;
-        tree.prune_for_install(true);
+        // Pre-requires locks have no transitive edges until inflation.
+        // Pruning these entries first discards their exact versions.
+        let ancient = tree.original.as_ref().is_some_and(|lock| lock.ancient);
+        if !ancient {
+            tree.prune_for_install(true);
+        }
         tree.inflate_legacy(update_names, &mut fetch, self.legacy_warnings);
+        if ancient {
+            tree.reload_edges()?;
+            tree.prune_for_install(true);
+        }
 
         let mut mutated = !update_names.is_empty();
         // A stale nested dependency can shadow a valid hoisted copy. Remove

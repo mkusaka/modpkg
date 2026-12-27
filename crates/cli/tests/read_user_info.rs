@@ -92,7 +92,10 @@ fn integration() {
         (Field::Username, "Username: ", "regular-input", false),
         (Field::Password, "Password: ", "secret-password", true),
     ] {
-        assert_eq!(read(&mut input, field, Some(message), "").unwrap(), expected);
+        assert_eq!(
+            read(&mut input, field, Some(message), "").unwrap(),
+            expected
+        );
         assert_eq!(input.prompts.pop(), Some((message.to_owned(), silent)));
     }
 }

@@ -82,6 +82,18 @@ pub(super) fn render(values: &Value, inferred: &[&str], urls: &Value) -> String 
     lines.join("\n")
 }
 
+fn vcs_origin_url(origin: Option<&str>) -> Option<String> {
+    origin.map(|value| format!("https://{value}"))
+}
+
+#[test]
+fn circleci_origin_url() {
+    for origin in ["github.com/npm/cli", "bitbucket.org/owner/repo"] {
+        assert_eq!(vcs_origin_url(Some(origin)), Some(format!("https://{origin}")));
+    }
+    assert_eq!(vcs_origin_url(None), None);
+}
+
 pub(super) fn preview(
     policy: &Value,
     pkg: &str,
@@ -124,6 +136,9 @@ pub(super) fn preview(
     let mut urls = json!({});
     if default_registry {
         urls["package"] = format!("{NPM_FRONTEND}/package/{pkg}").into()
+    }
+    if let Some(url) = vcs_origin_url(values["vcsOrigin"].as_str()) {
+        urls["vcsOrigin"] = url.into();
     }
     if let Some(repo) = values[key].as_str() {
         if !flags.values.contains_key(key) {

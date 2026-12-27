@@ -1,0 +1,12 @@
+[
+  ["cli", "test/lib/commands/trust/github.js", 8, "github with all options provided", "tests/trust_git_providers.rs::github_all_options"],
+  ["cli", "test/lib/commands/trust/github.js", 41, "github with invalid repository format", "tests/trust_git_providers.rs::github_invalid_repository"],
+  ["cli", "test/lib/commands/trust/github.js", 69, "github with file as path", "tests/trust_git_providers.rs::github_file_as_path"],
+  ["cli", "test/lib/commands/trust/github.js", 97, "github without environment", "tests/trust_git_providers.rs::github_without_environment"],
+  ["cli", "test/lib/commands/trust/github.js", 130, "bodyToOptions with all fields", "tests/trust_git_providers.rs::github_body_to_options"],
+  ["cli", "test/lib/commands/trust/gitlab.js", 8, "gitlab with all options provided", "tests/trust_git_providers.rs::gitlab_all_options"],
+  ["cli", "test/lib/commands/trust/gitlab.js", 41, "gitlab with invalid project format", "tests/trust_git_providers.rs::gitlab_invalid_project"],
+  ["cli", "test/lib/commands/trust/gitlab.js", 69, "gitlab with file as path", "tests/trust_git_providers.rs::gitlab_file_as_path"],
+  ["cli", "test/lib/commands/trust/gitlab.js", 97, "gitlab without environment", "tests/trust_git_providers.rs::gitlab_without_environment"],
+  ["cli", "test/lib/commands/trust/gitlab.js", 130, "bodyToOptions with all fields", "tests/trust_git_providers.rs::gitlab_body_to_options"]
+]

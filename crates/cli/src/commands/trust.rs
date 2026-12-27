@@ -108,9 +108,13 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
         .get(1)
         .map(String::as_str)
         .or_else(|| manifest["name"].as_str())
-        .ok_or(
-            "Package name must be specified either as an argument or in the package.json file",
-        )?;
+        .filter(|name| !name.is_empty())
+        .ok_or(match action {
+            "circleci" => {
+                "Package name must be specified either as an argument or in package.json file"
+            }
+            _ => "Package name must be specified either as an argument or in the package.json file",
+        })?;
     let spec =
         modpkg_npm_package_arg::npa(pkg, Path::new(".")).map_err(|_| "Invalid package name")?;
     let escaped = spec

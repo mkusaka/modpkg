@@ -55,8 +55,8 @@ impl crate::Arborist {
 }
 
 impl Tree {
-    fn legacy_request(&self, node: &Node) -> Option<Edge> {
-        if node.is_top() || node.target.is_some() || node.package["inBundle"] == true {
+    fn legacy_request(&self, node: &Node, bundled: bool) -> Option<Edge> {
+        if node.is_top() || node.target.is_some() || !bundled && node.package["inBundle"] == true {
             return None;
         }
         let mut request = node.edges_in.iter().find_map(|(from, name)| {
@@ -89,6 +89,71 @@ impl Tree {
         Some(request)
     }
 
+    // An ancient lock has packages and pins, but no "requires" maps.
+    // Follow only registry ranges that resolve to already locked providers.
+    // Embedded packages contribute declarations, never new script or bin data.
+    fn restore_ancient_requests(&mut self, location: &str, manifest: &Value) -> bool {
+        let owner = &self.inventory.nodes[location];
+        if !owner.edges_out.is_empty() || owner.target.is_some() {
+            return false;
+        }
+        let mut pkg = owner.package.clone();
+        for field in [
+            "dependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "peerDependenciesMeta",
+        ] {
+            if manifest[field].is_object() {
+                pkg[field] = manifest[field].clone();
+            }
+        }
+        let Ok(roots) = super::bundles::names(manifest) else {
+            return false;
+        };
+        if !roots.is_empty() {
+            for name in &roots {
+                let path = format!("{location}/node_modules/{name}");
+                if !self
+                    .inventory
+                    .get(&path)
+                    .is_some_and(|node| node.package["inBundle"] == true)
+                {
+                    return false;
+                }
+            }
+            pkg["bundleDependencies"] = roots.into();
+        }
+        let Ok(mut candidate) = Node::new(location, pkg) else {
+            return false;
+        };
+        if self.legacy_peer_deps {
+            candidate.ignore_peers();
+        }
+        if candidate.edges_out.is_empty() {
+            return false;
+        }
+        for edge in candidate.edges_out.values() {
+            let Some(to) = self.resolve(location, &edge.name) else {
+                if edge.optional() {
+                    continue;
+                }
+                return false;
+            };
+            let child = &self.inventory.nodes[&to];
+            if child.target.is_some()
+                || modpkg_node_semver::Range::parse(&edge.spec).is_err()
+                || !child.dep_valid(&edge.spec)
+            {
+                return false;
+            }
+        }
+        let node = &mut self.inventory.nodes[location];
+        node.package = candidate.package;
+        node.edges_out = candidate.edges_out;
+        true
+    }
+
     pub(super) fn inflate_legacy(
         &mut self,
         updates: &[String],
@@ -113,91 +178,112 @@ impl Tree {
             );
             report.report(heading, message, None, None);
         }
-        let mut supplemental = Vec::new();
-        for (loc, node) in self.inventory.iter() {
-            if updates.contains(&node.name) {
-                continue;
-            }
-            let Some(request) = self.legacy_request(node) else {
-                continue;
-            };
-            // npm preserves usable locked packages if supplemental metadata
-            // is unavailable, e.g. an offline cache containing only tarballs.
-            let pkg = match fetch(&request) {
-                Ok(pkg) => pkg,
-                Err(err) => {
-                    // Do not log URLs, local paths or transport error text.
-                    if let Some(report) = warnings {
-                        let name = node.package_name();
-                        let version = node.version.as_deref().unwrap_or_default();
-                        if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
-                            || modpkg_node_semver::SemVer::parse(version).is_err()
-                        {
-                            continue;
-                        }
-                        let detail = format!("Could not fetch metadata for {name}@{version}");
-                        // Registry manifests use GET. The CLI wraps the
-                        // transport's sanitized status in EFETCH. Never infer
-                        // a method from a tarball or arbitrary error text.
-                        let missing = matches!(report.sink, Sink::Detailed(_))
-                            && err.code == "EFETCH"
-                            && err.message == "E404: registry request failed"
-                            && !super::local::is_tarball(&request.spec);
-                        if missing {
-                            report.report(heading, &detail, Some("E404"), Some("GET"));
-                        } else {
-                            report.report(heading, &detail, Some(err.code), None);
-                        }
-                    }
+        let ancient = original.ancient;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let mut supplemental = Vec::new();
+            for (loc, node) in self.inventory.iter() {
+                if updates.contains(&node.name) || ancient && seen.contains(loc) {
                     continue;
                 }
-            };
-            if pkg["name"] != node.package_name()
-                || pkg["version"] != node.package["version"]
-                || !crate::diff::same_source(&pkg, &node.package)
-            {
-                continue;
+                let bundled = ancient && self.is_archive_member(node);
+                let Some(request) = self.legacy_request(node, bundled) else {
+                    continue;
+                };
+                if ancient {
+                    seen.insert(loc.to_owned());
+                }
+                // npm preserves usable locked packages if supplemental metadata
+                // is unavailable, e.g. an offline cache containing only tarballs.
+                let pkg = match fetch(&request) {
+                    Ok(pkg) => pkg,
+                    Err(err) => {
+                        // Do not log URLs, local paths or transport error text.
+                        if let Some(report) = warnings {
+                            let name = node.package_name();
+                            let version = node.version.as_deref().unwrap_or_default();
+                            let valid = modpkg_validate_npm_package_name::validate(name);
+                            if !valid.valid_for_old_packages
+                                || modpkg_node_semver::SemVer::parse(version).is_err()
+                            {
+                                continue;
+                            }
+                            let detail = format!("Could not fetch metadata for {name}@{version}");
+                            // Registry manifests use GET. The CLI wraps the
+                            // transport's sanitized status in EFETCH. Never infer
+                            // a method from a tarball or arbitrary error text.
+                            let missing = matches!(report.sink, Sink::Detailed(_))
+                                && err.code == "EFETCH"
+                                && err.message == "E404: registry request failed"
+                                && !super::local::is_tarball(&request.spec);
+                            if missing {
+                                report.report(heading, &detail, Some("E404"), Some("GET"));
+                            } else {
+                                report.report(heading, &detail, Some(err.code), None);
+                            }
+                        }
+                        continue;
+                    }
+                };
+                if pkg["name"] != node.package_name()
+                    || pkg["version"] != node.package["version"]
+                    || !bundled && !crate::diff::same_source(&pkg, &node.package)
+                {
+                    continue;
+                }
+                supplemental.push((loc.to_owned(), pkg, bundled));
             }
-            supplemental.push((loc.to_owned(), pkg));
-        }
-        if supplemental.is_empty() {
-            return;
-        }
-        for (loc, pkg) in supplemental {
-            self.restore_legacy_bundle(&loc, &pkg);
-            let locked = &mut self.inventory.nodes[&loc].package;
-            // Never replace dependency requests, origin or integrity using
-            // a supplemental manifest. Script policy still runs at reify.
-            for field in [
-                "license",
-                "deprecated",
-                "engines",
-                "funding",
-                "os",
-                "cpu",
-                "libc",
-                "hasInstallScript",
-            ] {
-                if !pkg[field].is_null() {
-                    locked[field] = pkg[field].clone();
+            if supplemental.is_empty() {
+                break;
+            }
+            let mut changed = false;
+            for (loc, pkg, bundled) in supplemental {
+                if ancient {
+                    changed |= self.restore_ancient_requests(&loc, &pkg);
+                } else {
+                    self.restore_legacy_bundle(&loc, &pkg);
+                }
+                if bundled {
+                    continue;
+                }
+                let locked = &mut self.inventory.nodes[&loc].package;
+                // Never replace dependency requests, origin or integrity using
+                // a supplemental manifest. Script policy still runs at reify.
+                for field in [
+                    "license",
+                    "deprecated",
+                    "engines",
+                    "funding",
+                    "os",
+                    "cpu",
+                    "libc",
+                    "hasInstallScript",
+                ] {
+                    if !pkg[field].is_null() {
+                        locked[field] = pkg[field].clone();
+                    }
+                }
+                if !pkg["bin"].is_null() {
+                    let bins = modpkg_bin_links::bins(&pkg);
+                    if !bins.is_empty() {
+                        locked["bin"] = Value::Object(
+                            bins.into_iter()
+                                .map(|(k, v)| (k, v.to_string_lossy().replace('\\', "/").into()))
+                                .collect(),
+                        );
+                    }
+                }
+                if ["preinstall", "install", "postinstall"]
+                    .iter()
+                    .any(|event| pkg["scripts"][event].is_string())
+                {
+                    locked["hasInstallScript"] = true.into();
                 }
             }
-            if !pkg["bin"].is_null() {
-                let bins = modpkg_bin_links::bins(&pkg);
-                if !bins.is_empty() {
-                    locked["bin"] = Value::Object(
-                        bins.into_iter()
-                            .map(|(k, v)| (k, v.to_string_lossy().replace('\\', "/").into()))
-                            .collect(),
-                    );
-                }
+            if !changed {
+                break;
             }
-            if ["preinstall", "install", "postinstall"]
-                .iter()
-                .any(|event| pkg["scripts"][event].is_string())
-            {
-                locked["hasInstallScript"] = true.into();
-            }
+            self.resolve_edges();
         }
         // Inventory indexes include license and funding.
         for (_, node) in std::mem::take(&mut self.inventory).nodes {

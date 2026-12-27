@@ -91,16 +91,15 @@ fn load(full: bool) {
         ("proxy", json!("hello")),
         ("omit", json!("cucumber")),
         ("access", json!("blueberry")),
-        ("multiple-numbers", json!("what kind of fruit is not a number")),
+        (
+            "multiple-numbers",
+            json!("what kind of fruit is not a number"),
+        ),
         ("multiple-numbers", json!("a baNaNa!!")),
         ("prefix", json!(true)),
     ];
     let mut report = Report::default();
-    report.check(
-        Source::Cli,
-        args.iter().map(|(k, v)| (*k, v)),
-        &definitions,
-    );
+    report.check(Source::Cli, args.iter().map(|(k, v)| (*k, v)), &definitions);
     assert!(!report.valid());
     // Only supply the valid CLI arguments to the loader. Invalid raw options
     // must not be turned into paths or used for requests.
@@ -133,7 +132,10 @@ fn load(full: bool) {
         ("registry", "Must be full url with \"http://\""),
         ("proxy", "Must be full url with \"http://\""),
         ("omit", "Must be one or more of: dev, optional, peer"),
-        ("access", "Must be one of: null, restricted, public, private"),
+        (
+            "access",
+            "Must be one of: null, restricted, public, private",
+        ),
         ("multiple-numbers", "Must be one or more numeric value"),
         ("multiple-numbers", "Must be one or more numeric value"),
         ("prefix", "Must be valid filesystem path"),
@@ -225,7 +227,10 @@ fn load(full: bool) {
     assert!(saved.contains("tag=quux"));
     assert!(saved.contains("foo=from-global"));
     loader.set("global", "true").unwrap();
-    assert_eq!(loader.config().unwrap().prefix(), Some(env_prefix.as_path()));
+    assert_eq!(
+        loader.config().unwrap().prefix(),
+        Some(env_prefix.as_path())
+    );
     loader.set("global", "false").unwrap();
     assert_eq!(loader.find("global").unwrap(), Some(Source::Cli));
     loader.delete("global").unwrap();

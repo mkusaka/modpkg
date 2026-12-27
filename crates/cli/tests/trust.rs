@@ -408,3 +408,90 @@ fn revoke_registry_errors() {
         );
     }
 }
+
+const CIRCLE: [(&str, &str); 4] = [
+    ("--org-id", "550e8400-e29b-41d4-a716-446655440000"),
+    ("--project-id", "7c9e6679-7425-40de-944b-e07fc1f90ae7"),
+    ("--pipeline-definition-id", "6ba7b810-9dad-11d1-80b4-00c04fd430c8"),
+    ("--vcs-origin", "github.com/owner/repo"),
+];
+
+#[test]
+fn circleci_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ids = ["123e4567-e89b-12d3-a456-426614174000", ID];
+    for count in 0..=2 {
+        let mut args = vec!["trust", "circleci", PKG, "--yes", "--allow-publish"];
+        let mut claims = json!({});
+        for (flag, value) in CIRCLE {
+            args.extend([flag, value]);
+            claims[format!("oidc.circleci.com/{}", &flag[2..])] = value.into();
+        }
+        for id in &ids[..count] {
+            args.extend(["--context-id", *id]);
+        }
+        if count != 0 {
+            claims["oidc.circleci.com/context-ids"] = json!(&ids[..count]);
+        }
+        let mut body = json!({"type":"circleci","claims":claims,"permissions":["createPackage"]});
+        let route = "POST /npm/-/package/@npmcli%2ftest-package/trust";
+        let (_, sent) = capture(tmp.path(), &args, route, json!([]));
+        assert_eq!(sent, json!([body]));
+        body["id"] = "test-id".into();
+        let (out, _) = capture(
+            tmp.path(),
+            &["trust", "list", PKG, "--json"],
+            LIST,
+            json!([body]),
+        );
+        let options: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(options["type"], "circleci");
+        assert_eq!(options["id"], "test-id");
+        assert_eq!(options["orgId"], CIRCLE[0].1);
+        assert_eq!(options["projectId"], CIRCLE[1].1);
+        assert_eq!(options["pipelineDefinitionId"], CIRCLE[2].1);
+        assert_eq!(options["vcsOrigin"], CIRCLE[3].1);
+        if count == 0 {
+            assert!(options.get("contextIds").is_none());
+        } else {
+            assert_eq!(options["contextIds"], json!(&ids[..count]));
+        }
+    }
+}
+
+#[test]
+fn circleci_required_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"version":"1.0.0"}"#).unwrap();
+    let reject = |args: &[&str], expected: &str| {
+        let out = command(root, args).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(expected), "{out:?}");
+    };
+    for (missing, _) in CIRCLE {
+        let mut args = vec!["trust", "circleci", PKG, "--yes", "--allow-publish"];
+        for (flag, value) in CIRCLE {
+            if flag != missing {
+                args.extend([flag, value]);
+            }
+        }
+        reject(&args, &format!("{} is required", &missing[2..]));
+    }
+    let mut args = vec!["trust", "circleci", "--yes", "--allow-publish"];
+    for (flag, value) in CIRCLE {
+        args.extend([flag, value]);
+    }
+    reject(&args, "Package name must be specified either as an argument or in package.json file");
+    for (key, bad, message) in [
+        ("--org-id", "bad", "org-id must be a valid UUID"),
+        ("--vcs-origin", "missing", "vcs-origin must be in format 'provider/owner/repo'"),
+        ("--vcs-origin", "https://github.com/owner/repo", "vcs-origin must not include a scheme"),
+    ] {
+        let mut args = vec!["trust", "circleci", PKG, "--yes", "--allow-publish"];
+        for (flag, value) in CIRCLE {
+            args.extend([flag, if key == flag { bad } else { value }]);
+        }
+        reject(&args, message);
+    }
+}
