@@ -6,13 +6,27 @@ use std::{collections::HashSet, fs, io::Write, path::Path};
 
 impl Tree {
     pub fn hidden_lockfile(&self) -> Result<Value, Error> {
-        let mut lock = self.package_table()?;
+        let flags = self.calc_dep_flags(crate::Flags::default());
+        self.hidden_lockfile_for(&flags, &indexmap::IndexSet::new())
+    }
+
+    pub(crate) fn hidden_lockfile_for(
+        &self,
+        flags: &indexmap::IndexMap<&str, crate::Flags>,
+        inert: &indexmap::IndexSet<String>,
+    ) -> Result<Value, Error> {
+        let mut lock =
+            self.package_table_with_flags(|loc| (!inert.contains(loc)).then(|| flags[loc]))?;
         lock["packages"].as_object_mut().unwrap().shift_remove("");
         Ok(lock)
     }
 
-    pub(crate) fn write_hidden(&self, modules: &Path, reference: &[u8]) -> Result<(), Error> {
-        let data = Shrinkwrap::render(&self.hidden_lockfile()?, reference)?;
+    pub(crate) fn write_hidden(
+        lock: &Value,
+        modules: &Path,
+        reference: &[u8],
+    ) -> Result<(), Error> {
+        let data = Shrinkwrap::render(lock, reference)?;
         let mut file = fs::File::create_new(modules.join(".package-lock.json"))
             .map_err(|e| Error::new("EIO", e.to_string()))?;
         file.write_all(data.as_bytes())

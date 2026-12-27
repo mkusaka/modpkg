@@ -334,6 +334,14 @@ impl crate::Tree {
     }
 
     fn package_table(&self) -> Result<Value, Error> {
+        let flags = self.calc_dep_flags(crate::Flags::default());
+        self.package_table_with_flags(|loc| Some(flags[loc]))
+    }
+
+    fn package_table_with_flags(
+        &self,
+        include: impl Fn(&str) -> Option<crate::Flags>,
+    ) -> Result<Value, Error> {
         let root = self
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing root"))?;
@@ -348,13 +356,15 @@ impl crate::Tree {
         }
         lock.insert("lockfileVersion".into(), 3.into());
         lock.insert("requires".into(), true.into());
-        let flags = self.calc_dep_flags(crate::Flags::default());
         let mut packages = Map::new();
         for (loc, node) in self.inventory.iter() {
+            let Some(flags) = include(loc) else {
+                continue;
+            };
             if let Some(err) = node.errors.first() {
                 return Err(err.clone());
             }
-            packages.insert(loc.into(), Shrinkwrap::meta_from_node(node, flags[loc])?);
+            packages.insert(loc.into(), Shrinkwrap::meta_from_node(node, flags)?);
         }
         if let Some(sw) = &self.original {
             for (key, value) in &sw.extra {

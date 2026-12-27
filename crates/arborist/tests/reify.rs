@@ -486,6 +486,10 @@ fn dev_optional_and_peer_omissions() {
                 Ok(())
             })
             .unwrap();
+        let hidden: Value = serde_json::from_slice(
+            &fs::read(p.0.path.join("node_modules/.package-lock.json")).unwrap(),
+        )
+        .unwrap();
         for (name, missing) in [
             ("dev", omit.dev),
             ("opt", omit.optional),
@@ -495,6 +499,14 @@ fn dev_optional_and_peer_omissions() {
         ] {
             let loc = format!("node_modules/{name}");
             assert_eq!(preview.contains(&loc), missing);
+            if missing {
+                assert!(hidden["packages"].get(&loc).is_none());
+            } else {
+                assert_eq!(
+                    hidden["packages"][&loc], lock["packages"][&loc],
+                    "{loc} with {omit:?}"
+                );
+            }
             assert_eq!(
                 installed.inventory.get(&loc).is_none(),
                 missing,

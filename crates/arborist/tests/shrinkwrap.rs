@@ -136,3 +136,41 @@ fn empty_legacy_lock_has_no_dependency_table() {
         Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data.clone()).unwrap(), None).unwrap();
     assert_eq!(tree.lockfile_with_version(Some(1)).unwrap(), data);
 }
+
+// npm/cli uses json-stringify-nice for package locations and bin keys.
+// Reduced from the Axios and jQuery lockfiles.
+#[test]
+fn english_order_for_package_names_and_bin_keys() {
+    let lock = json!({"packages":{
+        "node_modules/string-argv":{},
+        "node_modules/string_decoder":{},
+        "node_modules/requirejs":{"bin":{"r.js":"bin/r.js","r_js":"bin/r.js","R.js":"bin/r.js"}},
+        "node_modules/ab":{},
+        "node_modules/Aa":{}
+    }});
+    let rendered = Shrinkwrap::render(&lock, b"{}").unwrap();
+    let result: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+    let names: Vec<_> = result["packages"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "node_modules/Aa",
+            "node_modules/ab",
+            "node_modules/requirejs",
+            "node_modules/string_decoder",
+            "node_modules/string-argv"
+        ]
+    );
+    let bins: Vec<_> = result["packages"]["node_modules/requirejs"]["bin"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(bins, ["r_js", "r.js", "R.js"]);
+}

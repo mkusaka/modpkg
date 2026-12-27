@@ -718,6 +718,9 @@ impl Arborist {
                 });
             }
         }
+        // npm preserves ideal-tree flags when pruning the physical install.
+        // A shared dev/optional child remains devOptional after --omit=dev.
+        let hidden = tree.hidden_lockfile_for(&flags, &inert)?;
         for location in &inert {
             if !location.starts_with("node_modules/")
                 && workspace::split(location, &workspaces).is_none()
@@ -754,7 +757,7 @@ impl Arborist {
             workspace::publish(&self.path, &stage.0, &workspaces, || {
                 tree.build_queues(staged, options, &project["allowScripts"])?;
                 let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
-                tree.write_hidden(&self.path.join("node_modules"), &reference)?;
+                Tree::write_hidden(&hidden, &self.path.join("node_modules"), &reference)?;
                 self.finish_install(&tree, options)
             })?;
             return Ok((tree, false));
@@ -779,7 +782,7 @@ impl Arborist {
             } else {
                 fs::read(self.path.join("package.json")).map_err(io_error)?
             };
-            tree.write_hidden(&modules, &reference)?;
+            Tree::write_hidden(&hidden, &modules, &reference)?;
         }
         workspace::publish(&self.path, &stage.0, &workspaces, || {
             self.finish_install(&tree, options)

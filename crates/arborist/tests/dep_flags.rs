@@ -73,3 +73,59 @@ fn inert_external_dependents() {
     assert!(second.contains("node_modules/shared-dep"));
     assert_eq!(second.len(), 2);
 }
+
+// Port of "flag stuff" in workspaces/arborist/test/calc-dep-flags.js.
+#[test]
+fn overlap_propagates_through_shared_children_and_links() {
+    let tree = graph(json!({
+        "":{"dependencies":{"prod":"*"},"devDependencies":{"dev":"*"},"optionalDependencies":{"optional":"*"},"peerDependencies":{"peer":"*"}},
+        "node_modules/prod":{"dependencies":{"proddep":"*"}},
+        "node_modules/proddep":{"dependencies":{"proddep":"*"}},
+        "node_modules/dev":{"dependencies":{"devdep":"*"}},
+        "node_modules/devdep":{"dependencies":{"devoptional":"*","proddep":"*","linky":"*"},"optionalDependencies":{"devandoptional":"*"}},
+        "node_modules/optional":{"dependencies":{"devoptional":"*"}},
+        "node_modules/devoptional":{"dependencies":{"shared":"*"}},
+        "node_modules/shared":{},
+        "node_modules/devandoptional":{},
+        "node_modules/linky":{"link":true,"resolved":"y/z"},
+        "y/z":{"name":"linky","dependencies":{"linklink":"*"}},
+        "node_modules/linklink":{"link":true,"resolved":"other"},
+        "other":{"name":"linklink"},
+        "node_modules/peer":{"dependencies":{"peerdep":"*"}},
+        "node_modules/peerdep":{}
+    }));
+    let flags = tree.calc_dep_flags(Flags::default());
+    assert_eq!(flags["node_modules/proddep"], Flags::default());
+    for path in ["node_modules/devoptional", "node_modules/shared"] {
+        assert_eq!(
+            flags[path],
+            Flags {
+                dev_optional: true,
+                ..Default::default()
+            }
+        );
+    }
+    for path in [
+        "node_modules/linky",
+        "y/z",
+        "node_modules/linklink",
+        "other",
+    ] {
+        assert_eq!(
+            flags[path],
+            Flags {
+                dev: true,
+                ..Default::default()
+            }
+        );
+    }
+    assert_eq!(
+        flags["node_modules/devandoptional"],
+        Flags {
+            dev: true,
+            optional: true,
+            ..Default::default()
+        }
+    );
+    assert!(flags["node_modules/peerdep"].peer);
+}

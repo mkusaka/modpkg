@@ -13,6 +13,33 @@ const PREFERRED: [&str; 8] = [
     "dependencies",
 ];
 
+// json-stringify-nice uses localeCompare('en'). For printable ASCII keys,
+// punctuation precedes digits and letters. Case breaks primary-order ties.
+// Keep other UTF-8 bytes in byte order without consulting the host locale.
+const PRIMARY: [u8; 256] = {
+    let mut weights = [0; 256];
+    let mut i = 0;
+    while i < weights.len() {
+        weights[i] = (i as u8).to_ascii_lowercase();
+        i += 1;
+    }
+    let punctuation = br#" _-,;:!?.'"()[]{}@*/\&#%`^+<=>|~$"#;
+    i = 0;
+    while i < punctuation.len() {
+        weights[punctuation[i] as usize] = i as u8;
+        i += 1;
+    }
+    weights
+};
+
+fn compare_keys(a: &str, b: &str) -> std::cmp::Ordering {
+    let primary = |byte: u8| PRIMARY[byte as usize];
+    a.bytes()
+        .map(primary)
+        .cmp(b.bytes().map(primary))
+        .then_with(|| b.cmp(a))
+}
+
 fn sort(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(sort),
@@ -28,12 +55,7 @@ fn sort(value: &mut Value) {
                 x.is_object()
                     .cmp(&y.is_object())
                     .then_with(|| rank(a).cmp(&rank(b)))
-                    .then_with(|| {
-                        a.bytes()
-                            .map(|b| b.to_ascii_lowercase())
-                            .cmp(b.bytes().map(|b| b.to_ascii_lowercase()))
-                    })
-                    .then_with(|| a.cmp(b))
+                    .then_with(|| compare_keys(a, b))
             });
             for (key, mut item) in entries {
                 sort(&mut item);
