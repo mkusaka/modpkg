@@ -54,11 +54,17 @@ fn bin() {
             json!({"echo":"bin/echo"})
         );
     }
-    for (input, target) in [(r"bin\echo", "bin/echo"), ("./.bin/echo", ".bin/echo")] {
+    write(root, "bin/echo2", "not an explicit binary");
+    for (input, target) in [
+        (r"..\..\..\bin\echo", "bin/echo"),
+        (r"..\..\..\.bin\echo", ".bin/echo"),
+        ("./bin/echo", "bin/echo"),
+        ("./.bin/echo", ".bin/echo"),
+    ] {
         assert_eq!(
             prepare(
                 root,
-                json!({"directories":{"bin":"./bin"},"bin":{"echo":input}})
+                json!({"directories":{"bin":target.split('/').next()},"bin":{"echo":input}})
             )["bin"],
             json!({"echo":target})
         );
@@ -135,7 +141,7 @@ fn bundles_and_overrides() {
     let value = prepare(root, json!({"bundledDependencies":["a","b","c"]}));
     assert_eq!(value["bundleDependencies"], json!(["a", "b", "c"]));
     assert!(value.get("bundledDependencies").is_none());
-    for invalid in [json!(null), json!("abc"), json!({}), json!([])] {
+    for invalid in [json!(null), json!("1.0.0"), json!({}), json!(["foo"])] {
         assert!(
             prepare(root, json!({"overrides":invalid}))
                 .get("overrides")
@@ -238,7 +244,7 @@ fn types() {
     assert!(empty.get("types").is_none());
     write(root, "index.d.ts", "");
     assert_eq!(prepare(root, json!({}))["types"], "./index.d.ts");
-    for base in ["custom-path", "lib/custom-path"] {
+    for base in ["custom-path", "lib/custom-path", "a/b/c"] {
         write(root, &format!("{base}.d.ts"), "");
         assert_eq!(
             prepare(root, json!({"main":format!("./{base}.js")}))["types"],
@@ -246,8 +252,8 @@ fn types() {
         );
     }
     assert_eq!(
-        prepare(root, json!({"types":"existing"}))["types"],
-        "existing"
+        prepare(root, json!({"types":"@types/express"}))["types"],
+        "@types/express"
     );
 }
 
@@ -325,4 +331,37 @@ fn refuses_symlinked_metadata() {
     assert_eq!(value["readme"], "ERROR: No README data found!");
     assert!(value.get("contributors").is_none());
     assert!(value.get("types").is_none());
+}
+
+#[test]
+fn skipping_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = json!({
+        "scripts":{"test":"./node_modules/.bin/test"},
+        "main":"./custom-path.js",
+        "bin":{"foo":["invalid"],"bar":"./nonexistent"},
+        "directories":{"man":"./man","bin":"./bin"}
+    });
+    write(root, "package.json", &pkg.to_string());
+    for file in [
+        "build.gyp",
+        "server.js",
+        "AUTHORS",
+        "man/man1/test.1",
+        "bin/echo",
+        ".git/HEAD",
+        "custom-path.d.ts",
+    ] {
+        write(root, file, "fixture");
+    }
+    let run = |steps: &[&str]| {
+        PackageJson::prepare_with_steps(root, root, Some(steps), |_, msg| panic!("{msg}"))
+            .unwrap()
+            .content
+    };
+    assert_eq!(run(&[]), pkg);
+    let mut expected = pkg;
+    expected["types"] = "./custom-path.d.ts".into();
+    assert_eq!(run(&["fillTypes"]), expected);
 }

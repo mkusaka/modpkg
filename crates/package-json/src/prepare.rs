@@ -188,8 +188,20 @@ impl PackageJson {
     pub fn prepare_with_log(
         dir: &Path,
         boundary: &Path,
+        warn: impl FnMut(&str, String),
+    ) -> Result<Self, String> {
+        Self::prepare_with_steps(dir, boundary, None, warn)
+    }
+
+    /// Select normalize.js preparation steps. An empty list loads the
+    /// manifest without editing it, while None selects all default steps.
+    pub fn prepare_with_steps(
+        dir: &Path,
+        boundary: &Path,
+        steps: Option<&[&str]>,
         mut warn: impl FnMut(&str, String),
     ) -> Result<Self, String> {
+        let enabled = |key: &str| steps.is_none_or(|names| names.contains(&key));
         let root = dir
             .canonicalize()
             .map_err(|e| format!("Could not read package.json: {e}"))?;
@@ -212,7 +224,7 @@ impl PackageJson {
             }
             Err(error) => return Err(error),
         };
-        if pkg.content["bundleDependencies"] == false {
+        if enabled("bundleDependenciesDeleteFalse") && pkg.content["bundleDependencies"] == false {
             pkg.content
                 .as_object_mut()
                 .unwrap()
@@ -222,7 +234,14 @@ impl PackageJson {
         let name = pkg.content["name"].as_str().unwrap_or_default();
         let version = pkg.content["version"].as_str().unwrap_or_default();
         let id = format!("{name}@{version}");
-        pkg.normalize_steps(SYNC, None)?;
+        if let Some(steps) = steps {
+            let selected: Vec<_> = SYNC.iter().copied().filter(|s| steps.contains(s)).collect();
+            if !selected.is_empty() {
+                pkg.normalize_steps(&selected, None)?;
+            }
+        } else {
+            pkg.normalize_steps(SYNC, None)?;
+        }
         let data = &mut pkg.content;
         let mut files = fs::read_dir(&root)
             .map_err(|e| e.to_string())?
@@ -231,7 +250,8 @@ impl PackageJson {
             .filter_map(|e| e.file_name().into_string().ok())
             .collect::<Vec<_>>();
         files.sort();
-        if data["scripts"]["install"].is_null()
+        if enabled("gypfile")
+            && data["scripts"]["install"].is_null()
             && data["scripts"]["preinstall"].is_null()
             && data["gypfile"] != false
             && files
@@ -241,7 +261,8 @@ impl PackageJson {
             data["scripts"]["install"] = "node-gyp rebuild".into();
             data["gypfile"] = true.into();
         }
-        if data["contributors"].is_null()
+        if enabled("authors")
+            && data["contributors"].is_null()
             && let Some(authors) = read(&root, "AUTHORS")
         {
             let authors = authors
@@ -252,7 +273,8 @@ impl PackageJson {
                 .collect();
             data["contributors"] = Value::Array(authors);
         }
-        if readme_needed
+        if enabled("readme")
+            && readme_needed
             && let Some(name) = files
                 .iter()
                 .find(|s| {
@@ -267,23 +289,33 @@ impl PackageJson {
             data["readme"] = text.into();
             data["readmeFilename"] = name.clone().into();
         }
-        manual_pages(&root, data);
-        let original = data["directories"]["bin"].as_str().map(str::to_owned);
-        if let Some(ref raw) = original {
-            data["directories"]["bin"] = relative(raw).into();
+        if enabled("mans") {
+            manual_pages(&root, data);
         }
-        pkg.normalize_steps(&["binDir"], None)?;
+        if enabled("binDir") {
+            let original = data["directories"]["bin"].as_str().map(str::to_owned);
+            if let Some(ref raw) = original {
+                data["directories"]["bin"] = relative(raw).into();
+            }
+            pkg.normalize_steps(&["binDir"], None)?;
+            let data = &mut pkg.content;
+            if let Some(raw) = original {
+                data["directories"]["bin"] = raw.into();
+            }
+        }
         let data = &mut pkg.content;
-        if let Some(raw) = original {
-            data["directories"]["bin"] = raw.into();
-        }
-        if data["gitHead"].is_null()
+        if enabled("gitHead")
+            && data["gitHead"].is_null()
             && let Some(sha) = head(&root, &boundary).filter(|s| !s.is_empty())
         {
             data["gitHead"] = sha.into();
         }
-        fill_types(&root, data)?;
-        if let Some(bins) = data["bin"].as_object() {
+        if enabled("fillTypes") {
+            fill_types(&root, data)?;
+        }
+        if enabled("binRefs")
+            && let Some(bins) = data["bin"].as_object()
+        {
             for target in bins.values().filter_map(Value::as_str) {
                 if !local(&root, Path::new(target)).is_some_and(|p| p.is_file()) {
                     warn(&id, format!("No bin file found at {target}"));

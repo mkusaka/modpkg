@@ -417,6 +417,7 @@ fn late_strict_rollback() {
         "{out:?}"
     );
     assert_eq!(files(), before);
+    assert!(!p.join(PATCH).exists());
     assert!(p.join("edit/index.js").is_file());
 
     // Create a registered patch with script execution disabled, then require
@@ -441,4 +442,33 @@ fn late_strict_rollback() {
         "{out:?}"
     );
     assert_eq!(files(), patched);
+}
+
+#[test]
+fn patch_policy_reviews_without_building() {
+    for allow in [true, false] {
+        for strict in [false, true] {
+            let d = registry_fixture(true);
+            let p = d.path();
+            let mut pkg = read(p, "package.json");
+            pkg["allowScripts"] = json!({"foo":allow});
+            fs::write(p.join("package.json"), pkg.to_string()).unwrap();
+            // A dispatch to the implicit binding.gyp install hook would
+            // fail to start this shell. No native build tool is invoked.
+            fs::write(p.join(".npmrc"), "script-shell=./missing-script-shell\n").unwrap();
+            install(p);
+            add(p, "foo", "edit", "1.0.0");
+            assert!(p.join("edit/binding.gyp").is_file());
+            fs::write(p.join("edit/index.js"), "patched\n").unwrap();
+            let flag = format!("--strict-allow-scripts={strict}");
+            run(p, &["patch", "commit", "edit", &flag], true);
+            assert!(p.join(PATCH).is_file());
+            let installed = p.join("node_modules/foo/index.js");
+            assert_eq!(fs::read_to_string(&installed).unwrap(), "patched\n");
+            run(p, &["patch", "rm", "foo", &flag], true);
+            assert!(!p.join(PATCH).exists());
+            assert_eq!(fs::read_to_string(&installed).unwrap(), "a\nb\nc\n");
+            assert_eq!(read(p, "package.json")["allowScripts"]["foo"], allow);
+        }
+    }
 }

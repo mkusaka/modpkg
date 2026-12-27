@@ -589,6 +589,9 @@ impl Arborist {
                         &mut pending,
                     )?
                 {
+                    // A retired private plugin can return at the same path and
+                    // version under a new provider. Walk its outgoing edges again.
+                    visited.retain(|(loc, _, _)| tree.inventory.get(loc).is_some());
                     requests = crate::place_dep::Requests::default();
                 }
                 let placement = tree.place_dep_request(

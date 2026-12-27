@@ -492,44 +492,69 @@ impl crate::Arborist {
     }
 }
 
-// A provider may have already placed its plugin before a later peer
-// narrows the provider range. The old plugin's back edge disappears with
-// its only parent. Never retire a shared, nested, linked or locked branch.
-fn private_plugin(tree: &Tree, old: &Node, new: &Node) -> Option<String> {
-    if tree.original.is_some() || old.edges_out.len() != 1 || new.edges_out.len() != 1 {
-        return None;
-    }
-    let child = old.edges_out.values().next()?;
-    let replacement = new.edges_out.get(&child.name)?;
-    let location = child.to.as_deref()?;
-    let plugin = tree.inventory.get(location)?;
-    if child.kind != crate::EdgeType::Prod
-        || replacement.kind != crate::EdgeType::Prod
-        || !tree.edge_valid(child)
-        || Range::parse(&replacement.spec).is_err()
-        || plugin.dep_valid(&replacement.spec)
-        || location.contains("/node_modules/")
-        || plugin.target.is_some()
-        || plugin.name != plugin.package_name()
-        || plugin.package["resolved"]
-            .as_str()
-            .is_some_and(|url| !url.starts_with("https://") && !url.starts_with("http://"))
-        || plugin.package["inBundle"] == true
-        || plugin.edges_in.len() != 1
-        || plugin.edges_in[0].0 != old.location
-        || plugin.edges_out.len() != 1
-        || tree.inventory.iter().any(|(k, _)| {
-            k.strip_prefix(location)
-                .is_some_and(|s| s.starts_with("/node_modules/"))
-        })
+// A later consumer can narrow a provider's range after its plugin
+// has placed a peer edge back to it. Only retire dependencies owned
+// exclusively by this provider. Shared nodes remain in the inventory.
+fn private_plugin(tree: &Tree, old: &Node, new: &Node) -> Option<indexmap::IndexSet<String>> {
+    if tree.original.is_some()
+        || old.name != old.package_name()
+        || new.edges_out.values().any(Edge::peer)
+        || old.edges_out.values().any(Edge::peer)
     {
         return None;
     }
-    let back = plugin.edges_out.get(&old.name)?;
-    (back.kind == crate::EdgeType::Peer
-        && back.to.as_deref() == Some(old.location.as_str())
-        && tree.edge_valid(back))
-    .then(|| location.to_owned())
+    let mut plugins = old.edges_out.values().filter_map(|child| {
+        let location = child.to.as_deref()?;
+        let plugin = tree.inventory.get(location)?;
+        let back = plugin.edges_out.get(&old.name)?;
+        let replacement = new.edges_out.get(&child.name)?;
+        (child.kind == crate::EdgeType::Prod
+            && replacement.kind == crate::EdgeType::Prod
+            && tree.edge_valid(child)
+            && Range::parse(&replacement.spec).is_ok()
+            && !plugin.dep_valid(&replacement.spec)
+            && !location.contains("/node_modules/")
+            && plugin.edges_in.len() == 1
+            && plugin.edges_in[0].0 == old.location
+            && back.kind == crate::EdgeType::Peer
+            && back.to.as_deref() == Some(old.location.as_str())
+            && tree.edge_valid(back)
+            && !new.dep_valid(&back.spec))
+        .then_some(location)
+    });
+    let plugin = plugins.next()?;
+    if plugins.next().is_some() {
+        return None;
+    }
+    let children = old.edges_out.values().filter_map(|e| e.to.clone()).collect();
+    let private = tree.gather_dep_set(children, |e| {
+        e.from != old.location && e.to.as_deref() != Some(old.location.as_str())
+    });
+    if !private.contains(plugin) {
+        return None;
+    }
+    for (loc, node) in tree.inventory.iter() {
+        if private.contains(loc) {
+            if node.is_top()
+                || node.target.is_some()
+                || node.name != node.package_name()
+                || node.package["inBundle"] == true
+                || node.package["resolved"]
+                    .as_str()
+                    .is_some_and(|url| !url.starts_with("https://") && !url.starts_with("http://"))
+                || !super::bundles::names(&node.package).ok()?.is_empty()
+            {
+                return None;
+            }
+        } else if loc.match_indices("/node_modules/").any(|(i, _)| {
+            let parent = &loc[..i];
+            parent == old.location || private.contains(parent)
+        }) {
+            // Do not leave a retained nested dependency without its parent.
+            return None;
+        }
+    }
+    Some(private)
 }
 
 impl PeerSet {
@@ -594,16 +619,17 @@ impl PeerSet {
             if replacements.len() == 1 {
                 retire = private_plugin(tree, old, new);
             }
-            if retire.is_none() && old.edges_out.values().any(|e| !e.peer())
-                || tree.inventory.iter().any(|(k, _)| {
-                    k.strip_prefix(loc)
-                        .is_some_and(|s| s.starts_with("/node_modules/"))
-                })
+            if retire.is_none()
+                && (old.edges_out.values().any(|e| !e.peer())
+                    || tree.inventory.iter().any(|(k, _)| {
+                        k.strip_prefix(loc)
+                            .is_some_and(|s| s.starts_with("/node_modules/"))
+                    }))
             {
                 return Ok(false);
             }
             for (from, name) in &old.edges_in {
-                if retire.as_ref() == Some(from) {
+                if retire.as_ref().is_some_and(|private| private.contains(from)) {
                     continue;
                 }
                 let request = &tree.inventory.nodes[from].edges_out[name];
@@ -632,8 +658,10 @@ impl PeerSet {
                 }
             }
         }
-        if let Some(location) = retire {
-            tree.inventory.delete(&location);
+        if let Some(private) = retire {
+            for location in private {
+                tree.inventory.delete(&location);
+            }
         }
         for node in replacements.into_values() {
             if node.edges_out.values().any(|edge| !edge.peer()) {

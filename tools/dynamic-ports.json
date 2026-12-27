@@ -5880,5 +5880,398 @@
         "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
       }
     ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 31,
+    "expression": "non-string main entry",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "non-string main entry",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::errors_and_internal_fields"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 83,
+    "expression": "empty",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "empty",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 93,
+    "expression": "directories.bin no prefix",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.bin no prefix",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 106,
+    "expression": "directories.bin trim prefix",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.bin trim prefix",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 130,
+    "expression": "bin handles back slashes",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "bin handles back slashes",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 143,
+    "expression": "bin handles hidden folders",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "bin handles hidden folders",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 156,
+    "expression": "directories.bin with bin",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.bin with bin",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 175,
+    "expression": "directories.bin with hidden bin dir",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.bin with hidden bin dir",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bin"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 246,
+    "expression": "directories.man no prefix",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.man no prefix",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 259,
+    "expression": "directories.man trim prefix",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.man trim prefix",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 272,
+    "expression": "directories.man handles reversed slashes",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.man handles reversed slashes",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 285,
+    "expression": "directories.man with man",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "directories.man with man",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::man"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 307,
+    "expression": "true",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "true",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 317,
+    "expression": "null",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "null",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 327,
+    "expression": "false",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "false",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 337,
+    "expression": "rename bundledDependencies",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "rename bundledDependencies",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 370,
+    "expression": "removes invalid scalar",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "removes invalid scalar",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 379,
+    "expression": "removes array",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "removes array",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::bundles_and_overrides"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 451,
+    "expression": "already exists",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "already exists",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::readme"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 476,
+    "expression": "finds README file",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "finds README file",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::readme"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 599,
+    "expression": "subpaths and starting with ./",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "subpaths and starting with ./",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::types"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 612,
+    "expression": "existing types",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "existing types",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::types"
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/prepare.js",
+    "line": 664,
+    "expression": "skipping steps",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "cases": [
+      {
+        "name": "skipping steps",
+        "inputs": [
+          "@npmcli/package-json"
+        ],
+        "rust": "tests/prepare.rs::skipping_steps"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/patch.js",
+    "line": 125,
+    "expression": "`${allow ? 'approved' : 'denied'}, strict=${strict}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "approved, strict=false",
+        "rust": "tests/patch_commands.rs::patch_policy_reviews_without_building"
+      },
+      {
+        "name": "approved, strict=true",
+        "rust": "tests/patch_commands.rs::patch_policy_reviews_without_building"
+      },
+      {
+        "name": "denied, strict=false",
+        "rust": "tests/patch_commands.rs::patch_policy_reviews_without_building"
+      },
+      {
+        "name": "denied, strict=true",
+        "rust": "tests/patch_commands.rs::patch_policy_reviews_without_building"
+      }
+    ]
   }
 ]

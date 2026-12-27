@@ -136,6 +136,25 @@ pub fn project(cfg: &Config, root: &Path) -> Result<modpkg_arborist::Arborist, S
     Ok(modpkg_arborist::Arborist::new(root).with_script_policy(scripts))
 }
 
+/// npm patch uses package.json approvals for strict review only. A known
+/// decision satisfies review, but must not by itself trigger a build. Keep
+/// missing and malformed decisions unreviewed and leave npmrc policy intact.
+pub fn patch_policy(cfg: &Config, prefix: &Path) -> Result<Value, String> {
+    let (mut policy, source) = resolve(cfg, prefix, Mode::Project, |message| {
+        eprintln!("mod warn install-scripts {message}")
+    })?;
+    if source == Some("package.json")
+        && let Some(entries) = policy.as_object_mut()
+    {
+        for value in entries.values_mut() {
+            if value.as_bool() == Some(true) {
+                *value = Value::Bool(false);
+            }
+        }
+    }
+    Ok(policy)
+}
+
 pub fn policy(cfg: &Config, prefix: &Path, mode: Mode) -> Result<Value, String> {
     resolve(cfg, prefix, mode, |message| {
         eprintln!("mod warn install-scripts {message}")

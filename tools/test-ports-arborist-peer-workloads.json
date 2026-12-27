@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1997, "make sure yargs works", "tests/ideal_peer_workloads.rs::make_sure_yargs_works"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2561, "peer dep that needs to be replaced", "tests/ideal_peer_workloads.rs::peer_dep_that_needs_to_be_replaced"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2870, "allow a link dep to satisfy a peer dep", "tests/ideal_peer_workloads.rs::allow_a_link_dep_to_satisfy_a_peer_dep"]
+]

@@ -402,9 +402,14 @@ pub(super) fn script_arborist(
         .map(Into::into);
     let bypass = cfg.source("dangerously-allow-all-scripts") == Some(modpkg_config::Source::Cli)
         && cfg.get("dangerously-allow-all-scripts") == Some("true");
-    use crate::utils::resolve_allow_scripts::{Mode, policy};
+    use crate::utils::resolve_allow_scripts::{Mode, patch_policy, policy};
+    let scripts = if command == "patch" {
+        patch_policy(cfg, &cwd)?
+    } else {
+        policy(cfg, &cwd, Mode::Project)?
+    };
     Ok(Arborist::new(".")
-        .with_script_policy(policy(cfg, &cwd, Mode::Project)?)
+        .with_script_policy(scripts)
         .with_allow_unused_patches(
             modpkg_cli::cli_only_flag::patch_relax_opts(cfg).allow_unused_patches == Some(true),
         )
