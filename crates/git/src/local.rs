@@ -11,12 +11,20 @@ pub fn is_git(cwd: Option<&Path>) -> bool {
 
 /// Search upwards, including the boundary itself.
 pub fn find(cwd: Option<&Path>, root: Option<&Path>) -> io::Result<Option<PathBuf>> {
+    find_with(cwd, root, |path| is_git(Some(path)))
+}
+
+fn find_with(
+    cwd: Option<&Path>,
+    root: Option<&Path>,
+    mut check: impl FnMut(&Path) -> bool,
+) -> io::Result<Option<PathBuf>> {
     let mut path = match cwd {
         Some(path) => path.to_owned(),
         None => std::env::current_dir()?,
     };
     loop {
-        if is_git(Some(&path)) {
+        if check(&path) {
             return Ok(Some(path));
         }
         if Some(path.as_path()) == root || !path.pop() {
@@ -52,4 +60,28 @@ pub fn is_clean(cwd: Option<&Path>) -> io::Result<bool> {
         return Err(io::Error::other("EGIT: unable to read working tree status"));
     }
     Ok(output.stdout.trim_ascii().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_directory_is_checked_once() {
+        let cwd = std::path::absolute(std::env::temp_dir()).unwrap();
+        let root = cwd.ancestors().last().unwrap();
+        // A non-path JS value like 1 can never equal any absolute ancestor.
+        // Represent the same nonmatching boundary with a relative path.
+        for boundary in [None, Some(root), Some(Path::new("1"))] {
+            let mut seen = Vec::new();
+            let found = find_with(Some(&cwd), boundary, |path| {
+                seen.push(path.to_owned());
+                false
+            })
+            .unwrap();
+            assert!(found.is_none());
+            assert_eq!(seen.last().unwrap(), root);
+            assert!(seen.iter().map(PathBuf::as_path).eq(cwd.ancestors()));
+        }
+    }
 }

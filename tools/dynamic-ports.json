@@ -5649,5 +5649,43 @@
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "semver-map",
     "rust": "tests/map.rs::tests_cover_published_files"
+  },
+  {
+    "crate": "git",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
+    "file": "test/find.js",
+    "line": 68,
+    "expression": "`root: ${JSON.stringify(tCase)}`",
+    "cases": [
+      {
+        "name": "root: undefined",
+        "rust": "src/local.rs::each_directory_is_checked_once"
+      },
+      {
+        "name": "root: {\"root\":\"/\"}",
+        "rust": "src/local.rs::each_directory_is_checked_once"
+      },
+      {
+        "name": "root: {\"root\":1}",
+        "rust": "src/local.rs::each_directory_is_checked_once"
+      }
+    ]
+  },
+  {
+    "crate": "git",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
+    "file": "test/spawn.js",
+    "line": 78,
+    "expression": "n",
+    "cases": [
+      {
+        "name": "one retry object",
+        "rust": "src/revs.rs::one_retry_object"
+      },
+      {
+        "name": "namespaced fetchRetry* configs",
+        "rust": "src/revs.rs::namespaced_retry_options"
+      }
+    ]
   }
 ]

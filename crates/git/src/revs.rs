@@ -1,5 +1,5 @@
 //! Restricted subset of @npmcli/git/lib/{opts,spawn,revs}.js.
-use crate::{GitFailure, Revs, lines_to_revs};
+use crate::{GitFailure, RetryEvent, RetryOptions, RetryPolicy, Revs, lines_to_revs};
 use std::{
     io::{Error, ErrorKind, Result},
     process::{Command, Stdio},
@@ -135,12 +135,21 @@ impl SpawnOptions {
 
 /// Only for application-supplied arguments. Pin verification never opts in.
 pub fn spawn_with_options(args: &[&str], options: SpawnOptions) -> Result<Vec<u8>> {
+    spawn_with_retry(args, options, &RetryOptions::default(), |_| {})
+}
+
+pub fn spawn_with_retry(
+    args: &[&str],
+    options: SpawnOptions,
+    retry: &RetryOptions,
+    observe: impl FnMut(RetryEvent),
+) -> Result<Vec<u8>> {
     let dir = tempfile::tempdir()?;
     let url =
         Url::from_directory_path(dir.path()).map_err(|_| Error::other("EGIT: invalid path"))?;
     let mut command = command_for(dir.path(), &url, &options.arguments(args))?;
     command.env("GIT_ALLOW_PROTOCOL", "");
-    run_git(command)
+    run_git_with(command, retry, observe)
 }
 
 pub fn revs(remote: &str, offline: bool) -> Result<Revs> {
@@ -152,7 +161,15 @@ pub fn revs(remote: &str, offline: bool) -> Result<Revs> {
     Ok(lines_to_revs(&String::from_utf8_lossy(&stdout)))
 }
 
-fn run_git(mut command: Command) -> Result<Vec<u8>> {
+fn run_git(command: Command) -> Result<Vec<u8>> {
+    run_git_with(command, &RetryOptions::default(), |_| {})
+}
+
+fn run_git_with(
+    mut command: Command,
+    options: &RetryOptions,
+    observe: impl FnMut(RetryEvent),
+) -> Result<Vec<u8>> {
     command.stderr(Stdio::piped());
     retry(
         || {
@@ -164,20 +181,25 @@ fn run_git(mut command: Command) -> Result<Vec<u8>> {
             })
         },
         std::thread::sleep,
+        options.policy(),
+        observe,
     )
 }
 
 fn retry<T>(
     mut run: impl FnMut() -> Result<std::result::Result<T, GitFailure>>,
     mut wait: impl FnMut(Duration),
+    policy: RetryPolicy,
+    mut observe: impl FnMut(RetryEvent),
 ) -> Result<T> {
     let mut attempt = 1;
     loop {
         match run()? {
             Ok(data) => return Ok(data),
-            Err(e) if e.kind.should_retry(attempt) => {
-                wait(Duration::from_secs(if attempt == 1 { 1 } else { 10 }));
+            Err(e) if e.kind.should_retry(attempt) && attempt <= policy.retries => {
+                wait(policy.delay(attempt));
                 attempt += 1;
+                observe(RetryEvent { attempt });
             }
             Err(e) => return Err(Error::other(e)),
         }
@@ -235,6 +257,8 @@ mod tests {
                     }))
                 },
                 |delay| waits.push(delay.as_secs()),
+                RetryPolicy::default(),
+                |_| {},
             );
             let err = result.unwrap_err();
             assert_eq!(
@@ -253,5 +277,75 @@ mod tests {
                 assert!(waits.is_empty());
             }
         }
+    }
+
+    // npm/git test/spawn.js:78 replaces Git with a local failing process.
+    fn transient_error(options: RetryOptions) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("transient-error.js");
+        std::fs::write(
+            &file,
+            "process.stderr.write('Connection timed out'); process.exitCode = 1",
+        )
+        .unwrap();
+        let policy = options.policy();
+        assert_eq!(policy.delay(1), Duration::from_millis(1));
+        assert_eq!(policy.delay(2), Duration::from_millis(1));
+        assert_eq!(policy.max_timeout, Duration::from_secs(1));
+        let mut command = Command::new("node");
+        let label = file.to_str().unwrap();
+        let args = SpawnOptions {
+            allow_replace: true,
+        }
+        .arguments(&[label]);
+        command.current_dir(dir.path()).args(args);
+        let mut logs = Vec::new();
+        let err = run_git_with(command, &options, |event| logs.push(event.log_entry(label)))
+            .unwrap_err();
+        let failure = err.get_ref().unwrap().downcast_ref::<GitFailure>().unwrap();
+        assert_eq!(failure.kind, GitError::Connection);
+        assert_eq!(failure.command, "node");
+        assert_eq!(failure.args, [label]);
+        assert_eq!(failure.output.status.code(), Some(1));
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(failure.output.status.signal(), None);
+        }
+        assert!(failure.output.stdout.is_empty());
+        assert_eq!(failure.output.stderr.as_slice(), b"Connection timed out");
+        assert_eq!(failure.kind.to_string(), "A git connection error occurred");
+        assert_eq!(
+            logs,
+            [2, 3].map(|n| (
+                "silly",
+                "git",
+                format!("Retrying git command: {label} attempt # {n}")
+            ))
+        );
+    }
+
+    #[test]
+    fn one_retry_object() {
+        transient_error(RetryOptions {
+            retry: Some(RetryPolicy {
+                retries: 2,
+                factor: 1,
+                min_timeout: Duration::from_millis(1),
+                max_timeout: Duration::from_secs(1),
+            }),
+            ..Default::default()
+        });
+    }
+
+    #[test]
+    fn namespaced_retry_options() {
+        transient_error(RetryOptions {
+            fetch_retries: Some(2),
+            fetch_retry_factor: Some(1),
+            fetch_retry_maxtimeout: Some(1000),
+            fetch_retry_mintimeout: Some(1),
+            ..Default::default()
+        });
     }
 }

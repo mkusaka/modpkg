@@ -301,14 +301,15 @@ See [compiler and runtime experiments](tools/optimization-bench.md) for
 PERF-017 through PERF-021. The allocator comparison did not justify a
 default change. Linux development builds with PGO and BOLT passed
 the synthetic installation comparison, with slower warm medians in both
-runs. Release comparisons on independent projects, HTTP/3 and cross-platform
-I/O measurements remain open.
+runs. Debug smoke jobs captured resource counters on three platforms. Release
+comparisons on independent projects, HTTP/3 and repeatable I/O profiles
+remain open.
 
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 4,472 of 4,730, leaving 258 unmapped.
-202 dynamic sites have 2,493 reviewed cases tracked separately. The
+literal count is 4,473 of 4,730, leaving 257 unmapped.
+204 dynamic sites have 2,498 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 28 exercise direct assertions
 and 4 are helpers in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a

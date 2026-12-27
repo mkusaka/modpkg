@@ -174,7 +174,8 @@ impl<O: Write, E: Write> SessionExit<O, E> {
         } else if self.silent {
             self.display.output("error", "")?;
         } else {
-            self.display.log("error", "", "Exit handler never called!")?;
+            self.display
+                .log("error", "", "Exit handler never called!")?;
             self.display.log(
                 "error",
                 "",
@@ -204,12 +205,8 @@ impl<O: Write, E: Write> SessionExit<O, E> {
             self.display.flush()?;
             return Ok(cause.as_ref().map_or(1, CommandFailure::status));
         }
-        let result = super::finish_with_notice(
-            result,
-            self.pending,
-            self.silent,
-            &mut self.display.stderr,
-        );
+        let result =
+            super::finish_with_notice(result, self.pending, self.silent, &mut self.display.stderr);
         let code = if let Err(err) = result {
             if let Some(code) = err.code {
                 self.display.log("error", "code", &code.to_string())?;

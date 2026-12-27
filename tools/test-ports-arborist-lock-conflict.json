@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1517, "no old lockfile warning with a conflict package-lock", "tests/ancient_conflict.rs::no_old_lockfile_warning_with_a_conflict_package_lock"]
+]

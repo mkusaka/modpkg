@@ -3,6 +3,8 @@ use crate::{Arborist, Error, Inventory, Node, Shrinkwrap, Tree};
 use serde_json::{json, Value};
 use std::fs;
 
+mod conflict;
+
 impl Arborist {
     pub fn load_virtual(&self) -> Result<Tree, Error> {
         let lock = Shrinkwrap::load(&self.path)?;
@@ -56,7 +58,16 @@ impl Arborist {
         &self,
         bytes: &'a [u8],
     ) -> Result<(Tree, crate::shrinkwrap::InstallReference<'a>), Error> {
-        let (lock, fields) = Shrinkwrap::parse_at(&self.path, bytes)?;
+        let (lock, fields) = match Shrinkwrap::parse_at(&self.path, bytes) {
+            // npm install can reconcile a package-lock conflict. CI and
+            // load_virtual retain their strict, read-only parsing behavior.
+            Err(err) if err.code == "EJSONPARSE" => {
+                let lock = conflict::version_conflicts(self, bytes).ok_or(err)?;
+                // Force rendering even if the result equals the local side.
+                (lock, Value::Null)
+            }
+            result => result?,
+        };
         lock.validate_install_format()?;
         let tree = self.virtual_with_manifest(lock)?;
         let original = tree
@@ -93,9 +104,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let original = Some(std::sync::Arc::new(lock.clone()));
         let root = manifest
-            // Incoming edge order follows package insertion order. Swapping
-            // the last package into the root slot changes cyclic explanations.
-            .or_else(|| lock.packages.shift_remove(""))
+            .or_else(|| lock.packages.remove(""))
             .unwrap_or_else(|| json!({}));
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;

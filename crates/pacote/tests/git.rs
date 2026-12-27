@@ -986,9 +986,8 @@ mod custom_host {
             "https://example.invalid/repo#other",
             "file://server/repo",
         ] {
-            let result = GitFetcher::from_hosted(&cfg, &registry, "localhost:repo/x", |_| {
-                Some(raw.into())
-            });
+            let result =
+                GitFetcher::from_hosted(&cfg, &registry, "localhost:repo/x", |_| Some(raw.into()));
             let Err(error) = result else {
                 panic!("invalid transport accepted");
             };

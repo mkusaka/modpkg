@@ -153,3 +153,27 @@ Release measurements and repeatable platform profiles remain open.
 
 After collecting results, unset `CARGO_TARGET_DIR` to restore the usual
 build location if you started with the default.
+
+### Cross-platform smoke measurements
+
+The debug comparison above ran twice per condition with three archive
+requests on every cold trial and none offline. Each process started with an
+empty installation directory. The public lock and complete installation
+snapshot matched between the default and serial runs, including hidden locks.
+The manual release benchmark now runs on all three platforms and adds npm
+as an independent reference.
+
+| Runner and commit | Default cold / warm (ms) | Serial cold / warm (ms) | Default peak KiB cold / warm | Default I/O cold / warm |
+| --- | ---: | ---: | ---: | --- |
+| [Linux ca06ee5](https://github.com/mkusaka/modpkg/actions/runs/52160176533/job/161291020539) | 17.99 / 14.71 | 35.04 / 29.07 | 25,164 / 24,720 | 808 / 728 output blocks |
+| [macOS 737315d](https://github.com/mkusaka/modpkg/actions/runs/52160418614/job/161291793857) | 65.86 / 24.55 | 38.56 / 30.25 | 15,088 / 13,664 | 0 / 0 output blocks |
+| [Windows ed9877b](https://github.com/mkusaka/modpkg/actions/runs/52159820662/job/161289901807) | 63.47 / 45.46 | 84.06 / 70.97 | 14,940 / 13,008 | 279,841 / 249,894 write bytes |
+
+Times are medians of two runs, memory is the larger peak and I/O counts
+were identical within each pair. Treat these as instrumentation checks.
+The two macOS default cold times were 106.80 and 24.92 ms. A zero block
+count does not imply that no files were written. The three jobs used
+different commits and later failed unrelated Nextest cases. They provide
+no basis for ranking operating systems or claiming a release speedup.
+POSIX data before ca06ee5 used timed process polling with exponential
+backoff and should be remeasured before comparing short commands.
