@@ -90,6 +90,10 @@ fn ensure_dirs(dest: &Path, relative: &Path, dirs: &mut HashSet<PathBuf>) -> io:
 /// Destination must be a freshly created staging directory. Follow pacote's
 /// tar filter and strip exactly one package prefix.
 pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
+    extract_files(data, dest).map(|_| ())
+}
+
+fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
     if !dest.symlink_metadata()?.is_dir() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -103,7 +107,7 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
     unpack(GzDecoder::new(data), dest)
 }
 
-fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<()> {
+fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<HashSet<PathBuf>> {
     let mut archive = tar::Archive::new(reader);
     let mut remaining = 1024_u64 * 1024 * 1024;
     let mut dirs = HashSet::new();
@@ -173,7 +177,7 @@ fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<()> {
     if io::copy(&mut trailer, &mut io::sink())? > remaining {
         return Err(Error::other("unpacked size limit exceeded"));
     }
-    Ok(())
+    Ok(files)
 }
 #[cfg(test)]
 mod tests {

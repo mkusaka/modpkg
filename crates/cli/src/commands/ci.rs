@@ -244,7 +244,10 @@ pub(super) fn extract_node(
         if cfg.get("allow-file") == Some("none") {
             return Err(Error::new("EALLOWFILE", &node.name));
         }
-        modpkg_pacote::file::tarball(Path::new("."), url, sri)
+        let bytes = modpkg_pacote::file::tarball(Path::new("."), url, sri)
+            .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
+        return modpkg_pacote::file::extract(&bytes, dest)
+            .map_err(|e| Error::new("ETAR", e.to_string()));
     } else {
         let target = node
             .registry_names

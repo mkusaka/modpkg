@@ -187,3 +187,59 @@ fn uncompressed_posix_tar_with_tgz_extension() {
     extract(&tar.into_inner().unwrap(), d.path()).unwrap();
     assert_eq!(fs::read(d.path().join("lib/.npmignore")).unwrap(), b"foo");
 }
+
+// npm/pacote test/file.js and test/fetcher.js executable bin fixtures.
+#[test]
+fn make_bins_executable() {
+    for (manifest, mode) in [
+        (
+            r#"{"name":"bin-string","version":"1.2.3","bin":"script.js"}"#,
+            0o644,
+        ),
+        (
+            r#"{"name":"bin-object","version":"1.2.3","bin":{"bin-object":"script.js"}}"#,
+            0o644,
+        ),
+        (
+            r#"{"name":"bin-object","version":"1.2.3","bin":{"bin-object":"script.js"}}"#,
+            0o755,
+        ),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let data = archive(&[
+            (
+                "package/package.json",
+                EntryType::Regular,
+                0o644,
+                manifest.as_bytes(),
+            ),
+            (
+                "package/script.js",
+                EntryType::Regular,
+                mode,
+                b"#!/usr/bin/env node\n",
+            ),
+        ]);
+        modpkg_pacote::file::extract(&data, d.path()).unwrap();
+        let permissions = d.path().join("script.js").metadata().unwrap().permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(permissions.mode() & 0o111, 0o111);
+        }
+        assert!(!permissions.readonly());
+    }
+}
+
+#[test]
+fn missing_bin_is_not_an_extraction_error() {
+    let d = tempfile::tempdir().unwrap();
+    let data = archive(&[(
+        "package/package.json",
+        EntryType::Regular,
+        0o644,
+        br#"{"name":"bin-string","version":"1.2.3","bin":"script.js"}"#,
+    )]);
+    modpkg_pacote::file::extract(&data, d.path()).unwrap();
+    assert!(!d.path().join("script.js").exists());
+}

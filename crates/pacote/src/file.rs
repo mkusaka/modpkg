@@ -106,3 +106,38 @@ pub(crate) fn manifest_from_bytes(
         .into();
     Ok(pkg)
 }
+
+/// FileFetcher.extract applies executable bits to local tarball bins even
+/// when the caller disabled bin linking. Never chmod a preexisting file.
+pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
+    #[cfg(not(unix))]
+    return super::extract(data, dest);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let files = super::extract_files(data, dest)?;
+        if !files.contains(Path::new("package.json")) {
+            return Err(Error::new(ErrorKind::InvalidData, "missing package.json"));
+        }
+        let mut pkg = modpkg_package_json::PackageJson::load(dest).map_err(Error::other)?;
+        pkg.normalize().map_err(Error::other)?;
+        if let Some(bins) = pkg.content["bin"].as_object() {
+            for relative in bins.values().filter_map(Value::as_str) {
+                let path = Path::new(relative);
+                if !files.contains(path) {
+                    continue;
+                }
+                let Ok(file) = fs::File::open(dest.join(path)) else {
+                    continue;
+                };
+                if let Ok(meta) = file.metadata() {
+                    let mode = meta.permissions().mode() & 0o777;
+                    if mode & 0o111 != 0o111 {
+                        let _ = file.set_permissions(fs::Permissions::from_mode(mode | 0o111));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
