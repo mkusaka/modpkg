@@ -135,3 +135,107 @@ fn reject_external_manifest_links() {
         "EINVALIDLOCATION"
     );
 }
+
+use modpkg_map_workspaces::{map_virtual_with_options, map_workspaces_with_options};
+
+#[test]
+fn invalid_options() {
+    for opts in [
+        json!({}),
+        json!({"pkg":null,"lockfile":null}),
+        json!([]),
+        json!("foo"),
+        json!(1),
+        json!(null),
+        json!({"pkg":false,"lockfile":false}),
+    ] {
+        assert_eq!(
+            map_workspaces_with_options(&opts).unwrap_err().code,
+            "EMAPWORKSPACESPKG"
+        );
+        assert_eq!(
+            map_virtual_with_options(&opts).unwrap_err().code,
+            "EMAPWORKSPACESLOCKFILE"
+        );
+    }
+}
+
+#[test]
+fn duplicate_names_and_overlapping_globstars() {
+    for (path, patterns) in [
+        ("packages/b", json!(["packages/*"])),
+        (
+            "packages/nested/b",
+            json!(["packages/**", "packages/nested/**"]),
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        for dir in ["packages/a", path] {
+            create(
+                &tmp.path().join(dir),
+                &json!({"package.json":r#"{"name":"a"}"#}),
+            );
+        }
+        let err = map_workspaces_with_options(
+            &json!({"cwd":tmp.path(),"pkg":{"workspaces":{"packages":patterns}}}),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "EDUPLICATEWORKSPACE");
+        assert!(err.message.contains("package 'a' has conflicts"));
+    }
+}
+
+#[test]
+fn no_cwd_provided() {
+    // Change the working directory only in a subprocess. Other tests in this
+    // binary can still run concurrently and rely on their own current_dir.
+    if std::env::var_os("MODPKG_CWD_TEST_CHILD").is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        create(
+            &tmp.path().join("packages/a"),
+            &json!({"package.json":r#"{"name":"a"}"#}),
+        );
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "no_cwd_provided"])
+            .current_dir(tmp.path())
+            .env("MODPKG_CWD_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        return;
+    }
+    let cwd = std::env::current_dir().unwrap();
+    let disk = map_workspaces_with_options(&json!({"pkg":{"workspaces":["packages/*"]}})).unwrap();
+    assert_eq!(disk["a"], cwd.join("packages/a"));
+    let virtual_map = map_virtual_with_options(&json!({"lockfile":{"packages":{
+        "":{"name":"workspace-simple","workspaces":{"packages":["a","b"]}},
+        "a":{"name":"a","version":"1.0.0"}
+    }}}))
+    .unwrap();
+    assert_eq!(virtual_map["a"], cwd.join("a"));
+}
+
+#[test]
+fn unexpected_read_package_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    create(
+        tmp.path(),
+        &json!({"a":{"package.json":"{"},"b":{"package.json":r#"{"name":"b"}"#}}),
+    );
+    let opts = json!({"cwd":tmp.path(),"pkg":{"workspaces":{"packages":["a","b"]}}});
+    let err = map_workspaces_with_options(&opts).unwrap_err();
+    assert_eq!(err.code, "EJSONPARSE");
+    assert!(
+        err.message.contains(
+            &tmp.path()
+                .join("a")
+                .join("package.json")
+                .display()
+                .to_string()
+        )
+    );
+    let ignored =
+        map_workspaces_with_options(&json!({"ignore":["a"],"cwd":tmp.path(),"pkg":opts["pkg"]}))
+            .unwrap();
+    assert_eq!(ignored["b"], tmp.path().join("b"));
+}

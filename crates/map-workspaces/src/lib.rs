@@ -230,3 +230,48 @@ pub fn map_workspaces(pkg: &Value, cwd: &Path, ignore: &[&str]) -> Result<Worksp
     }
     Ok(result)
 }
+
+// Keep the JS options envelope separate from the typed entry points above.
+// A missing pkg or lockfile is distinct from an empty package object.
+fn options_cwd(options: &Value) -> Result<PathBuf, Error> {
+    match options["cwd"].as_str().filter(|s| !s.is_empty()) {
+        Some(cwd) => Ok(PathBuf::from(cwd)),
+        None => std::env::current_dir().map_err(|e| error("EIO", e.to_string())),
+    }
+}
+
+fn missing(value: &Value) -> bool {
+    value.is_null() || value == false || value == "" || value.as_f64() == Some(0.0)
+}
+
+/// Accept the options object used by @npmcli/map-workspaces.
+pub fn map_workspaces_with_options(options: &Value) -> Result<Workspaces, Error> {
+    let pkg = &options["pkg"];
+    if missing(pkg) {
+        return Err(error("EMAPWORKSPACESPKG", "mapWorkspaces missing pkg info"));
+    }
+    let ignore = match &options["ignore"] {
+        Value::Null => vec![],
+        Value::String(s) => vec![s.as_str()],
+        Value::Array(values) => values
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .ok_or_else(|| error("EWORKSPACESCONFIG", "ignore patterns must be strings"))
+            })
+            .collect::<Result<_, _>>()?,
+        _ => return Err(error("EWORKSPACESCONFIG", "invalid ignore patterns")),
+    };
+    map_workspaces(pkg, &options_cwd(options)?, &ignore)
+}
+
+pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
+    let lock = &options["lockfile"];
+    if missing(lock) {
+        return Err(error(
+            "EMAPWORKSPACESLOCKFILE",
+            "mapWorkspaces.virtual missing lockfile info",
+        ));
+    }
+    map_virtual(lock, &options_cwd(options)?)
+}

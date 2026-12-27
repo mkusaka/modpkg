@@ -1,0 +1,9 @@
+[
+  ["map-workspaces", "test/test.js", 93, "invalid options", "tests/upstream.rs::invalid_options"],
+  ["map-workspaces", "test/test.js", 171, "duplicated workspaces config", "tests/upstream.rs::duplicate_names_and_overlapping_globstars"],
+  ["map-workspaces", "test/test.js", 199, "duplicated workspaces globstar pattern", "tests/upstream.rs::duplicate_names_and_overlapping_globstars"],
+  ["map-workspaces", "test/test.js", 381, "no cwd provided", "tests/upstream.rs::no_cwd_provided"],
+  ["map-workspaces", "test/test.js", 461, "unexpected rpj errors", "tests/upstream.rs::unexpected_read_package_errors"],
+  ["map-workspaces", "test/test.virtual.js", 91, "invalid options", "tests/upstream.rs::invalid_options"],
+  ["map-workspaces", "test/test.virtual.js", 114, "no cwd provided", "tests/upstream.rs::no_cwd_provided"]
+]
