@@ -140,7 +140,8 @@ The default selection is Axios, jQuery and npm CLI. The full set contains
 87 projects. The Rust workflow runs the default set on every push and the
 full set on manual dispatch. The **Full installation comparison** workflow
 also runs the full set in four shards when the list, comparator or that
-workflow changes. Each shard records the hidden lock digest and entry count
+workflow changes. Each shard runs `ci`, `install` and `ci --omit=dev` on
+separate fresh copies of each pinned archive. The summary records the hidden lock digest and entry count
 per project in its job summary.
 
 ```sh

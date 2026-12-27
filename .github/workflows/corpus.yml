@@ -35,7 +35,16 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           awk -v shard="$SHARD" '(NR - 1) % 4 == shard' tools/projects.txt > "$RUNNER_TEMP/projects.txt"
+          mkdir -p "$RUNNER_TEMP/archives"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           trap 'echo "~~~" >> "$GITHUB_STEP_SUMMARY"' EXIT
-          python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
-            --projects "$RUNNER_TEMP/projects.txt" --all --jobs 2 | tee -a "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for mode in ci install production; do
+            args=()
+            if [[ $mode != ci ]]; then args+=("--$mode"); fi
+            echo "Comparison: $mode" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+              --projects "$RUNNER_TEMP/projects.txt" --archives "$RUNNER_TEMP/archives" \
+              --all --jobs 2 "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+          done
+          exit "$failed"
