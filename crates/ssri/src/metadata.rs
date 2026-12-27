@@ -1,10 +1,22 @@
 //! Text-level ssri parse/stringify. This representation preserves options
 //! and incomplete digests for inspection. It is never accepted by cache or
 //! lockfile verification; use Integrity::parse on the original input there.
+use crate::{Hash, Integrity, StreamResult, invalid};
+use base64::{
+    Engine, alphabet,
+    engine::{
+        DecodePaddingMode,
+        general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD},
+    },
+};
+use serde::{Serialize, Serializer};
+use std::borrow::Cow;
+use std::io::{Read, Result};
+
 const SPEC: [&str; 3] = ["sha512", "sha384", "sha256"];
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry<'a> {
-    pub source: &'a str,
+    pub source: Cow<'a, str>,
     pub algorithm: &'a str,
     pub digest: &'a str,
     pub options: Vec<&'a str>,
@@ -16,7 +28,7 @@ impl<'a> Entry<'a> {
     pub fn parse(source: &'a str, strict: bool) -> Self {
         let source = source.trim();
         let invalid = Self {
-            source,
+            source: source.into(),
             ..Default::default()
         };
         let Some((algorithm, tail)) = source.split_once('-') else {
@@ -55,7 +67,7 @@ impl<'a> Entry<'a> {
             return invalid;
         }
         Self {
-            source,
+            source: source.into(),
             algorithm,
             digest,
             options,
@@ -96,6 +108,12 @@ impl<'a> Metadata<'a> {
         let entries: Vec<_> = entries
             .into_iter()
             .filter(|e| !e.algorithm.is_empty() && !e.digest.is_empty())
+            .map(|mut entry| {
+                if entry.source.is_empty() {
+                    entry.source = Cow::Owned(entry.stringify(false));
+                }
+                entry
+            })
             .collect();
         (!entries.is_empty()).then_some(Self(entries))
     }
@@ -137,4 +155,152 @@ impl<'a> Metadata<'a> {
             .collect::<Vec<_>>()
             .join(&separator)
     }
+}
+
+impl Serialize for Entry<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.stringify(false))
+    }
+}
+impl Serialize for Metadata<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.stringify(false, " "))
+    }
+}
+impl Entry<'_> {
+    /// Decode short or unpadded metadata for display only.
+    pub fn hex_digest(&self) -> Result<String> {
+        const DECODER: GeneralPurpose = GeneralPurpose::new(
+            &alphabet::STANDARD,
+            GeneralPurposeConfig::new()
+                .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+                .with_decode_allow_trailing_bits(true),
+        );
+        let digest = DECODER.decode(self.digest).map_err(|_| invalid())?;
+        Ok(Hash {
+            algorithm: self.algorithm.to_owned(),
+            digest,
+        }
+        .hex_digest())
+    }
+    pub fn matches(&self, other: Option<&Metadata<'_>>) -> bool {
+        other.is_some_and(|sri| sri.hashes(self.algorithm).any(|e| e.digest == self.digest))
+    }
+}
+
+impl<'a> Metadata<'a> {
+    pub fn concat(&self, other: &Self, strict: bool) -> Option<Self> {
+        Self::from_entries(
+            self.0
+                .iter()
+                .chain(&other.0)
+                .filter(|e| !strict || !Entry::parse(&e.source, true).algorithm.is_empty())
+                .cloned(),
+        )
+    }
+    pub fn pick_algorithm(&self) -> &'a str {
+        const ORDER: [&str; 7] = [
+            "md5",
+            "whirlpool",
+            "sha1",
+            "sha224",
+            "sha256",
+            "sha384",
+            "sha512",
+        ];
+        let rank = |a: &str| ORDER.iter().position(|&b| a == b);
+        self.pick_algorithm_by(|a, b| rank(b) > rank(a))
+    }
+    /// Returning false retains the first algorithm.
+    pub fn pick_algorithm_by(&self, mut replace: impl FnMut(&str, &str) -> bool) -> &'a str {
+        let mut seen = Vec::new();
+        let mut pick = self.0[0].algorithm;
+        for hash in &self.0 {
+            let next = hash.algorithm;
+            if !seen.contains(&next) {
+                if !seen.is_empty() && replace(pick, next) {
+                    pick = next;
+                }
+                seen.push(next);
+            }
+        }
+        pick
+    }
+    pub fn hex_digest(&self) -> Result<String> {
+        self.0[0].hex_digest()
+    }
+
+    /// Convert only the selected group to full-length digests. As in ssri,
+    /// a malformed alternate cannot prevent a valid peer from matching.
+    /// Never fall back to another algorithm when all preferred entries fail.
+    pub fn selected(&self, algorithm: &str) -> Result<Integrity> {
+        let len = crate::digest_len(algorithm)?;
+        let hashes: Vec<_> = self
+            .hashes(algorithm)
+            .filter_map(|e| {
+                let digest = STANDARD.decode(e.digest).ok()?;
+                (digest.len() == len).then(|| Hash {
+                    algorithm: algorithm.to_owned(),
+                    digest,
+                })
+            })
+            .collect();
+        if hashes.is_empty() {
+            Err(invalid())
+        } else {
+            Ok(Integrity(hashes))
+        }
+    }
+    pub fn check_stream(
+        &self,
+        input: impl Read,
+        size: Option<u64>,
+        algorithms: &[&str],
+    ) -> Result<StreamResult> {
+        self.selected(self.pick_algorithm())?
+            .check_stream_with(input, size, algorithms)
+    }
+}
+
+/// Format metadata without requiring a full-length digest. Use Integrity::from_hex
+/// instead when importing trusted digests for verification.
+pub fn from_hex(hex: &str, algorithm: &str, options: &[&str]) -> Result<String> {
+    if !hex.len().is_multiple_of(2) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    let digest = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| invalid()))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Entry {
+        algorithm,
+        digest: &STANDARD.encode(digest),
+        options: options.to_vec(),
+        ..Default::default()
+    }
+    .stringify(false))
+}
+
+/// Text-oriented counterpart of ssri.checkData. The lockfile and cache paths
+/// use the stricter Integrity parser and do not accept incomplete alternates.
+pub fn check_data(data: &[u8], sri: &str, size: Option<u64>) -> Result<Hash> {
+    let metadata = Metadata::parse(sri, false).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "EINTEGRITY: No valid integrity hashes",
+        )
+    })?;
+    let selected = metadata.selected(metadata.pick_algorithm())?;
+    if size.is_some_and(|size| size != data.len() as u64) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "EBADSIZE: data size mismatch",
+        ));
+    }
+    selected.check_data(data).cloned().map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "EINTEGRITY: Integrity checksum failed",
+        )
+    })
 }

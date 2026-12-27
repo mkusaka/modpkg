@@ -87,7 +87,7 @@ fn whitespace_and_separators() {
     for token in input.split_whitespace() {
         let (a, b) = token.split_once('-').unwrap();
         let h = parsed.hashes(a).next().unwrap();
-        assert_eq!((h.source, h.algorithm, h.digest), (token, a, b));
+        assert_eq!((h.source.as_ref(), h.algorithm, h.digest), (token, a, b));
     }
     let parsed = Metadata::parse("sha512-asdf sha1-qwer", false).unwrap();
     assert_eq!(parsed.stringify(false, ""), "sha512-asdf sha1-qwer");

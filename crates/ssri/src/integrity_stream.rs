@@ -91,9 +91,52 @@ pub fn from_stream(mut input: impl Read, algorithms: &[&str]) -> Result<Integrit
     Ok(stream.finish(None, None)?.integrity)
 }
 impl Integrity {
-    pub fn check_stream(&self, mut input: impl Read, size: Option<u64>) -> Result<StreamResult> {
-        let mut stream = IntegrityStream::new(&[&self.preferred().algorithm])?;
+    pub fn check_stream(&self, input: impl Read, size: Option<u64>) -> Result<StreamResult> {
+        self.check_stream_with(input, size, &[])
+    }
+
+    pub fn check_stream_with(
+        &self,
+        mut input: impl Read,
+        size: Option<u64>,
+        algorithms: &[&str],
+    ) -> Result<StreamResult> {
+        let mut algorithms = algorithms.to_vec();
+        let preferred = self.preferred().algorithm.as_str();
+        if !algorithms.contains(&preferred) {
+            algorithms.push(preferred);
+        }
+        let mut stream = IntegrityStream::new(&algorithms)?;
         io::copy(&mut input, &mut stream)?;
         stream.finish(Some(self), size)
+    }
+
+    pub fn with_options(&self, options: &[&str]) -> String {
+        let suffix = if options.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", options.join("?"))
+        };
+        self.0
+            .iter()
+            .map(|h| format!("{h}{suffix}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+impl IntegrityStream {
+    /// Like the upstream passthrough stream, output is unverified until finish succeeds.
+    pub fn copy_to(&mut self, mut input: impl Read, mut output: impl Write) -> Result<()> {
+        let mut buf = [0u8; 8192];
+        loop {
+            let len = match input.read(&mut buf) {
+                Ok(0) => return Ok(()),
+                Ok(n) => n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            output.write_all(&buf[..len])?;
+            self.write_all(&buf[..len])?;
+        }
     }
 }

@@ -1,0 +1,16 @@
+[
+  ["ssri", "test/check.js", 21, "checkData", "tests/metadata.rs::check_data"],
+  ["ssri", "test/check.js", 138, "checkStream", "tests/metadata.rs::check_stream"],
+  ["ssri", "test/from.js", 20, "fromHex", "tests/metadata.rs::from_hex"],
+  ["ssri", "test/from.js", 33, "fromData", "tests/metadata.rs::from_bytes"],
+  ["ssri", "test/from.js", 61, "fromStream", "tests/metadata.rs::from_reader"],
+  ["ssri", "test/integrity-stream.js", 26, "generates integrity", "tests/metadata.rs::passthrough"],
+  ["ssri", "test/integrity-stream.js", 107, "verification for correct data succeeds", "tests/metadata.rs::passthrough"],
+  ["ssri", "test/integrity.js", 28, "toJSON()", "tests/metadata.rs::json"],
+  ["ssri", "test/integrity.js", 42, "concat()", "tests/metadata.rs::concat"],
+  ["ssri", "test/integrity.js", 112, "pickAlgorithm()", "tests/metadata.rs::pick_algorithm"],
+  ["ssri", "test/integrity.js", 124, "hexDigest()", "tests/metadata.rs::hex_digest"],
+  ["ssri", "test/match.js", 16, "hashes should match when valid", "tests/metadata.rs::match_hash"],
+  ["ssri", "test/parse.js", 62, "accepts Hash-likes as input", "tests/metadata.rs::hash_like_input"],
+  ["ssri", "test/parse.js", 129, "accepts Integrity-like as input", "tests/metadata.rs::integrity_like_input"]
+]
