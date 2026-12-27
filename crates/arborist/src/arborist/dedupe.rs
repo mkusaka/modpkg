@@ -6,6 +6,16 @@ impl Tree {
     /// satisfied. Work deepest-first so a successful parent replacement can
     /// discard any remaining private dependency subtree.
     pub fn dedupe(&mut self) -> Result<usize, Error> {
+        self.replace_nested(false)
+    }
+
+    // A frozen lock may contain an obsolete nested copy shadowing an
+    // already locked ancestor. Keep every valid placement during ci.
+    pub(super) fn repair_shadowed_edges(&mut self) -> Result<(), Error> {
+        self.replace_nested(true).map(|_| ())
+    }
+
+    fn replace_nested(&mut self, frozen: bool) -> Result<usize, Error> {
         let initial = self.inventory.iter().len();
         let mut nested: Vec<_> = self
             .inventory
@@ -25,6 +35,14 @@ impl Tree {
             };
             let ancestor = parent.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
             let node = &self.inventory.nodes[&loc];
+            if frozen
+                && !node.edges_in.iter().any(|(from, name)| {
+                    let edge = &self.inventory.nodes[from].edges_out[name];
+                    !edge.peer() && !self.edge_valid(edge)
+                })
+            {
+                continue;
+            }
             let Some(other) = self.resolve(ancestor, &node.name) else {
                 continue;
             };
@@ -67,10 +85,11 @@ impl Tree {
                 .collect();
             self.resolve_edges();
             if self.apply_overrides().is_err()
-                || self
-                    .inventory
-                    .iter()
-                    .any(|(_, node)| node.edges_out.values().any(|edge| !self.edge_valid(edge)))
+                || !frozen
+                    && self
+                        .inventory
+                        .iter()
+                        .any(|(_, node)| node.edges_out.values().any(|edge| !self.edge_valid(edge)))
             {
                 for old in removed {
                     self.inventory.add(old);
@@ -79,7 +98,9 @@ impl Tree {
                 self.apply_overrides()?;
             }
         }
-        self.prune_extraneous();
+        if !frozen {
+            self.prune_extraneous();
+        }
         Ok(initial - self.inventory.iter().len())
     }
 }

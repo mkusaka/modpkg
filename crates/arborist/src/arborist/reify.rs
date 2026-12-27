@@ -210,6 +210,7 @@ impl Arborist {
         if self.legacy_peer_deps {
             tree.prune_extraneous();
         }
+        tree.repair_shadowed_edges()?;
         self.verify_patches(&tree)?;
         Self::validate_graph(&tree, true)?;
         // A clean install trusts peerOptional lock entries but omits providers

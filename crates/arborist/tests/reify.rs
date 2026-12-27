@@ -1453,3 +1453,25 @@ fn frozen_optional_edges_override_duplicate_production_entries() {
     p.write(&lock);
     assert_eq!(p.0.frozen_tree().unwrap_err().code, "EUSAGE");
 }
+
+#[test]
+fn frozen_tree_repairs_only_invalid_shadowing_copies() {
+    let p = Project::new("stale-nested");
+    let mut lock = lockfile();
+    let nested = "node_modules/a/node_modules/b";
+    let packages = &mut lock["packages"];
+    packages["node_modules/a"]["optionalDependencies"] = json!({"b":"2.0.0"});
+    packages[""]["optionalDependencies"] = json!({"b":"*"});
+    fs::write(p.0.path.join("package.json"), packages[""].to_string()).unwrap();
+    for key in ["node_modules/b", nested] {
+        packages[key] = json!({"version":"2.0.0","optional":true,"integrity":"sha512-fixture","resolved":"https://registry.example/b"});
+    }
+    p.write(&lock);
+    assert!(p.0.frozen_tree().unwrap().inventory.get(nested).is_some());
+    lock["packages"][nested]["version"] = json!("1.0.0");
+    p.write(&lock);
+    assert!(p.0.frozen_tree().unwrap().inventory.get(nested).is_none());
+    lock["packages"]["node_modules/b"]["version"] = json!("1.0.0");
+    p.write(&lock);
+    assert_eq!(p.0.frozen_tree().unwrap_err().code, "EUSAGE");
+}
