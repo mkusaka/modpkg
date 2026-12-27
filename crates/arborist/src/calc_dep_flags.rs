@@ -59,6 +59,9 @@ impl Tree {
             .iter()
             .map(|(loc, _)| (loc, Flags::RESET))
             .collect();
+        if !flags.contains_key("") {
+            return flags;
+        }
         flags.insert("", root);
         let mut seen = HashSet::new();
         let mut queue = vec![""];
@@ -79,7 +82,12 @@ impl Tree {
                 }
             }
             if let Some(target) = node.target.as_deref() {
-                if flags[target].unset(current) || !seen.contains(target) {
+                // A detached link can outlive its target during pruning.
+                // Like a null Link.target in Arborist it has no child to visit.
+                let Some(target_flags) = flags.get_mut(target) else {
+                    continue;
+                };
+                if target_flags.unset(current) || !seen.contains(target) {
                     queue.push(target)
                 }
                 continue;
@@ -103,7 +111,10 @@ impl Tree {
                             .and_then(|key| self.inventory.get(&key))
                             .is_some_and(|other| !other.dep_valid(&edge.spec))
                     });
-                if flags[to].unset(Flags {
+                let Some(child_flags) = flags.get_mut(to) else {
+                    continue;
+                };
+                if child_flags.unset(Flags {
                     dev,
                     optional,
                     dev_optional: current.dev_optional || dev || optional,

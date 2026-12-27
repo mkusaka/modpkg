@@ -1,0 +1,11 @@
+[
+  ["arborist", "test/calc-dep-flags.js", 377, "check null target in link", "tests/flags_actual.rs::detached_link_target_with_and_without_reset"],
+  ["arborist", "test/arborist/load-actual.js", 306, "linked strategy propagates dep flags into undeclared workspaces", "tests/flags_actual.rs::linked_workspace_dev_dependency_cannot_override_prod_link"],
+  ["arborist", "test/arborist/load-actual.js", 378, "filesystem scan", "tests/flags_actual.rs::synthesize_undeclared_workspaces_from_disk_and_hidden_lock"],
+  ["arborist", "test/arborist/load-actual.js", 383, "hidden lockfile", "tests/flags_actual.rs::synthesize_undeclared_workspaces_from_disk_and_hidden_lock"],
+  ["arborist", "test/arborist/load-actual.js", 406, "no workspaces is a no-op", "tests/flags_actual.rs::no_workspaces_no_synthetic_nodes"],
+  ["arborist", "test/arborist/load-actual.js", 415, "does not clobber an existing root child", "tests/flags_actual.rs::existing_root_link_preserved"],
+  ["arborist", "test/arborist/load-actual.js", 436, "skips a workspace with no loaded target", "tests/flags_actual.rs::workspace_without_loaded_target_is_skipped"],
+  ["arborist", "test/arborist/load-actual.js", 468, "load workspaces when loading from hidden lockfile", "tests/flags_actual.rs::workspace_links_and_targets_keep_live_flags_and_versions"],
+  ["arborist", "test/arborist/load-actual.js", 530, "recalc dep flags for virtual load actual", "tests/flags_actual.rs::recalculate_extraneous_after_virtual_load_actual"]
+]

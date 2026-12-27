@@ -13,6 +13,7 @@ base64 = "0.22"
 
 modpkg-cacache = { path = "../cacache" }
 modpkg-ssri = { path = "../ssri" }
+serde = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
 

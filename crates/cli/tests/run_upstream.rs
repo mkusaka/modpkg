@@ -1,0 +1,386 @@
+//! npm/cli test/lib/commands/{run,start,stop,test,restart}.js.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn command(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    cmd.current_dir(root).env("npm_config_offline", "true");
+    cmd
+}
+fn manifest(root: &Path, pkg: Value) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+}
+fn success(result: Output) -> String {
+    assert!(result.status.success(), "{result:?}");
+    String::from_utf8(result.stdout)
+        .unwrap()
+        .replace("\r\n", "\n")
+}
+fn output(root: &Path, args: &[&str]) -> String {
+    success(command(root).args(args).output().unwrap())
+}
+fn failure(root: &Path, args: &[&str]) -> String {
+    let out = command(root).args(args).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    String::from_utf8(out.stderr).unwrap().replace("\r\n", "\n")
+}
+#[test]
+fn lifecycle_aliases_forward_positional_arguments_with_script_shell() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shell = if cfg!(windows) {
+        std::env::var("COMSPEC").unwrap()
+    } else {
+        "sh".into()
+    };
+    for name in ["start", "restart", "stop", "test"] {
+        manifest(
+            root,
+            json!({"name":"x","version":"1.2.3","scripts":{(name): format!("node ./test-{name}.js")}}),
+        );
+        fs::write(
+            root.join(format!("test-{name}.js")),
+            "console.log(process.env.npm_lifecycle_event, JSON.stringify(process.argv.slice(2)))",
+        )
+        .unwrap();
+        assert_eq!(
+            output(
+                root,
+                &[name, "foo", "--loglevel=silent", "--script-shell", &shell]
+            ),
+            format!("{name} [\"foo\"]\n")
+        );
+    }
+}
+#[test]
+fn missing_package_json() {
+    let temp = tempfile::tempdir().unwrap();
+    for args in [vec!["run"], vec!["run", "test"]] {
+        assert!(failure(temp.path(), &args).contains("ENOENT"));
+    }
+}
+#[test]
+fn no_implicit_server_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(root, json!({"name":"x","version":"1.2.3"}));
+    fs::write(
+        root.join("server.js"),
+        "require('fs').writeFileSync('ran','yes')",
+    )
+    .unwrap();
+    for args in [vec!["run", "start"], vec!["start"]] {
+        assert!(failure(root, &args).contains("Missing script: \"start\""));
+    }
+    assert!(output(root, &["start", "--if-present"]).is_empty());
+    assert!(!root.join("ran").exists());
+}
+
+#[test]
+fn default_env_and_override() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(root, json!({"name":"x","version":"1.2.3"}));
+    let mut isolated = command(root);
+    isolated.env_clear();
+    for key in ["PATH", "SystemRoot", "COMSPEC", "PATHEXT", "TMP", "TEMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            isolated.env(key, value);
+        }
+    }
+    let out = success(isolated.args(["run", "env"]).output().unwrap());
+    let cmd = if cfg!(windows) { "SET" } else { "env" };
+    assert!(out.contains(&format!("> x@1.2.3 env\n> {cmd}\n")));
+    for line in [
+        "npm_lifecycle_event=env",
+        "npm_package_name=x",
+        "npm_package_version=1.2.3",
+    ] {
+        assert!(
+            out.lines().any(|s| s.eq_ignore_ascii_case(line)),
+            "missing {line}"
+        );
+    }
+    manifest(
+        root,
+        json!({"name":"x","version":"1.2.3","scripts":{"env":"echo hello"}}),
+    );
+    assert_eq!(output(root, &["run", "env", "--silent"]).trim(), "hello");
+}
+
+fn complete(root: &Path, fish: bool, named: bool) -> String {
+    let mut cmd = command(root);
+    cmd.args(["completion", "--", "mod", "run"]);
+    if named {
+        cmd.arg("hello");
+    }
+    success(
+        cmd.arg("")
+            .env("COMP_CWORD", if named { "3" } else { "2" })
+            .env("COMP_FISH", fish.to_string())
+            .output()
+            .unwrap(),
+    )
+}
+#[test]
+fn complete_scripts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    assert_eq!(complete(root, false, false), "");
+    manifest(root, json!({}));
+    assert_eq!(complete(root, false, false), "");
+    manifest(
+        root,
+        json!({"scripts":{"hello":"echo hello","world":"echo world"}}),
+    );
+    assert_eq!(complete(root, false, true), "");
+    assert_eq!(complete(root, false, false), "hello\nworld\n");
+    assert_eq!(
+        complete(root, true, false),
+        "hello\techo hello\nworld\techo world\n"
+    );
+    manifest(
+        root,
+        json!({"scripts":{"demo":"echo hello\n123456789012345678901234567890"}}),
+    );
+    assert_eq!(
+        complete(root, true, false),
+        "demo\techo hello 1234567890123456789\n"
+    );
+}
+
+fn workspaces() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    manifest(
+        tmp.path(),
+        json!({"name":"x","version":"1.2.3","workspaces":["packages/*"]}),
+    );
+    for (name, scripts) in [
+        ("a", json!({"glorp":"echo a doing the glerp glop"})),
+        ("b", json!({"glorp":"echo b doing the glerp glop"})),
+        (
+            "c",
+            json!({"test":"exit 0","posttest":"echo posttest","lorem":"echo c lorem"}),
+        ),
+        ("d", json!({"test":"exit 0","posttest":"echo posttest"})),
+        ("e", json!({"test":"exit 0","start":"echo start something"})),
+        ("noscripts", json!(null)),
+    ] {
+        let mut pkg = json!({"name":name});
+        if name != "e" {
+            pkg["version"] = json!(if name == "b" { "2.0.0" } else { "1.0.0" });
+        }
+        if !scripts.is_null() {
+            pkg["scripts"] = scripts;
+        }
+        manifest(&tmp.path().join("packages").join(name), pkg);
+    }
+    tmp
+}
+
+#[test]
+fn workspace_completion() {
+    let t = workspaces();
+    assert_eq!(complete(t.path(), false, false), "");
+    assert_eq!(
+        complete(&t.path().join("packages/c"), false, false),
+        "test\nposttest\nlorem\n"
+    );
+}
+
+#[test]
+fn workspace_listing() {
+    let t = workspaces();
+    let root = t.path();
+    let sections = [
+        "Scripts available in a@1.0.0 via `mod run`:\n  glorp\n    echo a doing the glerp glop\n",
+        "Scripts available in b@2.0.0 via `mod run`:\n  glorp\n    echo b doing the glerp glop\n",
+        "Lifecycle scripts included in c@1.0.0:\n  test\n    exit 0\n  posttest\n    echo posttest\navailable via `mod run`:\n  lorem\n    echo c lorem\n",
+        "Lifecycle scripts included in d@1.0.0:\n  test\n    exit 0\n  posttest\n    echo posttest\n",
+        "Lifecycle scripts included in e:\n  test\n    exit 0\n  start\n    echo start something\n",
+    ];
+    let all = sections.join("\n");
+    assert_eq!(output(root, &["run", "--workspaces"]), all);
+    assert_eq!(
+        output(root, &["run", "-w", "a", "-w", "b"]),
+        sections[..2].join("\n")
+    );
+    assert_eq!(output(root, &["run", "-w", "./packages/a"]), sections[0]);
+    assert_eq!(output(root, &["run", "-w", "./packages"]), all);
+    assert_eq!(
+        output(root, &["run", "--workspaces", "--loglevel=silent"]),
+        ""
+    );
+    let scripts = output(root, &["run", "--workspaces", "--json"]);
+    let mut expected = json!({});
+    let mut plain = String::new();
+    for name in ["a", "b", "c", "d", "e", "noscripts"] {
+        let pkg: Value = serde_json::from_slice(
+            &fs::read(root.join("packages").join(name).join("package.json")).unwrap(),
+        )
+        .unwrap();
+        let commands = pkg.get("scripts").cloned().unwrap_or_else(|| json!({}));
+        for (key, value) in commands.as_object().unwrap() {
+            plain.push_str(&format!("{name}:{key}:{}\n", value.as_str().unwrap()));
+        }
+        expected[name] = commands;
+    }
+    assert_eq!(scripts, format!("{expected:#}\n"));
+    assert_eq!(output(root, &["run", "--workspaces", "--parseable"]), plain);
+    let colored = output(root, &["run", "--workspaces", "--color=always"]);
+    let mut expected = all
+        .replace(
+            "Lifecycle scripts",
+            "\x1b[0m\x1b[1mLifecycle scripts\x1b[22m\x1b[0m",
+        )
+        .replace("Scripts", "\x1b[0m\x1b[1mScripts\x1b[22m\x1b[0m")
+        .replace("mod run", "\x1b[34mmod run\x1b[39m");
+    for id in ["a@1.0.0", "b@2.0.0", "c@1.0.0", "d@1.0.0", "e"] {
+        expected = expected.replace(&format!("in {id}"), &format!("in \x1b[36m{id}\x1b[39m"));
+    }
+    for line in all.lines().filter(|s| s.starts_with("    ")) {
+        expected = expected.replace(line, &format!("    \x1b[2m{}\x1b[22m", line.trim()));
+    }
+    assert_eq!(colored, expected);
+}
+
+#[test]
+fn missing_workspaces() {
+    let t = workspaces();
+    assert!(
+        failure(t.path(), &["run", "-w", "foo", "-w", "bar"])
+            .contains("No workspaces found:\n  --workspace=foo --workspace=bar")
+    );
+    manifest(t.path(), json!({"name":"foo","version":"1.0.0"}));
+    assert!(failure(t.path(), &["run", "--workspaces"]).contains("No workspaces found!"));
+}
+
+#[test]
+fn missing_in_all_or_some_workspaces() {
+    let t = workspaces();
+    for (event, ids, options) in [
+        (
+            "missing-script",
+            vec![
+                "a@1.0.0",
+                "b@2.0.0",
+                "c@1.0.0",
+                "d@1.0.0",
+                "e",
+                "noscripts@1.0.0",
+            ],
+            vec!["--workspaces"],
+        ),
+        (
+            "test",
+            vec!["a@1.0.0", "b@2.0.0"],
+            vec!["-w", "a", "-w", "b", "-w", "c", "-w", "d"],
+        ),
+    ] {
+        let out = command(t.path())
+            .args(["run", event])
+            .args(options)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let errors = String::from_utf8(out.stderr)
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace('\\', "/");
+        assert_eq!(
+            errors.matches("Lifecycle script").count(),
+            ids.len(),
+            "{errors}"
+        );
+        for id in ids {
+            let name = id.split('@').next().unwrap();
+            assert!(
+                errors.contains(&format!(
+                    "Lifecycle script `{event}` failed with error:\nworkspace {id}\nlocation "
+                )),
+                "{errors}"
+            );
+            assert!(
+                errors.contains(&format!("/packages/{name}\nMissing script: \"{event}\"")),
+                "{errors}"
+            );
+            assert!(
+                errors.contains(&format!("mod run --workspace={id}\n")),
+                "{errors}"
+            );
+        }
+        if event == "missing-script" {
+            assert!(out.stdout.is_empty());
+        } else {
+            assert_eq!(
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .lines()
+                    .filter(|s| *s == "posttest")
+                    .count(),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn single_failed_workspace() {
+    let t = workspaces();
+    manifest(
+        &t.path().join("packages/c"),
+        json!({"name":"c","version":"1.0.0","scripts":{"test":"node -e \"process.exit(17)\""}}),
+    );
+    let out = command(t.path())
+        .args(["run", "test", "-w", "c"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(17));
+    let errors = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
+    assert!(
+        errors.contains("Lifecycle script `test` failed with error:\nworkspace c@1.0.0\nlocation ")
+    );
+    assert!(errors.contains("/packages/c\ncode 17"));
+}
+
+// The default restart script runs "npm stop --if-present && npm start".
+// Exercise its command boundaries natively, without invoking another CLI.
+#[test]
+fn default_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut scripts = json!({});
+    for name in [
+        "prerestart",
+        "prestop",
+        "stop",
+        "start",
+        "poststart",
+        "postrestart",
+    ] {
+        scripts[name] = json!("node child.js");
+    }
+    manifest(
+        root,
+        json!({"name":"x","version":"1.2.3","scripts":scripts}),
+    );
+    fs::write(root.join("child.js"), "console.log(process.env.npm_command,process.env.npm_lifecycle_event,JSON.stringify(process.argv.slice(2)))").unwrap();
+    assert_eq!(
+        output(root, &["restart", "-s", "foo"]),
+        "restart prerestart []\nstop prestop []\nstop stop []\nstart start [\"foo\"]\nstart poststart []\nrestart postrestart []\n"
+    );
+    manifest(
+        root,
+        json!({"scripts":{"stop":"node -e \"process.exit(19)\"","start":"echo should-not-run"}}),
+    );
+    let out = command(root).args(["restart", "-s"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(19));
+    assert!(out.stdout.is_empty());
+    manifest(root, json!({"name":"x","version":"1.2.3"}));
+    assert!(failure(root, &["run", "restart"]).contains("Missing script: \"start\""));
+}

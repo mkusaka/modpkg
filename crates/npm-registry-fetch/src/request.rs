@@ -1,0 +1,114 @@
+//! Registry selection and request parameters from npm-registry-fetch/lib/index.js.
+use super::{Config, Url, checked_url, endpoint};
+use modpkg_config::Source;
+use std::io::{self, Error, ErrorKind};
+
+/// Prefer the package's own registry, then the configured default scope.
+pub fn pick_registry<'a>(spec: &str, config: &'a Config) -> &'a str {
+    let scoped = spec
+        .strip_prefix('@')
+        .and_then(|s| s.split_once('/'))
+        .and_then(|(scope, _)| config.get(&format!("@{scope}:registry")))
+        .filter(|s| !s.is_empty());
+    scoped.unwrap_or_else(|| config.registry_for(""))
+}
+
+/// Relative request paths are resolved under the registry directory. An
+/// absolute URL retains its own origin, including for credential lookup.
+pub fn request_url(
+    uri: &str,
+    spec: Option<&str>,
+    config: &Config,
+    query: &[(&str, Option<&str>)],
+) -> Result<Url, String> {
+    let uri = uri.trim();
+    if uri.contains(['#', '\\']) || uri.chars().any(char::is_control) {
+        return Err("Invalid registry URL".into());
+    }
+    let mut url = if Url::parse(uri).is_ok() {
+        checked_url(uri).map_err(|e| e.to_string())?
+    } else {
+        let registry = spec
+            .map(|s| pick_registry(s, config))
+            .or_else(|| config.get("registry"))
+            .unwrap_or("https://registry.npmjs.org/");
+        let (path, existing) = uri
+            .split_once('?')
+            .map_or((uri, None), |(p, q)| (p, Some(q)));
+        let mut url = endpoint(registry.trim(), path.strip_prefix('/').unwrap_or(path))?;
+        url.set_query(existing);
+        url
+    };
+    if query.iter().any(|(_, v)| v.is_some()) {
+        let mut pairs: Vec<_> = url.query_pairs().into_owned().collect();
+        for &(key, value) in query {
+            let Some(value) = value else { continue };
+            let mut found = false;
+            pairs.retain_mut(|(k, v)| {
+                if k != key {
+                    return true;
+                }
+                if found {
+                    return false;
+                }
+                *v = value.to_string();
+                found = true;
+                true
+            });
+            if !found {
+                pairs.push((key.into(), value.into()));
+            }
+        }
+        url.query_pairs_mut().clear().extend_pairs(pairs);
+    }
+    Ok(url)
+}
+
+/// Request metadata may contain project or session information. Only send
+/// explicitly configured values to the selected registry, never a CDN.
+pub(super) fn headers<'a>(
+    url: &Url,
+    c: &'a Config,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    let registry = c.get("registry").and_then(|r| endpoint(r, "").ok());
+    let matches = registry
+        .is_some_and(|base| url.origin() == base.origin() && url.path().starts_with(base.path()));
+    [
+        ("user-agent", "user-agent"),
+        ("npm-session", "npm-session"),
+        ("scope", "npm-scope"),
+        ("npm-command", "npm-command"),
+        ("auth-type", "npm-auth-type"),
+    ]
+    .into_iter()
+    .filter_map(move |(key, name)| {
+        if !matches
+            || matches!(
+                c.source(key),
+                None | Some(Source::Default | Source::Project)
+            )
+            || c.interpolated(key)
+        {
+            return None;
+        }
+        c.get(key)
+            .filter(|s| !s.is_empty() && !s.contains("${") && !s.chars().any(char::is_control))
+            .map(|v| (name, v))
+    })
+}
+
+/// Verify before releasing any response bytes to the caller.
+pub fn get_verified(
+    raw: &str,
+    c: &Config,
+    integrity: &modpkg_ssri::Integrity,
+) -> io::Result<Vec<u8>> {
+    let bytes = super::get_with_config(raw, c)?;
+    integrity.check_data(&bytes).map_err(|_| {
+        Error::new(
+            ErrorKind::InvalidData,
+            "EINTEGRITY: registry response integrity mismatch",
+        )
+    })?;
+    Ok(bytes)
+}

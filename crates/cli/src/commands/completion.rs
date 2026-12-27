@@ -58,8 +58,34 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             filter = "";
             candidates.insert(package);
         }
+        if cmd == Some("run") {
+            // Preserve declaration order. Fish also displays a short description.
+            let fish = env::var("COMP_FISH").is_ok_and(|v| v == "true");
+            if let Ok(mut pkg) = PackageJson::load(&super::prefix::local_prefix()?)
+                && pkg.normalize().is_ok()
+                && let Some(scripts) = pkg.content["scripts"].as_object()
+            {
+                for (name, script) in scripts {
+                    if !name.starts_with(prefix) || !safe_candidate(name) {
+                        continue;
+                    }
+                    if fish {
+                        let detail: String = script
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(30)
+                            .map(|ch| if ch.is_control() { ' ' } else { ch })
+                            .collect();
+                        println!("{name}\t{detail}");
+                    } else {
+                        println!("{name}");
+                    }
+                }
+            }
+            return Ok(());
+        }
         let fields: &[&str] = match cmd {
-            Some("run") => &["scripts"],
             Some("uninstall" | "update" | "explain" | "ls") => &[
                 "dependencies",
                 "devDependencies",
@@ -86,11 +112,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         candidates.extend(subcommands.iter().map(|s| s.to_string()));
     }
     for candidate in candidates {
-        if candidate.starts_with(filter)
-            && candidate
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_@./:".contains(&b))
-        {
+        if candidate.starts_with(filter) && safe_candidate(&candidate) {
             println!("{candidate}");
         }
     }
@@ -122,4 +144,10 @@ fn install_folder(word: &str) -> Option<String> {
             .to_str()?
             .replace('\\', "/"),
     )
+}
+
+fn safe_candidate(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_@./:".contains(&b))
 }

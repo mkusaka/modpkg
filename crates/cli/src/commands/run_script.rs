@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Flags {
     ignore: bool,
     if_present: bool,
@@ -18,7 +18,7 @@ struct Flags {
     env: std::collections::BTreeMap<String, String>,
 }
 
-fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>) {
+fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
     let lifecycle = [
         "prepare",
         "prepublishOnly",
@@ -54,23 +54,34 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>) {
         .as_str()
         .or_else(|| pkg["name"].as_str())
         .unwrap_or("undefined");
+    let paint = |text: &str, open: &str, close: &str| {
+        if color {
+            format!("{open}{text}{close}")
+        } else {
+            text.to_owned()
+        }
+    };
+    let title = |s| paint(s, "\x1b[0m\x1b[1m", "\x1b[22m\x1b[0m");
+    let id = paint(id, "\x1b[36m", "\x1b[39m");
+    let run = paint("mod run", "\x1b[34m", "\x1b[39m");
+    let dim = |cmd: &Value| paint(cmd.as_str().unwrap_or_default(), "\x1b[2m", "\x1b[22m");
     let (standard, other): (Vec<_>, Vec<_>) = scripts
         .iter()
         .partition(|(name, _)| lifecycle.contains(&name.as_str()));
     if !standard.is_empty() {
-        println!("Lifecycle scripts included in {id}:");
+        println!("{} included in {id}:", title("Lifecycle scripts"));
         for (name, cmd) in &standard {
-            println!("  {name}\n    {}", cmd.as_str().unwrap_or_default())
+            println!("  {name}\n    {}", dim(cmd))
         }
     }
     if !other.is_empty() {
         if standard.is_empty() {
-            println!("Scripts available in {id} via `mod run`:")
+            println!("{} available in {id} via `{run}`:", title("Scripts"))
         } else {
-            println!("available via `mod run`:")
+            println!("available via `{run}`:")
         }
         for (name, cmd) in other {
-            println!("  {name}\n    {}", cmd.as_str().unwrap_or_default())
+            println!("  {name}\n    {}", dim(cmd))
         }
     }
 }
@@ -89,6 +100,12 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
         match s.as_str() {
             "--silent" | "-s" => {
                 cli.insert("loglevel".into(), "silent".into());
+            }
+            "--color" | "--color=true" | "--color=always" => {
+                cli.insert("color".into(), "always".into());
+            }
+            "--no-color" | "--color=false" => {
+                cli.insert("color".into(), "false".into());
             }
             "-f" => {
                 cli.insert("force".into(), "true".into());
@@ -193,7 +210,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                 if listed {
                     println!()
                 }
-                list(&pkg, &scripts);
+                list(&pkg, &scripts, cfg.get("color") == Some("always"));
                 listed = true;
             }
             continue;
@@ -207,8 +224,9 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                         Ok(code) => (code, format!("code {code}")),
                         Err(e) => (1, e),
                     };
+                    let id = pkg["_id"].as_str().unwrap_or(&name);
                     eprintln!(
-                        "mod error Lifecycle script \"{}\" failed: {detail}\nworkspace {name}\nlocation {}",
+                        "mod error Lifecycle script `{}` failed with error:\nworkspace {id}\nlocation {}\n{detail}",
                         pos[0],
                         root.display()
                     );
@@ -240,7 +258,6 @@ fn run_at(
         match event {
             "restart" => restart = true,
             "env" => main.cmd = Some(if cfg!(windows) { "SET" } else { "env" }.into()),
-            "start" if root.join("server.js").is_file() => main.cmd = Some("node server.js".into()),
             _ if flags.if_present => return Ok(0),
             _ => {
                 let suggestions = did_you_mean::suggest(pkg, event);
@@ -248,7 +265,7 @@ fn run_at(
                     .env
                     .get("npm_config_local_prefix")
                     .filter(|prefix| Path::new(prefix) != root)
-                    .and_then(|_| pkg["name"].as_str())
+                    .and_then(|_| pkg["_id"].as_str().or_else(|| pkg["name"].as_str()))
                     .map(|name| format!(" --workspace={name}"))
                     .unwrap_or_default();
                 return Err(format!(
@@ -271,15 +288,15 @@ fn run_at(
         // The npm implementation shells out to npm stop/start. Keep both
         // lifecycles in this process to avoid an npm dependency.
         if restart && opts.event == "restart" {
-            if pkg["scripts"].get("stop").is_some() {
-                let code = run_at(root, pkg, "stop", &[], flags)?;
+            let mut nested = flags.clone();
+            for command in ["stop", "start"] {
+                nested.if_present = command == "stop" || flags.if_present;
+                nested.env.insert("npm_command".into(), command.into());
+                let forwarded = if command == "start" { args } else { &[] };
+                let code = run_at(root, pkg, command, forwarded, &nested)?;
                 if code != 0 {
                     return Ok(code);
                 }
-            }
-            let code = run_at(root, pkg, "start", args, flags)?;
-            if code != 0 {
-                return Ok(code);
             }
             continue;
         }

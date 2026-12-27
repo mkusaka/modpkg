@@ -854,6 +854,7 @@ dependencies = [
  "modpkg-cacache",
  "modpkg-config",
  "modpkg-ssri",
+ "serde",
  "serde_json",
  "tempfile",
  "ureq",

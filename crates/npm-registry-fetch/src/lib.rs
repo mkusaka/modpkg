@@ -1,7 +1,13 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
+pub mod errors;
+pub mod json_stream;
+mod request;
+pub use request::{get_verified, pick_registry, request_url};
 pub mod metadata;
 mod pool;
+#[cfg(test)]
+mod upstream;
 use pool::agent_for;
 pub mod web_login;
 use modpkg_config::Config;
@@ -11,6 +17,9 @@ use std::{
 };
 use url::Url;
 fn checked_url(raw: &str) -> io::Result<Url> {
+    if raw.contains('\\') || raw.chars().any(char::is_control) {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid registry URL"));
+    }
     let url =
         Url::parse(raw).map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid registry URL"))?;
     if !matches!(url.scheme(), "https" | "http")
@@ -95,6 +104,7 @@ fn new_agent(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
         .max_idle_connections(idle)
         .max_idle_connections_per_host(idle)
         .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
+        .http_status_as_error(false)
         .max_redirects(0);
     if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
         cfg = cfg.proxy(None);
@@ -150,7 +160,10 @@ fn new_agent(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
 }
 /// Submit only a caller-prepared JSON payload. Do not replay it on redirects.
 pub fn post_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
-    submit(raw, c, Submission::Post(body))
+    submit(raw, c, Submission::Post(body, "application/json"))
+}
+pub fn post_bytes(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
+    submit(raw, c, Submission::Post(body, "application/octet-stream"))
 }
 pub fn put_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
     submit(raw, c, Submission::Put(body))
@@ -163,7 +176,7 @@ pub fn delete_json(raw: &str, c: &Config, body: &[u8]) -> io::Result<Vec<u8>> {
 }
 enum Submission<'a> {
     DeleteJson(&'a [u8]),
-    Post(&'a [u8]),
+    Post(&'a [u8], &'static str),
     Put(&'a [u8]),
     Delete,
 }
@@ -173,7 +186,7 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
     }
     let url = checked_url(raw)?;
     let agent = agent_for(&url, c)?;
-    if !matches!(method, Submission::Post(_)) {
+    if !matches!(method, Submission::Post(..)) {
         validate_remote_url(raw)?;
     }
     let auth = auth::authorization(&url, c)?;
@@ -182,16 +195,28 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
     } else {
         auth::otp(&url, c)?
     };
+    let verb = match method {
+        Submission::Put(_) => "PUT",
+        Submission::Post(..) => "POST",
+        _ => "DELETE",
+    };
+    let content_type = match method {
+        Submission::Post(_, content_type) => content_type,
+        _ => "application/json",
+    };
     let mut response = match method {
-        Submission::Post(body) | Submission::Put(body) | Submission::DeleteJson(body) => {
+        Submission::Post(body, _) | Submission::Put(body) | Submission::DeleteJson(body) => {
             let mut request = match method {
-                Submission::Post(_) => agent.post(url.as_str()),
+                Submission::Post(..) => agent.post(url.as_str()),
                 Submission::DeleteJson(_) => agent.delete(url.as_str()).force_send_body(),
                 _ => agent.put(url.as_str()),
             };
             request = request
-                .header("content-type", "application/json")
+                .header("content-type", content_type)
                 .header("accept", "application/json");
+            for (name, value) in request::headers(&url, c) {
+                request = request.header(name, value);
+            }
             if let Some(auth) = auth {
                 request = request.header("authorization", auth);
             }
@@ -204,6 +229,9 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
             let mut request = agent
                 .delete(url.as_str())
                 .header("accept", "application/json");
+            for (name, value) in request::headers(&url, c) {
+                request = request.header(name, value);
+            }
             if let Some(auth) = auth {
                 request = request.header("authorization", auth);
             }
@@ -220,6 +248,9 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
         }
         _ => Error::other("registry request failed"),
     })?;
+    if response.status().is_client_error() || response.status().is_server_error() {
+        return Err(errors::response(verb, &url, None, &mut response));
+    }
     if !response.status().is_success() {
         return Err(Error::other("denied registry redirect"));
     }
@@ -261,6 +292,35 @@ pub fn get_remote(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
     request_get(raw, c, true).map(|p| p.0)
 }
 fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool)> {
+    get_buffered(raw, c, remote, None)
+}
+/// Attach a package identifier to structured registry errors.
+pub fn get_for_spec(raw: &str, c: &Config, spec: &str) -> io::Result<Vec<u8>> {
+    get_buffered(raw, c, false, Some(spec)).map(|p| p.0)
+}
+fn get_buffered(
+    raw: &str,
+    c: &Config,
+    remote: bool,
+    spec: Option<&str>,
+) -> io::Result<(Vec<u8>, bool)> {
+    request_with(raw, c, remote, spec, |body| {
+        match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) => Ok(None),
+            Err(_) => Err(Error::other("failed to read registry response")),
+        }
+    })
+}
+// None requests a retry after a buffered body read failed. A streaming
+// consumer may already have emitted values, so it must never request replay.
+fn request_with<T>(
+    raw: &str,
+    c: &Config,
+    remote: bool,
+    spec: Option<&str>,
+    mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
+) -> io::Result<(T, bool)> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
@@ -280,6 +340,11 @@ fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool
         let mut current = url.clone();
         for hop in 0..=5 {
             let mut request = agent.get(current.as_str());
+            if hop == 0 && !remote {
+                for (name, value) in request::headers(&current, c) {
+                    request = request.header(name, value);
+                }
+            }
             // Never inherit authorization across a redirect, even on the same host.
             if hop == 0
                 && let Some(header) = &auth
@@ -310,6 +375,13 @@ fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool
                     });
                 }
             };
+            let status = response.status();
+            if status.is_client_error() || status.is_server_error() {
+                if matches!(status.as_u16(), 408 | 420 | 429 | 500..=599) && attempt < retries {
+                    break;
+                }
+                return Err(errors::response("GET", &current, spec, &mut response));
+            }
             if response.status().is_redirection() {
                 let location = response
                     .headers()
@@ -332,15 +404,10 @@ fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool
                 && auth.is_none()
                 && response.status() == 200
                 && metadata::cacheable(response.headers());
-            match response
-                .body_mut()
-                .with_config()
-                .limit(256 * 1024 * 1024)
-                .read_to_vec()
-            {
-                Ok(bytes) => return Ok((bytes, cacheable)),
-                Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) if attempt < retries => break,
-                Err(_) => return Err(Error::other("failed to read registry response")),
+            match consume(response.body_mut())? {
+                Some(bytes) => return Ok((bytes, cacheable)),
+                None if attempt < retries => break,
+                None => return Err(Error::other("failed to read registry response")),
             }
         }
         std::thread::sleep(Duration::from_millis(delay));

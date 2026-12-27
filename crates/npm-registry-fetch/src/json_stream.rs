@@ -1,0 +1,210 @@
+//! Streaming JSON selection from npm-registry-fetch/lib/json-stream.js.
+//! Decode only the selected subtrees, in source order. Parsing errors after
+//! an item has been delivered fail the request without replaying that item.
+use super::{Config, request_with};
+use serde::de::{
+    Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
+use serde_json::{Value, json};
+use std::{fmt, io};
+
+#[derive(Clone, Copy)]
+pub enum Selector<'a> {
+    Key(&'a str),
+    Index(usize),
+    Any,
+    EmitKey,
+    Recursive,
+    Test(fn(&str) -> bool),
+}
+
+type Callback<'a> = dyn FnMut(&[String], Value) + 'a;
+struct Selection<'a, 'b> {
+    path: &'a [Selector<'a>],
+    keys: &'a mut Vec<String>,
+    emit: &'a mut Callback<'b>,
+}
+
+impl Selection<'_, '_> {
+    fn child(&self, index: Option<usize>) -> Option<(usize, bool)> {
+        let name = self.keys.last()?;
+        let start = self
+            .path
+            .iter()
+            .take_while(|s| matches!(s, Selector::Recursive))
+            .count();
+        let selector = self.path.get(start)?;
+        let matched = match selector {
+            Selector::Key(key) => key == name,
+            Selector::Index(n) => Some(*n) == index,
+            Selector::Any | Selector::EmitKey => true,
+            Selector::Test(test) => test(name),
+            Selector::Recursive => unreachable!(),
+        };
+        if matched {
+            Some((start + 1, matches!(selector, Selector::EmitKey)))
+        } else if start > 0 {
+            Some((0, false))
+        } else {
+            None
+        }
+    }
+}
+struct Item<'a, 'b> {
+    selection: Selection<'a, 'b>,
+    index: Option<usize>,
+}
+impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        let s = self.selection;
+        let Some((skip, emit_key)) = s.child(self.index) else {
+            return IgnoredAny::deserialize(d).map(|_| ());
+        };
+        if skip == s.path.len() {
+            let mut value = Value::deserialize(d)?;
+            if !value.is_null() {
+                if emit_key {
+                    let key = self
+                        .index
+                        .map(Value::from)
+                        .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()));
+                    value = json!({"key":key,"value":value});
+                }
+                (s.emit)(s.keys, value);
+            }
+            Ok(())
+        } else {
+            d.deserialize_any(Selection {
+                path: &s.path[skip..],
+                ..s
+            })
+        }
+    }
+}
+impl<'de> Visitor<'de> for Selection<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            self.keys.push(key);
+            map.next_value_seed(Item {
+                index: None,
+                selection: Selection {
+                    path: self.path,
+                    keys: self.keys,
+                    emit: self.emit,
+                },
+            })?;
+            self.keys.pop();
+        }
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        for index in 0.. {
+            self.keys.push(index.to_string());
+            let next = seq.next_element_seed(Item {
+                index: Some(index),
+                selection: Selection {
+                    path: self.path,
+                    keys: self.keys,
+                    emit: self.emit,
+                },
+            })?;
+            self.keys.pop();
+            if next.is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_str<E>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+}
+
+/// An empty selector slice requests the complete document.
+pub fn select(
+    raw: &str,
+    c: &Config,
+    path: &[Selector<'_>],
+    mut emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    request_with(raw, c, false, None, |body| {
+        let reader = body.with_config().limit(256 * 1024 * 1024).reader();
+        let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(reader));
+        let parse = if path.is_empty() {
+            Value::deserialize(&mut de).map(|v| emit(&[], v))
+        } else {
+            (&mut de).deserialize_any(Selection {
+                path,
+                keys: &mut Vec::new(),
+                emit: &mut emit,
+            })
+        };
+        parse.and_then(|_| de.end()).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "EJSONPARSE: invalid registry JSON at line {}, column {}",
+                    err.line(),
+                    err.column()
+                ),
+            )
+        })?;
+        Ok(Some(()))
+    })
+    .map(|_| ())
+}
+
+/// Dot paths support wildcards, keyed entries and recursive descent.
+pub fn stream(
+    raw: &str,
+    c: &Config,
+    path: Option<&str>,
+    emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    let selectors: Vec<_> = path
+        .into_iter()
+        .flat_map(|p| p.split('.'))
+        .map(|s| match s {
+            "*" => Selector::Any,
+            "$*" => Selector::EmitKey,
+            "" => Selector::Recursive,
+            key => Selector::Key(key),
+        })
+        .collect();
+    select(raw, c, &selectors, emit)
+}
+
+/// Map each match before forwarding it. Returning None discards the match.
+pub fn filter_map<T>(
+    raw: &str,
+    c: &Config,
+    path: Option<&str>,
+    mut map: impl FnMut(Value, &[String]) -> Option<T>,
+    mut emit: impl FnMut(T),
+) -> io::Result<()> {
+    stream(raw, c, path, |keys, value| {
+        if let Some(mapped) = map(value, keys) {
+            emit(mapped)
+        }
+    })
+}
