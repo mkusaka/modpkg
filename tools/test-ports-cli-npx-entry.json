@@ -1,0 +1,65 @@
+[
+  [
+    "cli",
+    "test/bin/npx-cli.js",
+    21,
+    "npx foo -> npm exec -- foo",
+    "tests/npx_cli.rs::positional"
+  ],
+  [
+    "cli",
+    "test/bin/npx-cli.js",
+    26,
+    "npx -- foo -> npm exec -- foo",
+    "tests/npx_cli.rs::separator"
+  ],
+  [
+    "cli",
+    "test/bin/npx-cli.js",
+    31,
+    "npx -x y foo -z -> npm exec -x y -- foo -z",
+    "tests/npx_cli.rs::option_value"
+  ],
+  [
+    "cli",
+    "test/bin/npx-cli.js",
+    36,
+    "npx --x=y --no-install foo -z -> npm exec --x=y -- foo -z",
+    "tests/npx_cli.rs::no_install"
+  ],
+  [
+    "cli",
+    "test/bin/npx-cli.js",
+    41,
+    "transform renamed options into proper values",
+    "tests/npx_cli.rs::renamed_options"
+  ],
+  [
+    "cli",
+    "test/bin/npx-cli.js",
+    57,
+    "use a bunch of deprecated switches and options",
+    "tests/npx_cli.rs::removed_options"
+  ],
+  [
+    "cli",
+    "test/lib/cli/entry.js",
+    123,
+    "load error calls error handler",
+    "tests/entry.rs::load_error_reaches_exit"
+  ],
+  [
+    "cli",
+    "test/lib/cli/entry.js",
+    203,
+    "sets npm.updateNotification when the notifier finds one",
+    "tests/entry.rs::ready_update"
+  ],
+  [
+    "cli",
+    "test/lib/cli/entry.js",
+    218,
+    "does not set npm.updateNotification when the notifier finds nothing",
+    "tests/entry.rs::no_update"
+  ]
+]

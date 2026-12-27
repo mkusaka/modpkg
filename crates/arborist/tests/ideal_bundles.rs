@@ -234,3 +234,101 @@ fn root_bundle_does_not_cross_workspace_links_on_lock_replay() {
         .unwrap();
     assert_eq!(tree.lockfile_v3().unwrap(), lock);
 }
+
+fn preview_bundle(installed: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let parent = "@isaacs/testing-bundledeps";
+    let a = "@isaacs/testing-bundledeps-a";
+    let b = "@isaacs/testing-bundledeps-b";
+    let c = "@isaacs/testing-bundledeps-c";
+    let root = json!({
+        "name":"testing-bundledeps","version":"1.2.3","dependencies":{(parent):"*"}
+    });
+    let package = |name: &str| {
+        let mut pkg = json!({"name":name,"version":"1.0.0"});
+        if name == parent {
+            pkg["bundleDependencies"] = json!([a]);
+            pkg["dependencies"] = json!({(a):"*",(c):"*"});
+        } else if name == a || name == c {
+            pkg["dependencies"] = json!({(b):"*"});
+        }
+        pkg
+    };
+    let fetch = |edge: &modpkg_arborist::Edge| {
+        let name = edge.name.as_str();
+        assert_ne!(name, a, "an embedded dependency has no registry request");
+        let mut pkg = package(name);
+        let base = name.rsplit('/').next().unwrap();
+        pkg["resolved"] = format!("https://registry.npmjs.org/{name}/-/{base}-1.0.0.tgz").into();
+        Ok(pkg)
+    };
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    let owner = format!("node_modules/{parent}");
+    let child = format!("{owner}/node_modules/{a}");
+    let nested = format!("{owner}/node_modules/{b}");
+    let shared = format!("node_modules/{b}");
+    let sibling = format!("node_modules/{c}");
+    if installed {
+        for (path, name) in [
+            (&owner, parent),
+            (&child, a),
+            (&nested, b),
+            (&shared, b),
+            (&sibling, c),
+        ] {
+            let dir = tmp.path().join(path);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("package.json"), package(name).to_string()).unwrap();
+        }
+    }
+    let actual = arb.load_actual().unwrap();
+    for save in [false, true] {
+        let mut pkg = root.clone();
+        let mut requests = Vec::new();
+        if save {
+            pkg["bundleDependencies"] = json!([parent]);
+            requests.push(parent.to_owned());
+        }
+        let preview = arb
+            .preview_ideal_tree(pkg, Some(&actual), &requests, fetch)
+            .unwrap();
+        let bundled = preview.bundled_locations();
+        let inventory = &preview.inventory;
+        for location in [&owner, &shared, &sibling] {
+            let node = inventory.get(location).unwrap();
+            assert_eq!(node.version.as_deref(), Some("1.0.0"));
+            assert_eq!(bundled.contains(location.as_str()), save);
+        }
+        let dep = &inventory.get(&owner).unwrap().edges_out[a];
+        assert_eq!(dep.spec, "*");
+        if installed {
+            assert_eq!(dep.to.as_ref(), Some(&child));
+            assert!(bundled.contains(child.as_str()));
+            let next = &inventory.get(&child).unwrap().edges_out[b];
+            let expected = if save { &shared } else { &nested };
+            assert_eq!(next.to.as_ref(), Some(expected));
+            assert_eq!(bundled.contains(nested.as_str()), !save);
+            assert_eq!(inventory.iter().len(), if save { 5 } else { 6 });
+        } else {
+            assert!(dep.to.is_none());
+            assert!(!preview.edge_valid(dep));
+            assert_eq!(inventory.iter().len(), 4);
+        }
+    }
+    if !installed {
+        // A complete install still requires an extraction callback.
+        let error = arb.build_ideal_tree_at(root, None, &[], fetch).unwrap_err();
+        assert_eq!(error.code, "ENOTSUP");
+    }
+}
+
+#[test]
+fn preview_empty_bundle() {
+    preview_bundle(false);
+}
+
+#[test]
+fn preview_installed_bundle() {
+    preview_bundle(true);
+}

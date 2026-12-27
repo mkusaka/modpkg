@@ -8,6 +8,7 @@ pub use rebuild::RebuildReport;
 mod actual_snapshot;
 pub use actual_snapshot::ActualSnapshot;
 mod build_ideal_tree;
+pub use build_ideal_tree::IdealPreview;
 mod dedupe;
 mod deps_queue;
 mod ideal_requests;
@@ -65,6 +66,7 @@ pub struct Arborist {
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
     lockfile_version: Option<u64>,
+    registry: Option<url::Url>,
     replace_registry_host: Option<String>,
     linked: bool,
     prefer_dedupe: bool,
@@ -228,6 +230,7 @@ impl Arborist {
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
             lockfile_version: None,
+            registry: None,
             replace_registry_host: None,
             linked: false,
             prefer_dedupe: false,

@@ -38,6 +38,18 @@ impl Tree {
         selector: &str,
         scope: &str,
     ) -> Result<Vec<QueryItem<'_>>, Error> {
+        self.query_with_outdated(selector, scope, |_, _| {
+            Err(Error::new("EQUERYNOPSEUDO", ":outdated"))
+        })
+    }
+
+    /// Defer registry I/O until a selector actually reaches a public package.
+    pub fn query_with_outdated(
+        &self,
+        selector: &str,
+        scope: &str,
+        mut outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
+    ) -> Result<Vec<QueryItem<'_>>, Error> {
         if selector.trim().is_empty() {
             return Ok(vec![]);
         }
@@ -130,7 +142,7 @@ impl Tree {
             root: index[""],
             workspace,
         };
-        let selected = q.select(selector, &all, scope)?;
+        let selected = q.select(selector, &all, scope, &mut outdated)?;
         let mut result: Vec<_> = q
             .items
             .into_iter()
@@ -172,7 +184,13 @@ impl Query<'_> {
         }
     }
 
-    fn select(&self, selector: &str, initial: &Set, scope: usize) -> Result<Set, Error> {
+    fn select(
+        &self,
+        selector: &str,
+        initial: &Set,
+        scope: usize,
+        outdated: &mut impl FnMut(&Node, &str) -> Result<bool, Error>,
+    ) -> Result<Set, Error> {
         let mut result = Set::new();
         for branch in split(selector)? {
             let mut current = initial.clone();
@@ -186,7 +204,7 @@ impl Query<'_> {
                         .split_once('(')
                         .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
                     if matches!(key, ":not" | ":is") {
-                        let inner = self.select(args, &current, scope)?;
+                        let inner = self.select(args, &current, scope, outdated)?;
                         current.retain(|i| inner.contains(i) == (key == ":is"));
                         continue;
                     }
@@ -199,12 +217,15 @@ impl Query<'_> {
                             ":root" => i == self.root,
                             ":scope" => i == scope,
                             ":empty" => n.edges_out.is_empty(),
+                            ":outdated" => {
+                                i != self.root && n.package["private"] != true && outdated(n, args)?
+                            }
                             ":private" => n.package["private"] == true,
                             ":extraneous" => item.flags.extraneous,
                             ":link" => n.target.is_some() || n.is_top() && i != self.root,
                             ":deduped" => n.edges_in.len() > 1,
                             ":overridden" => item.overridden,
-                            ":has" => !self.select(args, &Set::from([i]), i)?.is_empty(),
+                            ":has" => !self.select(args, &Set::from([i]), i, outdated)?.is_empty(),
                             ":invalid" => n.edges_in.iter().any(|(from, name)| {
                                 !self
                                     .tree

@@ -5,6 +5,19 @@ use crate::{Arborist, Edge, Error, Flags, Inventory, Node, Tree};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 
+/// npm's default buildIdealTree can leave bundled edges missing until
+/// extraction. Keep such a graph inspectable without making it a reify input.
+#[derive(Debug)]
+pub struct IdealPreview(Tree);
+
+impl std::ops::Deref for IdealPreview {
+    type Target = Tree;
+
+    fn deref(&self) -> &Tree {
+        &self.0
+    }
+}
+
 impl Arborist {
     pub fn build_ideal_tree(
         root: Value,
@@ -50,8 +63,33 @@ impl Arborist {
         root: Value,
         lock: Option<&Tree>,
         update_names: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        extract: impl FnMut(&Node, &std::path::Path) -> Result<(), Error>,
+    ) -> Result<Tree, Error> {
+        self.plan_ideal_tree(root, lock, update_names, fetch, Some(extract))
+    }
+
+    /// Inspect dependency placement before downloading bundled archives.
+    /// An actual tree may already contain some or all of the bundled nodes.
+    pub fn preview_ideal_tree(
+        &self,
+        root: Value,
+        lock: Option<&Tree>,
+        update_names: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<IdealPreview, Error> {
+        type Extract = fn(&Node, &std::path::Path) -> Result<(), Error>;
+        self.plan_ideal_tree(root, lock, update_names, fetch, None::<Extract>)
+            .map(IdealPreview)
+    }
+
+    fn plan_ideal_tree(
+        &self,
+        root: Value,
+        lock: Option<&Tree>,
+        update_names: &[String],
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
-        mut extract: impl FnMut(&Node, &std::path::Path) -> Result<(), Error>,
+        mut extract: Option<impl FnMut(&Node, &std::path::Path) -> Result<(), Error>>,
     ) -> Result<Tree, Error> {
         let rules =
             crate::package_extensions::PackageExtensions::new(root.get("packageExtensions"))?;
@@ -245,14 +283,16 @@ impl Arborist {
             if !visited.insert((from.clone(), source.version.clone(), peer_only)) {
                 continue;
             }
-            if !peer_only
-                && lock.is_some()
-                && (tree.incomplete_registry_bundle(source)?
-                    || self.linked && tree.implicit_bundle(source)?)
-            {
-                tree.load_bundle(&from, &mut extract)?;
-                requests = crate::place_dep::Requests::default();
-                mutated = true;
+            if let Some(extract) = &mut extract {
+                if !peer_only
+                    && lock.is_some()
+                    && (tree.incomplete_registry_bundle(source)?
+                        || self.linked && tree.implicit_bundle(source)?)
+                {
+                    tree.load_bundle(&from, extract)?;
+                    requests = crate::place_dep::Requests::default();
+                    mutated = true;
+                }
             }
             let source = &tree.inventory.nodes[&from];
             let mut names: Vec<_> = source
@@ -265,6 +305,9 @@ impl Arborist {
             let first_peer = peer_queue.len();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
+                if extract.is_none() && tree.pending_archive_member(&edge) {
+                    continue;
+                }
                 edge.check_remote()?;
                 if edge.spec.to_ascii_lowercase().starts_with("git+file:")
                     && (!from.is_empty()
@@ -484,8 +527,10 @@ impl Arborist {
                 }
                 mutated = true;
                 if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
-                    tree.load_bundle(&placed, &mut extract)?;
-                    requests = crate::place_dep::Requests::default();
+                    if let Some(extract) = &mut extract {
+                        tree.load_bundle(&placed, extract)?;
+                        requests = crate::place_dep::Requests::default();
+                    }
                 }
                 if tree.inventory.nodes[&placed]
                     .edges_out
@@ -556,6 +601,7 @@ impl Arborist {
             }
             if let Some(edge) = node.edges_out.values().find(|edge| {
                 !(tree.edge_installable(edge)
+                    || extract.is_none() && tree.pending_archive_member(edge)
                     || tree.workspace_peer_won(edge)
                     || self.force_peer_deps && tree.project_peer_override(edge)
                     || !self.strict_peer_deps && tree.overridden_peer(edge)
@@ -576,12 +622,19 @@ impl Arborist {
                 .unwrap()
                 .package["inBundle"] = true.into();
         }
-        tree.validate_bundles()?;
+        if extract.is_some() {
+            tree.validate_bundles()?;
+        }
         Ok(tree)
     }
 }
 
 impl Tree {
+    fn pending_archive_member(&self, edge: &Edge) -> bool {
+        let owner = &self.inventory.nodes[&edge.from];
+        edge.to.is_none() && !owner.is_top() && owner.bundles(&edge.name)
+    }
+
     // #pruneFailedOptional retains the error in the ideal inventory for
     // diagnostics, but excludes failed branches from both disk and the lock.
     fn mark_optional_failures(&mut self, failures: Vec<(Edge, Error)>) -> Result<(), Error> {

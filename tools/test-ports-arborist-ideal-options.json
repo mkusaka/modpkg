@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 128, "no options", "tests/ideal_options.rs::registry_defaults"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3067, "set filter, but no workspaces present", "tests/ideal_options.rs::filter_with_no_workspaces"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3079, "set filter for workspace that is not present", "tests/ideal_options.rs::filter_with_unknown_workspace"]
+]

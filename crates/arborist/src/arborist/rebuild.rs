@@ -16,9 +16,27 @@ use std::{
 #[derive(Debug, Default)]
 pub struct RebuildReport {
     pub scripts_run: Vec<(String, String)>,
+    /// Direct rebuild diagnostics. Do not serialize script output or commands
+    /// by default when the CLI prints its summary.
+    pub script_results: Vec<Value>,
+    pub run_log: Vec<Value>,
     pub linked: Vec<PathBuf>,
     pub unreviewed: Vec<String>,
     pub unreviewed_scripts: Vec<Value>,
+}
+
+#[derive(Default)]
+struct Dispatch<'a> {
+    global: Option<&'a GlobalBins>,
+    capture: bool,
+    handle_optional: bool,
+}
+
+#[derive(Default)]
+struct Selection<'a> {
+    global_force: Option<bool>,
+    workspaces: Option<(&'a [&'a str], bool)>,
+    handle_optional: bool,
 }
 
 fn io_error(e: io::Error) -> Error {
@@ -112,7 +130,13 @@ impl Task {
         details
     }
 
-    fn run(&self, arb: &Arborist, event: &str, options: ReifyOptions) -> Result<(), Error> {
+    fn run(
+        &self,
+        arb: &Arborist,
+        event: &str,
+        options: ReifyOptions,
+        mut capture: Option<&mut RebuildReport>,
+    ) -> Result<(), Error> {
         let mut opts = arb.script_options(&self.path, event);
         // A bin invoked by a store package runs at its own real path.
         // Expose the caller's sibling dependencies first (npm/cli #9549).
@@ -153,7 +177,41 @@ impl Task {
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());
         }
+        let command = script_command(&opts, &self.manifest).unwrap_or_default();
+        let identity = capture.as_ref().map(|_| {
+            let name = self.manifest["name"].as_str().unwrap_or(&self.location);
+            match self.manifest["version"].as_str() {
+                Some(version) => format!("{name}@{version}"),
+                None => name.to_owned(),
+            }
+        });
+        if let (Some(report), Some(id)) = (capture.as_mut(), &identity) {
+            report.run_log.push(serde_json::json!([
+                "info", "run", id, event, self.location, command
+            ]));
+        }
         let result = run_script_pkg(&opts, &self.manifest).map_err(io_error)?;
+        if let (Some(report), Some(id)) = (capture, identity) {
+            report.run_log.push(serde_json::json!([
+                "info", "run", id, event, {"code":result.code,"signal":result.signal}
+            ]));
+            if result.code == 0 {
+                let mut pkg = self.manifest.clone();
+                pkg["_id"] = id.into();
+                if event == "install" && command == "node-gyp rebuild" {
+                    if !pkg["scripts"].is_object() {
+                        pkg["scripts"] = serde_json::json!({});
+                    }
+                    pkg["scripts"]["install"] = command.into();
+                }
+                report.script_results.push(serde_json::json!({
+                    "pkg":pkg, "event":event, "cmd":command, "code":result.code,
+                    "signal":result.signal, "location":self.location, "inherit":opts.inherit,
+                    "stdout":String::from_utf8_lossy(&result.stdout).trim_end_matches(['\r','\n']),
+                    "stderr":String::from_utf8_lossy(&result.stderr).trim_end_matches(['\r','\n'])
+                }));
+            }
+        }
         if result.code != 0 {
             return Err(Error::new(
                 "ELIFECYCLE",
@@ -234,6 +292,16 @@ impl Tree {
         {
             return Some(true);
         }
+        if task.metadata.is_null() && !task.link {
+            // A lockless installation has no authenticated source. Honor a
+            // name-only refusal without ever granting execution from it.
+            if node.package_name() == node.name
+                && crate::install_scripts::omitted_decision(policy, &node.name) == Some(false)
+            {
+                return Some(false);
+            }
+            return None;
+        }
         if task.metadata.is_object() && task.metadata.get("resolved").is_none() {
             // An omitted registry URL cannot attest to a version. Require an
             // unambiguous incoming identity and an explicit name-only policy.
@@ -297,7 +365,7 @@ impl Tree {
         policy: &Value,
         cleanup: Option<(&mut IndexSet<String>, &mut Value)>,
     ) -> Result<RebuildReport, Error> {
-        self.run_build_queues(arb, tasks, options, policy, cleanup, None)
+        self.run_build_queues(arb, tasks, options, policy, cleanup, Dispatch::default())
     }
 
     fn run_build_queues(
@@ -307,8 +375,9 @@ impl Tree {
         options: ReifyOptions,
         policy: &Value,
         cleanup: Option<(&mut IndexSet<String>, &mut Value)>,
-        global: Option<&GlobalBins>,
+        dispatch: Dispatch<'_>,
     ) -> Result<RebuildReport, Error> {
+        let global = dispatch.global;
         let mut failed = IndexSet::new();
         let policy = arb.script_policy.as_ref().unwrap_or(policy);
         let mut report = RebuildReport::default();
@@ -328,7 +397,10 @@ impl Tree {
         let mut reviewed = Vec::new();
         for mut task in tasks {
             let top = global.and_then(|bins| bins.top(self, &task));
-            if !(options.no_bin_links || task.link && task.flags.extraneous && top.is_none()) {
+            if !(options.no_bin_links
+                || task.location.is_empty()
+                || task.link && task.flags.extraneous && top.is_none())
+            {
                 expand_bin_directory(&task.path, &mut task.manifest)?;
                 if let Some((bins, path)) = global.zip(top.as_ref()) {
                     bins.check(path, &task)?;
@@ -409,6 +481,7 @@ impl Tree {
                     }
                     if event == "bin" {
                         if options.no_bin_links
+                            || task.location.is_empty()
                             || task.link && task.flags.extraneous && top.is_none()
                             || task.manifest["bin"].is_null()
                         {
@@ -422,8 +495,9 @@ impl Tree {
                         };
                         report.linked.extend(linked.map_err(io_error)?);
                     } else if *run && task.has_script(event) {
-                        if let Err(err) = task.run(arb, event, options) {
-                            if cleanup.is_none()
+                        let capture = dispatch.capture.then_some(&mut report);
+                        if let Err(err) = task.run(arb, event, options, capture) {
+                            if (cleanup.is_none() && !dispatch.handle_optional)
                                 || task.link
                                 || !task.flags.optional
                                 || err.code != "ELIFECYCLE"
@@ -443,6 +517,21 @@ impl Tree {
                                 })
                             }) {
                                 return Err(err);
+                            }
+                            if dispatch.handle_optional {
+                                let paths: Vec<_> = branch
+                                    .iter()
+                                    .filter_map(|loc| {
+                                        reviewed.iter().find(|(t, _, _)| t.location == *loc)
+                                    })
+                                    .map(|(t, _, _)| &t.path)
+                                    .collect();
+                                report.run_log.push(serde_json::json!([
+                                    "verbose", "reify", "failed optional dependency", task.path
+                                ]));
+                                report.run_log.push(serde_json::json!([
+                                    "silly", "reify", "mark", "deleted", paths
+                                ]));
                             }
                             failed.extend(branch);
                             continue;
@@ -493,7 +582,32 @@ impl Arborist {
         options: ReifyOptions,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
-        self.rebuild_at_prefix(options, None, selected)
+        self.rebuild_at_prefix(options, Selection::default(), selected)
+    }
+
+    /// Match Arborist's handleOptionalFailure without removing anything
+    /// from the live installation. Only the remaining queue is pruned.
+    pub fn rebuild_handling_optional(&self, options: ReifyOptions) -> Result<RebuildReport, Error> {
+        let selection = Selection {
+            handle_optional: true,
+            ..Default::default()
+        };
+        self.rebuild_at_prefix(options, selection, |_, _| true)
+    }
+
+    /// An empty filter slice represents --no-workspaces. Named filters walk
+    /// the workspace graph, including hoisted and shared providers.
+    pub fn rebuild_workspaces(
+        &self,
+        options: ReifyOptions,
+        names: &[&str],
+        include_root: bool,
+    ) -> Result<RebuildReport, Error> {
+        let selection = Selection {
+            workspaces: Some((names, include_root)),
+            ..Default::default()
+        };
+        self.rebuild_at_prefix(options, selection, |_, _| true)
     }
 
     /// A global installation has a node_modules directory but normally lacks
@@ -514,17 +628,22 @@ impl Arborist {
         force: bool,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
-        self.rebuild_at_prefix(options, Some(force), selected)
+        let selection = Selection {
+            global_force: Some(force),
+            ..Default::default()
+        };
+        self.rebuild_at_prefix(options, selection, selected)
     }
 
     fn rebuild_at_prefix(
         &self,
         options: ReifyOptions,
-        global_force: Option<bool>,
+        selection: Selection<'_>,
         selected: impl Fn(&crate::Node, bool) -> bool,
     ) -> Result<RebuildReport, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
-        let global = global_force
+        let global = selection
+            .global_force
             .map(|force| GlobalBins::new(&self.path, &root, force))
             .transpose()?;
         let tree = self.load_actual()?;
@@ -542,14 +661,59 @@ impl Arborist {
         let flags = tree.calc_dep_flags(Flags::default());
         let mut tasks = Vec::new();
         let bundled = tree.bundled_locations();
+        let locations = selection.workspaces.map(|(names, include_root)| {
+            if names.is_empty() {
+                tree.exclude_workspaces_dependency_set()
+            } else {
+                tree.workspace_dependency_set(names, include_root, |_, _| {})
+            }
+        });
         for (location, node) in tree.inventory.iter() {
-            if !location.starts_with("node_modules/")
-                || !selected(node, bundled.contains(location))
+            if location.is_empty()
+                && selection
+                    .workspaces
+                    .is_some_and(|(names, _)| names.is_empty())
+                && self.allow_all_scripts
+            {
+                tasks.push(Task {
+                    location: String::new(),
+                    path: root.clone(),
+                    manifest: project.package.clone(),
+                    metadata: Value::Null,
+                    flags: Flags::default(),
+                    link: false,
+                });
+                continue;
+            }
+            if let Some(allowed) = &locations {
+                let owner = node.target.as_deref().unwrap_or(location);
+                if !(allowed.contains(location)
+                    || allowed.contains(owner) && tree.is_workspace(node))
+                {
+                    continue;
+                }
+            }
+            if !selected(node, bundled.contains(location))
                 || flags[location].should_omit(options.omit)
             {
                 continue;
             }
-            super::reify::validate_parents(location, |key| tree.inventory.get(key).is_some())?;
+            if location.starts_with("node_modules/") {
+                super::reify::validate_parents(location, |key| tree.inventory.get(key).is_some())?;
+            } else if let Some((member, tail)) = location.split_once("/node_modules/") {
+                if global.is_some()
+                    || !project.edges_out.values().any(|edge| {
+                        edge.workspace() && edge.spec.strip_prefix("file:") == Some(member)
+                    })
+                {
+                    continue;
+                }
+                super::reify::validate_parents(&format!("node_modules/{tail}"), |key| {
+                    tree.inventory.get(&format!("{member}/{key}")).is_some()
+                })?;
+            } else {
+                continue;
+            }
             let path = root.join(location);
             let parent = path.parent().unwrap();
             if parent.canonicalize().map_err(io_error)? != parent {
@@ -601,7 +765,12 @@ impl Arborist {
         } else {
             &project.package["allowScripts"]
         };
-        tree.run_build_queues(self, tasks, options, policy, None, global.as_ref())
+        let dispatch = Dispatch {
+            global: global.as_ref(),
+            capture: true,
+            handle_optional: selection.handle_optional,
+        };
+        tree.run_build_queues(self, tasks, options, policy, None, dispatch)
     }
 }
 

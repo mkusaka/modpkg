@@ -144,3 +144,57 @@ fn version_report_does_not_log_registry_arguments() {
         }
     }
 }
+
+#[test]
+fn load_error_reaches_exit() {
+    let err = String::from("test load error");
+    let failed: Result<(), &String> = Err(&err);
+    let mut calls = Vec::new();
+    modpkg_cli::entry::finish::<_, (), _>(failed, None, |result, _| {
+        calls.push(result.unwrap_err());
+    });
+    assert_eq!(calls.len(), 1);
+    assert!(std::ptr::eq(calls[0], &err));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let out = invoke(tmp.path(), &["root", "--logs-max=invalid"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stderr.trim(), "mod error EUSAGE: invalid logs-max");
+}
+
+fn check_update(result: Option<&'static str>) -> Option<&'static str> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let notifier = std::thread::spawn(move || send.send(result).unwrap());
+    // Settle the simulated notifier before inspecting the exit state.
+    notifier.join().unwrap();
+    modpkg_cli::entry::finish(Ok::<(), String>(()), Some(receive), |outcome, update| {
+        outcome.unwrap();
+        update
+    })
+}
+
+#[test]
+fn ready_update() {
+    let notice = "you should update npm!";
+    assert_eq!(check_update(Some(notice)), Some(notice));
+}
+
+#[test]
+fn no_update() {
+    assert_eq!(check_update(None), None);
+}
+
+#[test]
+fn unfinished_update_does_not_delay_exit() {
+    let (send, receive) = std::sync::mpsc::channel::<Option<String>>();
+    let ok: Result<(), String> = Ok(());
+    let status = modpkg_cli::entry::finish(ok, Some(receive), |result, notice| {
+        result.unwrap();
+        assert!(notice.is_none());
+        17
+    });
+    assert_eq!(status, 17);
+    assert!(send.send(Some("late".into())).is_err());
+}

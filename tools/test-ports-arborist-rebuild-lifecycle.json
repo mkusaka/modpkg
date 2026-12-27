@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 328, "verify dep flags in script environments", "tests/rebuild_lifecycle_ports.rs::dependency_flags_and_script_results"],
+  ["arborist", "test/arborist/rebuild.js", 374, "run scripts in foreground if foregroundScripts set", "tests/rebuild_lifecycle_ports.rs::foreground_hooks_are_serial_and_inherit_stdio"],
+  ["arborist", "test/arborist/rebuild.js", 411, "log failed exit codes as well, even if we do not crash", "tests/rebuild_lifecycle_ports.rs::optional_exit_status_is_reported"],
+  ["arborist", "test/arborist/rebuild.js", 1884, "with binLinks: false", "tests/rebuild_lifecycle_ports.rs::workspace_bin_links_false"],
+  ["arborist", "test/arborist/rebuild.js", 1930, "linked deps", "tests/rebuild_lifecycle_ports.rs::linked_deps"],
+  ["arborist", "test/arborist/rebuild.js", 2012, "only rebuild for workspace", "tests/rebuild_lifecycle_ports.rs::only_rebuild_for_workspace"],
+  ["arborist", "test/arborist/rebuild.js", 2083, "no workspaces", "tests/rebuild_lifecycle_ports.rs::no_workspaces_rebuilds_only_the_root"]
+]

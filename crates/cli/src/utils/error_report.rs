@@ -18,7 +18,7 @@ fn text(value: &Value) -> String {
 fn pair(title: &str, message: &str, detail: &str) -> Value {
     let mut result = json!({"summary":[[title,message]],"detail":[]});
     if !detail.is_empty() {
-        result["detail"] = json!([[title,detail]]);
+        result["detail"] = json!([[title, detail]]);
     }
     result
 }
@@ -30,7 +30,7 @@ fn command_error(error: &Value, message: &str) -> Value {
         ("signal", &error["signal"]),
     ] {
         if value.as_str().is_some_and(|s| !s.is_empty()) {
-            detail.push(json!([key,text(value)]));
+            detail.push(json!([key, text(value)]));
         }
     }
     if let Some(args) = error["args"].as_array()
@@ -42,7 +42,7 @@ fn command_error(error: &Value, message: &str) -> Value {
     }
     for key in ["stdout", "stderr"] {
         if error[key].as_str().is_some_and(|s| !s.is_empty()) {
-            detail.push(json!(["",text(&error[key]).trim()]));
+            detail.push(json!(["", text(&error[key]).trim()]));
         }
     }
     json!({"summary":[["",message]],"detail":detail})
@@ -129,7 +129,7 @@ impl Context<'_> {
                 let rows: Vec<_> = detail
                     .replace("mod help version", "npm help version")
                     .lines()
-                    .map(|line| json!([title,line]))
+                    .map(|line| json!([title, line]))
                     .collect();
                 json!({"summary":[[title,summary]],"detail":rows})
             }

@@ -2,7 +2,9 @@
 use super::error_message;
 #[path = "exit_handler/diagnostics.rs"]
 mod diagnostics;
+use modpkg_cli::update_notifier::Notification;
 use serde_json::{Value, json};
+use std::sync::mpsc::Receiver;
 
 pub fn merge_error(
     buffers: impl IntoIterator<Item = Value>,
@@ -44,6 +46,7 @@ pub struct ExitHandler {
     pub written: bool,
     diagnostics: diagnostics::Diagnostics,
     pub timers: modpkg_cli::timers::Timers,
+    pub update_check: Option<Receiver<Option<Notification>>>,
     pub status: i32,
     shellout: bool,
 }
@@ -56,6 +59,19 @@ impl ExitHandler {
         self.diagnostics.configure(args, end, &mut self.timers)
     }
     pub fn finish(&mut self, result: Result<(), String>) -> i32 {
+        let pending = self.update_check.take();
+        modpkg_cli::entry::finish(result, pending, |result, notification| {
+            if let Some(notice) = notification {
+                if self.silent {
+                    let _ = notice.deliver(&mut std::io::sink());
+                } else {
+                    let _ = notice.deliver(&mut std::io::stderr());
+                }
+            }
+            self.finish_command(result)
+        })
+    }
+    fn finish_command(&mut self, result: Result<(), String>) -> i32 {
         let error = result.err();
         let code = if let Some(message) = &error {
             self.report(message);

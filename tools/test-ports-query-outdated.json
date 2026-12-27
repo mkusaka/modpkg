@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/query-selector-all.js", 1043, ":outdated honors min-release-age-exclude (exact name)", "cli:src/commands/query/outdated.rs::exact_name"],
+  ["arborist", "test/query-selector-all.js", 1056, ":outdated honors min-release-age-exclude (glob)", "cli:src/commands/query/outdated.rs::glob"]
+]

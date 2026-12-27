@@ -1,0 +1,12 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 161, "dangerouslyAllowAllScripts bypasses the deny gate", "tests/rebuild_policy_ports.rs::bypasses_the_deny_gate"],
+  ["arborist", "test/arborist/rebuild.js", 181, "true: scripts run when the target is allowed", "tests/rebuild_policy_ports.rs::file_link_approved"],
+  ["arborist", "test/arborist/rebuild.js", 193, "false: deny entry blocks the scripts", "tests/rebuild_policy_ports.rs::file_link_denied"],
+  ["arborist", "test/arborist/rebuild.js", 205, "absent: default-deny blocks the scripts", "tests/rebuild_policy_ports.rs::file_link_unreviewed"],
+  ["arborist", "test/arborist/rebuild.js", 217, "dangerouslyAllowAllScripts bypasses the gate for file: deps", "tests/rebuild_policy_ports.rs::file_link_allow_all"],
+  ["arborist", "test/arborist/rebuild.js", 226, "workspaces bypass the allowScripts gate (owner-managed)", "tests/rebuild_policy_ports.rs::owner_workspace_runs_without_policy"],
+  ["arborist", "test/arborist/rebuild.js", 552, "rebuild node-gyp dependencies lacking both preinstall and install scripts", "tests/rebuild_policy_ports.rs::native_default_install"],
+  ["arborist", "test/arborist/rebuild.js", 1298, "strict denial keeps the dependency bin without running its script", "tests/rebuild_policy_ports.rs::denied_bin_survives_strict_rebuild"],
+  ["arborist", "test/arborist/rebuild.js", 1319, "strict mode permits an owner-managed workspace native build", "tests/rebuild_policy_ports.rs::workspace_native_build_in_strict_mode"],
+  ["arborist", "test/arborist/rebuild.js", 1753, "do not rebuild node-gyp dependencies with gypfile:false", "tests/rebuild_policy_ports.rs::gypfile_false"]
+]

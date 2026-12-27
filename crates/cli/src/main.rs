@@ -176,14 +176,16 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = code;
             return Ok(());
         }
-        let run_args = match cmd.as_str() {
-            "run" | "run-script" => Some(tail),
-            "start" | "stop" | "test" | "restart" => Some(args.as_slice()),
+        let outcome = match cmd.as_str() {
+            "run" | "run-script" => Some(commands::run_script::run(tail, cmd)),
+            "start" | "stop" | "test" | "restart" => {
+                let stage = modpkg_cli::base_cmd::Command::lifecycle(cmd);
+                stage.exec(tail, |_, forwarded| commands::run_script::run(forwarded, cmd))
+            }
             _ => None,
         };
-        if let Some(run_args) = run_args {
-            let code = commands::run_script::run(run_args, cmd)?;
-            exit.status = code;
+        if let Some(result) = outcome {
+            exit.status = result?;
             return Ok(());
         }
     }

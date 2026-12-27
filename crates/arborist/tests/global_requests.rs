@@ -1,6 +1,6 @@
 //! Global requests from npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js.
 use modpkg_arborist::{Arborist, Edge, Error};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{fs, path::Path};
 
 #[test]

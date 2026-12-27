@@ -1,0 +1,44 @@
+[
+  [
+    "cli",
+    "test/lib/base-cmd.js",
+    222,
+    "getUsage() with no params and no definitions",
+    "tests/command_usage.rs::no_options"
+  ],
+  [
+    "cli",
+    "test/lib/base-cmd.js",
+    236,
+    "getUsage() with both params and definitions",
+    "tests/command_usage.rs::local_definitions"
+  ],
+  [
+    "cli",
+    "test/lib/base-cmd.js",
+    266,
+    "getUsage() with subcommand without description",
+    "tests/command_usage.rs::subcommands"
+  ],
+  [
+    "cli",
+    "test/lib/base-cmd.js",
+    294,
+    "getUsage() with definition without description",
+    "tests/command_usage.rs::empty_description"
+  ],
+  [
+    "cli",
+    "test/lib/base-cmd.js",
+    457,
+    "base exec() method returns undefined",
+    "tests/command_usage.rs::base_execution"
+  ],
+  [
+    "cli",
+    "test/lib/lifecycle-cmd.js",
+    5,
+    "create a lifecycle command",
+    "tests/command_usage.rs::lifecycle"
+  ]
+]

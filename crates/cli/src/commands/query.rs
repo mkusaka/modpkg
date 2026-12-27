@@ -1,4 +1,5 @@
 //! QuerySelectorItem and query execution from npm/cli lib/commands/query.js.
+mod outdated;
 use modpkg_arborist::{Arborist, EdgeType, Shrinkwrap, Tree};
 use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
@@ -61,10 +62,23 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
     let mut prefix = None;
     let mut expected = None;
     let mut count = None;
+    let mut registry_flags = vec![];
     let mut selector = None;
     let mut args = selection.args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--before" | "--min-release-age" | "--min-release-age-exclude" | "--registry" => {
+                let value = args.next().ok_or("EUSAGE: missing option value")?;
+                registry_flags.push(format!("{arg}={value}"));
+            }
+            s if s.starts_with("--before=")
+                || s.starts_with("--min-release-age=")
+                || s.starts_with("--min-release-age-exclude=")
+                || s.starts_with("--registry=")
+                || matches!(s, "--offline" | "--prefer-offline") =>
+            {
+                registry_flags.push(s.to_string());
+            }
             "--install-strategy" => {
                 strategy = Some(
                     args.next()
@@ -100,7 +114,12 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
     }
     let selector = selector.ok_or("EUSAGE: query <selector>")?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let config = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
+    let config = if registry_flags.is_empty() {
+        modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?
+    } else {
+        super::ci::config_at(&registry_flags, &cwd)?
+    };
+    let mut releases = outdated::Releases::default();
     let root = if global {
         if selection.workspace_prefix.is_some() {
             return Err("EUSAGE: Workspaces not supported for global packages".into());
@@ -171,7 +190,9 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
             continue;
         }
         for result in tree
-            .query_selector_all(selector, &scope)
+            .query_with_outdated(selector, &scope, |node, kind| {
+                releases.matches(node, kind, &config)
+            })
             .map_err(|e| e.to_string())?
         {
             let node = &result.node;
@@ -280,6 +301,8 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
             item["overridden"] = json!(result.overridden);
             item["queryContext"] = if result.missing {
                 json!({"missing":true})
+            } else if let Some(versions) = releases.versions(&node.name) {
+                json!({"versions":versions})
             } else {
                 json!({})
             };

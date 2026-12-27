@@ -61,14 +61,36 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
 }
 
 pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
-    let mut global = false;
+    let global = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-g" | "--global" | "--location=global"));
+    let mut names = Vec::new();
+    let mut include_root = false;
+    let mut filtered = false;
+    let normalized = if global {
+        args.to_owned()
+    } else {
+        let selection = super::workspaces::select_implicit(args)?;
+        filtered = !super::workspaces::enabled(args);
+        if let Some(root) = &selection.workspace_prefix {
+            std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+            filtered = true;
+            for (name, path) in selection.targets {
+                if path == *root {
+                    include_root = true;
+                } else if let Some(name) = name {
+                    names.push(name);
+                }
+            }
+        }
+        selection.args
+    };
     let mut flags = Vec::new();
     let mut specs = Vec::new();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let mut iter = args.iter();
+    let mut iter = normalized.iter();
     while let Some(arg) = iter.next() {
         if matches!(arg.as_str(), "-g" | "--global" | "--location=global") {
-            global = true;
             continue;
         }
         if arg.starts_with('-') {
@@ -137,6 +159,9 @@ pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
     let report = if global {
         let force = cfg.source("force") == Some(Source::Cli) && cfg.get("force") == Some("true");
         arb.rebuild_global_filtered_with_force(options, force, selected)
+    } else if filtered && specs.is_empty() {
+        let members: Vec<_> = names.iter().map(String::as_str).collect();
+        arb.rebuild_workspaces(options, &members, include_root)
     } else {
         arb.rebuild_filtered(options, selected)
     }

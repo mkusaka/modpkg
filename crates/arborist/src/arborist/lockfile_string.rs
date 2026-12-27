@@ -6,6 +6,15 @@ use std::{fs, path::Path};
 impl Arborist {
     pub fn from_options(path: impl AsRef<Path>, options: &Value) -> Result<Self, Error> {
         let strategy = if options["global"] == true {
+            if options["workspaces"]
+                .as_array()
+                .is_some_and(|names| !names.is_empty())
+            {
+                return Err(Error::new(
+                    "EUSAGE",
+                    "Cannot operate on workspaces in global mode",
+                ));
+            }
             InstallStrategy::Shallow
         } else {
             options["installStrategy"]
@@ -14,6 +23,21 @@ impl Arborist {
                 .parse()?
         };
         let mut arb = Self::new(path).with_install_strategy(strategy);
+        if let Some(raw) = options["registry"].as_str().filter(|s| !s.is_empty()) {
+            let invalid = || Error::new("EINVALIDREGISTRY", "Invalid registry URL");
+            let normalized = format!("{}/", raw.trim_end_matches('/'));
+            let url = url::Url::parse(&normalized).map_err(|_| invalid())?;
+            if !matches!(url.scheme(), "http" | "https")
+                || url.host().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+            {
+                return Err(invalid());
+            }
+            arb.registry = Some(url);
+        }
         let version = &options["lockfileVersion"];
         if !version.is_null() {
             let Some(number @ 1..=3) = version.as_u64() else {
@@ -32,6 +56,14 @@ impl Arborist {
             .filter(|host| !matches!(*host, "" | "npmjs"))
             .map(str::to_owned);
         Ok(arb)
+    }
+
+    /// Base URL for callers supplying registry metadata. The constructor
+    /// normalizes a trailing slash independently of replaceRegistryHost.
+    pub fn registry(&self) -> &str {
+        self.registry
+            .as_ref()
+            .map_or("https://registry.npmjs.org/", url::Url::as_str)
     }
 
     pub fn lockfile_version(&self) -> Option<u64> {

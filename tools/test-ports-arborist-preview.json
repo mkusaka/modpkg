@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 342, "bundle deps example 1, empty", "tests/ideal_bundles.rs::preview_empty_bundle"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 355, "bundle deps example 1, full", "tests/ideal_bundles.rs::preview_installed_bundle"]
+]

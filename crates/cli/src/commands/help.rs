@@ -382,10 +382,9 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 return help_search(terms);
             };
             let key = *cmd;
-            println!(
-                "{description}\n\nUsage\n  mod {}",
-                format!("{cmd} {usage}").trim_end()
-            );
+            let mut command = modpkg_cli::base_cmd::Command::new(cmd, description);
+            command.syntax = usage;
+            println!("{description}\n\nUsage\n  {}", command.synopsis("mod"));
             if matches!(
                 key,
                 "run"

@@ -1,0 +1,197 @@
+//! Pure argument rewrite from npm/cli bin/npx-cli.js (ISC). Accept only the
+//! arguments after the executable. Return an exec invocation, never run it.
+//! Downstream validation and installation consent remain the caller's job.
+use std::collections::VecDeque;
+
+/// Boolean definitions in the pinned @npmcli/config plus npx switches.
+const SWITCHES: &[&str] = &[
+    "all",
+    "allow-same-version",
+    "allow-scripts-pending",
+    "allow-scripts-pin",
+    "allow-unused-patches",
+    "audit",
+    "bin-links",
+    "browser",
+    "bypass-2fa",
+    "color",
+    "commit-hooks",
+    "dangerously-allow-all-scripts",
+    "description",
+    "dev",
+    "diff-ignore-all-space",
+    "diff-name-only",
+    "diff-no-prefix",
+    "diff-text",
+    "dry-run",
+    "engine-strict",
+    "expect-results",
+    "force",
+    "foreground-scripts",
+    "format-package-lock",
+    "fund",
+    "git-tag-version",
+    "global",
+    "global-style",
+    "h",
+    "help",
+    "if-present",
+    "ignore-existing",
+    "ignore-extension",
+    "ignore-patch-failures",
+    "ignore-scripts",
+    "include-attestations",
+    "include-staged",
+    "include-workspace-root",
+    "init-private",
+    "install-links",
+    "json",
+    "keep-edit-dir",
+    "legacy-bundling",
+    "legacy-peer-deps",
+    "link",
+    "long",
+    "no-install",
+    "offline",
+    "omit-lockfile-registry-resolved",
+    "optional",
+    "package-lock",
+    "package-lock-only",
+    "packages-all",
+    "parseable",
+    "prefer-dedupe",
+    "prefer-offline",
+    "prefer-online",
+    "production",
+    "progress",
+    "provenance",
+    "q",
+    "quiet",
+    "read-only",
+    "rebuild-bundle",
+    "save",
+    "save-bundle",
+    "save-dev",
+    "save-exact",
+    "save-optional",
+    "save-peer",
+    "save-prod",
+    "sign-git-commit",
+    "sign-git-tag",
+    "strict-allow-scripts",
+    "strict-npmrc",
+    "strict-peer-deps",
+    "strict-ssl",
+    "timing",
+    "unicode",
+    "update-notifier",
+    "usage",
+    "v",
+    "version",
+    "versions",
+    "workspaces",
+    "workspaces-update",
+    "yes",
+];
+
+fn shorthand(name: &str) -> &'static [&'static str] {
+    // npx reserves -p for package and removes -n with its value.
+    match name {
+        "?" | "H" | "h" | "help" => &["--usage"],
+        "B" => &["--save-bundle"],
+        "C" => &["--prefix"],
+        "D" => &["--save-dev"],
+        "E" => &["--save-exact"],
+        "L" => &["--location"],
+        "O" => &["--save-optional"],
+        "P" => &["--save-prod"],
+        "S" => &["--save"],
+        "a" => &["--all"],
+        "c" => &["--call"],
+        "d" => &["--loglevel", "info"],
+        "dd" | "verbose" => &["--loglevel", "verbose"],
+        "ddd" => &["--loglevel", "silly"],
+        "desc" => &["--description"],
+        "enjoy-by" => &["--before"],
+        "f" => &["--force"],
+        "g" => &["--global"],
+        "iwr" => &["--include-workspace-root"],
+        "l" => &["--long"],
+        "local" => &["--no-global"],
+        "m" => &["--message"],
+        "no" => &["--no-yes"],
+        "porcelain" => &["--parseable"],
+        "q" | "quiet" => &["--loglevel", "warn"],
+        "readonly" => &["--read-only"],
+        "reg" => &["--registry"],
+        "s" | "silent" => &["--loglevel", "silent"],
+        "v" => &["--version"],
+        "w" => &["--workspace"],
+        "ws" => &["--workspaces"],
+        "y" => &["--yes"],
+        _ => &[],
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Invocation {
+    pub argv: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+pub fn normalize(args: &[String]) -> Invocation {
+    let mut argv = vec!["exec".to_owned()];
+    let mut warnings = Vec::new();
+    let mut pending = VecDeque::from(args.to_vec());
+    while let Some(arg) = pending.pop_front() {
+        if arg == "--" || !arg.starts_with('-') {
+            argv.push("--".into());
+            if arg != "--" {
+                argv.push(arg);
+            }
+            argv.extend(pending);
+            break;
+        }
+        let raw = arg.trim_start_matches('-');
+        let (key, suffix) = raw.split_at(raw.find('=').unwrap_or(raw.len()));
+        let removed = matches!(key, "npm" | "node-arg" | "n");
+        let switch = matches!(key, "always-spawn" | "shell-auto-fallback" | "ignore-existing");
+        if removed || switch {
+            warnings.push(format!("npx: the --{key} argument has been removed."));
+            if removed && suffix.is_empty() {
+                pending.pop_front();
+            }
+            continue;
+        }
+        let expanded = shorthand(key);
+        if !expanded.is_empty() {
+            if let Some(value) = suffix.strip_prefix('=') {
+                pending.push_front(value.to_owned());
+            }
+            for flag in expanded.iter().rev() {
+                pending.push_front((*flag).to_owned());
+            }
+            continue;
+        }
+        let takes_value = matches!(
+            key,
+            "package" | "p" | "cache" | "userconfig" | "call" | "c" | "shell"
+        );
+        let consume = suffix.is_empty()
+            && !SWITCHES.contains(&key)
+            && (takes_value || pending.front().is_some_and(|v| !v.starts_with('-')));
+        argv.push(match key {
+            "p" => format!("--package{suffix}"),
+            "shell" => format!("--script-shell{suffix}"),
+            "no-install" => "--yes=false".into(),
+            _ => arg,
+        });
+        if consume && let Some(next) = pending.pop_front() {
+            argv.push(next);
+        }
+    }
+    if !warnings.is_empty() {
+        warnings.push("See `npm help exec` for more information".into());
+    }
+    Invocation { argv, warnings }
+}
