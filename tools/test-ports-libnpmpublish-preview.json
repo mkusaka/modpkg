@@ -1,0 +1,7 @@
+[
+  ["libnpmpublish", "test/publish.js", 640, "publish new/private package with provenance in gha - no access", "tests/provenance.rs::private_without_explicit_access"],
+  ["libnpmpublish", "test/publish.js", 676, "publish new package with provenance in gha when visibility 404s - no access", "tests/provenance.rs::missing_visibility_without_explicit_access"],
+  ["libnpmpublish", "test/publish.js", 712, "publish new package with provenance in gha when visibility 500s - no access", "tests/provenance.rs::visibility_failure_is_preserved"],
+  ["libnpmpublish", "test/publish.js", 803, "user-supplied provenance - success", "tests/provenance.rs::supplied_provenance_metadata"],
+  ["libnpmpublish", "test/publish.js", 1248, "gitlab provenance, no token available", "tests/provenance.rs::gitlab_without_identity_token"]
+]

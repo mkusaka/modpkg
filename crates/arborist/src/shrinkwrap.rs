@@ -61,6 +61,14 @@ impl Shrinkwrap {
         // Validate before rebuilding or pruning. An unused malformed record
         // must not disappear on an ordinary install or package-lock-only edit.
         for (location, meta) in &self.packages {
+            if self.version == 1
+                && meta["link"] == true
+                && meta["resolved"]
+                    .as_str()
+                    .is_some_and(|target| target.starts_with("node_modules/"))
+            {
+                return Err(Error::new("EINVALIDLOCATION", location));
+            }
             if !location.is_empty()
                 && location.split('/').any(|part| {
                     matches!(part, "" | "." | "..")

@@ -1,0 +1,65 @@
+[
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    45,
+    "can handle special eresolves",
+    "tests/display.rs::abbreviated_resolution"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    63,
+    "can buffer output when paused",
+    "tests/display.rs::paused_output"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    129,
+    "incorrect levels",
+    "tests/display.rs::incorrect_levels"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    135,
+    "notice deduplication",
+    "tests/display.rs::notices_per_command"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    187,
+    "notice deduplication does not apply in verbose mode",
+    "tests/display.rs::verbose_notices"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    303,
+    "prompt functionality",
+    "tests/display.rs::prompt_metadata"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    304,
+    "regular prompt completion works",
+    "tests/display.rs::regular_prompt"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    312,
+    "silent prompt completion works",
+    "tests/display.rs::silent_prompt"
+  ],
+  [
+    "cli",
+    "test/lib/utils/display.js",
+    323,
+    "metadata is correctly passed through",
+    "tests/display.rs::prompt_metadata"
+  ]
+]

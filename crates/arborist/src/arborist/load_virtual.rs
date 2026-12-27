@@ -9,6 +9,15 @@ impl Arborist {
         self.virtual_with_manifest(lock)
     }
 
+    /// Reuse a caller-provided virtual tree for one Arborist operation. The
+    /// caller owns invalidation when a lock or manifest changes.
+    pub fn load_virtual_cached<'a>(&self, slot: &'a mut Option<Tree>) -> Result<&'a Tree, Error> {
+        if slot.is_none() {
+            *slot = Some(self.load_virtual()?);
+        }
+        Ok(slot.as_ref().expect("loaded virtual tree"))
+    }
+
     /// Hydrate a caller-owned tree, preferring the supplied lock metadata.
     /// An explicit root permits a missing lock. Strict installs still require
     /// a valid lockfile and use load_virtual_for_install instead.

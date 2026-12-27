@@ -1,6 +1,6 @@
 //! Directory and tarball publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
 //! and lib/commands/publish.js.
-mod provenance;
+pub mod provenance;
 mod unpublish;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use modpkg_config::Config;
@@ -187,7 +187,7 @@ pub fn publish(
         }));
     }
     if let Some(path) = &opts.provenance_file {
-        let subject = provenance::subject(path)?;
+        let (_, subject) = provenance::read_bundle(path)?;
         // Build a local candidate without running any publish hooks or contacting the registry.
         let preview = Options {
             ignore_scripts: true,
@@ -355,6 +355,17 @@ fn build_metadata(
     tag: &str,
     access: &str,
 ) -> Result<Vec<u8>, String> {
+    let root = metadata_document(base, archive, opts, tag, access)?;
+    serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata".into())
+}
+
+fn metadata_document(
+    base: &Url,
+    archive: &Archive,
+    opts: &Options,
+    tag: &str,
+    access: &str,
+) -> Result<Value, String> {
     let mut manifest = archive.manifest.clone();
     let fields = manifest.as_object_mut().ok_or("Invalid manifest")?;
     fields.shift_remove("patchedDependencies");
@@ -393,7 +404,7 @@ fn build_metadata(
     if let Some(description) = manifest.get("description") {
         root["description"] = description.clone()
     }
-    serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata".into())
+    Ok(root)
 }
 
 /// Check existing versions before either staging or publishing. Only a missing
@@ -507,11 +518,7 @@ fn upload(
 }
 
 // npm publish <tarball> uses the supplied bytes and skips all directory hooks.
-fn publish_tarball(
-    path: &Path,
-    opts: &Options,
-    registry: Option<(&str, &Config)>,
-) -> Result<Report, String> {
+fn read_tarball(path: &Path) -> Result<Archive, String> {
     let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > 256 * 1024 * 1024 {
         return Err("Expected a regular package archive up to 256 MiB".into());
@@ -531,12 +538,20 @@ fn publish_tarball(
     }) {
         return Err("Refusing to publish an archive containing .npmrc".into());
     }
-    let (tag, access) = settings(path, &manifest, opts)?;
-    let mut archive = Archive {
+    Ok(Archive {
         contents,
         manifest,
         data,
-    };
+    })
+}
+
+fn publish_tarball(
+    path: &Path,
+    opts: &Options,
+    registry: Option<(&str, &Config)>,
+) -> Result<Report, String> {
+    let mut archive = read_tarball(path)?;
+    let (tag, access) = settings(path, &archive.manifest, opts)?;
     if let Some((raw, config)) = registry {
         let (base, target) = endpoint(raw, config, &archive.manifest, opts.stage)?;
         upload(&mut archive, opts, config, &base, &target, &tag, &access)?;

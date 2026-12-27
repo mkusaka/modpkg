@@ -57,7 +57,6 @@ mod commands {
 }
 mod utils {
     pub mod cmd_list;
-    pub mod error_message;
     pub mod exit_handler;
     pub mod key_values;
     pub mod open_url;
@@ -65,9 +64,12 @@ mod utils {
     pub mod reify_output;
     pub mod resolve_allow_scripts;
     pub mod validate_lockfile;
+    pub use modpkg_cli::error_message;
 }
 
 fn warn_non_ascii_dash(args: &[String]) {
+    use modpkg_cli::display::Display;
+
     let mut invalid = Vec::new();
     for pair in args.windows(2) {
         if pair[0].starts_with('-') {
@@ -84,9 +86,10 @@ fn warn_non_ascii_dash(args: &[String]) {
     }
     if !invalid.is_empty() {
         let values = invalid.join(", ");
-        let safe = utils::error_message::terminal(&values);
         let message = "Argument starts with non-ascii dash, this is probably invalid:";
-        eprintln!("mod error arg {message} {safe}");
+        let mut display = Display::new(std::io::stdout(), std::io::stderr());
+        let _ = display.load("mod", "error", false);
+        let _ = display.log("error", "arg", &format!("{message} {values}"));
     }
 }
 

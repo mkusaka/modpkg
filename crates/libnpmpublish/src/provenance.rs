@@ -3,7 +3,7 @@
 use super::*;
 use std::{fmt::Write, io::Read};
 
-pub(super) fn subject(path: &Path) -> Result<Value, String> {
+pub(super) fn read_bundle(path: &Path) -> Result<(Value, Value), String> {
     const INVALID: &str = "Invalid provenance provided";
     const LIMIT: u64 = 8 * 1024 * 1024;
     if !path
@@ -37,7 +37,7 @@ pub(super) fn subject(path: &Path) -> Result<Value, String> {
     if subjects.len() > 1 {
         return Err("Found more than one subject in the sigstore bundle payload".into());
     }
-    Ok(subjects.remove(0))
+    Ok((bundle, subjects.remove(0)))
 }
 
 pub(super) fn check_subject(subject: &Value, contents: &Value) -> Result<(), String> {
@@ -67,19 +67,89 @@ pub(super) fn check_subject(subject: &Value, contents: &Value) -> Result<(), Str
     Ok(())
 }
 
-pub(super) fn automatic_error(present: impl Fn(&str) -> bool) -> String {
+/// Build an offline preview from a local archive. The caller supplies the
+/// trusted verifier. This does not sign, upload, or enable publishing.
+pub fn preview(
+    base: &Url,
+    path: &Path,
+    opts: &Options,
+    verify: impl FnOnce(&Value) -> Result<(), String>,
+) -> Result<Value, String> {
+    validate_remote_url(base.as_str()).map_err(|_| "Invalid registry URL")?;
+    if opts.provenance {
+        return Err("EUSAGE: provenance and provenance-file cannot be used together".into());
+    }
+    let file = opts
+        .provenance_file
+        .as_deref()
+        .ok_or("Missing provenance file")?;
+    let (bundle, subject) = read_bundle(file)?;
+    let archive = read_tarball(path)?;
+    let (tag, access) = settings(path, &archive.manifest, opts)?;
+    check_subject(&subject, &archive.contents)?;
+    verify(&bundle)?;
+    let media_type = bundle["mediaType"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing provenance media type")?;
+    let mut doc = metadata_document(base, &archive, opts, &tag, &access)?;
+    let name = doc["name"].as_str().ok_or("Missing package name")?;
+    let version = doc["dist-tags"][&tag].as_str().ok_or("Missing version")?;
+    let key = format!("{name}-{version}.sigstore");
+    let data = bundle.to_string();
+    // JS string.length counts UTF-16 code units.
+    doc["_attachments"][key] = json!({
+        "content_type":media_type,"data":data,"length":data.encode_utf16().count()
+    });
+    Ok(doc)
+}
+
+fn provider(present: impl Fn(&str) -> bool) -> Result<(), String> {
     if present("GITHUB_ACTIONS") {
         if !present("ACTIONS_ID_TOKEN_REQUEST_URL") {
-            return r#"EUSAGE: Provenance generation in GitHub Actions requires "write" access to the "id-token" permission"#.into();
+            return Err(r#"EUSAGE: Provenance generation in GitHub Actions requires "write" access to the "id-token" permission"#.into());
         }
     } else if present("GITLAB_CI") {
         if !present("SIGSTORE_ID_TOKEN") {
-            return "EUSAGE: Provenance generation in GitLab CI requires SIGSTORE_ID_TOKEN".into();
+            return Err(concat!(
+                "EUSAGE: Provenance generation in GitLab CI requires \"SIGSTORE_ID_TOKEN\" ",
+                "with \"sigstore\" audience to be present in \"id_tokens\". For more info see:\n",
+                "https://docs.gitlab.com/ee/ci/secrets/id_token_authentication.html"
+            )
+            .into());
         }
     } else {
-        return "EUSAGE: Automatic provenance generation not supported for this provider".into();
+        return Err("EUSAGE: Automatic provenance generation not supported for this provider".into());
     }
-    "ENOTSUP: automatic provenance signing is unavailable".into()
+    Ok(())
+}
+
+/// Check automatic provenance prerequisites. Visibility is supplied by the
+/// caller so a dry run never needs to perform an authenticated request.
+pub fn preflight(
+    present: impl Fn(&str) -> bool,
+    access: Option<&str>,
+    visibility: impl FnOnce() -> Result<Value, String>,
+) -> Result<(), String> {
+    provider(present)?;
+    if access != Some("public") {
+        let public = match visibility() {
+            Ok(doc) => doc["public"] == true,
+            Err(code) if code == "E404" => false,
+            Err(error) => return Err(error),
+        };
+        if !public {
+            return Err("EUSAGE: Can't generate provenance for new or private package, you must set `access` to public.".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn automatic_error(present: impl Fn(&str) -> bool) -> String {
+    match provider(present) {
+        Ok(()) => "ENOTSUP: automatic provenance signing is unavailable".into(),
+        Err(error) => error,
+    }
 }
 
 #[test]

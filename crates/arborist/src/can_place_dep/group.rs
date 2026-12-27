@@ -116,13 +116,9 @@ impl Check<'_> {
         }
         let Some(current) = current else {
             // The entire group shares its entry edge's shadowing boundary.
-            let action = self.policy.check_no_current(
-                self.tree,
-                target,
-                &self.entry.from,
-                &edge.name,
-                dep,
-            );
+            let action =
+                self.policy
+                    .check_no_current(self.tree, target, &self.entry.from, &edge.name, dep);
             if action == Conflict {
                 return simple(Conflict);
             }
@@ -180,7 +176,11 @@ impl Check<'_> {
         let mut result = PlacementReport::simple(action);
         path.insert(dep.location.clone());
         for edge in dep.edges_out.values().filter(|e| e.peer()) {
-            let Some(peer) = edge.to.as_deref().and_then(|to| self.group.inventory.get(to)) else {
+            let Some(peer) = edge
+                .to
+                .as_deref()
+                .and_then(|to| self.group.inventory.get(to))
+            else {
                 continue;
             };
             if path.contains(&peer.location) {
@@ -214,7 +214,11 @@ impl Check<'_> {
             if std::ptr::eq(entry, edge) || std::ptr::eq(entry, self.entry) {
                 continue;
             }
-            let Some(node) = entry.to.as_deref().and_then(|to| self.tree.inventory.get(to)) else {
+            let Some(node) = entry
+                .to
+                .as_deref()
+                .and_then(|to| self.tree.inventory.get(to))
+            else {
                 return false;
             };
             if self.can_replace_entry(node) {

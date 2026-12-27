@@ -1,5 +1,6 @@
 //! Filesystem traversal for lib/arborist/load-actual.js.
 use crate::consistent_resolve::consistent_resolve;
+use crate::package_extensions::PackageExtensions;
 use crate::{shrinkwrap::InstallReference, Arborist, Error, Inventory, Node, Tree};
 use serde_json::{json, Value};
 use std::{
@@ -289,6 +290,8 @@ impl Arborist {
         links: &HashMap<String, PathBuf>,
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
+        let mut extensions = PackageExtensions::default();
+        let mut applied = HashMap::new();
         let mut seen = HashSet::new();
         let mut queue = vec![root.to_owned()];
         while let Some(path) = queue.pop() {
@@ -317,6 +320,9 @@ impl Arborist {
             let target = relative(root, &actual)?;
             if location != target {
                 let mut link = load_fs_node(&location, &actual)?;
+                if let Some(pkg) = link.package.as_object_mut() {
+                    pkg.shift_remove("packageExtensionsApplied");
+                }
                 link.target = Some(target.clone());
                 link.edges_out.clear();
                 inventory.add(link);
@@ -325,6 +331,20 @@ impl Arborist {
                 continue;
             }
             let mut node = load_fs_node(&target, &actual)?;
+            if target.is_empty() {
+                extensions = PackageExtensions::new(node.package.get("packageExtensions"))?;
+            } else if extensions.hash.is_some()
+                && node.in_node_modules().is_some()
+                && node.errors.is_empty()
+            {
+                // Only the project can supply provenance. Recreate the edges
+                // before visiting sibling links in the physical store.
+                node.package = extensions.candidate(node.package)?;
+                if let Some(meta) = node.package.get("packageExtensionsApplied") {
+                    applied.insert(target.clone(), meta.clone());
+                    node = Node::new(&target, node.package)?;
+                }
+            }
             if target.is_empty() && !node.package["workspaces"].is_null() {
                 let workspaces = modpkg_map_workspaces::map_workspaces(&node.package, root, &[])
                     .map_err(|e| Error::new(e.code, e.message))?;
@@ -334,7 +354,11 @@ impl Arborist {
             // The store itself is intentionally excluded from the root
             // scan. Follow declared sibling edges only, including optional
             // dependencies which do not report "missing" when unresolved.
-            if let Some(slot) = node.store_slot().filter(|_| !node.edges_out.is_empty()) {
+            let slot = node.store_slot().or_else(|| {
+                node.in_node_modules()
+                    .filter(|slot| slot.starts_with("node_modules/.pnpm/"))
+            });
+            if let Some(slot) = slot.filter(|_| !node.edges_out.is_empty()) {
                 let dir = root.join(slot).join("node_modules");
                 for entry in module_children(root, &dir, false)? {
                     let key = relative(&dir, &entry)?;
@@ -368,6 +392,13 @@ impl Arborist {
             }
             let packages = module_children(root, &modules, files)?;
             queue.extend(packages.into_iter().rev());
+        }
+        if !applied.is_empty() {
+            for node in inventory.nodes.values_mut() {
+                if let Some(meta) = node.target.as_ref().and_then(|loc| applied.get(loc)) {
+                    node.package["packageExtensionsApplied"] = meta.clone();
+                }
+            }
         }
         let original = None;
         let mut tree = Tree {

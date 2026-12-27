@@ -166,6 +166,26 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                     meta.insert("version".into(), version.into());
                 }
             }
+            // Legacy Git pins live in "version", though they are requests
+            // rather than package versions. Preserve the pin as provenance.
+            if let Some(raw) = dep["version"].as_str()
+                && (raw.starts_with("git+") || raw.starts_with("github:"))
+            {
+                let resolved = if raw.starts_with("github:") {
+                    modpkg_hosted_git_info::from_url(raw)
+                        .map(|host| host.render("sshurl", false, false))
+                        .unwrap_or_else(|| raw.to_owned())
+                } else {
+                    raw.to_owned()
+                };
+                meta.shift_remove("version");
+                meta.insert("resolved".into(), resolved.into());
+            } else if dep["version"].as_str().is_some_and(|s| {
+                s.contains("://") && !s.starts_with("https://") && !s.starts_with("http://")
+            }) && crate::spec_from_lock::spec_from_lock(name, dep, Path::new(".")).is_none()
+            {
+                meta.shift_remove("version");
+            }
             if let Some(bundled) = meta.shift_remove("bundled") {
                 meta.insert("inBundle".into(), bundled);
             }
@@ -192,6 +212,22 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             if let Some(source) = dep["version"].as_str().filter(|v| v.starts_with("file:")) {
                 let path = &source["file:".len()..];
                 if !is_tarball(source) {
+                    // A legacy alias may point at another, independently
+                    // declared top-level slot. Do not synthesize an empty
+                    // target or consult the filesystem for such aliases.
+                    let candidate = path.strip_prefix("./").unwrap_or(path);
+                    if parent.is_empty()
+                        && let Some(other) = candidate.strip_prefix("node_modules/")
+                        && other != name
+                        && let Some(peer) = deps.get(other)
+                        && peer["version"].as_str().is_some_and(|v| {
+                            modpkg_node_semver::SemVer::parse(v).is_ok()
+                        })
+                        && resolve(Some(other), "*", Path::new(".")).is_ok()
+                    {
+                        packages.insert(loc, json!({"resolved":candidate, "link":true}));
+                        continue;
+                    }
                     let target = link_target(source)?;
                     if target.is_empty() && data["name"] != name.as_str() {
                         return Err(Error::new("EINVALIDLOCATION", source));

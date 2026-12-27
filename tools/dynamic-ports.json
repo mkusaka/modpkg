@@ -4669,5 +4669,111 @@
         "rust": "cli:tests/exec.rs::project_install_flags_still_populate_exec_cache"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/load-actual.js",
+    "line": 52,
+    "expression": "path",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "devloop",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "bundle",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "deepmixedloop",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "mixedloop",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "optionalloop",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "optofdev",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "mixedmidway",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "root",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "external-dep/root",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "link-dep-cycle",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "link-dep-nested",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "links-all-over",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "workspaces-simple",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "workspace",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "workspace2",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "workspace3",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "selflink",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "pnpm",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "install-types",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "yarn-lock-mkdirp-file-dep",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "noname",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/load-actual.js",
+    "line": 60,
+    "expression": "p",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "external-dep/root",
+        "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      }
+    ]
   }
 ]

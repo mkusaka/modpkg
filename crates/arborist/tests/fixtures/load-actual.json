@@ -1,0 +1,3335 @@
+{
+  "devloop": {
+    "manifests": {
+      "": {
+        "name": "devloop",
+        "devDependencies": {
+          "a": ""
+        },
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "",
+          "d": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "dependencies": {
+          "d": ""
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "dev",
+            "*",
+            "node_modules/a"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "d": [
+            "prod",
+            "*",
+            "node_modules/d"
+          ]
+        },
+        "flags": [
+          "dev"
+        ]
+      },
+      "node_modules/b": {
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/c": {
+        "version": "1.2.3",
+        "edges": {
+          "d": [
+            "prod",
+            "*",
+            "node_modules/d"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/d": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "bundle": {
+    "manifests": {
+      "": {
+        "name": "bundle",
+        "bundledDependencies": [
+          "dep"
+        ],
+        "dependencies": {
+          "dep": ""
+        }
+      },
+      "node_modules/dep": {
+        "name": "dep"
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "dep": [
+            "prod",
+            "*",
+            "node_modules/dep"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/dep": {
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "deepmixedloop": {
+    "manifests": {
+      "": {
+        "name": "root",
+        "dependencies": {
+          "x": ""
+        },
+        "devDependencies": {
+          "i": ""
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "dependencies": {
+          "d": ""
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.3",
+        "dependencies": {
+          "e": ""
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.2.3"
+      },
+      "node_modules/i": {
+        "name": "i",
+        "dependencies": {
+          "j": ""
+        }
+      },
+      "node_modules/j": {
+        "name": "j",
+        "dependencies": {
+          "k": ""
+        }
+      },
+      "node_modules/k": {
+        "name": "k"
+      },
+      "node_modules/x": {
+        "name": "x",
+        "dependencies": {
+          "y": ""
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "dependencies": {
+          "z": ""
+        }
+      },
+      "node_modules/z": {
+        "name": "z",
+        "optionalDependencies": {
+          "a": ""
+        },
+        "devDependencies": {
+          "c": ""
+        }
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "i": [
+            "dev",
+            "*",
+            "node_modules/i"
+          ],
+          "x": [
+            "prod",
+            "*",
+            "node_modules/x"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/b": {
+        "version": "1.2.3",
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/c": {
+        "version": "1.2.3",
+        "edges": {
+          "d": [
+            "prod",
+            "*",
+            "node_modules/d"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/d": {
+        "version": "1.2.3",
+        "edges": {
+          "e": [
+            "prod",
+            "*",
+            "node_modules/e"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/e": {
+        "version": "1.2.3",
+        "flags": [
+          "optional"
+        ],
+        "edges": {}
+      },
+      "node_modules/i": {
+        "edges": {
+          "j": [
+            "prod",
+            "*",
+            "node_modules/j"
+          ]
+        },
+        "flags": [
+          "dev"
+        ]
+      },
+      "node_modules/j": {
+        "edges": {
+          "k": [
+            "prod",
+            "*",
+            "node_modules/k"
+          ]
+        },
+        "flags": [
+          "dev"
+        ]
+      },
+      "node_modules/k": {
+        "flags": [
+          "dev"
+        ],
+        "edges": {}
+      },
+      "node_modules/x": {
+        "edges": {
+          "y": [
+            "prod",
+            "*",
+            "node_modules/y"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/y": {
+        "edges": {
+          "z": [
+            "prod",
+            "*",
+            "node_modules/z"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/z": {
+        "edges": {
+          "a": [
+            "optional",
+            "*",
+            "node_modules/a"
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "mixedloop": {
+    "manifests": {
+      "": {
+        "name": "root",
+        "optionalDependencies": {
+          "a": ""
+        },
+        "devDependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.1.1",
+        "dependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "dependencies": {
+          "d": ""
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.3",
+        "dependencies": {
+          "e": ""
+        }
+      },
+      "node_modules/e": {
+        "name": "e",
+        "version": "1.2.3"
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "optional",
+            "*",
+            "node_modules/a"
+          ],
+          "c": [
+            "dev",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "version": "1.1.1",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/b": {
+        "version": "1.2.3",
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/c": {
+        "version": "1.2.3",
+        "edges": {
+          "d": [
+            "prod",
+            "*",
+            "node_modules/d"
+          ]
+        },
+        "flags": [
+          "devOptional"
+        ]
+      },
+      "node_modules/d": {
+        "version": "1.2.3",
+        "edges": {
+          "e": [
+            "prod",
+            "*",
+            "node_modules/e"
+          ]
+        },
+        "flags": [
+          "devOptional"
+        ]
+      },
+      "node_modules/e": {
+        "version": "1.2.3",
+        "flags": [
+          "devOptional"
+        ],
+        "edges": {}
+      }
+    }
+  },
+  "optionalloop": {
+    "manifests": {
+      "": {
+        "name": "optionalloop",
+        "optionalDependencies": {
+          "a": ""
+        },
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "",
+          "d": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3"
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "dependencies": {
+          "d": ""
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "optional",
+            "*",
+            "node_modules/a"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "d": [
+            "prod",
+            "*",
+            "node_modules/d"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/b": {
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/c": {
+        "version": "1.2.3",
+        "edges": {
+          "d": [
+            "prod",
+            "*",
+            "node_modules/d"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/d": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "optofdev": {
+    "manifests": {
+      "": {
+        "name": "optofdev",
+        "devDependencies": {
+          "a": ""
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "dependencies": {
+          "d": ""
+        },
+        "optionalDependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "dependencies": {
+          "e": ""
+        }
+      },
+      "node_modules/d": {
+        "name": "d",
+        "dependencies": {
+          "e": ""
+        }
+      },
+      "node_modules/e": {
+        "name": "e"
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "dev",
+            "*",
+            "node_modules/a"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "edges": {
+          "b": [
+            "optional",
+            "*",
+            "node_modules/b"
+          ],
+          "d": [
+            "prod",
+            "*",
+            "node_modules/d"
+          ]
+        },
+        "flags": [
+          "dev"
+        ]
+      },
+      "node_modules/b": {
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional"
+        ]
+      },
+      "node_modules/c": {
+        "edges": {
+          "e": [
+            "prod",
+            "*",
+            "node_modules/e"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional"
+        ]
+      },
+      "node_modules/d": {
+        "edges": {
+          "e": [
+            "prod",
+            "*",
+            "node_modules/e"
+          ]
+        },
+        "flags": [
+          "dev"
+        ]
+      },
+      "node_modules/e": {
+        "flags": [
+          "dev"
+        ],
+        "edges": {}
+      }
+    }
+  },
+  "mixedmidway": {
+    "manifests": {
+      "": {
+        "name": "root",
+        "optionalDependencies": {
+          "a": "",
+          "b": "",
+          "c": "",
+          "k": "",
+          "l": "",
+          "m": "",
+          "y": ""
+        },
+        "dependencies": {
+          "x": ""
+        },
+        "devDependencies": {
+          "i": ""
+        }
+      },
+      "node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "c": "",
+          "j": ""
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3"
+      },
+      "node_modules/i": {
+        "name": "i",
+        "dependencies": {
+          "j": ""
+        }
+      },
+      "node_modules/j": {
+        "name": "j",
+        "dependencies": {
+          "k": ""
+        }
+      },
+      "node_modules/k": {
+        "name": "k",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/l": {
+        "name": "l",
+        "dependencies": {
+          "m": ""
+        }
+      },
+      "node_modules/m": {
+        "name": "m"
+      },
+      "node_modules/n": {
+        "name": "n",
+        "dependencies": {
+          "b": "",
+          "j": ""
+        }
+      },
+      "node_modules/x": {
+        "name": "x",
+        "dependencies": {
+          "y": ""
+        }
+      },
+      "node_modules/y": {
+        "name": "y",
+        "dependencies": {
+          "z": ""
+        }
+      },
+      "node_modules/z": {
+        "name": "z",
+        "dependencies": {
+          "l": ""
+        }
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "optional",
+            "*",
+            "node_modules/a"
+          ],
+          "b": [
+            "optional",
+            "*",
+            "node_modules/b"
+          ],
+          "c": [
+            "optional",
+            "*",
+            "node_modules/c"
+          ],
+          "i": [
+            "dev",
+            "*",
+            "node_modules/i"
+          ],
+          "k": [
+            "optional",
+            "*",
+            "node_modules/k"
+          ],
+          "l": [
+            "optional",
+            "*",
+            "node_modules/l"
+          ],
+          "m": [
+            "optional",
+            "*",
+            "node_modules/m"
+          ],
+          "x": [
+            "prod",
+            "*",
+            "node_modules/x"
+          ],
+          "y": [
+            "optional",
+            "*",
+            "node_modules/y"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/b": {
+        "version": "1.2.3",
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ],
+          "j": [
+            "prod",
+            "*",
+            "node_modules/j"
+          ]
+        },
+        "flags": [
+          "optional"
+        ]
+      },
+      "node_modules/c": {
+        "version": "1.2.3",
+        "flags": [
+          "devOptional"
+        ],
+        "edges": {}
+      },
+      "node_modules/i": {
+        "edges": {
+          "j": [
+            "prod",
+            "*",
+            "node_modules/j"
+          ]
+        },
+        "flags": [
+          "dev"
+        ]
+      },
+      "node_modules/j": {
+        "edges": {
+          "k": [
+            "prod",
+            "*",
+            "node_modules/k"
+          ]
+        },
+        "flags": [
+          "devOptional"
+        ]
+      },
+      "node_modules/k": {
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": [
+          "devOptional"
+        ]
+      },
+      "node_modules/l": {
+        "edges": {
+          "m": [
+            "prod",
+            "*",
+            "node_modules/m"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/m": {
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/n": {
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "j": [
+            "prod",
+            "*",
+            "node_modules/j"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/x": {
+        "edges": {
+          "y": [
+            "prod",
+            "*",
+            "node_modules/y"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/y": {
+        "edges": {
+          "z": [
+            "prod",
+            "*",
+            "node_modules/z"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/z": {
+        "edges": {
+          "l": [
+            "prod",
+            "*",
+            "node_modules/l"
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "root": {
+    "manifests": {
+      "": {
+        "name": "root",
+        "version": "1.2.3",
+        "dependencies": {
+          "@scope/x": "1"
+        },
+        "optionalDependencies": {
+          "notinstalledhere": ""
+        },
+        "devDependencies": {
+          "foo": "*"
+        },
+        "peerDependencies": {
+          "@scope/y": ">0.99.0"
+        }
+      },
+      "node_modules/@scope/x": {
+        "name": "@scope/x",
+        "version": "1.2.3",
+        "dependencies": {
+          "glob": "4"
+        },
+        "optionalDependencies": {
+          "@scope/y": ""
+        },
+        "peerDependencies": {
+          "express": "420.69.0-nice",
+          "@scope/x": ""
+        }
+      },
+      "node_modules/@scope/x/node_modules/glob": {
+        "name": "glob",
+        "version": "4.0.5",
+        "dependencies": {
+          "graceful-fs": "",
+          "inherits": "",
+          "minimatch": "",
+          "once": ""
+        }
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/graceful-fs": {
+        "name": "graceful-fs",
+        "version": "3.0.2"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/inherits": {
+        "name": "inherits",
+        "version": "2.0.1"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch": {
+        "name": "minimatch",
+        "version": "1.0.0",
+        "dependencies": {
+          "sigmund": "",
+          "lru-cache": "",
+          "once": ""
+        }
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "name": "lru-cache",
+        "version": "2.5.0"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "name": "sigmund",
+        "version": "1.0.0"
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/once": {
+        "name": "once",
+        "version": "1.3.0"
+      },
+      "node_modules/@scope/y": {
+        "name": "@scope/y",
+        "version": "1.2.3",
+        "dependencies": {
+          "foo": "99.x"
+        }
+      },
+      "node_modules/foo": {
+        "name": "foo",
+        "version": "1.2.3",
+        "optionalDependencies": {
+          "@scope/x": ""
+        },
+        "dependencies": {
+          "express": "npm:abbrev@*"
+        }
+      },
+      "node_modules/foo/node_modules/express": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "version": "1.2.3",
+        "edges": {
+          "@scope/x": [
+            "prod",
+            "1",
+            "node_modules/@scope/x"
+          ],
+          "@scope/y": [
+            "peer",
+            ">0.99.0",
+            "node_modules/@scope/y"
+          ],
+          "foo": [
+            "dev",
+            "*",
+            "node_modules/foo"
+          ],
+          "notinstalledhere": [
+            "optional",
+            "*",
+            null
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/@scope/x": {
+        "version": "1.2.3",
+        "edges": {
+          "@scope/x": [
+            "peer",
+            "*",
+            "node_modules/@scope/x"
+          ],
+          "@scope/y": [
+            "optional",
+            "*",
+            "node_modules/@scope/y"
+          ],
+          "express": [
+            "peer",
+            "420.69.0-nice",
+            null
+          ],
+          "glob": [
+            "prod",
+            "4",
+            "node_modules/@scope/x/node_modules/glob"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/@scope/x/node_modules/glob": {
+        "version": "4.0.5",
+        "edges": {
+          "graceful-fs": [
+            "prod",
+            "*",
+            "node_modules/@scope/x/node_modules/glob/node_modules/graceful-fs"
+          ],
+          "inherits": [
+            "prod",
+            "*",
+            "node_modules/@scope/x/node_modules/glob/node_modules/inherits"
+          ],
+          "minimatch": [
+            "prod",
+            "*",
+            "node_modules/@scope/x/node_modules/glob/node_modules/minimatch"
+          ],
+          "once": [
+            "prod",
+            "*",
+            "node_modules/@scope/x/node_modules/glob/node_modules/once"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/graceful-fs": {
+        "version": "3.0.2",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/inherits": {
+        "version": "2.0.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch": {
+        "version": "1.0.0",
+        "edges": {
+          "lru-cache": [
+            "prod",
+            "*",
+            "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/lru-cache"
+          ],
+          "once": [
+            "prod",
+            "*",
+            "node_modules/@scope/x/node_modules/glob/node_modules/once"
+          ],
+          "sigmund": [
+            "prod",
+            "*",
+            "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/sigmund"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "version": "2.5.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/@scope/x/node_modules/glob/node_modules/once": {
+        "version": "1.3.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/@scope/y": {
+        "version": "1.2.3",
+        "edges": {
+          "foo": [
+            "prod",
+            "99.x",
+            "node_modules/foo"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/foo": {
+        "version": "1.2.3",
+        "edges": {
+          "@scope/x": [
+            "optional",
+            "*",
+            "node_modules/@scope/x"
+          ],
+          "express": [
+            "prod",
+            "npm:abbrev@*",
+            "node_modules/foo/node_modules/express"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/foo/node_modules/express": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "external-dep/root": {
+    "manifests": {
+      "": {
+        "name": "root",
+        "version": "1.0.0",
+        "dependencies": {
+          "dep": ""
+        }
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "version": "1.0.0",
+        "edges": {
+          "dep": [
+            "prod",
+            "*",
+            null
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "link-dep-cycle": {
+    "manifests": {
+      "": {
+        "dependencies": {
+          "a": "file:a",
+          "b": "file:b"
+        }
+      },
+      "a": {
+        "name": "a",
+        "dependencies": {
+          "b": "file:../b"
+        }
+      },
+      "b": {
+        "name": "b",
+        "dependencies": {
+          "a": "file:../a"
+        }
+      }
+    },
+    "links": {
+      "node_modules/a": "../a",
+      "node_modules/b": "../b",
+      "a/node_modules/b": "../../b",
+      "b/node_modules/a": "../../a"
+    },
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "prod",
+            "file:a",
+            "node_modules/a"
+          ],
+          "b": [
+            "prod",
+            "file:b",
+            "node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "target": "a",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/b": {
+        "target": "b",
+        "flags": [],
+        "edges": {}
+      },
+      "a": {
+        "edges": {
+          "b": [
+            "prod",
+            "file:../b",
+            "a/node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "a/node_modules/b": {
+        "target": "b",
+        "flags": [],
+        "edges": {}
+      },
+      "b": {
+        "edges": {
+          "a": [
+            "prod",
+            "file:../a",
+            "b/node_modules/a"
+          ]
+        },
+        "flags": []
+      },
+      "b/node_modules/a": {
+        "target": "a",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "link-dep-nested": {
+    "manifests": {
+      "": {
+        "name": "nested-thingies",
+        "version": "1.2.3",
+        "dependencies": {
+          "foo": "file:once",
+          "once": "file:once"
+        }
+      },
+      "once": {
+        "name": "once",
+        "version": "1.4.0",
+        "dependencies": {
+          "wrappy": "1"
+        },
+        "devDependencies": {
+          "tap": "^7.0.1"
+        }
+      },
+      "once/node_modules/wrappy": {
+        "name": "wrappy",
+        "version": "1.0.2",
+        "dependencies": {},
+        "devDependencies": {
+          "tap": "^2.3.1"
+        }
+      }
+    },
+    "links": {
+      "node_modules/foo": "../once",
+      "node_modules/once": "../once"
+    },
+    "expected": {
+      "": {
+        "version": "1.2.3",
+        "edges": {
+          "foo": [
+            "prod",
+            "file:once",
+            "node_modules/foo"
+          ],
+          "once": [
+            "prod",
+            "file:once",
+            "node_modules/once"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/foo": {
+        "target": "once",
+        "version": "1.4.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/once": {
+        "target": "once",
+        "version": "1.4.0",
+        "flags": [],
+        "edges": {}
+      },
+      "once": {
+        "version": "1.4.0",
+        "edges": {
+          "tap": [
+            "dev",
+            "^7.0.1",
+            null
+          ],
+          "wrappy": [
+            "prod",
+            "1",
+            "once/node_modules/wrappy"
+          ]
+        },
+        "flags": []
+      },
+      "once/node_modules/wrappy": {
+        "version": "1.0.2",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "links-all-over": {
+    "manifests": {
+      "": {
+        "name": "links-all-over",
+        "version": "1.2.3",
+        "dependencies": {
+          "nest": "",
+          "link-outside-nest": "",
+          "link-deep": "",
+          "link-link": ""
+        }
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep": {
+        "name": "deep",
+        "version": "1.2.3",
+        "dependencies": {
+          "deep-a": "",
+          "a": ""
+        }
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep/node_modules/deep-a": {
+        "name": "deep-a",
+        "version": "1.2.3"
+      },
+      "node_modules/nest": {
+        "name": "nest",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "",
+          "link-in-nest": ""
+        }
+      },
+      "node_modules/nest/node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/nest/node_modules/a/node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "dependencies": {
+          "d": ""
+        }
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d": {
+        "name": "d",
+        "version": "1.2.3",
+        "dependencies": {
+          "deep": ""
+        }
+      },
+      "real": {
+        "name": "real",
+        "version": "1.2.3",
+        "dependencies": {
+          "link-link": ""
+        }
+      }
+    },
+    "links": {
+      "node_modules/link-deep": "nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep",
+      "node_modules/link-link": "link-deep",
+      "node_modules/link-outside-nest": "../real",
+      "node_modules/nest/node_modules/link-in-nest": "../../../real"
+    },
+    "expected": {
+      "": {
+        "version": "1.2.3",
+        "edges": {
+          "link-deep": [
+            "prod",
+            "*",
+            "node_modules/link-deep"
+          ],
+          "link-link": [
+            "prod",
+            "*",
+            "node_modules/link-link"
+          ],
+          "link-outside-nest": [
+            "prod",
+            "*",
+            "node_modules/link-outside-nest"
+          ],
+          "nest": [
+            "prod",
+            "*",
+            "node_modules/nest"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/link-deep": {
+        "target": "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep",
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep": {
+        "version": "1.2.3",
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/a"
+          ],
+          "deep-a": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep/node_modules/deep-a"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep/node_modules/deep-a": {
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/link-link": {
+        "target": "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep",
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/link-outside-nest": {
+        "target": "real",
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/nest": {
+        "version": "1.2.3",
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/a"
+          ],
+          "link-in-nest": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/link-in-nest"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/nest/node_modules/a": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/a/node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/nest/node_modules/a/node_modules/b": {
+        "version": "1.2.3",
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/a/node_modules/b/node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c": {
+        "version": "1.2.3",
+        "edges": {
+          "d": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d": {
+        "version": "1.2.3",
+        "edges": {
+          "deep": [
+            "prod",
+            "*",
+            "node_modules/nest/node_modules/a/node_modules/b/node_modules/c/node_modules/d/node_modules/deep"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/nest/node_modules/link-in-nest": {
+        "target": "real",
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "real": {
+        "version": "1.2.3",
+        "edges": {
+          "link-link": [
+            "prod",
+            "*",
+            "node_modules/link-link"
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "workspaces-simple": {
+    "manifests": {
+      "": {
+        "name": "workspace-simple",
+        "workspaces": [
+          "a",
+          "b"
+        ]
+      },
+      "a": {
+        "name": "a",
+        "version": "1.0.0",
+        "dependencies": {
+          "b": "^1.0.0"
+        }
+      },
+      "b": {
+        "name": "b",
+        "version": "1.0.0"
+      }
+    },
+    "links": {
+      "node_modules/a": "../a",
+      "node_modules/b": "../b"
+    },
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "workspace",
+            "file:a",
+            "node_modules/a"
+          ],
+          "b": [
+            "workspace",
+            "file:b",
+            "node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "target": "a",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/b": {
+        "target": "b",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "a": {
+        "version": "1.0.0",
+        "edges": {
+          "b": [
+            "prod",
+            "^1.0.0",
+            "node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "b": {
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "workspace": {
+    "manifests": {
+      "": {
+        "name": "workspace",
+        "dependencies": {
+          "a": "",
+          "b": "",
+          "c": ""
+        }
+      },
+      "packages/a": {
+        "name": "a",
+        "dependencies": {
+          "b": "",
+          "c": ""
+        }
+      },
+      "packages/b": {
+        "name": "b",
+        "dependencies": {
+          "a": "",
+          "c": ""
+        }
+      },
+      "packages/c": {
+        "name": "c",
+        "dependencies": {
+          "a": "",
+          "b": ""
+        }
+      }
+    },
+    "links": {
+      "node_modules/a": "../packages/a",
+      "node_modules/b": "../packages/b",
+      "node_modules/c": "../packages/c",
+      "packages/a/node_modules/b": "../../../packages/b",
+      "packages/b/node_modules/a": "../../../packages/a",
+      "packages/b/node_modules/c": "../../../packages/c",
+      "packages/c/node_modules/a": "../../../packages/a",
+      "packages/c/node_modules/b": "../../../packages/b",
+      "packages/a/node_modules/c": "../../../packages/c"
+    },
+    "expected": {
+      "": {
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/a"
+          ],
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/a": {
+        "target": "packages/a",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/b": {
+        "target": "packages/b",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/c": {
+        "target": "packages/c",
+        "flags": [],
+        "edges": {}
+      },
+      "packages/a": {
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "packages/a/node_modules/b"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "packages/a/node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "packages/a/node_modules/b": {
+        "target": "packages/b",
+        "flags": [],
+        "edges": {}
+      },
+      "packages/b": {
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "packages/b/node_modules/a"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "packages/b/node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "packages/b/node_modules/a": {
+        "target": "packages/a",
+        "flags": [],
+        "edges": {}
+      },
+      "packages/b/node_modules/c": {
+        "target": "packages/c",
+        "flags": [],
+        "edges": {}
+      },
+      "packages/c": {
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "packages/c/node_modules/a"
+          ],
+          "b": [
+            "prod",
+            "*",
+            "packages/c/node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "packages/c/node_modules/a": {
+        "target": "packages/a",
+        "flags": [],
+        "edges": {}
+      },
+      "packages/c/node_modules/b": {
+        "target": "packages/b",
+        "flags": [],
+        "edges": {}
+      },
+      "packages/a/node_modules/c": {
+        "target": "packages/c",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "workspace2": {
+    "manifests": {
+      "": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "",
+          "c": ""
+        }
+      },
+      "node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "d": ""
+        }
+      },
+      "node_modules/b/node_modules/d": {
+        "name": "d",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "dependencies": {
+          "d": "",
+          "x": ""
+        }
+      },
+      "x": {
+        "name": "x",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      }
+    },
+    "links": {
+      "node_modules/c/node_modules/d": "../../b/node_modules/d",
+      "node_modules/c/node_modules/x": "../../../x"
+    },
+    "expected": {
+      "": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/b": {
+        "version": "1.2.3",
+        "edges": {
+          "d": [
+            "prod",
+            "*",
+            "node_modules/b/node_modules/d"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/b/node_modules/d": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/c": {
+        "version": "1.2.3",
+        "edges": {
+          "d": [
+            "prod",
+            "*",
+            "node_modules/c/node_modules/d"
+          ],
+          "x": [
+            "prod",
+            "*",
+            "node_modules/c/node_modules/x"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/c/node_modules/d": {
+        "target": "node_modules/b/node_modules/d",
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/c/node_modules/x": {
+        "target": "x",
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "x": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "workspace3": {
+    "manifests": {
+      "": {
+        "name": "workspace3"
+      },
+      "app": {
+        "name": "app",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "",
+          "b": "",
+          "c": "",
+          "i": ""
+        }
+      },
+      "app/node_modules/i": {
+        "name": "i",
+        "version": "1.2.3"
+      },
+      "packages/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": "",
+          "c": "",
+          "x": ""
+        }
+      },
+      "packages/a/node_modules/x": {
+        "name": "x",
+        "version": "1.2.3"
+      },
+      "packages/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "",
+          "c": "",
+          "y": ""
+        }
+      },
+      "packages/b/node_modules/y": {
+        "name": "y",
+        "version": "1.2.3"
+      },
+      "packages/c": {
+        "name": "c",
+        "version": "1.2.3",
+        "dependencies": {
+          "a": "",
+          "b": "",
+          "z": ""
+        }
+      },
+      "packages/c/node_modules/z": {
+        "name": "z",
+        "version": "1.2.3"
+      }
+    },
+    "links": {
+      "node_modules/a": "../packages/a",
+      "node_modules/app": "../app",
+      "node_modules/b": "../packages/b",
+      "node_modules/c": "../packages/c"
+    },
+    "expected": {
+      "": {
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/a": {
+        "target": "packages/a",
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/app": {
+        "target": "app",
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/b": {
+        "target": "packages/b",
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/c": {
+        "target": "packages/c",
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "app": {
+        "version": "1.2.3",
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/a"
+          ],
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ],
+          "i": [
+            "prod",
+            "*",
+            "app/node_modules/i"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "app/node_modules/i": {
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "packages/a": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ],
+          "x": [
+            "prod",
+            "*",
+            "packages/a/node_modules/x"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "packages/a/node_modules/x": {
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "packages/b": {
+        "version": "1.2.3",
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/a"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/c"
+          ],
+          "y": [
+            "prod",
+            "*",
+            "packages/b/node_modules/y"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "packages/b/node_modules/y": {
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "packages/c": {
+        "version": "1.2.3",
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/a"
+          ],
+          "b": [
+            "prod",
+            "*",
+            "node_modules/b"
+          ],
+          "z": [
+            "prod",
+            "*",
+            "packages/c/node_modules/z"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "packages/c/node_modules/z": {
+        "version": "1.2.3",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      }
+    }
+  },
+  "selflink": {
+    "manifests": {
+      "": {
+        "name": "selflink",
+        "version": "1.2.3",
+        "dependencies": {
+          "foo": "",
+          "@scope/x": "",
+          "@scope/y": ""
+        }
+      },
+      "node_modules/@scope/y": {
+        "name": "@scope/y",
+        "version": "1.2.3",
+        "dependencies": {
+          "foo": "*"
+        }
+      },
+      "node_modules/@scope/z": {
+        "name": "@scope/z",
+        "version": "1.2.3",
+        "dependencies": {
+          "glob": "4"
+        }
+      },
+      "node_modules/foo/node_modules/glob": {
+        "name": "glob",
+        "version": "4.0.5"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/graceful-fs": {
+        "name": "graceful-fs",
+        "version": "3.0.2"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/inherits": {
+        "name": "inherits",
+        "version": "2.0.1"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch": {
+        "name": "minimatch",
+        "version": "1.0.0"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "name": "lru-cache",
+        "version": "2.5.0"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "name": "sigmund",
+        "version": "1.0.0"
+      },
+      "node_modules/foo/node_modules/glob/node_modules/once": {
+        "name": "once",
+        "version": "1.3.0"
+      },
+      "node_modules/foo": {
+        "name": "foo",
+        "version": "1.2.3",
+        "dependencies": {
+          "selflink": "*",
+          "glob": "4"
+        }
+      }
+    },
+    "links": {
+      "node_modules/@scope/z/node_modules/glob": "../../../foo/node_modules/glob",
+      "node_modules/foo/node_modules/selflink": "../../.."
+    },
+    "expected": {
+      "": {
+        "version": "1.2.3",
+        "edges": {
+          "@scope/x": [
+            "prod",
+            "*",
+            null
+          ],
+          "@scope/y": [
+            "prod",
+            "*",
+            "node_modules/@scope/y"
+          ],
+          "foo": [
+            "prod",
+            "*",
+            "node_modules/foo"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/@scope/y": {
+        "version": "1.2.3",
+        "edges": {
+          "foo": [
+            "prod",
+            "*",
+            "node_modules/foo"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/@scope/z": {
+        "version": "1.2.3",
+        "edges": {
+          "glob": [
+            "prod",
+            "4",
+            "node_modules/@scope/z/node_modules/glob"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/@scope/z/node_modules/glob": {
+        "target": "node_modules/foo/node_modules/glob",
+        "version": "4.0.5",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/foo/node_modules/glob": {
+        "version": "4.0.5",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/foo/node_modules/glob/node_modules/graceful-fs": {
+        "version": "3.0.2",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/foo/node_modules/glob/node_modules/inherits": {
+        "version": "2.0.1",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch": {
+        "version": "1.0.0",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch/node_modules/lru-cache": {
+        "version": "2.5.0",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/foo/node_modules/glob/node_modules/minimatch/node_modules/sigmund": {
+        "version": "1.0.0",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/foo/node_modules/glob/node_modules/once": {
+        "version": "1.3.0",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/foo": {
+        "version": "1.2.3",
+        "edges": {
+          "glob": [
+            "prod",
+            "4",
+            "node_modules/foo/node_modules/glob"
+          ],
+          "selflink": [
+            "prod",
+            "*",
+            "node_modules/foo/node_modules/selflink"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/foo/node_modules/selflink": {
+        "target": "",
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "pnpm": {
+    "manifests": {
+      "": {
+        "name": "pnpm-root",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "",
+          "@scope/x": ""
+        }
+      },
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x": {
+        "name": "@scope/x",
+        "version": "1.0.0",
+        "dependencies": {
+          "a": "",
+          "b": "",
+          "c": ""
+        }
+      },
+      "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a": {
+        "name": "a",
+        "version": "1.0.0",
+        "dependencies": {
+          "b": "",
+          "c": ""
+        }
+      },
+      "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c": {
+        "name": "c",
+        "version": "1.0.0",
+        "dependencies": {
+          "@scope/x": ""
+        }
+      }
+    },
+    "links": {
+      "node_modules/@scope/x": "../.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x",
+      "node_modules/a": ".pnpm/registry.npmjs.org/a/1.0.0/node_modules/a",
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/a": "../../../../a/1.0.0/node_modules/a",
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/b": "../../../../b/1.0.0/node_modules/b",
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/c": "../../../../c/1.0.0/node_modules/c",
+      "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/b": "../../../b/1.0.0/node_modules/b",
+      "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/c": "../../../c/1.0.0/node_modules/c",
+      "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/c": "../../../c/1.0.0/node_modules/c",
+      "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/@scope/x": "../../../../@scope/x/1.0.0/node_modules/@scope/x"
+    },
+    "expected": {
+      "": {
+        "version": "1.0.0",
+        "edges": {
+          "@scope/x": [
+            "prod",
+            "*",
+            "node_modules/@scope/x"
+          ],
+          "a": [
+            "prod",
+            "*",
+            "node_modules/a"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/@scope/x": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/a": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x": {
+        "version": "1.0.0",
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/a"
+          ],
+          "b": [
+            "prod",
+            "*",
+            "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/b"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/a": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a": {
+        "version": "1.0.0",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/b"
+          ],
+          "c": [
+            "prod",
+            "*",
+            "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/b": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/b",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/b": {
+        "version": "1.0.0",
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/c": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c": {
+        "version": "1.0.0",
+        "edges": {
+          "@scope/x": [
+            "prod",
+            "*",
+            "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/@scope/x"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/b": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/b",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/c": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/c": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/@scope/x": {
+        "target": "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x",
+        "version": "1.0.0",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "install-types": {
+    "manifests": {
+      "": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "abbrev": "^1.1.1",
+          "full-git-url": "git+https://github.com/isaacs/abbrev-js.git",
+          "ghshort": "github:isaacs/abbrev-js",
+          "old": "npm:abbrev@^1.0.3",
+          "pinned": "npm:abbrev@^1.1.1",
+          "reg": "npm:abbrev@^1.1.1",
+          "remote": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+          "symlink": "file:./abbrev-link-target",
+          "tarball": "file:abbrev-1.1.1.tgz",
+          "bundler": "1.2.3"
+        }
+      },
+      "node_modules/abbrev": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/balanced-match": {
+        "bundleDependencies": false,
+        "dependencies": {},
+        "devDependencies": {
+          "matcha": "^0.7.0",
+          "tape": "^4.6.0"
+        },
+        "name": "balanced-match",
+        "version": "1.0.0"
+      },
+      "node_modules/brace-expansion": {
+        "bundleDependencies": false,
+        "dependencies": {
+          "balanced-match": "^1.0.0",
+          "concat-map": "0.0.1"
+        },
+        "devDependencies": {
+          "matcha": "^0.7.0",
+          "tape": "^4.6.0"
+        },
+        "name": "brace-expansion",
+        "version": "1.1.11"
+      },
+      "node_modules/bundler": {
+        "name": "bundler",
+        "version": "1.2.3",
+        "bundleDependencies": [
+          "a"
+        ],
+        "dependencies": {
+          "a": ""
+        }
+      },
+      "node_modules/bundler/node_modules/a": {
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+          "b": ""
+        }
+      },
+      "node_modules/bundler/node_modules/b": {
+        "name": "b",
+        "version": "1.2.3",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "node_modules/bundler/node_modules/c": {
+        "name": "c",
+        "version": "1.2.3"
+      },
+      "node_modules/concat-map": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tape": "~2.4.0"
+        },
+        "name": "concat-map",
+        "version": "0.0.1"
+      },
+      "node_modules/fs.realpath": {
+        "bundleDependencies": false,
+        "dependencies": {},
+        "devDependencies": {},
+        "name": "fs.realpath",
+        "version": "1.0.0"
+      },
+      "node_modules/full-git-url": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/ghshort": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/ghtgz": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/glob": {
+        "bundleDependencies": false,
+        "dependencies": {
+          "fs.realpath": "^1.0.0",
+          "inflight": "^1.0.4",
+          "inherits": "2",
+          "minimatch": "^3.0.4",
+          "once": "^1.3.0",
+          "path-is-absolute": "^1.0.0"
+        },
+        "devDependencies": {
+          "mkdirp": "0",
+          "rimraf": "^2.2.8",
+          "tap": "^12.0.1",
+          "tick": "0.0.6"
+        },
+        "name": "glob",
+        "version": "7.1.4"
+      },
+      "node_modules/inflight": {
+        "bundleDependencies": false,
+        "dependencies": {
+          "once": "^1.3.0",
+          "wrappy": "1"
+        },
+        "devDependencies": {
+          "tap": "^7.1.2"
+        },
+        "name": "inflight",
+        "version": "1.0.6"
+      },
+      "node_modules/inherits": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^14.2.4"
+        },
+        "name": "inherits",
+        "version": "2.0.4"
+      },
+      "node_modules/minimatch": {
+        "bundleDependencies": false,
+        "dependencies": {
+          "brace-expansion": "^1.1.7"
+        },
+        "devDependencies": {
+          "tap": "^10.3.2"
+        },
+        "name": "minimatch",
+        "version": "3.0.4"
+      },
+      "node_modules/old": {
+        "bundleDependencies": false,
+        "name": "abbrev",
+        "version": "1.0.3"
+      },
+      "node_modules/once": {
+        "bundleDependencies": false,
+        "dependencies": {
+          "wrappy": "1"
+        },
+        "devDependencies": {
+          "tap": "^7.0.1"
+        },
+        "name": "once",
+        "version": "1.4.0"
+      },
+      "node_modules/path-is-absolute": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "xo": "^0.16.0"
+        },
+        "name": "path-is-absolute",
+        "version": "1.0.1"
+      },
+      "node_modules/pinned": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/reg": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/remote": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/rimraf": {
+        "bundleDependencies": false,
+        "dependencies": {
+          "glob": "^7.1.3"
+        },
+        "devDependencies": {
+          "mkdirp": "^0.5.1",
+          "tap": "^12.1.1"
+        },
+        "name": "rimraf",
+        "optionalDependencies": {
+          "glob": "^7.1.3"
+        },
+        "version": "2.6.3"
+      },
+      "node_modules/tarball": {
+        "bundleDependencies": false,
+        "devDependencies": {
+          "tap": "^10.1"
+        },
+        "name": "abbrev",
+        "version": "1.1.1"
+      },
+      "node_modules/wrappy": {
+        "bundleDependencies": false,
+        "dependencies": {},
+        "devDependencies": {
+          "tap": "^2.3.1"
+        },
+        "name": "wrappy",
+        "version": "1.0.2"
+      },
+      "abbrev-link-target": {
+        "name": "abbrev",
+        "version": "1.1.1",
+        "devDependencies": {
+          "tap": "^14.4.1"
+        }
+      }
+    },
+    "links": {
+      "node_modules/symlink": "../abbrev-link-target"
+    },
+    "expected": {
+      "": {
+        "version": "1.2.3",
+        "edges": {
+          "abbrev": [
+            "prod",
+            "^1.1.1",
+            "node_modules/abbrev"
+          ],
+          "bundler": [
+            "prod",
+            "1.2.3",
+            "node_modules/bundler"
+          ],
+          "full-git-url": [
+            "prod",
+            "git+https://github.com/isaacs/abbrev-js.git",
+            "node_modules/full-git-url"
+          ],
+          "ghshort": [
+            "prod",
+            "github:isaacs/abbrev-js",
+            "node_modules/ghshort"
+          ],
+          "old": [
+            "prod",
+            "npm:abbrev@^1.0.3",
+            "node_modules/old"
+          ],
+          "pinned": [
+            "prod",
+            "npm:abbrev@^1.1.1",
+            "node_modules/pinned"
+          ],
+          "reg": [
+            "prod",
+            "npm:abbrev@^1.1.1",
+            "node_modules/reg"
+          ],
+          "remote": [
+            "prod",
+            "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+            "node_modules/remote"
+          ],
+          "symlink": [
+            "prod",
+            "file:./abbrev-link-target",
+            "node_modules/symlink"
+          ],
+          "tarball": [
+            "prod",
+            "file:abbrev-1.1.1.tgz",
+            "node_modules/tarball"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/abbrev": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/balanced-match": {
+        "version": "1.0.0",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/brace-expansion": {
+        "version": "1.1.11",
+        "edges": {
+          "balanced-match": [
+            "prod",
+            "^1.0.0",
+            "node_modules/balanced-match"
+          ],
+          "concat-map": [
+            "prod",
+            "0.0.1",
+            "node_modules/concat-map"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/bundler": {
+        "version": "1.2.3",
+        "edges": {
+          "a": [
+            "prod",
+            "*",
+            "node_modules/bundler/node_modules/a"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/bundler/node_modules/a": {
+        "version": "1.2.3",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "node_modules/bundler/node_modules/b"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/bundler/node_modules/b": {
+        "version": "1.2.3",
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "node_modules/bundler/node_modules/c"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/bundler/node_modules/c": {
+        "version": "1.2.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/concat-map": {
+        "version": "0.0.1",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/fs.realpath": {
+        "version": "1.0.0",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/full-git-url": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/ghshort": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/ghtgz": {
+        "version": "1.1.1",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/glob": {
+        "version": "7.1.4",
+        "edges": {
+          "fs.realpath": [
+            "prod",
+            "^1.0.0",
+            "node_modules/fs.realpath"
+          ],
+          "inflight": [
+            "prod",
+            "^1.0.4",
+            "node_modules/inflight"
+          ],
+          "inherits": [
+            "prod",
+            "2",
+            "node_modules/inherits"
+          ],
+          "minimatch": [
+            "prod",
+            "^3.0.4",
+            "node_modules/minimatch"
+          ],
+          "once": [
+            "prod",
+            "^1.3.0",
+            "node_modules/once"
+          ],
+          "path-is-absolute": [
+            "prod",
+            "^1.0.0",
+            "node_modules/path-is-absolute"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/inflight": {
+        "version": "1.0.6",
+        "edges": {
+          "once": [
+            "prod",
+            "^1.3.0",
+            "node_modules/once"
+          ],
+          "wrappy": [
+            "prod",
+            "1",
+            "node_modules/wrappy"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/inherits": {
+        "version": "2.0.4",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/minimatch": {
+        "version": "3.0.4",
+        "edges": {
+          "brace-expansion": [
+            "prod",
+            "^1.1.7",
+            "node_modules/brace-expansion"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/old": {
+        "version": "1.0.3",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/once": {
+        "version": "1.4.0",
+        "edges": {
+          "wrappy": [
+            "prod",
+            "1",
+            "node_modules/wrappy"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/path-is-absolute": {
+        "version": "1.0.1",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "node_modules/pinned": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/reg": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/remote": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/rimraf": {
+        "version": "2.6.3",
+        "edges": {
+          "glob": [
+            "optional",
+            "^7.1.3",
+            "node_modules/glob"
+          ]
+        },
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ]
+      },
+      "node_modules/symlink": {
+        "target": "abbrev-link-target",
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/tarball": {
+        "version": "1.1.1",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/wrappy": {
+        "version": "1.0.2",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      },
+      "abbrev-link-target": {
+        "version": "1.1.1",
+        "edges": {
+          "tap": [
+            "dev",
+            "^14.4.1",
+            null
+          ]
+        },
+        "flags": []
+      }
+    }
+  },
+  "yarn-lock-mkdirp-file-dep": {
+    "manifests": {
+      "": {
+        "dependencies": {
+          "mkdirp": "file:mkdirp"
+        }
+      },
+      "node_modules/mkdirp": {
+        "name": "mkdirp",
+        "version": "1.0.2",
+        "devDependencies": {
+          "require-inject": "^1.4.4",
+          "tap": "^14.10.6"
+        }
+      }
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "edges": {
+          "mkdirp": [
+            "prod",
+            "file:mkdirp",
+            "node_modules/mkdirp"
+          ]
+        },
+        "flags": []
+      },
+      "node_modules/mkdirp": {
+        "version": "1.0.2",
+        "flags": [],
+        "edges": {}
+      }
+    }
+  },
+  "noname": {
+    "manifests": {
+      "": null,
+      "node_modules/foo": null
+    },
+    "links": {},
+    "expected": {
+      "": {
+        "error": "ENOENT",
+        "flags": [],
+        "edges": {}
+      },
+      "node_modules/foo": {
+        "error": "ENOENT",
+        "flags": [
+          "dev",
+          "optional",
+          "peer",
+          "extraneous"
+        ],
+        "edges": {}
+      }
+    }
+  }
+}

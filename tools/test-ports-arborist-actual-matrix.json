@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/load-actual.js", 221, "load a simple install tree containing workspaces", "tests/load_actual_matrix.rs::actual_fixture_matrix"],
+  ["arborist", "test/arborist/load-actual.js", 664, "applies root packageExtensions to a linked actual tree", "tests/load_actual_matrix.rs::linked_extensions"]
+]

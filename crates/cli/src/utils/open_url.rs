@@ -28,22 +28,83 @@ fn attempt(
     }
     Ok((!launch(&url)?).then_some(url))
 }
-// Never execute a browser configured by the checked-out project. Pass the
-// validated URL as a single argument without interpreting a shell command.
-pub fn open(cfg: &Config, url: &str, manual: bool) -> Result<Option<String>, String> {
-    if cfg.get("no-browser") == Some("true")
-        || !matches!(
-            cfg.source("browser"),
-            Some(Source::Cli | Source::Environment)
-        )
-    {
+
+/// A command owns the terminal and the cancellation signal. A question
+/// returns false on abort, or Interrupted when the user presses Ctrl-C.
+pub struct Prompt<'a> {
+    pub title: &'a str,
+    pub question: &'a str,
+    pub stdin_tty: bool,
+    pub stdout_tty: bool,
+    pub json: bool,
+    pub output: &'a mut dyn FnMut(serde_json::Value),
+    pub ask: &'a mut dyn FnMut(&str) -> std::io::Result<bool>,
+}
+
+pub fn open_with(
+    cfg: &Config,
+    url: &str,
+    manual: bool,
+    mut prompt: Option<Prompt<'_>>,
+    launch: impl FnOnce(&str, Option<&str>) -> Result<i32, String>,
+) -> Result<Option<String>, String> {
+    let browser = cfg.get("browser");
+    let disabled = cfg.get("no-browser") == Some("true") || browser == Some("false");
+    if let Some(p) = &mut prompt {
+        if !Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
+            return Err(format!("Invalid URL: {url}"));
+        }
+        (p.output)(message(p.title, url, p.json));
+        if disabled || !p.stdin_tty || !p.stdout_tty {
+            return Ok(None);
+        }
+        match (p.ask)(p.question) {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return Err("canceled".into()),
+            Err(e) => return Err(e.to_string()),
+        }
+    } else if disabled {
         return Ok(Some(encode_uri(url)));
     }
-    let Some(browser) = cfg
-        .get("browser")
-        .filter(|v| !matches!(*v, "false" | "true" | ""))
-    else {
+
+    // Never execute a browser configured by the checked-out project.
+    let command = browser.filter(|v| {
+        !matches!(*v, "true" | "")
+            && matches!(
+                cfg.source("browser"),
+                Some(Source::Cli | Source::Environment)
+            )
+    });
+    if command.is_none() && prompt.is_none() {
         return Ok(Some(encode_uri(url)));
+    }
+    let send = |encoded: &str| match launch(encoded, command)? {
+        0 => Ok(true),
+        127 => Ok(false),
+        code => Err(format!("Failed to open browser ({code})")),
+    };
+    let fallback = attempt(url, manual, send)?;
+    if let (Some(p), Some(encoded)) = (prompt, &fallback) {
+        (p.output)(message(
+            "Browser unavailable. Please open the URL manually",
+            encoded,
+            p.json,
+        ));
+        return Ok(None);
+    }
+    Ok(fallback)
+}
+
+pub fn open(cfg: &Config, url: &str, manual: bool) -> Result<Option<String>, String> {
+    open_with(cfg, url, manual, None, launch_browser)
+}
+
+// Pass the validated URL as a single argument without a shell. Without a
+// trusted, explicitly configured executable, display the manual URL.
+fn launch_browser(encoded: &str, command: Option<&str>) -> Result<i32, String> {
+    let Some(browser) = command else {
+        return Ok(127);
     };
     if !Path::new(browser).is_absolute() {
         return Err("EUSAGE: --browser requires an absolute executable path".into());
@@ -55,15 +116,13 @@ pub fn open(cfg: &Config, url: &str, manual: bool) -> Result<Option<String>, Str
     {
         return Err("EUSAGE: --browser requires a Windows executable".into());
     }
-    attempt(url, manual, |encoded| {
-        match Command::new(browser).arg(encoded).status() {
-            Ok(s) if s.success() => Ok(true),
-            Ok(s) if s.code() == Some(127) => Ok(false),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e.to_string()),
-            Ok(s) => Err(format!("Failed to open browser ({s})")),
-        }
-    })
+    match Command::new(browser).arg(encoded).status() {
+        Ok(s) if s.success() => Ok(0),
+        Ok(s) if s.code() == Some(127) => Ok(127),
+        Ok(s) => Err(format!("Failed to open browser ({s})")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(127),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub fn message(title: &str, url: &str, json: bool) -> serde_json::Value {
@@ -126,7 +185,7 @@ mod tests {
     }
     #[test]
     fn disabled() {
-        let cfg = Config::default();
+        let cfg = config("false");
         let url = open(&cfg, HOME, false).unwrap().unwrap();
         assert_eq!(
             message("npm home", &url, false),
@@ -157,6 +216,134 @@ mod tests {
         assert_eq!(
             attempt(HOME, false, |_| Err("failed".into())),
             Err("failed".into())
+        );
+    }
+
+    fn config(browser: &str) -> Config {
+        use std::collections::BTreeMap;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().display().to_string();
+        let env = BTreeMap::from([("HOME".into(), home.clone()), ("PREFIX".into(), home)]);
+        let cli = BTreeMap::from([("browser".into(), browser.into())]);
+        let cfg = Config::load_from(tmp.path(), &env, &cli, None).unwrap();
+        assert_eq!(cfg.get("browser"), Some(browser));
+        cfg
+    }
+
+    fn prompt(
+        browser: &str,
+        url: &str,
+        tty: (bool, bool),
+        json: bool,
+        mut ask: impl FnMut(&str) -> std::io::Result<bool>,
+        launch: impl FnOnce(&str, Option<&str>) -> Result<i32, String>,
+    ) -> (Vec<serde_json::Value>, Result<Option<String>, String>) {
+        let mut output = Vec::new();
+        let result = open_with(
+            &config(browser),
+            url,
+            false,
+            Some(Prompt {
+                title: "npm home",
+                question: "prompt",
+                stdin_tty: tty.0,
+                stdout_tty: tty.1,
+                json,
+                output: &mut |value| output.push(value),
+                ask: &mut ask,
+            }),
+            launch,
+        );
+        (output, result)
+    }
+
+    fn accept(question: &str) -> std::io::Result<bool> {
+        assert_eq!(question, "prompt");
+        Ok(true)
+    }
+
+    fn never(_: &str, _: Option<&str>) -> Result<i32, String> {
+        panic!("unexpected browser launch")
+    }
+
+    #[test]
+    fn non_interactive_prompt() {
+        for (browser, tty) in [
+            ("true", (false, false)),
+            ("true", (false, true)),
+            ("true", (true, false)),
+            ("false", (true, true)),
+        ] {
+            let (out, result) = prompt(browser, HOME, tty, false, |_| panic!(), never);
+            assert_eq!(result, Ok(None));
+            assert_eq!(out, ["npm home:\nhttps://www.npmjs.com"]);
+        }
+    }
+
+    #[test]
+    fn confirm_before_opening() {
+        let mut opened = false;
+        let (out, result) = prompt("true", HOME, (true, true), false, accept, |url, cmd| {
+            assert_eq!(url, HOME);
+            assert_eq!(cmd, None);
+            opened = true;
+            Ok(0)
+        });
+        assert!(opened);
+        assert_eq!(result, Ok(None));
+        assert_eq!(out, ["npm home:\nhttps://www.npmjs.com"]);
+    }
+
+    #[test]
+    fn prompt_json() {
+        let (out, result) = prompt("true", HOME, (true, true), true, accept, |_, _| Ok(0));
+        assert_eq!(result, Ok(None));
+        assert_eq!(out, [serde_json::json!({"title":"npm home","url":HOME})]);
+    }
+
+    #[test]
+    fn invalid_prompt_url() {
+        let url = "ftp://www.npmjs.com";
+        let (out, result) = prompt("true", url, (true, true), false, |_| panic!(), never);
+        assert_eq!(result, Err(format!("Invalid URL: {url}")));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn prompt_aborted() {
+        let (_, result) = prompt("true", HOME, (true, true), false, |_| Ok(false), never);
+        assert_eq!(result, Ok(None));
+    }
+
+    #[test]
+    fn prompt_interrupted() {
+        let interrupted = |_: &str| Err(std::io::ErrorKind::Interrupted.into());
+        let (_, result) = prompt("true", HOME, (true, true), false, interrupted, never);
+        assert_eq!(result, Err("canceled".into()));
+    }
+
+    #[test]
+    fn prompt_opener_error() {
+        let (_, result) = prompt("true", HOME, (true, true), false, accept, |url, _| {
+            assert_eq!(url, HOME);
+            Err("Opener failed".into())
+        });
+        assert_eq!(result, Err("Opener failed".into()));
+    }
+
+    #[test]
+    fn prompt_command_missing() {
+        let (out, result) = prompt("true", HOME, (true, true), false, accept, |url, _| {
+            assert_eq!(url, HOME);
+            Ok(127)
+        });
+        assert_eq!(result, Ok(None));
+        assert_eq!(
+            out,
+            [
+                "npm home:\nhttps://www.npmjs.com",
+                "Browser unavailable. Please open the URL manually:\nhttps://www.npmjs.com",
+            ]
         );
     }
 }

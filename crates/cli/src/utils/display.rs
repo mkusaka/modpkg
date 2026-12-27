@@ -1,0 +1,175 @@
+//! Native terminal output adapted from npm/cli lib/utils/display.js.
+use crate::error_message::terminal;
+use serde_json::Value;
+use std::{
+    collections::HashSet,
+    io::{self, Write},
+};
+
+fn index(level: &str) -> usize {
+    match level {
+        "error" => 1,
+        "warn" => 2,
+        "notice" => 3,
+        "http" => 4,
+        "info" => 5,
+        "verbose" => 6,
+        "silly" => 7,
+        _ => 0,
+    }
+}
+
+fn style(text: &str, role: &str, color: bool) -> String {
+    if !color || text.is_empty() {
+        return text.to_owned();
+    }
+    let code = match role {
+        "heading" => return format!("\x1b[1m{text}\x1b[22m"),
+        "title" => 94,
+        "error" => 31,
+        "warn" => 33,
+        "notice" => 96,
+        "http" => 32,
+        "info" => 36,
+        "verbose" => 34,
+        "silly" => return format!("\x1b[34m\x1b[2m{text}\x1b[22m\x1b[39m"),
+        _ => return text.to_owned(),
+    };
+    format!("\x1b[{code}m{text}\x1b[39m")
+}
+
+/// A display owns one command's buffers, deduplication and streams. Dropping
+/// it discards the notice history without relying on global event listeners.
+pub struct Display<O, E> {
+    pub stdout: O,
+    pub stderr: E,
+    heading: String,
+    level: usize,
+    color: bool,
+    paused: bool,
+    notices: HashSet<(String, String)>,
+    logs: Vec<(String, String, String)>,
+    output: Vec<(bool, String)>,
+}
+
+impl<O: Write, E: Write> Display<O, E> {
+    pub fn new(stdout: O, stderr: E) -> Self {
+        Self {
+            stdout,
+            stderr,
+            heading: String::new(),
+            level: 0,
+            color: false,
+            paused: true,
+            notices: HashSet::new(),
+            logs: Vec::new(),
+            output: Vec::new(),
+        }
+    }
+
+    pub fn load(&mut self, heading: &str, level: &str, color: bool) -> io::Result<()> {
+        self.heading = terminal(heading).into_owned();
+        self.level = index(level);
+        self.color = color;
+        self.resume()
+    }
+
+    fn resume(&mut self) -> io::Result<()> {
+        self.paused = false;
+        for (level, title, message) in std::mem::take(&mut self.logs) {
+            self.log(&level, &title, &message)?;
+        }
+        self.flush()
+    }
+
+    pub fn log(&mut self, level: &str, title: &str, message: &str) -> io::Result<()> {
+        if self.paused {
+            self.logs.push((level.into(), title.into(), message.into()));
+            return Ok(());
+        }
+        let priority = index(level);
+        if priority == 0 || priority > self.level {
+            return Ok(());
+        }
+        if level == "notice"
+            && self.level < index("verbose")
+            && !self.notices.insert((title.into(), message.into()))
+        {
+            return Ok(());
+        }
+        let prefix = [
+            style(&self.heading, "heading", self.color),
+            style(level, level, self.color),
+            style(&terminal(title), "title", self.color),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+        for line in terminal(message).split('\n') {
+            writeln!(self.stderr, "{prefix} {line}")?;
+        }
+        Ok(())
+    }
+
+    /// Keep the Arborist formatter outside the terminal adapter.
+    pub fn warn_resolve(
+        &mut self,
+        message: &str,
+        conflict: &Value,
+        explain: impl FnOnce(&Value, bool, usize) -> String,
+    ) -> io::Result<()> {
+        self.log("warn", "ERESOLVE", message)?;
+        let detail = explain(conflict, self.color, 2);
+        self.log("warn", "", &detail)
+    }
+
+    pub fn output(&mut self, level: &str, text: &str) -> io::Result<()> {
+        let error = match level {
+            "buffer" | "standard" => false,
+            "error" => true,
+            _ => return Ok(()),
+        };
+        let line = terminal(text);
+        if self.paused || level == "buffer" {
+            self.output.push((error, line.into_owned()));
+        } else {
+            self.write_line(error, &line)?;
+        }
+        Ok(())
+    }
+
+    fn write_line(&mut self, error: bool, line: &str) -> io::Result<()> {
+        if error {
+            writeln!(self.stderr, "{line}")
+        } else {
+            writeln!(self.stdout, "{line}")
+        }
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        for (error, line) in std::mem::take(&mut self.output) {
+            self.write_line(error, &line)?;
+        }
+        self.stdout.flush()?;
+        self.stderr.flush()
+    }
+
+    /// Pause both streams until the prompt finishes, including cancellation.
+    pub fn read<T>(
+        &mut self,
+        silent: Option<bool>,
+        prompt: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        if self.paused {
+            return Err(io::Error::other("display is already paused"));
+        }
+        self.paused = true;
+        let result = prompt(self);
+        if silent.unwrap_or(false) || result.is_err() {
+            self.output.push((false, String::new()));
+        }
+        self.resume()?;
+        result
+    }
+}

@@ -1,0 +1,10 @@
+[
+  ["cli", "test/lib/utils/open-url.js", 119, "does not open a url in non-interactive environments", "src/utils/open_url.rs::non_interactive_prompt"],
+  ["cli", "test/lib/utils/open-url.js", 126, "opens a url", "src/utils/open_url.rs::confirm_before_opening"],
+  ["cli", "test/lib/utils/open-url.js", 143, "prints json output", "src/utils/open_url.rs::prompt_json"],
+  ["cli", "test/lib/utils/open-url.js", 149, "returns error for non-https url", "src/utils/open_url.rs::invalid_prompt_url"],
+  ["cli", "test/lib/utils/open-url.js", 160, "does not open url if canceled", "src/utils/open_url.rs::prompt_aborted"],
+  ["cli", "test/lib/utils/open-url.js", 174, "returns error when opener errors", "src/utils/open_url.rs::prompt_opener_error"],
+  ["cli", "test/lib/utils/open-url.js", 183, "does not error when opener cannot find command", "src/utils/open_url.rs::prompt_command_missing"],
+  ["cli", "test/lib/utils/open-url.js", 193, "throws \"canceled\" error on SIGINT", "src/utils/open_url.rs::prompt_interrupted"]
+]

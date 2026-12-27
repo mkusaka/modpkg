@@ -1,6 +1,7 @@
 //! Terminal help for the implemented portion of npm/cli lib/commands/help.js.
 //! An installed manual tree takes precedence over the embedded usage text.
 mod manual;
+mod search;
 pub(super) use manual::completion;
 pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
@@ -413,26 +414,15 @@ pub fn help(args: &[String]) -> Result<(), String> {
 /// npm/cli lib/commands/help-search.js, searching the embedded local topics.
 pub fn help_search(args: &[String]) -> Result<(), String> {
     use std::cmp::Reverse;
-    let mut long = false;
-    let mut terms = vec![];
-    for arg in args {
-        match arg.as_str() {
-            "-l" | "--long" => long = true,
-            s if s.is_empty() || s.chars().any(char::is_control) => {
-                return Err("EUSAGE: invalid search term".into());
-            }
-            s => terms.push(s),
-        }
-    }
-    if terms.is_empty() {
-        return Err("EUSAGE: mod help-search <text...>".into());
-    }
+    let search = search::Options::parse(args)?;
+    let terms = search.terms.as_slice();
+    let long = search.long;
     let mut results = vec![];
     for &(name, usage, description) in COMMANDS {
         let content = format!("mod {name} {usage}\n{description}");
         let lower = content.to_lowercase();
         let mut hits = std::collections::BTreeMap::new();
-        for term in &terms {
+        for term in terms {
             let n = lower.matches(&term.to_lowercase()).count();
             if n > 0 {
                 hits.insert(term, n);
@@ -477,7 +467,7 @@ pub fn help_search(args: &[String]) -> Result<(), String> {
         }
         println!("{cmd}{}{counts}", " ".repeat(spaces));
         if long {
-            println!("{}\n{content}", "-".repeat(80))
+            println!("{}\n{}", "-".repeat(80), search.highlight(&content))
         }
     }
     if !long {

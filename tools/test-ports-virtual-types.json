@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/load-virtual.js", 30, "load from fixture", "tests/virtual_legacy.rs::load_fixture"],
+  ["arborist", "test/arborist/load-virtual.js", 60, "load from cwd", "tests/virtual_legacy.rs::load_from_cwd"]
+]

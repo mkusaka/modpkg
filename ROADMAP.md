@@ -296,8 +296,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,928 of 4,730, leaving 802 unmapped.
-186 dynamic sites have 2,261 reviewed cases tracked separately. The
+literal count is 3,957 of 4,730, leaving 773 unmapped.
+188 dynamic sites have 2,283 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. Of the 32 files, 27 exercise direct assertions,
 4 are helpers and 1 awaits review in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
@@ -366,3 +366,11 @@ Peer group placement is checked against 50 upstream decisions, including
 conflicting children. This reporting API operates on preloaded trees.
 Directory exec caches the single implicit local spec. Explicit --package
 and --call invocations still use temporary directories.
+
+The load-actual fixture matrix covers 21 of 28 ordinary cases and one of
+two alternate-root cases. External links remain outside the fixture set.
+The legacy install-types comparison projects 34 package locations and
+checks versions, registry identities, resolved URLs and link targets.
+The CLI does not install legacy links pointing inside node_modules.
+Provenance previews use an injected verifier in tests. Publishing with
+provenance still needs a production signer and verifier.

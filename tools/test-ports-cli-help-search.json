@@ -1,0 +1,23 @@
+[
+  [
+    "cli",
+    "test/lib/commands/help-search.js",
+    39,
+    "npm help-search",
+    "tests/help_search.rs::exec_hits"
+  ],
+  [
+    "cli",
+    "test/lib/commands/help-search.js",
+    62,
+    "npm help-search long output with color",
+    "tests/help_search.rs::long_color"
+  ],
+  [
+    "cli",
+    "test/lib/commands/help-search.js",
+    80,
+    "npm help-search no args",
+    "tests/help_search.rs::usage_without_terms"
+  ]
+]

@@ -98,9 +98,7 @@ impl CanPlaceDep {
             if declared.peer() && !target.is_top() {
                 return Conflict;
             }
-            if current.is_none()
-                && declared.from != edge.from
-                && !tree.satisfied_by(declared, dep)
+            if current.is_none() && declared.from != edge.from && !tree.satisfied_by(declared, dep)
             {
                 return Conflict;
             }

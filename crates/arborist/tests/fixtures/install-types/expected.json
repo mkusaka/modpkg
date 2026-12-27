@@ -1,0 +1,135 @@
+{
+  "node_modules/abbrev/node_modules/@scope/name/node_modules/@otherscope/othername": {
+    "version": null,
+    "resolved": "fake resolved value"
+  },
+  "node_modules/abbrev/node_modules/@scope/name": {
+    "version": null
+  },
+  "node_modules/abbrev": {
+    "version": "1.1.1",
+    "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz"
+  },
+  "node_modules/balanced-match": {
+    "version": "1.0.0",
+    "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz"
+  },
+  "node_modules/brace-expansion": {
+    "version": "1.1.11",
+    "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz"
+  },
+  "node_modules/bundler/node_modules/a": {
+    "version": "1.2.3",
+    "resolved": "https://registry.internal/a/-/a-1.2.3.tgz"
+  },
+  "node_modules/bundler/node_modules/b": {
+    "version": "1.2.3",
+    "resolved": "https://registry.internal/b/-/b-1.2.3.tgz"
+  },
+  "node_modules/bundler/node_modules/c": {
+    "version": "1.2.3",
+    "resolved": "https://registry.internal/c/-/c-1.2.3.tgz"
+  },
+  "node_modules/bundler": {
+    "version": "1.2.3",
+    "resolved": "https://registry.internal/bundler/-/bundler-1.2.3.tgz"
+  },
+  "node_modules/concat-map": {
+    "version": "0.0.1",
+    "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz"
+  },
+  "node_modules/fs.realpath": {
+    "version": "1.0.0",
+    "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz"
+  },
+  "node_modules/full-git-url": {
+    "version": null,
+    "resolved": "git+https://github.com/isaacs/abbrev-js.git#a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb"
+  },
+  "node_modules/ghshort": {
+    "version": null,
+    "resolved": "git+ssh://git@github.com/isaacs/abbrev-js.git#a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb"
+  },
+  "node_modules/ghtgz": {
+    "version": null,
+    "resolved": "https://codeload.github.com/isaacs/abbrev-js/tar.gz/a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb"
+  },
+  "node_modules/glob": {
+    "version": "7.1.4",
+    "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.4.tgz"
+  },
+  "node_modules/inflight": {
+    "version": "1.0.6",
+    "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz"
+  },
+  "node_modules/inherits": {
+    "version": "2.0.4",
+    "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz"
+  },
+  "node_modules/minimatch": {
+    "version": "3.0.4",
+    "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz"
+  },
+  "node_modules/old": {
+    "version": "1.0.3",
+    "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.0.3.tgz",
+    "packageName": "abbrev"
+  },
+  "node_modules/once": {
+    "version": "1.4.0"
+  },
+  "node_modules/path-is-absolute": {
+    "version": "1.0.1",
+    "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz"
+  },
+  "node_modules/pinned": {
+    "version": "1.1.1",
+    "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+    "packageName": "abbrev"
+  },
+  "node_modules/really-bad-invalid": {
+    "version": null
+  },
+  "node_modules/reg": {
+    "version": "1.1.1",
+    "resolved": "https://localhost:8080/abbrev/-/abbrev-1.1.1.tgz",
+    "packageName": "abbrev"
+  },
+  "node_modules/remote": {
+    "version": "1.1.1",
+    "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+    "packageName": "abbrev"
+  },
+  "node_modules/rimraf": {
+    "version": "2.6.3"
+  },
+  "node_modules/symlink": {
+    "version": "1.1.1"
+  },
+  "node_modules/symlink-in-tree": {
+    "version": "1.1.1",
+    "packageName": "abbrev"
+  },
+  "node_modules/tarball": {
+    "version": null
+  },
+  "node_modules/tarball-no-integrity": {
+    "version": null
+  },
+  "node_modules/unhosted-git": {
+    "version": null,
+    "resolved": "git+https://mygit.com/isaacs/abbrev-js.git#a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb"
+  },
+  "node_modules/wrappy": {
+    "version": "1.0.2",
+    "resolved": "https://localhost:8080/wrappy/-/wrappy-1.0.2.tgz"
+  },
+  "abbrev-link-target": {
+    "version": "1.1.1",
+    "packageName": "abbrev"
+  },
+  "": {
+    "version": "1.2.3",
+    "packageName": "a"
+  }
+}
