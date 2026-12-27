@@ -62,7 +62,9 @@ fn bundled_script_cannot_be_allowlisted() {
     let report = Arborist::new(tmp.path())
         .rebuild(Default::default(), &[])
         .unwrap();
-    assert_eq!(report.unreviewed, [BUNDLE]);
+    // Bundled scripts are excluded from advisory reporting and execution.
+    assert!(report.unreviewed.is_empty());
+    assert!(report.unreviewed_scripts.is_empty());
     assert!(report.scripts_run.is_empty());
     assert!(!file.exists());
 }

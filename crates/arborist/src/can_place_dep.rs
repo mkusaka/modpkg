@@ -119,6 +119,14 @@ impl CanPlaceDep {
                         && provider.target.is_none()
                         && target.edges_out.contains_key(&peer.name)
                         && provider.edges_in.iter().all(|(from, name)| {
+                            // A root replacement removes the old consumer's
+                            // peer edge. Only surviving constraints need to
+                            // intersect the incoming peer range.
+                            if current.is_some_and(|old| {
+                                old.location == *from && !old.dep_valid(&edge.spec)
+                            }) {
+                                return true;
+                            }
                             let constraint = &tree.inventory.nodes[from].edges_out[name].spec;
                             modpkg_node_semver::intersects(constraint, &peer.spec).unwrap_or(false)
                         });

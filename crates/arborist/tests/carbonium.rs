@@ -71,3 +71,29 @@ fn carbonium_eslint_conflicts() {
         Some("node_modules/@typescript-eslint/parser")
     );
 }
+
+#[test]
+fn upgrading_a_plugin_keeps_other_consumers_peer_constraints() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lock: Value =
+        serde_json::from_str(include_str!("fixtures/carbonium/lock.json")).unwrap();
+    let registry: Value =
+        serde_json::from_str(include_str!("fixtures/carbonium/registry.json")).unwrap();
+    lock["packages"][""]["devDependencies"]["other"] = "1.0.0".into();
+    lock["packages"]["node_modules/other"] = json!({
+        "version":"1.0.0",
+        "dev":true,
+        "peerDependencies":{"@typescript-eslint/parser":"^3.0.0"}
+    });
+    let pkg = &lock["packages"][""];
+    fs::write(dir.path().join("package.json"), pkg.to_string()).unwrap();
+    fs::write(dir.path().join("package-lock.json"), lock.to_string()).unwrap();
+    let add = [
+        "@typescript-eslint/eslint-plugin@4".into(),
+        "@typescript-eslint/parser@4".into(),
+    ];
+    let err = Arborist::new(dir.path())
+        .build_ideal_tree_from_disk(&add, |edge| Ok(registry[&edge.name].clone()))
+        .unwrap_err();
+    assert_eq!(err.code, "ERESOLVE");
+}

@@ -308,7 +308,9 @@ fn prepare_directory_metadata(archive: &mut Archive) -> Result<(), String> {
                 .collect(),
         );
     }
-    if archive.manifest["readme"].as_str().is_none_or(str::is_empty)
+    if archive.manifest["readme"]
+        .as_str()
+        .is_none_or(str::is_empty)
         && let Some(name) = files
             .iter()
             .find(|file| {
@@ -317,7 +319,11 @@ fn prepare_directory_metadata(archive: &mut Archive) -> Result<(), String> {
                     "readme.md" | "readme.markdown" | "readme.mdown" | "readme.mkd"
                 )
             })
-            .or_else(|| files.iter().find(|file| file.eq_ignore_ascii_case("readme")))
+            .or_else(|| {
+                files
+                    .iter()
+                    .find(|file| file.eq_ignore_ascii_case("readme"))
+            })
         && let Some(text) = archive.packed_text(name).map_err(|e| e.to_string())?
     {
         archive.manifest["readme"] = text.into();

@@ -464,7 +464,8 @@ impl Arborist {
             }
             preview.preflight_scripts(self, options)?;
         }
-        let unnamed = self.validate_lock(&lock, options, &Default::default(), true, preview)?;
+        let unnamed =
+            self.validate_lock(&lock, options, &Default::default(), Some(&pkg), preview)?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
         for location in unnamed {
             if let Some(node) = tree.inventory.nodes.get_mut(&location) {
@@ -497,7 +498,7 @@ impl Arborist {
         lock: &Shrinkwrap,
         options: ReifyOptions,
         overlays: &super::Overlays,
-        frozen: bool,
+        frozen_manifest: Option<&Value>,
         preview: bool,
     ) -> Result<Vec<String>, Error> {
         let mut paths = std::collections::HashSet::new();
@@ -508,6 +509,17 @@ impl Arborist {
                 .ok_or_else(|| Error::new("EUSAGE", "Missing lockfile root"))?
                 .clone(),
         )?;
+        // The public lock omits root overrides. Only the actual manifest
+        // can authorize a workspace to redirect a local directory request.
+        let frozen = frozen_manifest.is_some();
+        if let Some(pkg) = frozen_manifest {
+            if let Some(fields) = root.package.as_object_mut() {
+                fields.remove("overrides");
+                if let Some(rules) = pkg.get("overrides") {
+                    fields.insert("overrides".into(), rules.clone());
+                }
+            }
+        }
         let locals = self.load_local_nodes(&mut root, overlays)?;
         let workspaces = workspace::workspace_paths(&root);
         let module_paths = workspace::active_paths(
@@ -983,7 +995,7 @@ impl Arborist {
                 })
                 .collect(),
         };
-        self.validate_lock(&lock, options, &tree.overlays, false, false)?;
+        self.validate_lock(&lock, options, &tree.overlays, None, false)?;
         self.verify_patches(tree)?;
         self.validate_graph(tree, tree.trust_optional_peers)
     }

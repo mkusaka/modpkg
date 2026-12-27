@@ -171,7 +171,7 @@ impl Arborist {
             || explicit_self_link(root, edge)
         {
             String::new()
-        } else if let Some(target) = directory_request(&edge.from, &edge.spec) {
+        } else if let Some(target) = edge_directory(edge) {
             target
         } else {
             return true;
@@ -343,6 +343,7 @@ impl Arborist {
             root.load_workspaces(workspaces, &self.path)?;
         }
         let mut applied = std::collections::HashSet::new();
+        let overrides = crate::override_set::Context::root(&root.package)?;
         let mut root_link = false;
         for edge in root.edges_out.values() {
             if edge.kind != EdgeType::Workspace
@@ -389,6 +390,13 @@ impl Arborist {
             let unnamed = pkg["name"].as_str().is_none_or(str::is_empty);
             let mut member = Node::new(&target, pkg)?;
             member.unnamed_local = unnamed;
+            // Resolve workspace directory overrides before inspecting paths.
+            // The manifest may refer to a directory that does not exist.
+            if edge.kind == EdgeType::Workspace {
+                if let Some(context) = &overrides {
+                    member.install_context(Some(context.child(edge)), Some(&root.package))?;
+                }
+            }
             if edge.kind == EdgeType::Workspace
                 && member
                     .edges_out
@@ -457,7 +465,7 @@ impl Arborist {
                 {
                     continue;
                 }
-                let target = directory_request(&from, &edge.spec)
+                let target = edge_directory(&edge)
                     .ok_or_else(|| Error::new("EINVALIDLOCATION", &edge.spec))?;
                 if let Some(existing) = locals.get(&loc) {
                     if existing.target.as_deref() == Some(&target) {
@@ -567,6 +575,17 @@ pub(crate) fn archive_request(from: &str, package: &Value, raw: &str) -> Option<
     }
     let path = relative_request(Path::new(parent).parent()?, raw)?;
     Some(format!("file:{path}"))
+}
+
+// file: overrides are declared in the root package, even when the
+// overridden request belongs to a deeply nested workspace.
+pub(crate) fn edge_directory(edge: &crate::Edge) -> Option<String> {
+    let base = if edge.override_key.is_some() {
+        ""
+    } else {
+        &edge.from
+    };
+    directory_request(base, &edge.spec)
 }
 
 pub(crate) fn directory_request(from: &str, spec: &str) -> Option<String> {

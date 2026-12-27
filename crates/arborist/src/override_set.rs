@@ -307,7 +307,7 @@ fn reference<'a>(name: &str, pkg: &'a Value) -> Option<&'a str> {
 }
 
 impl Context {
-    fn root(package: &Value) -> Result<Option<Self>, Error> {
+    pub(crate) fn root(package: &Value) -> Result<Option<Self>, Error> {
         let Some(raw) = package.get("overrides") else {
             return Ok(None);
         };
@@ -471,7 +471,7 @@ impl Node {
         Ok(true)
     }
 
-    fn install_context(
+    pub(crate) fn install_context(
         &mut self,
         context: Option<Context>,
         root: Option<&Value>,

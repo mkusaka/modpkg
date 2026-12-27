@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 3440, "root overrides with file: paths are visible to workspaces", "tests/reify_workspace_overrides.rs::root_file_overrides_are_visible_to_workspaces"]
+]

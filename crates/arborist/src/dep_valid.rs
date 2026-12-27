@@ -289,12 +289,10 @@ impl Tree {
                 || edge.spec.starts_with("../"))
         {
             return source.is_top()
-                && crate::arborist::local::directory_request(&edge.from, &edge.spec).is_some_and(
-                    |requested| {
-                        target.target.as_deref() == Some(&requested)
-                            || self.shadowed_local(&requested, Some(edge))
-                    },
-                );
+                && crate::arborist::local::edge_directory(edge).is_some_and(|requested| {
+                    target.target.as_deref() == Some(&requested)
+                        || self.shadowed_local(&requested, Some(edge))
+                });
         }
         if edge.kind == crate::EdgeType::Workspace {
             return target.target.as_deref() == edge.spec.strip_prefix("file:");

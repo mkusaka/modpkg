@@ -1,0 +1,88 @@
+{
+  "root": {
+    "name": "tap-14.7-react-15-peerdep-collision",
+    "version": "1.2.3",
+    "dependencies": {
+      "react": "15"
+    },
+    "devDependencies": {
+      "tap": "unbundled"
+    }
+  },
+  "packages": [
+    {
+      "name": "react",
+      "version": "15.7.0",
+      "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
+      "dependencies": {}
+    },
+    {
+      "name": "react",
+      "version": "16.14.0",
+      "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
+      "dependencies": {}
+    },
+    {
+      "name": "react",
+      "version": "17.0.1",
+      "resolved": "https://registry.npmjs.org/react/-/react-17.0.1.tgz",
+      "dependencies": {}
+    },
+    {
+      "name": "tap",
+      "version": "14.10.2-unbundled",
+      "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.2-unbundled.tgz",
+      "dependencies": {
+        "ink": "^2.5.0",
+        "react": "^16.12.0",
+        "treport": "^1.0.0"
+      }
+    },
+    {
+      "name": "ink",
+      "version": "2.7.1",
+      "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
+      "dependencies": {
+        "react-reconciler": "^0.24.0",
+        "scheduler": "^0.18.0"
+      },
+      "peerDependencies": {
+        "@types/react": ">=16.8.0",
+        "react": ">=16.8.0"
+      },
+      "peerDependenciesMeta": {
+        "@types/react": {
+          "optional": true
+        }
+      }
+    },
+    {
+      "name": "treport",
+      "version": "1.0.2",
+      "resolved": "https://registry.npmjs.org/treport/-/treport-1.0.2.tgz",
+      "dependencies": {
+        "ink": "^2.6.0"
+      },
+      "peerDependencies": {
+        "react": "^16.8.6"
+      }
+    },
+    {
+      "name": "react-reconciler",
+      "version": "0.24.0",
+      "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+      "dependencies": {
+        "scheduler": "^0.18.0"
+      },
+      "peerDependencies": {
+        "react": "^16.0.0"
+      }
+    },
+    {
+      "name": "scheduler",
+      "version": "0.18.0",
+      "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.18.0.tgz",
+      "dependencies": {}
+    }
+  ]
+}
