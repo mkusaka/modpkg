@@ -1117,6 +1117,8 @@ impl Arborist {
         limit: usize,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
+        use crate::signal_handling::ReifyStep;
+        self.interrupted(ReifyStep::Prepare)?;
         let incremental = mode == InstallMode::Incremental;
         if mode != InstallMode::Frozen {
             // npm/arborist#252. Only create a missing project on a real
@@ -1248,7 +1250,9 @@ impl Arborist {
                 };
                 Tree::write_hidden(&tree.hidden_lockfile()?, &modules, &reference)?;
             }
+            self.interrupted(ReifyStep::Build)?;
             self.finish_install(&tree, options)?;
+            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, true));
         }
         let mut staged = Vec::new();
@@ -1260,6 +1264,7 @@ impl Arborist {
             .join(format!(".modpkg-stage-{}", std::process::id()));
         fs::create_dir(&path).map_err(io_error)?;
         let stage = Stage(path);
+        self.interrupted(ReifyStep::Stage)?;
         let modules = stage.0.join("node_modules");
         fs::create_dir(&modules).map_err(io_error)?;
         let current = self.path.join("node_modules");
@@ -1282,6 +1287,7 @@ impl Arborist {
             })
             .collect();
         nodes.sort_by_key(|(loc, _)| loc.matches('/').count());
+        self.interrupted(ReifyStep::Plan)?;
         for level in nodes.chunk_by(|a, b| a.0.matches('/').count() == b.0.matches('/').count()) {
             for batch in level.chunks(limit) {
                 let mut jobs = Vec::new();
@@ -1483,6 +1489,7 @@ impl Arborist {
                 }
             }
         }
+        self.interrupted(ReifyStep::Extract)?;
         staged.retain(|task| {
             !inert.contains(&task.location)
                 && (self.rebuild_bundle
@@ -1604,6 +1611,7 @@ impl Arborist {
         if !inert.is_empty() {
             tree.resolve_edges();
         }
+        self.interrupted(ReifyStep::Link)?;
         let creating_manifest = creating_manifest();
         let project = if creating_manifest {
             serde_json::json!({})
@@ -1619,6 +1627,7 @@ impl Arborist {
                 .any(|event| project["scripts"][event].is_string())
             && self.dependencies_changed(&tree, incremental)?;
         let finish = || {
+            self.interrupted(ReifyStep::Build)?;
             if changed {
                 for event in events {
                     if project["scripts"][event].is_string() {
@@ -1626,7 +1635,8 @@ impl Arborist {
                     }
                 }
             }
-            self.finish_install(&tree, options)
+            self.finish_install(&tree, options)?;
+            self.interrupted(ReifyStep::Build)
         };
         if self.linked {
             let base = self.path.canonicalize().map_err(io_error)?;
@@ -1641,6 +1651,7 @@ impl Arborist {
             };
             let unreviewed = layout.publish(&stage.0, staged, hidden, incremental, finish)?;
             tree.unreviewed_scripts = unreviewed;
+            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));
         }
         let mut active = workspaces.clone();
@@ -1694,6 +1705,7 @@ impl Arborist {
             })?;
             tree.drop_failed_scripts(failed_scripts);
             tree.unreviewed_scripts = unreviewed;
+            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));
         }
         let report = tree.build_install_queues(
@@ -1736,6 +1748,7 @@ impl Arborist {
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
             finish()?;
+            self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));
         }
         {
@@ -1749,6 +1762,7 @@ impl Arborist {
         workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
         tree.drop_failed_scripts(failed_scripts);
         tree.unreviewed_scripts = report.unreviewed_scripts;
+        self.interrupted(ReifyStep::Committed)?;
         Ok((tree, false))
     }
 
