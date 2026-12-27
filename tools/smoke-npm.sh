@@ -34,6 +34,7 @@ trap 'rm -rf -- "$smoke"' EXIT
   "${packer[@]}" install --offline --ignore-scripts --no-audit --no-fund --no-save ./*.tgz
   cli=node_modules/.bin/mod
   export npm_config_offline=true npm_config_update_notifier=false
+  node ../../../tools/smoke-launcher.cjs
   test -f node_modules/@modpkg/cli/bin/node-gyp-bin/node-gyp
   test -f node_modules/@modpkg/cli/bin/node-gyp-bin/node-gyp.cmd
   test "$("$cli" --version)" = "$version"

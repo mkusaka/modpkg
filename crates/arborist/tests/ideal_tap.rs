@@ -75,13 +75,18 @@ fn named_updates_keep_shared_providers_and_their_legacy_pins() {
         .unwrap();
 
     let typed_consumers = ["typedarray-to-buffer", "write-file-atomic"];
+    let map_consumers = ["async-hook-domain", "tap", "ts-node"];
     for (name, version, consumers) in [
-        ("glob", "7.1.6", ["rimraf", "tap"]),
-        ("once", "1.4.0", ["glob", "inflight"]),
-        ("wrappy", "1.0.2", ["inflight", "once"]),
-        ("source-map-support", "0.5.16", ["async-hook-domain", "tap"]),
-        ("is-typedarray", "1.0.0", typed_consumers),
-        ("own-or", "1.0.0", ["own-or-env", "tap"]),
+        ("glob", "7.1.6", ["rimraf", "tap"].as_slice()),
+        ("once", "1.4.0", &["glob", "inflight"]),
+        ("wrappy", "1.0.2", &["inflight", "once"]),
+        ("source-map-support", "0.5.16", &map_consumers),
+        ("is-typedarray", "1.0.0", &typed_consumers),
+        ("own-or", "1.0.0", &["own-or-env", "tap"]),
+        ("diff", "4.0.1", &["tap", "ts-node"]),
+        ("picomatch", "2.1.1", &["anymatch", "readdirp"]),
+        ("normalize-path", "3.0.0", &["anymatch", "chokidar"]),
+        ("is-glob", "4.0.1", &["chokidar", "glob-parent"]),
     ] {
         let location = format!("node_modules/{name}");
         let provider = preview.inventory.get(&location).unwrap();
@@ -89,7 +94,7 @@ fn named_updates_keep_shared_providers_and_their_legacy_pins() {
         let pin = prior.inventory.get(&location).unwrap();
         assert_eq!(provider.package["resolved"], pin.package["resolved"]);
         assert_eq!(provider.edges_in.len(), consumers.len());
-        for owner in consumers {
+        for &owner in consumers {
             let from = format!("node_modules/{owner}");
             let requester = preview.inventory.get(&from).unwrap();
             let edge = &requester.edges_out[name];

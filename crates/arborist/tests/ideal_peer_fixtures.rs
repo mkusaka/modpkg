@@ -170,7 +170,8 @@ fn unresolvable_peer_deps() {
 }
 
 // npm/cli reify.js:268, including node spans from the finished timers snapshot.
-// JS-only constructor and in-place retirement phases have no native equivalent.
+// This prebuilt request has no separate load, explicit edit or public save
+// phase. Native staging also does not move unchanged children out of backups.
 #[test]
 fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
     use modpkg_arborist::{Flags, ReifyOptions};
@@ -229,6 +230,8 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
             "reify",
             "reify:build",
             "reify:createSparse",
+            "reify:retireShallow",
+            "reify:trash",
             "reify:unpack",
             "reifyNode:node_modules/@isaacs/testing-peer-deps-b",
             "reifyNode:node_modules/@isaacs/testing-peer-deps-d",

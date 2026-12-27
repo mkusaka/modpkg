@@ -67,6 +67,8 @@ fn omit_nested_and_direct_peers() {
                 "build:deps",
                 "build",
                 "reify:build",
+                "reify:retireShallow",
+                "reify:trash",
                 "reify"
             ]
         );

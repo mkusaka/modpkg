@@ -52,6 +52,42 @@ pub(crate) fn start(name: &'static str) -> Option<Span> {
     })
 }
 
+/// A phase split across several workspaces. Count only the measured
+/// intervals, but report one completion to npm's per-name timer map.
+pub(crate) struct Batch {
+    listener: Option<Listener>,
+    name: &'static str,
+    elapsed: Duration,
+}
+
+impl Batch {
+    pub(crate) fn new(name: &'static str) -> Self {
+        Self {
+            listener: LISTENERS.with(|stack| stack.borrow().last().cloned()),
+            name,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn measure<T>(&mut self, action: impl FnOnce() -> T) -> T {
+        if self.listener.is_none() {
+            return action();
+        }
+        let start = Instant::now();
+        let result = action();
+        self.elapsed += start.elapsed();
+        result
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        if let Some(listener) = &self.listener {
+            listener(self.name, self.elapsed);
+        }
+    }
+}
+
 /// Delay formatting node paths until there is an active listener.
 pub(crate) fn start_node(phase: &'static str, location: &str) -> Option<Span> {
     let mut span = start(phase)?;

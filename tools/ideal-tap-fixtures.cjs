@@ -38,21 +38,29 @@ const versions = {
 // tag, even when the latter is outside the dependency's requested range.
 const flowLock = json('tap-and-flow/package-lock.json')
 const branches = [
-  'async-hook-domain', 'balanced-match', 'bind-obj-methods', 'brace-expansion',
-  'browser-process-hrtime', 'buffer-from', 'color-support', 'concat-map',
-  'diff', 'esm', 'findit', 'foreground-child',
-  'fs-exists-cached', 'fs.realpath', 'function-loop', 'glob',
-  'imurmurhash', 'inflight', 'inherits', 'is-typedarray',
-  'isexe', 'jackspeak', 'minimatch', 'node-modules-regexp',
-  'once', 'opener', 'own-or', 'own-or-env',
-  'path-is-absolute', 'pirates', 'rimraf', 'source-map-support',
-  'stack-utils', 'trivial-deferred', 'typedarray-to-buffer', 'vlq',
-  'which', 'wrappy', 'write-file-atomic', 'yapool',
+  'anymatch', 'arg', 'async-hook-domain', 'balanced-match',
+  'binary-extensions', 'bind-obj-methods', 'brace-expansion', 'braces',
+  'browser-process-hrtime', 'buffer-from', 'chokidar', 'color-support',
+  'concat-map', 'diff', 'diff-frag', 'esm',
+  'fill-range', 'findit', 'foreground-child', 'fs-exists-cached',
+  'fs.realpath', 'function-loop', 'glob', 'glob-parent',
+  'imurmurhash', 'inflight', 'inherits', 'is-binary-path',
+  'is-extglob', 'is-glob', 'is-number', 'is-typedarray',
+  'isexe', 'jackspeak', 'make-error', 'minimatch',
+  'node-modules-regexp', 'normalize-path', 'once', 'opener',
+  'own-or', 'own-or-env', 'path-is-absolute', 'picomatch',
+  'pirates', 'readdirp', 'rimraf', 'source-map-support',
+  'stack-utils', 'tcompare', 'to-regex-range', 'trivial-deferred',
+  'ts-node', 'typedarray-to-buffer', 'vlq', 'which',
+  'wrappy', 'write-file-atomic', 'yapool', 'yn',
 ]
 for (const name of branches) {
   const pack = json('registry-mocks/content/' + name + '.json')
   versions[name] = [...new Set([flowLock.dependencies[name].version, pack['dist-tags'].latest])]
 }
+// Also include the newest stable 8.x ts-node release. Its latest tag
+// moved to 9.x while tap still required the previous major.
+versions['ts-node'].push('8.10.2')
 const registry = {}
 for (const [name, pins] of Object.entries(versions)) {
   const pack = json('registry-mocks/content/' + name + '.json')

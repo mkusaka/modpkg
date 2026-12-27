@@ -209,6 +209,48 @@ impl super::Publication for Failure {
     }
 }
 
+fn publication_timers() -> (crate::timing::Guard, std::sync::mpsc::Receiver<String>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let guard = crate::timing::listen(move |name, _| tx.send(name.to_owned()).unwrap());
+    (guard, rx)
+}
+
+#[test]
+fn workspace_retirement_is_one_phase_and_trash_requires_commit() {
+    for commit in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let stage = root.join("stage");
+        let members = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+        for name in ["", "a", "b"] {
+            populate(&root.join(name), "old");
+            populate(&stage.join(name), "new");
+        }
+        let (_guard, events) = publication_timers();
+        let result = publish(&root, &stage, &members, || {
+            if commit {
+                Ok(())
+            } else {
+                rejected()
+            }
+        });
+        let phases = events.try_iter().collect::<Vec<_>>();
+        if commit {
+            result.unwrap();
+            assert_eq!(phases, ["reify:retireShallow", "reify:trash"]);
+        } else {
+            assert_eq!(result.unwrap_err().code, "ESTRICTALLOWSCRIPTS");
+            assert_eq!(phases, ["reify:retireShallow"]);
+        }
+        for name in ["", "a", "b"] {
+            let dir = root.join(name);
+            assert_eq!(dir.join("node_modules/new").is_file(), commit);
+            assert_eq!(dir.join("node_modules/old").is_file(), !commit);
+            assert!(!backup(&dir).exists());
+        }
+    }
+}
+
 // npm/cli workspaces/arborist/test/arborist/reify.js:794
 #[test]
 fn fail_retiring_shallow_nodes() {
@@ -226,8 +268,11 @@ fn fail_retiring_shallow_nodes() {
             calls: 0,
             warnings: Vec::new(),
         };
+        let (_guard, events) = publication_timers();
         let err =
             super::publish_with(root, &stage, &members, || panic!("build"), &mut ops).unwrap_err();
+        let phases = events.try_iter().collect::<Vec<_>>();
+        assert_eq!(phases, ["reify:retireShallow"]);
         assert_eq!(err.message, "rename fail");
         assert!(ops.warnings.is_empty());
         for name in ["", "a"] {
@@ -253,7 +298,12 @@ fn failed_cleanup_preserves_successful_installation() {
         calls: 0,
         warnings: Vec::new(),
     };
+    let (_guard, events) = publication_timers();
     super::publish_with(&root, &stage, &BTreeSet::new(), || Ok(()), &mut ops).unwrap();
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        ["reify:retireShallow", "reify:trash"]
+    );
     assert_eq!(ops.warnings, [(backup(&root), "rm fail".to_owned())]);
     assert!(root.join("node_modules/new").is_file());
     assert!(backup(&root).join("old").is_file());

@@ -286,12 +286,7 @@ impl Swap {
         Ok(())
     }
 
-    fn apply(&mut self, ops: &mut impl Publication) -> Result<(), Error> {
-        self.validate()?;
-        let install = directory(&self.source)?;
-        if install {
-            self.validate_stage_parent()?;
-        }
+    fn retire_previous(&mut self, ops: &mut impl Publication) -> Result<(), Error> {
         if directory(&self.current)? {
             vacant(&self.backup)?;
             if let Err(error) = ops.rename(&self.current, &self.backup) {
@@ -312,6 +307,20 @@ impl Swap {
             }
             self.moved_old = true;
         }
+        Ok(())
+    }
+
+    fn apply(
+        &mut self,
+        ops: &mut impl Publication,
+        retirement: &mut crate::timing::Batch,
+    ) -> Result<(), Error> {
+        self.validate()?;
+        let install = directory(&self.source)?;
+        if install {
+            self.validate_stage_parent()?;
+        }
+        retirement.measure(|| self.retire_previous(ops))?;
         if install {
             vacant(&self.current)?;
             ops.rename(&self.source, &self.current).map_err(io_error)?;
@@ -518,7 +527,12 @@ fn publish_with(
         .map(|location| Swap::prepare(&stage, &base, location))
         .collect::<Result<Vec<_>, _>>()?;
     swaps.push(Swap::prepare(&stage, &base, "")?);
-    let applied = swaps.iter_mut().try_for_each(|item| item.apply(ops));
+    // Each old tree is retired just before publishing its replacement.
+    // Exclude the interleaved installs and build hook from this duration.
+    let mut retirement = crate::timing::Batch::new("reify:retireShallow");
+    let applied = swaps
+        .iter_mut()
+        .try_for_each(|item| item.apply(ops, &mut retirement));
     let building = applied.is_ok();
     if let Err(cause) = applied.and_then(|()| finish()) {
         let mut failures = Vec::new();
@@ -555,6 +569,10 @@ fn publish_with(
         }
         return Err(cause);
     }
+    // Notify the observer only after the transaction has succeeded. On
+    // error the retirement timer drops after rollback and no trash runs.
+    drop(retirement);
+    let _trash = crate::timing::start("reify:trash");
     for item in swaps.iter().filter(|s| s.moved_old) {
         item.validate_backup()?;
         // Once the build has committed, a cleanup failure must not make

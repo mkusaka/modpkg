@@ -89,6 +89,8 @@ fn install_and_ci_time_extracted_packages_without_polluting_json() {
             "build:deps",
             "build:queue",
             "reify",
+            "reify:retireShallow",
+            "reify:trash",
             "reify:unpack",
             "reifyNode:node_modules/alpha",
             "reifyNode:node_modules/beta",

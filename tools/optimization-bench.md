@@ -451,3 +451,17 @@ a new home, an empty cache and an empty installation directory, and must
 reproduce the offline tree and public and hidden lock bytes. The option
 does not change the default offline replay. The host DNS, OS page cache
 and registry CDN are outside the benchmark's control.
+
+[Linux release job 161387844674](https://github.com/mkusaka/modpkg/actions/runs/52190194294/job/161387844674)
+at e47ac99 measured three pairs per condition with npm 12.2.3, scripts
+disabled and alternating process order. Medians include CLI startup.
+The two cache conditions matched each other and the npm oracle, including
+the bytes of both lockfiles. These shared-runner results do not control
+for upstream service latency or network contention.
+
+| Project | Entries | Cache | npm ci (ms) | mod ci (ms) |
+| --- | ---: | --- | ---: | ---: |
+| typicode/lowdb | 819 | Offline seeded | 667.38 | 241.40 |
+| typicode/lowdb | 819 | Empty | 1014.55 | 318.06 |
+| actions/checkout | 16734 | Offline seeded | 2791.44 | 497.52 |
+| actions/checkout | 16734 | Empty | 4381.59 | 2108.79 |

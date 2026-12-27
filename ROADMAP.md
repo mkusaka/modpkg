@@ -418,8 +418,10 @@ default change. Linux development builds with PGO and BOLT passed
 the synthetic installation comparison, with slower warm medians in both
 runs. Debug smoke jobs captured resource counters on three platforms. Linux release results now cover two offline project inputs.
 The loopback HTTP/3 trial found no benefit. Release profiles on all three
-platforms matched the 12-name loopback fixture. Networked real project
-measurements and tests on reflink-capable filesystems remain open.
+platforms matched the 12-name loopback fixture. [Linux release job 161387844674](https://github.com/mkusaka/modpkg/actions/runs/52190194294/job/161387844674)
+also measured registry installs from empty caches on e47ac99. Both projects
+reproduced the offline trees including hidden locks. Tests on reflink-capable
+filesystems remain open.
 
 ## Upstream inventory
 
@@ -463,10 +465,11 @@ count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
 
 For the peer omission fixture in Arborist reify.js at line 268, the
-installed nodes and lock metadata are checked alongside 21 of 31 upstream
+installed nodes and lock metadata are checked alongside 23 of 31 upstream
 timer entries. The remaining entries are two constructor timings,
 idealTree:userRequests and the reify subphases diffTrees, loadBundles,
-loadTrees, retireShallow, save, trash and unretire. The inventory keeps
+loadTrees, save and unretire. Retirement measures old directory checks and
+moves across workspaces. Trash measures committed backup cleanup. The inventory keeps
 the site open until the timing behavior also matches.
 
 Some ports cover library behavior before CLI integration. The notification
