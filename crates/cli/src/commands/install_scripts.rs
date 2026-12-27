@@ -61,6 +61,32 @@ fn prune(policy: &mut Value, nodes: &[InstallScripts]) -> Vec<Value> {
     removed
 }
 
+// Apply resolver validation only to the effective policy. The writer keeps
+// unrelated manifest entries intact, including entries that were ignored.
+fn effective(policy: &Value) -> Value {
+    let mut effective = policy.clone();
+    effective.as_object_mut().unwrap().retain(|key, _| {
+        let reason = match npa(key, Path::new(".")) {
+            Err(_) => "unparseable entry",
+            Ok(spec) if spec.kind == Kind::Tag => "dist-tag specs are not allowed",
+            Ok(spec)
+                if spec.kind == Kind::Range
+                    && !matches!(spec.raw_spec.as_str(), "" | "*")
+                    && !spec.fetch_spec.as_deref().is_some_and(|s| {
+                        s.split("||")
+                            .all(|v| modpkg_node_semver::valid(v.trim()).is_some())
+                    }) =>
+            {
+                "semver ranges are not allowed"
+            }
+            _ => return true,
+        };
+        eprintln!("mod warn install-scripts package.json: ignoring {key:?} ({reason})");
+        false
+    });
+    effective
+}
+
 fn matches(node: &InstallScripts, arg: &str) -> bool {
     let Ok(spec) = npa(arg, Path::new(".")) else {
         return false;
@@ -94,8 +120,8 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
             }
             "--all" => all = true,
             "--dry-run" => dry = true,
-            "--allow-scripts-pin" => pin = true,
-            "--no-allow-scripts-pin" => pin = false,
+            "--allow-scripts-pin" | "--allow-scripts-pin=true" => pin = true,
+            "--no-allow-scripts-pin" | "--allow-scripts-pin=false" => pin = false,
             "--allow-scripts-pending" => pending = true,
             "--ignore-scripts" => (),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unexpected argument {arg}")),
@@ -104,7 +130,7 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
     }
     let mode = match command {
         "approve-scripts" if pending => "ls",
-        _ if pending => return Err("EUSAGE: use install-scripts ls".into()),
+        "deny-scripts" if pending => return Err("EUSAGE: use install-scripts ls".into()),
         "approve-scripts" => "approve",
         "deny-scripts" => "deny",
         _ if !positional.is_empty() => positional.remove(0),
@@ -126,27 +152,39 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
         return Err("EINVALIDPACKAGEDATA: expected allowScripts object".into());
     }
     let original = policy.clone();
-    let nodes = Arborist::new(&root)
-        .install_scripts()
-        .map_err(|e| e.to_string())?;
     let listing = matches!(mode, "ls" | "list");
+    let arb = Arborist::new(&root);
+    let nodes = if listing {
+        arb.pending_install_scripts()
+    } else if mode == "prune" && policy.as_object().unwrap().is_empty() {
+        Ok(Vec::new())
+    } else {
+        arb.install_scripts()
+    }
+    .map_err(|e| e.to_string())?;
     let summary = if mode == "prune" {
         let removed = prune(&mut policy, &nodes);
         if !json_output {
             if removed.is_empty() {
                 println!("No unused allowScripts entries.");
+            } else {
+                let count = removed.len();
+                let noun = if count == 1 { "entry" } else { "entries" };
+                let verb = if dry { "Would remove" } else { "Removed" };
+                println!("{verb} {count} unused allowScripts {noun}:");
             }
             for entry in &removed {
-                println!(
-                    "{} {} ({})",
-                    if dry { "Would remove" } else { "Removed" },
-                    entry["key"].as_str().unwrap(),
-                    entry["reason"].as_str().unwrap()
-                );
+                let reason = if entry["reason"] == "not-installed" {
+                    "package not installed"
+                } else {
+                    "no install scripts"
+                };
+                println!("  {} ({reason})", entry["key"].as_str().unwrap());
             }
         }
         json!({"removed":removed,"dryRun":dry})
     } else {
+        let resolved = effective(&policy);
         let mut groups: BTreeMap<&str, Vec<&InstallScripts>> = BTreeMap::new();
         if !listing && !all {
             let missing: Vec<_> = positional
@@ -163,7 +201,7 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
         }
         for node in &nodes {
             let wanted = if listing || all {
-                !node.scripts.is_empty() && node.decision(&policy).is_none()
+                !node.scripts.is_empty() && node.decision(&resolved).is_none()
             } else {
                 positional.iter().any(|arg| matches(node, arg))
             };
@@ -177,6 +215,18 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
         if groups.is_empty() && !json_output {
             println!("No packages with unreviewed install scripts.");
         }
+        let count: usize = groups.values().map(Vec::len).sum();
+        if listing && count > 0 && !json_output {
+            let phrase = if count == 1 {
+                "package has"
+            } else {
+                "packages have"
+            };
+            println!(
+                "{count} {phrase} install scripts blocked because they are not covered by allowScripts:"
+            );
+        }
+        let mut touched = false;
         let mut summary = Vec::new();
         for (name, nodes) in groups {
             let changes = match mode {
@@ -190,12 +240,27 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
             if !json_output {
                 if listing {
                     for node in nodes {
-                        println!("  {} ({})", node.pin(), Value::Object(node.scripts.clone()));
+                        let events = node
+                            .scripts
+                            .iter()
+                            .map(|(event, cmd)| {
+                                format!("{event}: {}", cmd.as_str().unwrap_or_default())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        println!("  {} ({events})", node.pin());
                     }
-                } else {
+                } else if !changes.is_empty() {
+                    touched = true;
+                    let verb = if mode == "approve" {
+                        "Approved"
+                    } else {
+                        "Denied"
+                    };
+                    println!("{verb} {name}:");
                     for c in &changes {
                         println!(
-                            "{} {}",
+                            "  {} {}",
                             c["change"].as_str().unwrap(),
                             c["key"].as_str().unwrap()
                         );
@@ -203,6 +268,15 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
                 }
             }
             summary.push(json!({"name":name,"changes":changes}));
+        }
+        if count > 0 && !json_output {
+            if listing {
+                println!(
+                    "\nRun `mod install-scripts approve <pkg>` to allow, or `mod install-scripts deny <pkg>` to deny."
+                );
+            } else if !touched {
+                println!("Nothing to {mode}; allowScripts unchanged.");
+            }
         }
         Value::Array(summary)
     };

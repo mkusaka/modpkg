@@ -57,6 +57,12 @@ pub(crate) fn omitted_decision(policy: &Value, name: &str) -> Option<bool> {
 
 impl Arborist {
     pub fn install_scripts(&self) -> Result<Vec<InstallScripts>, Error> {
+        self.collect_install_scripts(false)
+    }
+    pub fn pending_install_scripts(&self) -> Result<Vec<InstallScripts>, Error> {
+        self.collect_install_scripts(true)
+    }
+    fn collect_install_scripts(&self, listing: bool) -> Result<Vec<InstallScripts>, Error> {
         let tree = self.load_actual()?;
         let flags = tree.calc_dep_flags(Flags::default());
         let lock = match Shrinkwrap::load(&self.path) {
@@ -67,9 +73,9 @@ impl Arborist {
         let mut results = Vec::new();
         for (loc, node) in tree.inventory.iter() {
             if !loc.starts_with("node_modules/")
-                || flags[loc].extraneous
+                || (!listing && flags[loc].extraneous)
                 || node.package["inBundle"] == true
-                || node.edges_in.is_empty()
+                || (!listing && node.edges_in.is_empty())
             {
                 continue;
             }
@@ -93,6 +99,28 @@ impl Arborist {
                 }
                 let spec = format!("file:{target}");
                 (node.name.clone(), None, spec.clone(), Some(spec))
+            } else if listing && (flags[loc].extraneous || node.edges_in.is_empty()) {
+                // Disk-only packages can be displayed but never supply an approval key.
+                let Some(meta) = meta else { continue };
+                let Some(url) = meta["resolved"].as_str() else {
+                    continue;
+                };
+                let Some((name, version)) = version_from_tgz(url) else {
+                    continue;
+                };
+                if meta["link"] == true
+                    || name != node.name
+                    || meta["version"] != version
+                    || meta["version"] != node.package["version"]
+                {
+                    continue;
+                }
+                (
+                    name.clone(),
+                    Some(version.to_owned()),
+                    name,
+                    Some(url.to_owned()),
+                )
             } else {
                 let Some(meta) = meta else {
                     return Err(Error::new(

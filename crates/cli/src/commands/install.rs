@@ -205,6 +205,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             | "--replace-registry-host"
             | "--cache"
             | "--min-release-age"
+            | "--min-release-age-exclude"
             | "--depth"
             | "--before" => {
                 flags.push(a.clone());

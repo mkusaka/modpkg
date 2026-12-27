@@ -309,6 +309,12 @@ fn integrity_options_are_immutable() {
     assert!(defaults.integrity.is_none());
     assert_eq!(g.integrity().preferred().to_string(), hashes[2]);
     assert_eq!(g.integrity().preferred().algorithm, "sha512");
+    let source = g.integrity().preferred().to_string();
+    let entry = modpkg_ssri::metadata::Entry::parse(&source, true);
+    assert_eq!(entry.source, hashes[2]);
+    assert_eq!(entry.digest, hashes[2].strip_prefix("sha512-").unwrap());
+    assert_eq!(entry.algorithm, "sha512");
+    assert!(entry.options.is_empty());
     let prior = g.integrity().clone();
     let invalid = modpkg_ssri::from_data(b"incorrect", "sha384")
         .unwrap()

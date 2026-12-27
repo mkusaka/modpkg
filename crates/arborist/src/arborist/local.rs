@@ -65,6 +65,17 @@ impl Arborist {
         locked.get(&format!("node_modules/{}", edge.name)) != Some(&target)
     }
 
+    pub(super) fn directory_error(&self) -> Error {
+        Error::new(
+            "EALLOWDIRECTORY",
+            if self.allow_root_directories {
+                r#"Fetching non-root packages of type "directory" have been disabled"#
+            } else {
+                r#"Fetching packages of type "directory" have been disabled"#
+            },
+        )
+    }
+
     fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
         let raw = spec.strip_prefix("file:").unwrap_or(spec);
         let invalid = || Error::new("EINVALIDLOCATION", spec);
@@ -241,10 +252,7 @@ impl Arborist {
                 if edge.optional() {
                     continue;
                 }
-                return Err(Error::new(
-                    "EALLOWDIRECTORY",
-                    r#"Fetching packages of type "directory" have been disabled"#,
-                ));
+                return Err(self.directory_error());
             }
             let (target, mut pkg) = self.local_package(&edge.spec)?;
             if let Some((original, edited)) = overlays.get(&target) {
@@ -353,14 +361,7 @@ impl Arborist {
                     if edge.optional() {
                         continue;
                     }
-                    return Err(Error::new(
-                        "EALLOWDIRECTORY",
-                        if self.allow_root_directories {
-                            r#"Fetching non-root packages of type "directory" have been disabled"#
-                        } else {
-                            r#"Fetching packages of type "directory" have been disabled"#
-                        },
-                    ));
+                    return Err(self.directory_error());
                 }
                 if locals.get(&target).is_none() {
                     let (_, pkg) = self.local_package(&target)?;

@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 987, "should update a simple example", "tests/ideal_links.rs::update_simple_workspaces"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1054, "should handle conflicting peer deps ranges", "tests/ideal_links.rs::incompatible_workspace_peer_ranges"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2387, "properly fail on conflicted peerOptionals", "tests/ideal_links.rs::conflicting_optional_peer_is_required_when_installed"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2907, "replace a link with a matching link when the current one is wrong", "tests/ideal_links.rs::retarget_links_with_identical_names_and_versions"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4559, "project-internal file dependencies are always symlinked regardless of installLinks", "tests/ideal_links.rs::internal_file_dependencies_keep_both_links"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 4766, "installLinks=true with nested project-internal file dependencies", "tests/ideal_links.rs::nested_project_links"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 5610, "allow-directory=root soft-skips a transitive optional directory dependency", "tests/ideal_links.rs::blocked_transitive_optional_directory_is_inert"]
+]

@@ -234,8 +234,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "profile",
-        "get [key...] [--json]",
-        "Read registry account profile information.",
+        "get [key...] [--json | --parseable]\n  mod profile set <key> <value> --registry url",
+        "Read a profile or update email, fullname, homepage or github. Interactive password and two-factor authentication changes are unavailable.",
     ),
     (
         "whoami",

@@ -263,3 +263,124 @@ fn file_bins_cannot_chmod_files_outside_the_archive() {
         0o600
     );
 }
+
+#[test]
+fn extract_into_existing_package() {
+    use EntryType::*;
+    let d = tempfile::tempdir().unwrap();
+    let dest = d.path().join("weird");
+    let modules = dest.join("node_modules");
+    fs::create_dir_all(modules.join(".bin")).unwrap();
+    fs::write(dest.join("package.json"),r#"{"name":"weird","version":"1.2.3","bundleDependencies":["foo"],"dependencies":{"foo":"*","bar":"*"}}"#).unwrap();
+    for name in ["foo", "bar"] {
+        fs::create_dir(modules.join(name)).unwrap();
+        let pkg = serde_json::json!({"name":name,"version":"1.2.3","bin":name});
+        fs::write(modules.join(name).join("package.json"), pkg.to_string()).unwrap();
+        fs::write(modules.join(name).join("index.js"), name).unwrap();
+        fs::write(modules.join(".bin").join(name), name).unwrap();
+    }
+    let mut entries = vec![
+        (
+            "package/package.json",
+            Regular,
+            0o644,
+            &br#"{"name":"weird","version":"2.0.0"}"#[..],
+        ),
+        ("package/index.js", Regular, 0o644, b"data"),
+        ("package/index-hardlink.js", Link, 0o644, b""),
+        ("package/index-symlink.js", Symlink, 0o644, b""),
+        ("package/.gitignore", Regular, 0o644, b"git"),
+        ("package/lib/.gitignore", Regular, 0o644, b"git"),
+        (
+            "package/no-gitignore-here/.gitignore",
+            Regular,
+            0o644,
+            b"only",
+        ),
+    ];
+    let open = |entries: &[(&str, EntryType, u32, &[u8])]| {
+        fs::write(d.path().join("weird.tgz"), archive(entries)).unwrap();
+        modpkg_pacote::file::FileFetcher::open(
+            d.path(),
+            "weird.tgz",
+            &d.path().join("cache"),
+            false,
+        )
+        .unwrap()
+    };
+    let f = open(&entries);
+    entries.push((
+        "package/node_modules/bar/index.js",
+        Regular,
+        0o644,
+        b"incoming",
+    ));
+    assert_eq!(
+        open(&entries).replace_package(&dest).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(modules.join("bar/index.js")).unwrap(), b"bar");
+    assert!(modules.join("foo/package.json").is_file());
+    f.replace_package(&dest).unwrap();
+    for path in [
+        "index-hardlink.js",
+        "index-symlink.js",
+        ".gitignore",
+        "lib/.gitignore",
+        "no-gitignore-here/.gitignore",
+        "node_modules/foo",
+        "node_modules/.bin/foo",
+    ] {
+        assert!(dest.join(path).symlink_metadata().is_err(), "{path}");
+    }
+    for path in [
+        "no-gitignore-here/.npmignore",
+        "node_modules/bar/package.json",
+        "node_modules/bar/index.js",
+        "node_modules/.bin/bar",
+    ] {
+        assert!(dest.join(path).is_file(), "{path}");
+    }
+    assert_eq!(fs::read(modules.join("bar/index.js")).unwrap(), b"bar");
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_package_rejects_symlinked_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("old");
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&dest).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(
+        dest.join("package.json"),
+        r#"{"name":"pkg","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(outside.join("keep"), "unchanged").unwrap();
+    std::os::unix::fs::symlink(&outside, dest.join("node_modules")).unwrap();
+    let bytes = archive(&[(
+        "package/package.json",
+        EntryType::Regular,
+        0o644,
+        br#"{"name":"pkg","version":"2.0.0"}"#,
+    )]);
+    fs::write(tmp.path().join("pkg.tgz"), bytes).unwrap();
+    let package = modpkg_pacote::file::FileFetcher::open(
+        tmp.path(),
+        "pkg.tgz",
+        &tmp.path().join("cache"),
+        false,
+    )
+    .unwrap();
+    assert!(package.replace_package(&dest).is_err());
+    assert!(dest.join("node_modules").is_symlink());
+    assert_eq!(
+        fs::read_to_string(outside.join("keep")).unwrap(),
+        "unchanged"
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join("package.json")).unwrap(),
+        r#"{"name":"pkg","version":"1.0.0"}"#
+    );
+}

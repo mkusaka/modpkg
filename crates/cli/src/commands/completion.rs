@@ -47,6 +47,15 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         );
     } else if index == 1 {
         candidates.extend(super::help::COMMANDS.iter().map(|e| e.0.to_owned()));
+    } else if index >= 2 && previous.get(1).is_some_and(|s| s == "install-scripts") {
+        let modes = ["approve", "deny", "ls", "prune"];
+        if let Some(mode) = previous.get(2) {
+            if !modes.contains(&mode.as_str()) {
+                return Err(format!("{} not recognized", mode.escape_default()));
+            }
+        } else {
+            candidates.extend(modes.map(String::from));
+        }
     } else if index >= 3
         && previous
             .get(1)
@@ -56,6 +65,29 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         if let Some(fields) = super::view::completion(&previous[2]) {
             candidates.extend(fields);
         }
+    } else if index >= 2 && previous.get(1).is_some_and(|s| s == "owner") {
+        let options = match previous {
+            [_, _] => vec!["add".into(), "rm".into(), "ls".into()],
+            [_, _, arg] if arg == "rm" => super::owner::completion().unwrap_or_default(),
+            _ => vec![],
+        };
+        for name in options {
+            if name.starts_with(prefix) && safe_candidate(&name) {
+                println!("{name}");
+            }
+        }
+        return Ok(());
+    } else if index >= 2 && previous.get(1).is_some_and(|s| s == "profile") {
+        let options: &[&str] = match previous.get(2).map(String::as_str) {
+            None => &["enable-2fa", "disable-2fa", "get", "set"],
+            Some("enable-2fa" | "enable-tfa") => &["auth-and-writes", "auth-only"],
+            Some("disable-2fa" | "disable-tfa" | "get" | "set") => &[],
+            Some(other) => return Err(format!("{} not recognized", other.escape_default())),
+        };
+        for word in options.iter().filter(|s| s.starts_with(prefix)) {
+            println!("{word}");
+        }
+        return Ok(());
     } else if index >= 3 && previous.get(1).is_some_and(|s| s == "audit") {
         if !matches!(previous[2].as_str(), "fix" | "signatures") {
             return Err(format!(
@@ -67,6 +99,14 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let cmd = previous
             .get(1)
             .and_then(|s| crate::utils::cmd_list::deref(s));
+        if cmd == Some("dist-tag") {
+            for word in ["add", "rm", "ls"] {
+                if word.starts_with(prefix) {
+                    println!("{word}");
+                }
+            }
+            return Ok(());
+        }
         if cmd == Some("patch") {
             for word in ["add", "commit", "update", "ls", "rm"] {
                 if word.starts_with(prefix) {
@@ -183,7 +223,6 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let subcommands: &[&str] = match cmd {
             Some("pkg") => &["get", "set", "delete", "fix"],
             Some("config") => &["get", "set", "delete", "list"],
-            Some("dist-tag") => &["ls", "add", "rm"],
             _ => &[],
         };
         candidates.extend(subcommands.iter().map(|s| s.to_string()));

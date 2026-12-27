@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 2657, "nest when peerOptional conflicts", "tests/load_peer_set.rs::nest_when_peer_optional_conflicts"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2700, "omit peerOptionals when not needed for conflicts", "tests/load_peer_set.rs::omit_peer_optional_when_not_needed"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2711, "do not fail if root peerDep looser than meta peerDep", "tests/peer_groups.rs::broad_root_peer_allows_narrower_dev_requirement"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3511, "y and j@2 at root, x and j@1 underneath a", "tests/peer_groups.rs::nest_x_with_j1"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3537, "x and j@1 at root, y and j@2 underneath a", "tests/peer_groups.rs::nest_y_with_j2"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3594, "x and j@1 at root, y and j@2 underneath a (no a->j dep)", "tests/peer_groups.rs::nest_y_without_a_direct_provider_request"]
+]

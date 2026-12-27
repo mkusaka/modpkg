@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 3224, "without exclude, before filters to the older version", "../cli/tests/ideal_release_age.rs::before_without_exclude"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3230, "exact name in exclude bypasses the before filter", "../cli/tests/ideal_release_age.rs::exclude_exact_name"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3239, "glob pattern in exclude bypasses the before filter", "../cli/tests/ideal_release_age.rs::exclude_scope_glob"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3248, "non-matching exclude leaves the before filter in place", "../cli/tests/ideal_release_age.rs::nonmatching_exclusions"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3257, "an npm: alias key cannot bypass the filter for its target", "../cli/tests/ideal_release_age.rs::alias_does_not_bypass_cutoff"]
+]

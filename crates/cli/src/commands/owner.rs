@@ -24,6 +24,9 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
     if let Some(pkg) = package {
+        if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
+            eprintln!("mod warn Ignoring specified workspace(s)");
+        }
         return run(&cfg, pkg, operation);
     }
     if cfg.get("global") == Some("true") {
@@ -32,7 +35,7 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
     for (name, dir) in selection.targets {
         let pkg = match name {
             Some(name) => name,
-            None => PackageJson::load(&dir)?.content["name"]
+            None => PackageJson::load(&dir).map_err(|_| USAGE)?.content["name"]
                 .as_str()
                 .ok_or(USAGE)?
                 .to_owned(),
@@ -55,7 +58,9 @@ fn run(cfg: &Config, pkg: &str, operation: Option<(&str, bool)>) -> Result<(), S
     if let Some((user, add)) = operation {
         return change(cfg, name, &url, user, add);
     }
-    let pack = modpkg_pacote::registry::packument(url.as_str(), cfg)?;
+    let pack = modpkg_pacote::registry::packument(url.as_str(), cfg).inspect_err(|_| {
+        eprintln!("mod error owner ls Couldn't get owner data {name}");
+    })?;
     let owners = pack["maintainers"]
         .as_array()
         .into_iter()
@@ -84,7 +89,9 @@ fn change(cfg: &Config, name: &str, url: &url::Url, user: &str, add: bool) -> Re
         cfg.registry_for(name),
         &format!("-/user/org.couchdb.user:{user}"),
     )?;
-    let person = read(cfg, &account)?;
+    let person = read(cfg, &account).inspect_err(|_| {
+        eprintln!("mod error owner mutate Error getting user data for {user}");
+    })?;
     if person["name"] != user {
         return Err("EOWNERMUTATE: unexpected registry user".into());
     }
@@ -100,7 +107,19 @@ fn change(cfg: &Config, name: &str, url: &url::Url, user: &str, add: bool) -> Re
         }
         _ => return Err("EOWNERMUTATE: invalid owner data".into()),
     };
-    if owners.iter().any(|o| o["name"] == user) == add {
+    let existing = owners.iter().find(|o| o["name"] == user);
+    if existing.is_some() == add {
+        if matches!(cfg.get("loglevel"), Some("info" | "verbose" | "silly")) {
+            if let Some(owner) = existing {
+                let email = owner["email"]
+                    .as_str()
+                    .unwrap_or("undefined")
+                    .escape_default();
+                eprintln!("mod info owner add Already a package owner: {user} <{email}>");
+            } else {
+                eprintln!("mod info owner rm Not a package owner: {user}");
+            }
+        }
         return Ok(());
     }
     if add {
@@ -142,4 +161,28 @@ fn change(cfg: &Config, name: &str, url: &url::Url, user: &str, add: bool) -> Re
     }
     println!("{} {user} ({name})", if add { "+" } else { "-" });
     Ok(())
+}
+
+// Shell completion reads cached packuments and never initiates a registry
+// request while the user is still editing a command.
+pub(super) fn completion() -> Option<Vec<String>> {
+    let (config, _) = super::config::parse_options(&["--offline".into()]).ok()?;
+    if config.get("global") == Some("true") {
+        return None;
+    }
+    let prefix = super::prefix::local_prefix().ok()?;
+    let manifest = PackageJson::load(&prefix).ok()?;
+    let name = manifest.content["name"].as_str()?;
+    let spec = npa(name, &prefix).ok()?;
+    let endpoint =
+        super::ping::endpoint(config.registry_for(name), spec.escaped_name.as_deref()?).ok()?;
+    let pack = modpkg_pacote::registry::packument(endpoint.as_str(), &config).ok()?;
+    Some(
+        pack["maintainers"]
+            .as_array()?
+            .iter()
+            .filter_map(|entry| entry["name"].as_str())
+            .map(String::from)
+            .collect(),
+    )
 }

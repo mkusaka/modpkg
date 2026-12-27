@@ -196,6 +196,7 @@ impl Arborist {
                 .map(|edge| edge.name.clone())
                 .collect();
             names.sort();
+            let first_peer = peer_queue.len();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
                 edge.check_remote()?;
@@ -270,6 +271,7 @@ impl Arborist {
                     && edge.optional()
                     && self.directory_blocked(&edge, &tree.inventory.nodes[""])
                 {
+                    failures.push((edge, self.directory_error()));
                     continue;
                 }
                 if edge.kind == crate::EdgeType::Workspace || directory {
@@ -392,6 +394,11 @@ impl Arborist {
                     }
                 }
                 pending.push_back(placed);
+            }
+            if self.install_strategy == crate::InstallStrategy::Hoisted
+                && tree.split_sibling_peers(&from, first_peer, &mut peer_queue, &mut pending)
+            {
+                requests = crate::place_dep::Requests::default();
             }
         }
         // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous

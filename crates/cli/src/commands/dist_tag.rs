@@ -35,6 +35,9 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
         }
         return result;
     }
+    if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
+        eprintln!("mod warn dist-tag Ignoring workspaces for specified package");
+    }
     run(&cfg, &fields, change, usage)
 }
 fn run(
@@ -44,6 +47,7 @@ fn run(
     usage: &str,
 ) -> Result<(), String> {
     let dry_run = cfg.get("dry-run") == Some("true");
+    let verbose = matches!(cfg.get("loglevel"), Some("verbose" | "silly"));
     let fields = if change.is_none() && matches!(fields,[s] if s=="."||s.starts_with(".@")) {
         &[]
     } else {
@@ -60,7 +64,7 @@ fn run(
         [name, _] if change.is_some() => name.clone(),
         _ => return Err(usage.into()),
     };
-    let spec = npa(&pkg, Path::new(".")).map_err(|e| e.to_string())?;
+    let spec = npa(&pkg, Path::new(".")).map_err(|e| format!("{}: {e}", e.code))?;
     if !matches!(spec.kind, Kind::Version | Kind::Tag | Kind::Range) {
         return Err(usage.into());
     }
@@ -80,8 +84,25 @@ fn run(
         if add && spec.kind != Kind::Version || tag.is_empty() {
             return Err(usage.into());
         }
+        if verbose {
+            if add {
+                eprintln!(
+                    "mod verbose dist-tag add {} to {name}@{}",
+                    tag.escape_default(),
+                    spec.raw_spec.escape_default()
+                );
+            } else {
+                eprintln!(
+                    "mod verbose dist-tag del {} from {name}",
+                    tag.escape_default()
+                );
+            }
+        }
         if modpkg_node_semver::valid_range(tag).is_some() {
-            return Err("Tag name must not be a valid SemVer range".into());
+            return Err(format!(
+                "Tag name must not be a valid SemVer range: {}",
+                tag.escape_default()
+            ));
         }
         if !resolve(Some(name), tag, Path::new(".")).is_ok_and(|s| s.kind == Kind::Tag)
             || matches!(tag, "." | ".." | "_etag")
@@ -92,13 +113,15 @@ fn run(
             super::deprecate::check_registry(cfg, &url)?;
         }
     }
-    let raw = get_with_config(url.as_str(), cfg).map_err(|e| e.to_string())?;
-    let tags: Value = serde_json::from_slice(&raw).map_err(|_| "EJSONPARSE: invalid dist-tags")?;
+    let tags = fetch_tags(url.as_str(), cfg, name).inspect_err(|_| {
+        if change.is_none() && cfg.get("loglevel") != Some("silent") {
+            list_error(&spec);
+        }
+    })?;
     let mut lines = tags
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(k, _)| *k != "_etag")
         .filter_map(|(k, v)| v.as_str().map(|s| format!("{k}: {s}")))
         .collect::<Vec<_>>();
     if lines.is_empty() {
@@ -124,7 +147,13 @@ fn run(
             }
             println!("+{tag}: {name}@{version}");
         } else {
-            let version = current.ok_or_else(|| format!("{tag} is not a dist-tag on {name}"))?;
+            let version = current.ok_or_else(|| {
+                let message = format!("{tag} is not a dist-tag on {name}");
+                if verbose || cfg.get("loglevel") == Some("info") {
+                    eprintln!("mod info dist-tag del {message}");
+                }
+                message
+            })?;
             if !dry_run {
                 delete(url.as_str(), cfg).map_err(|e| e.to_string())?;
             }
@@ -135,4 +164,50 @@ fn run(
         println!("{}", lines.join("\n"));
     }
     Ok(())
+}
+
+fn fetch_tags(url: &str, cfg: &modpkg_config::Config, name: &str) -> Result<Value, String> {
+    let raw = get_with_config(url, cfg).map_err(|e| e.to_string())?;
+    let mut tags: Value =
+        serde_json::from_slice(&raw).map_err(|_| "EJSONPARSE: invalid dist-tags")?;
+    if let Some(map) = tags.as_object_mut() {
+        map.shift_remove("_etag");
+        if !map.is_empty() {
+            return Ok(tags);
+        }
+    }
+    Err(format!("No dist-tags found for {name}"))
+}
+
+// Format only registry specs, never a raw URL, config value or HTTP body.
+fn list_error(spec: &modpkg_npm_package_arg::PackageSpec) {
+    let Ok(value) = serde_json::to_value(spec) else {
+        return;
+    };
+    eprintln!("mod error dist-tag ls Couldn't get dist-tag data for Result {{");
+    for key in [
+        "type",
+        "registry",
+        "where",
+        "raw",
+        "name",
+        "escapedName",
+        "scope",
+        "rawSpec",
+        "saveSpec",
+        "fetchSpec",
+        "gitRange",
+        "gitCommittish",
+        "gitSubdir",
+        "hosted",
+    ] {
+        let display = match &value[key] {
+            Value::String(s) => format!("'{}'", s.escape_default()),
+            Value::Null if key != "saveSpec" => "undefined".into(),
+            other => other.to_string(),
+        };
+        let end = if key == "hosted" { "" } else { "," };
+        eprintln!("mod error dist-tag ls   {key}: {display}{end}");
+    }
+    eprintln!("mod error dist-tag ls }}");
 }

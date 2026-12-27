@@ -97,6 +97,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             | "--registry"
             | "--replace-registry-host"
             | "--min-release-age"
+            | "--min-release-age-exclude"
             | "--before" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|v| !v.is_empty())
@@ -104,8 +105,10 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
         let key = &key[2..];
-        if matches!(key, "omit" | "include") {
-            if !matches!(value, "dev" | "optional" | "peer" | "prod") {
+        if matches!(key, "omit" | "include" | "min-release-age-exclude") {
+            if key != "min-release-age-exclude"
+                && !matches!(value, "dev" | "optional" | "peer" | "prod")
+            {
                 return Err(format!("Invalid dependency type: {value}"));
             }
             let list = cli.entry(key.to_string()).or_insert_with(String::new);

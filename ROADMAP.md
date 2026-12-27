@@ -172,8 +172,8 @@ TLS and mixed-origin measurements are still open.
 
 ## Upstream inventory
 
-After the patch, publish, workspace mutation and fetcher batches the reviewed
-literal count is 2,348 of 4,727, leaving 2,379 unmapped.
+After the script policy, release age, peer and registry command batches the reviewed
+literal count is 2,532 of 4,727, leaving 2,195 unmapped.
 Six dynamic sites have 42 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

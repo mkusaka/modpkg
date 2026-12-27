@@ -22,7 +22,9 @@ pub(super) fn approve(
         return changes;
     }
     if pin && nodes.iter().any(|node| node.resolved.is_none()) {
-        eprintln!("mod warn {name} has no resolved URL. Approving by name covers all versions.");
+        eprintln!(
+            "mod warn {name} has no \"resolved\" URL. Approving by name covers all versions."
+        );
     }
     let pin = pin && nodes.iter().all(|n| n.version.is_some());
     let keys: BTreeSet<_> = nodes
@@ -36,9 +38,9 @@ pub(super) fn approve(
             && npa(key, Path::new("."))
                 .is_ok_and(|p| p.name.as_deref() == Some(name) && p.kind == Kind::Version)
         {
-            if pin {
-                changes.push(json!({"key":key,"change":"removed-stale"}));
-            }
+            changes.push(
+                json!({"key":key,"change":if pin{"removed-stale"}else{"removed-pinned-allow"}}),
+            );
             return false;
         }
         true

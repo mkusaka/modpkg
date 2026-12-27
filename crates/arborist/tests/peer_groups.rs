@@ -1,0 +1,90 @@
+//! npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js.
+//! The registry responses below reproduce the peer ranges and versions in
+//! registry-mocks/content/isaacs/{peer-dep-conflict-infinite-loop-*,test-peer-looser-than-dev-*}.
+use modpkg_arborist::Arborist;
+use serde_json::json;
+
+#[test]
+fn broad_root_peer_allows_narrower_dev_requirement() {
+    let provider = "@isaacs/test-peer-looser-than-dev-a-peer-dep";
+    let consumer = "@isaacs/test-peer-looser-than-dev-devdep";
+    let root = json!({"name":"@isaacs/test-peer-looser-than-dev","version":"1.0.0","devDependencies":{(consumer):"1"},"peerDependencies":{(provider):">=0"}});
+    let tree = Arborist::build_ideal_tree(root, |edge| {
+        Ok(if edge.name == consumer {
+            json!({"name":consumer,"version":"1.0.1","peerDependencies":{(provider):"1"}})
+        } else {
+            assert_eq!(edge.name, provider);
+            json!({"name":provider,"version":if edge.spec=="1"{"1.0.0"}else{"2.0.0"}})
+        })
+    })
+    .unwrap();
+    let root_provider = tree
+        .inventory
+        .get(&format!("node_modules/{provider}"))
+        .unwrap();
+    assert_eq!(root_provider.version.as_deref(), Some("1.0.0"));
+    assert_eq!(tree.inventory.iter().len(), 3);
+    assert_eq!(root_provider.edges_in.len(), 2);
+}
+
+fn split_groups(major: u8, hoisted: &str, nested: &str, root_version: &str, nested_version: &str) {
+    let name = |n: &str| format!("@isaacs/peer-dep-conflict-infinite-loop-{n}");
+    let root = json!({"dependencies":{(name("a")):major.to_string()}});
+    let tree = Arborist::build_ideal_tree(root.clone(), |edge| {
+        let suffix = edge.name.rsplit_once('-').unwrap().1;
+        let manifest = match suffix {
+            "a" => {
+                let mut dependencies = json!({(name("x")):"",(name("y")):""});
+                if major != 4 { dependencies[name("j")] = major.to_string().into(); }
+                json!({"name":edge.name,"version":format!("{major}.0.0"),"dependencies":dependencies})
+            }
+            "x" | "y" => {
+                let range = if suffix == "x" {"1"} else {"2"};
+                json!({"name":edge.name,"version":"1.0.0","peerDependencies":{(name("j")):range}})
+            }
+            "j" => json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)}),
+            _ => panic!("{edge:?}"),
+        };
+        Ok(manifest)
+    }).unwrap();
+    let a = format!("node_modules/{}/", name("a"));
+    assert_eq!(tree.inventory.iter().len(), 6);
+    assert_eq!(
+        tree.inventory.get(a.trim_end_matches('/')).unwrap().version,
+        Some(format!("{major}.0.0"))
+    );
+    for (prefix, consumer, absent, version) in [
+        ("", hoisted, nested, root_version),
+        (a.as_str(), nested, hoisted, nested_version),
+    ] {
+        let location = |n: &str| format!("{prefix}node_modules/{}", name(n));
+        assert!(tree.inventory.get(&location(absent)).is_none());
+        let host = tree.inventory.get(&location(consumer)).unwrap();
+        assert_eq!(host.version.as_deref(), Some("1.0.0"));
+        assert_eq!(host.edges_out[&name("j")].to, Some(location("j")));
+        assert_eq!(
+            tree.inventory
+                .get(&location("j"))
+                .unwrap()
+                .version
+                .as_deref(),
+            Some(version)
+        );
+    }
+    let replay =
+        Arborist::build_ideal_tree_with_lock(root, Some(&tree), |e| panic!("{e:?}")).unwrap();
+    assert_eq!(tree.lockfile_v3().unwrap(), replay.lockfile_v3().unwrap());
+}
+
+#[test]
+fn nest_x_with_j1() {
+    split_groups(1, "y", "x", "2.0.0", "1.0.0");
+}
+#[test]
+fn nest_y_with_j2() {
+    split_groups(2, "x", "y", "1.0.0", "2.0.0");
+}
+#[test]
+fn nest_y_without_a_direct_provider_request() {
+    split_groups(4, "x", "y", "1.0.0", "2.0.0");
+}
