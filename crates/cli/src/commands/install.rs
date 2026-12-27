@@ -398,6 +398,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             | "--allow-directory"
             | "--allow-file"
             | "--allow-scripts"
+            | "--only"
+            | "--also"
             | "--omit"
             | "--include"
             | "--registry"

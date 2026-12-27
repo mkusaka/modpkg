@@ -48,6 +48,7 @@ impl std::error::Error for Error {}
 
 pub fn timestamp(date: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(date)
+        .or_else(|_| DateTime::parse_from_rfc2822(date))
         .map(|v| v.timestamp_millis())
         .ok()
         .or_else(|| {
@@ -161,8 +162,13 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         Path::new("."),
     )
     .map_err(|e| error(e.code, e.message))?;
-    let before = |v: &str| match (pack["time"][v].as_str(), o.before) {
-        (Some(date), Some(limit)) => timestamp(date).is_some_and(|ms| ms <= limit),
+    // npm's isBefore skips the cutoff for missing or empty release dates.
+    // A nonempty invalid date still fails Date.parse(date) <= Infinity
+    // when there is no cutoff. A configured cutoff includes its exact ms.
+    let before = |v: &str| match pack["time"][v].as_str() {
+        Some(date) if !date.is_empty() => {
+            timestamp(date).is_some_and(|ms| o.before.is_none_or(|limit| ms <= limit))
+        }
         _ => true,
     };
     let avoid = o.avoid.as_deref().filter(|s| !s.is_empty()).and_then(|s| {
@@ -181,18 +187,27 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             .is_some_and(|r| SemVer::parse_with(v, LOOSE).is_ok_and(|v| r.test(&v)))
     };
     let tags = &pack["dist-tags"];
-    let mut request = wanted.to_string();
+    let target_error = || {
+        let suffix = o
+            .before
+            .map(|t| format!(" with a date before {t}"))
+            .unwrap_or_default();
+        error(
+            "ETARGET",
+            format!("No matching version found for {label}@{wanted}{suffix}."),
+        )
+    };
+    let mut request = std::borrow::Cow::Borrowed(wanted);
     let mut exact = None;
     match spec.kind {
         Kind::Tag if !wanted.is_empty() => {
-            if let Some(v) = tags[wanted].as_str() {
-                if before(v) {
-                    exact = Some(v.to_owned());
-                } else {
-                    request = format!("<={v}");
-                }
+            let Some(v) = tags[wanted].as_str() else {
+                return Err(target_error());
+            };
+            if before(v) {
+                exact = Some(v.to_owned());
             } else {
-                exact = Some(String::new());
+                request = format!("<={v}").into();
             }
         }
         Kind::Version if !wanted.is_empty() => {
@@ -212,10 +227,10 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         }
     }
     let selected = if let Some(v) = exact {
-        versions
-            .get(&v)
-            .or_else(|| staged.get(&v))
-            .or_else(|| restricted.get(&v))
+        [versions, staged, restricted]
+            .into_iter()
+            .filter_map(|map| map.get(&v))
+            .find(|entry| entry.is_object())
             .filter(|_| before(&v))
             .map(|entry| (v, entry))
     } else {
@@ -229,7 +244,9 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             && (request == "*" || matches(v))
             && !restricted.contains_key(v)
             && !avoided(v)
+            && !v.is_empty()
             && let Some(m) = versions.get(v)
+            && m.is_object()
             && before(v)
             && engine_ok(m, o)
             && !deprecated(m)
@@ -237,44 +254,43 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         {
             return Ok((v.to_string(), m.clone()));
         }
-        let mut entries: Vec<_> = versions
+        let mut entries = versions
             .iter()
             .chain(staged)
             .chain(restricted)
             .filter(|(v, _)| before(v))
-            .collect();
-        if entries.is_empty() {
+            .peekable();
+        if entries.peek().is_none() {
             return Err(error(
                 "ENOVERSIONS",
                 format!("No versions available for {label}"),
             ));
         }
-        entries.retain(|(v, _)| matches(v));
-        entries.sort_by_cached_key(|(v, m)| {
-            let engine = engine_ok(m, o);
-            let fresh = !deprecated(m);
-            std::cmp::Reverse((
-                !avoided(v),
-                !restricted.contains_key(*v),
-                !staged.contains_key(*v),
-                fresh && engine,
-                engine,
-                fresh,
-                SemVer::parse_with(v, LOOSE).ok(),
-            ))
-        });
-        entries.into_iter().next().map(|(v, m)| (v.clone(), m))
+        // npm's stable descending sort takes the first best entry. Select
+        // it directly, keeping the original listing key even across ties.
+        entries
+            .filter_map(|(key, manifest)| {
+                let version = SemVer::parse_with(key, LOOSE).ok()?;
+                if !manifest.is_object() || !range.as_ref()?.test(&version) {
+                    return None;
+                }
+                let engine = engine_ok(manifest, o);
+                let fresh = !deprecated(manifest);
+                let rank = (
+                    !avoid.as_ref().is_some_and(|r| r.test(&version)),
+                    !restricted.contains_key(key),
+                    !staged.contains_key(key),
+                    fresh && engine,
+                    engine,
+                    fresh,
+                    version,
+                );
+                Some((rank, key, manifest))
+            })
+            .min_by(|a, b| b.0.cmp(&a.0))
+            .map(|(_, key, manifest)| (key.clone(), manifest))
     };
-    let suffix = o
-        .before
-        .map(|t| format!(" with a date before {t}"))
-        .unwrap_or_default();
-    let (listing, manifest) = selected.ok_or_else(|| {
-        error(
-            "ETARGET",
-            format!("No matching version found for {label}@{wanted}{suffix}."),
-        )
-    })?;
+    let (listing, manifest) = selected.ok_or_else(target_error)?;
     let mut result = manifest.clone();
     if let Some(v) = result["version"].as_str()
         && avoided(v)

@@ -1,5 +1,5 @@
 //! Offline CLI projections of npm/cli workspaces/arborist/lib/diff.js.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
 fn preview(root: &Path, command: &str) -> Value {
@@ -131,9 +131,9 @@ fn scoped_change_and_stray_file_match_the_complete_json_summary() {
     let root = tmp.path();
     let project = json!({"name":"app","version":"1.0.0","dependencies":{"@scope/tool":"2.0.0"}});
     let lock = json!({"name":"app","version":"1.0.0","lockfileVersion":3,
-        "requires":true,"packages":{"":project,"node_modules/@scope/tool":{
-            "version":"2.0.0","resolved":"https://registry.npmjs.org/@scope/tool/-/tool-2.0.0.tgz"
-        }}});
+    "requires":true,"packages":{"":project,"node_modules/@scope/tool":{
+        "version":"2.0.0","resolved":"https://registry.npmjs.org/@scope/tool/-/tool-2.0.0.tgz"
+    }}});
     let dep = root.join("node_modules/@scope/tool");
     let stray = root.join("node_modules/stray");
     fs::create_dir_all(&dep).unwrap();
@@ -151,7 +151,10 @@ fn scoped_change_and_stray_file_match_the_complete_json_summary() {
         let normalize = |entry: &mut Value, expected: &Path| {
             let path = Path::new(entry["path"].as_str().unwrap());
             assert!(path.is_absolute());
-            assert_eq!(path.canonicalize().unwrap(), expected.canonicalize().unwrap());
+            assert_eq!(
+                path.canonicalize().unwrap(),
+                expected.canonicalize().unwrap()
+            );
             entry["path"] = json!(expected);
         };
         normalize(&mut summary["change"][0]["from"], &dep);

@@ -60,3 +60,23 @@ reallocations. These process-wide counts cover only the single-threaded
 batch and exclude warm-up and output. They do not measure RSS, retained
 memory, or allocator overhead. Compiler optimizations may elide allocations.
 For comparisons use an idle machine, identical build flags and no NODE_DEBUG.
+
+## First release measurement
+
+[Run 52175645108](https://github.com/mkusaka/modpkg/actions/runs/52175645108)
+on bf6de14 measured the constructor and predicate in the same binary.
+Medians below are nanoseconds per check over eight rounds. Allocations
+are per 65,536 checks in a separate process (two rounds). Both runners
+reported identical allocation counts and match totals for each input.
+
+| Input | Linux constructor / predicate | Windows constructor / predicate | Allocations constructor / predicate |
+| --- | ---: | ---: | ---: |
+| Caret | 110.66 / 65.34 | 188.25 / 81.12 | 131072 / 0 |
+| Comparators | 114.00 / 74.23 | 193.55 / 94.73 | 131072 / 0 |
+| Rotating | 186.50 / 125.40 | 284.34 / 174.92 | 196608 / 65536 |
+| Prerelease | 154.32 / 106.22 | 293.66 / 189.41 | 245760 / 114688 |
+| Union | 288.92 / 284.56 | 467.00 / 458.23 | 262144 / 262144 |
+
+Union evaluation still delegated to Range construction in this run.
+Use it as a baseline for the subsequent streaming predicate. Time
+differences across hosts are not a measure of OS overhead.

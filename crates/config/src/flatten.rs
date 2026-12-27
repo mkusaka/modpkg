@@ -44,26 +44,33 @@ fn unique(values: &mut Vec<&str>) {
     let mut seen = std::collections::BTreeSet::new();
     values.retain(|&v| seen.insert(v));
 }
+// npm buildOmitList: --only=prod takes precedence over --no-production,
+// then an explicit inclusion overrides all requests to omit dev dependencies.
+fn dev_omission(
+    only: Option<&str>,
+    also: Option<&str>,
+    production: Option<bool>,
+    dev: Option<bool>,
+) -> Option<bool> {
+    if dev == Some(true) || also.is_some_and(|s| s.starts_with("dev")) {
+        Some(false)
+    } else if matches!(only, Some("prod" | "production")) {
+        Some(true)
+    } else {
+        production
+    }
+}
+
 fn build_omit(obj: &mut Options, flat: &mut Options) {
     let mut omit = obj.get("omit").map(list).unwrap_or_default();
     let mut include = obj.get("include").map(list).unwrap_or_default();
     let flag = |key: &str| obj.get(key).and_then(Value::as_bool);
-    if matches!(
-        obj.get("only").and_then(Value::as_str),
-        Some("prod" | "production")
-    ) || flag("production") == Some(true)
-    {
-        omit.push("dev");
-    } else if flag("production") == Some(false) {
-        include.push("dev")
-    }
-    if flag("dev") == Some(true)
-        || obj
-            .get("also")
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.starts_with("dev"))
-    {
-        include.push("dev")
+    let only = obj.get("only").and_then(Value::as_str);
+    let also = obj.get("also").and_then(Value::as_str);
+    match dev_omission(only, also, flag("production"), flag("dev")) {
+        Some(true) => omit.push("dev"),
+        Some(false) => include.push("dev"),
+        None => {}
     }
     match flag("optional") {
         Some(false) => omit.push("optional"),
@@ -139,6 +146,36 @@ fn flatten_at(obj: &mut Options, flat: &mut Options, now: i64) {
 }
 
 impl crate::Config {
+    /// Query merged install flags without flattening unrelated registry settings.
+    pub fn dependency_omitted(&self, kind: &str) -> bool {
+        let contains = |key: &str| {
+            self.get_all(key)
+                .iter()
+                .flat_map(|s| s.split(','))
+                .any(|item| item.trim() == kind)
+        };
+        if contains("include") {
+            return false;
+        }
+        let flag = |key: &str| self.get(key).and_then(|s| s.parse::<bool>().ok());
+        let legacy = match kind {
+            "dev" => dev_omission(
+                self.get("only"),
+                self.get("also"),
+                flag("production"),
+                flag("dev"),
+            ),
+            "optional" => flag("optional").map(|enabled| !enabled),
+            _ => None,
+        };
+        legacy.unwrap_or_else(|| {
+            contains("omit")
+                || (kind == "dev"
+                    && self.get_all("omit").is_empty()
+                    && std::env::var("NODE_ENV").is_ok_and(|s| s == "production"))
+        })
+    }
+
     /// Compile the highest priority repeated flag or npmrc list into unique
     /// patterns. Preserve first appearance, including scoped names and globs.
     pub fn min_release_age_exclude(&self) -> Vec<&str> {

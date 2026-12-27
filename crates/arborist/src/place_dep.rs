@@ -144,7 +144,8 @@ impl Tree {
                 // Test peer targets before applying the depth limit. A peer
                 // provider must live alongside its consumer, never inside it.
                 if strategy == InstallStrategy::Nested
-                    || strategy == InstallStrategy::Shallow && !parent.contains("/node_modules/")
+                    || strategy == InstallStrategy::Shallow
+                        && self.placement_parent(target).is_empty()
                 {
                     break;
                 }
@@ -152,9 +153,7 @@ impl Tree {
             if parent.is_empty() {
                 break;
             }
-            parent = parent
-                .rsplit_once("/node_modules/")
-                .map_or("", |(loc, _)| loc);
+            parent = self.placement_parent(target);
         }
         let (location, action) = best.ok_or_else(|| {
             Error::new(

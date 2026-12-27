@@ -59,6 +59,54 @@ fn link_resolved(location: &str, target: &str) -> String {
     )
 }
 
+// Both commands accept npm's dependency selectors. Only ls filters root
+// edges. Explain always reports why a package is present on disk.
+pub(super) fn dependency_option(
+    arg: &str,
+    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+    cli: &mut BTreeMap<String, String>,
+) -> Result<bool, String> {
+    let Some(flag) = arg.strip_prefix("--") else {
+        return Ok(false);
+    };
+    let (key, inline) = flag
+        .split_once('=')
+        .map_or((flag, None), |(k, v)| (k, Some(v)));
+    if matches!(key, "omit" | "include" | "only" | "also") {
+        let value = inline
+            .or_else(|| iter.next().map(String::as_str))
+            .ok_or("EUSAGE: expected dependency type")?;
+        if matches!(key, "only" | "also") {
+            cli.insert(key.into(), value.into());
+        } else {
+            if !matches!(value, "dev" | "peer" | "optional" | "prod") {
+                return Err("EUSAGE: unsupported dependency type".into());
+            }
+            let list = cli.entry(key.into()).or_default();
+            if !list.is_empty() {
+                list.push(',');
+            }
+            list.push_str(value);
+        }
+        return Ok(true);
+    }
+    let name = key.strip_prefix("no-").unwrap_or(key);
+    if !matches!(name, "production" | "optional" | "dev") {
+        return Ok(false);
+    }
+    let value = inline.or_else(|| {
+        iter.next_if(|s| matches!(s.as_str(), "true" | "false"))
+            .map(String::as_str)
+    });
+    let enabled = match value {
+        None | Some("true") => true,
+        Some("false") => false,
+        _ => return Err(format!("EUSAGE: invalid boolean for --{key}")),
+    };
+    cli.insert(name.into(), (enabled != key.starts_with("no-")).to_string());
+    Ok(true)
+}
+
 fn parse_depth(value: &str) -> Result<usize, String> {
     value.parse().map_err(|_| "EUSAGE: invalid depth".into())
 }
@@ -94,8 +142,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
     let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let args = &selection.args;
-    let mut omit = HashSet::new();
-    let mut include_types = HashSet::new();
+    let mut cli = BTreeMap::new();
     let mut display = Display::default();
     let mut global = false;
     let mut global_prefix = None;
@@ -106,8 +153,11 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
     let mut strategy = None;
     let mut depth = None;
     let mut filters = Vec::new();
-    let mut iter = args.iter();
+    let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
+        if dependency_option(arg, &mut iter, &mut cli)? {
+            continue;
+        }
         match arg.as_str() {
             "--long" | "-l" => long = true,
             "--parseable" | "-p" => parseable = true,
@@ -120,26 +170,6 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
             "--color" | "--color=always" | "--color=true" => display.color = true,
             "--no-color" | "--color=false" => display.color = false,
             "--link" => link_only = true,
-            "--production" => {
-                omit.insert("dev");
-            }
-            "--omit" | "--include" => {
-                let value = iter
-                    .next()
-                    .ok_or("EUSAGE: expected dependency type")?
-                    .as_str();
-                if arg == "--omit" {
-                    omit.insert(value);
-                } else {
-                    include_types.insert(value);
-                }
-            }
-            s if s.starts_with("--omit=") => {
-                omit.insert(&s[7..]);
-            }
-            s if s.starts_with("--include=") => {
-                include_types.insert(&s[10..]);
-            }
             "--package-lock-only" => lock_only = true,
             "--install-strategy" => {
                 strategy = Some(
@@ -162,19 +192,16 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
     } else {
         0
     });
-    omit.retain(|key| !include_types.contains(key));
-    if omit
-        .iter()
-        .any(|key| !matches!(*key, "dev" | "peer" | "optional" | "prod"))
-    {
-        return Err("EUSAGE: unsupported omit value".into());
-    }
     display.long = long;
     let mut cwd = selection
         .workspace_prefix
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
-    let config = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
+    let config = modpkg_config::Config::load_with_cli(&cwd, &cli).map_err(|e| e.to_string())?;
+    let omit = ["dev", "optional", "peer", "prod"]
+        .into_iter()
+        .filter(|kind| config.dependency_omitted(kind))
+        .collect::<HashSet<_>>();
     if global {
         let prefix = global_prefix
             .or_else(|| config.get("prefix"))

@@ -134,3 +134,20 @@ fn usage_modes() {
     assert_eq!(long, invoke(&["--long"], true));
     assert_eq!(long, invoke(&["help", "--long"], true));
 }
+
+#[test]
+fn usage_shorthands_select_the_command_reference() {
+    let expected = invoke(&["ls", "--usage"], true);
+    assert!(expected.contains("List installed packages"));
+    for flag in ["-h", "-H", "-?"] {
+        assert_eq!(invoke(&["ls", flag], true), expected);
+        assert_eq!(invoke(&[flag, "list"], true), expected);
+    }
+    let native = invoke(&["help", "ls"], true);
+    assert_eq!(invoke(&["ls", "--help=true"], true), native);
+    for command in ["trust", "stage"] {
+        let usage = invoke(&[command, "list", "--usage"], true);
+        assert_eq!(invoke(&["-H", command, "list"], true), usage);
+        assert_eq!(invoke(&[command, "list", "-?"], true), usage);
+    }
+}

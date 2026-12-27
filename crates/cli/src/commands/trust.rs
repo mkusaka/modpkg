@@ -78,7 +78,9 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
     let mut help = None;
     rest.retain(|arg| {
         match arg.as_str() {
-            "--usage" | "--usage=true" | "--help" | "-h" => help = Some(true),
+            "--usage" | "--usage=true" | "--help" | "--help=true" | "-h" | "-H" | "-?" => {
+                help = Some(true)
+            }
             "--no-usage" | "--usage=false" => help = Some(false),
             _ => return true,
         }

@@ -47,7 +47,11 @@ impl Diagnostics {
         timers: &mut Timers,
     ) -> Result<(), String> {
         self.arborist = None;
-        self.timing = false;
+        // Diagnostics are configured before command-specific npmrc loading.
+        // A child npm process can inherit timing; CLI flags still win.
+        self.timing = std::env::var("npm_config_timing")
+            .or_else(|_| std::env::var("NPM_CONFIG_TIMING"))
+            .is_ok_and(|value| value.trim() == "true");
         let mut directory = None;
         let mut cache = None;
         let mut dirs = Vec::new();
@@ -116,7 +120,11 @@ impl Diagnostics {
         }
         if self.timing && directory.is_none() {
             let cache = cache
-                .or_else(|| std::env::var_os("npm_config_cache").map(PathBuf::from))
+                .or_else(|| {
+                    std::env::var_os("npm_config_cache")
+                        .or_else(|| std::env::var_os("NPM_CONFIG_CACHE"))
+                        .map(PathBuf::from)
+                })
                 .or_else(|| {
                     if cfg!(windows) {
                         std::env::var_os("LOCALAPPDATA").map(|s| PathBuf::from(s).join("npm-cache"))

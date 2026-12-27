@@ -22,8 +22,12 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let mut args = Vec::new();
     let mut strategy = None;
     let mut color = None;
-    let mut iter = selection.args.iter();
+    let mut cli = std::collections::BTreeMap::new();
+    let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
+        if super::ls::dependency_option(arg, &mut iter, &mut cli)? {
+            continue;
+        }
         match arg.as_str() {
             "--" => {
                 args.extend(iter.map(String::as_str));
@@ -64,7 +68,7 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let mut tree = Arborist::new(&root)
         .load_actual()
         .map_err(|e| e.to_string())?;
-    let config = modpkg_config::Config::load(&root).map_err(|e| e.to_string())?;
+    let config = modpkg_config::Config::load_with_cli(&root, &cli).map_err(|e| e.to_string())?;
     if strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;

@@ -45,15 +45,25 @@ unsafe impl GlobalAlloc for Counting {
 
 fn main() {
     predicate::compare(2, |sample, batch| {
-        let before = (ALLOCS.load(Relaxed), REALLOCS.load(Relaxed), BYTES.load(Relaxed));
+        let before = (
+            ALLOCS.load(Relaxed),
+            REALLOCS.load(Relaxed),
+            BYTES.load(Relaxed),
+        );
         let matches = batch();
         let allocations = ALLOCS.load(Relaxed).wrapping_sub(before.0);
         let reallocations = REALLOCS.load(Relaxed).wrapping_sub(before.1);
         let bytes = BYTES.load(Relaxed).wrapping_sub(before.2);
         println!(
             r#"{{"case":"{}","method":"{}","round":{},"checks":{},"matches":{},"allocations":{},"reallocations":{},"requested_bytes":{}}}"#,
-            sample.case, sample.method, sample.round, sample.checks, matches, allocations,
-            reallocations, bytes
+            sample.case,
+            sample.method,
+            sample.round,
+            sample.checks,
+            matches,
+            allocations,
+            reallocations,
+            bytes
         );
         matches
     });

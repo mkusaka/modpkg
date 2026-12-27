@@ -236,3 +236,118 @@ fn package_bins() {
         );
     }
 }
+
+// Additional cases checked against npm/npm-pick-manifest 32e5062c, lib/index.js.
+// pacote converts min-release-age to an inclusive millisecond cutoff.
+#[test]
+fn explicit_tags_bound_the_date_fallback_but_implicit_tags_do_not() {
+    let mut p = versions(&["1.0.0", "1.1.0", "1.2.0", "2.0.0"]);
+    p["name"] = "fixture".into();
+    p["dist-tags"] = json!({"latest":"2.0.0","stable":"1.2.0","missing":"1.3.0"});
+    p["time"] = json!({
+        "1.0.0": "2026-02-28",
+        "1.1.0": "2026-03-01T01:00:00+01:00",
+        "1.2.0": "2026-03-01T00:00:00.001Z",
+        "2.0.0": "2026-02-27"
+    });
+    let cutoff = timestamp("2026-03-02").unwrap() - 86_400_000;
+    for default in ["latest", "stable"] {
+        let o = Options {
+            before: Some(cutoff),
+            default_tag: default.into(),
+            ..Default::default()
+        };
+        assert_eq!(version(&p, "", &o), "2.0.0");
+        assert_eq!(version(&p, "*", &o), "2.0.0");
+        assert_eq!(version(&p, "stable", &o), "1.1.0");
+        assert_eq!(version(&p, "^1", &o), "1.1.0");
+        for w in ["1.2.0", "missing", "absent"] {
+            assert_eq!(pick_manifest(&p, w, &o).unwrap_err().code, "ETARGET");
+        }
+    }
+    let mut opts = Options {
+        before: Some(cutoff + 1),
+        ..Default::default()
+    };
+    assert_eq!(version(&p, "stable", &opts), "1.2.0");
+    opts.before = Some(cutoff - 1);
+    assert_eq!(version(&p, "stable", &opts), "1.0.0");
+}
+
+#[test]
+fn absent_and_malformed_release_times_have_distinct_outcomes() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    p["time"] = json!({"1.1.0":"not-a-date"});
+    for before in [None, timestamp("2026-03-01")] {
+        let o = Options {
+            before,
+            ..Default::default()
+        };
+        for w in ["*", "latest", "^1"] {
+            assert_eq!(version(&p, w, &o), "1.0.0");
+        }
+        assert_eq!(pick_manifest(&p, "1.1.0", &o).unwrap_err().code, "ETARGET");
+        for date in [json!(""), Value::Null] {
+            let mut unknown = p.clone();
+            unknown["time"]["1.1.0"] = date;
+            assert_eq!(version(&unknown, "latest", &o), "1.1.0");
+        }
+    }
+    p["time"]["1.0.0"] = "Sun, 01 Mar 2026 00:00:00 GMT".into();
+    let opts = Options {
+        before: timestamp("2026-03-01"),
+        ..Default::default()
+    };
+    assert_eq!(version(&p, "*", &opts), "1.0.0");
+    p["time"]["1.0.0"] = "invalid".into();
+    let err = pick_manifest(&p, "*", &Options::default()).unwrap_err();
+    assert_eq!(err.code, "ENOVERSIONS");
+}
+
+#[test]
+fn absent_tag_and_null_manifest_cannot_create_a_successful_pick() {
+    let mut p = versions(&["1.0.0"]);
+    p["versions"][""] = json!({"version":"9.9.9"});
+    let d = Options::default();
+    assert_eq!(pick_manifest(&p, "absent", &d).unwrap_err().code, "ETARGET");
+    p["dist-tags"] = json!({"latest":"1.0.0"});
+    p["versions"]["1.0.0"] = Value::Null;
+    for w in ["*", "latest", "1.0.0"] {
+        assert_eq!(pick_manifest(&p, w, &d).unwrap_err().code, "ETARGET");
+    }
+}
+
+#[test]
+fn ranking_is_stable_for_build_metadata_and_preserves_preference_order() {
+    for keys in [["1.0.0+z", "1.0.0+a"], ["1.0.0+a", "1.0.0+z"]] {
+        let p = versions(&keys);
+        let (key, result) =
+            modpkg_npm_pick_manifest::pick_manifest_with_key(&p, "*", &Options::default()).unwrap();
+        assert_eq!(key, keys[0]);
+        assert_eq!(result["version"], keys[0]);
+    }
+    let mut p = versions(&["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"]);
+    p["versions"]["1.1.0"]["deprecated"] = "old".into();
+    p["versions"]["1.2.0"]["engines"] = json!({"node":">24"});
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    p["stagedVersions"] = versions(&["1.5.0"]);
+    p["policyRestrictions"] = versions(&["1.6.0"]);
+    let opts = Options {
+        include_staged: true,
+        avoid: Some(">=1.3.0".into()),
+        node_version: Some("20.0.0".into()),
+        ..Default::default()
+    };
+    for (wanted, expected, avoided) in [
+        ("*", "1.0.0", false),
+        (">=1.1.0", "1.1.0", false),
+        (">=1.2.0", "1.2.0", false),
+        (">=1.4.0", "1.4.0", true),
+        (">=1.5.0", "1.5.0", true),
+    ] {
+        let result = pick_manifest(&p, wanted, &opts).unwrap();
+        assert_eq!(result["version"], expected);
+        assert_eq!(result["_shouldAvoid"] == true, avoided);
+    }
+}

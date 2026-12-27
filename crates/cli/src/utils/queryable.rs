@@ -42,6 +42,22 @@ fn property_index(key: &str) -> Option<usize> {
     key.parse().ok()
 }
 
+// Queryable's setter applies Number(key) before editing an array. A
+// getter uses the original spelling for lookup, even for numeric keys.
+fn numeric_key(key: &str) -> Option<f64> {
+    let key = key.trim();
+    if let Some(hex) = key.strip_prefix("0x").or_else(|| key.strip_prefix("0X")) {
+        return u32::from_str_radix(hex, 16).ok().map(f64::from);
+    }
+    if let Some(oct) = key.strip_prefix("0o").or_else(|| key.strip_prefix("0O")) {
+        return u32::from_str_radix(oct, 8).ok().map(f64::from);
+    }
+    if let Some(bin) = key.strip_prefix("0b").or_else(|| key.strip_prefix("0B")) {
+        return u32::from_str_radix(bin, 2).ok().map(f64::from);
+    }
+    key.parse().ok()
+}
+
 fn string_property(value: &str, key: &str) -> Option<Value> {
     if key == "length" {
         return Some(value.encode_utf16().count().into());
@@ -81,7 +97,7 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
             let next = if let Some(items) = cur.as_array() {
                 // Number(k) classifies the query, but JS property lookup
                 // still uses k verbatim. "01" is not the index "1".
-                if k.parse::<f64>().is_ok_and(|n| n.fract() == 0.0) {
+                if numeric_key(k).is_some_and(|n| n.fract() == 0.0) {
                     property_index(k).and_then(|index| items.get(index))
                 } else {
                     for (idx, item) in items.iter().enumerate() {
@@ -132,7 +148,9 @@ pub fn setter(
     let mut sparse_budget = 100_000usize;
     for (position, k) in keys.iter().copied().enumerate() {
         let last = position + 1 == keys.len();
-        let index = k.parse::<usize>().ok();
+        let index = numeric_key(k)
+            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= usize::MAX as f64)
+            .map(|n| n as usize);
         let array_key = index.is_some() || k.is_empty();
         if position > 0 && current.as_object().is_some_and(Map::is_empty) && array_key {
             *current = Value::Array(Vec::new());

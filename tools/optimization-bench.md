@@ -270,3 +270,22 @@ tree. The commit, when present, identifies the reporting workflow.
 `--trace` adds separate native-only passes for the candidate and baseline,
 including their serial modes. Both binaries must support
 `--maxsockets=1` and three cold requests for the trace fixture.
+
+## Release I/O observations
+
+[Run 52175645108](https://github.com/mkusaka/modpkg/actions/runs/52175645108)
+on bf6de14 used a loopback registry, 12 package entries and three distinct
+archives. Medians in milliseconds across three runs per condition include
+process startup. These small fixtures do not predict real project latency.
+
+| Runner | Cache | npm 12.2.3 | mod serial | mod |
+| --- | --- | ---: | ---: | ---: |
+| Linux x64 | Cold | 232.18 | 7.94 | 5.98 |
+| Linux x64 | Offline | 194.24 | 5.80 | 4.18 |
+| Windows x64 | Cold | 801.19 | 52.38 | 42.62 |
+| Windows x64 | Offline | 804.95 | 43.96 | 33.90 |
+
+The Linux trace counted 658 cold and 606 offline pathname syscalls by
+default, versus 634 and 598 in serial mode. Concurrent execution saved
+elapsed time here despite extra filesystem work. Both native modes made
+three cold requests, npm made twelve, and all offline trials made zero.

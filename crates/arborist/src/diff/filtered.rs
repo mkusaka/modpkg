@@ -117,7 +117,10 @@ impl FilteredDiff {
         location: &str,
         dir: &Path,
     ) -> Result<bool, Error> {
-        match (actual.inventory.get(location), ideal.inventory.get(location)) {
+        match (
+            actual.inventory.get(location),
+            ideal.inventory.get(location),
+        ) {
             (Some(a), Some(b)) => changed(actual, ideal, a, b, dir),
             _ => Ok(false),
         }

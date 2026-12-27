@@ -78,6 +78,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
                     | "prefer-dedupe"
                     | "prefer-offline"
                     | "prefer-online"
+                    | "dev"
                     | "production"
                     | "optional"
                     | "fund"
@@ -125,6 +126,8 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
             | "--allow-directory"
             | "--allow-file"
             | "--allow-scripts"
+            | "--only"
+            | "--also"
             | "--omit"
             | "--include"
             | "--cache"
@@ -581,7 +584,7 @@ pub(super) fn reify_selected(
         });
     }
     let (mut tree, unchanged) = match (ideal, dry) {
-        (Some(t), true) => arb.validate_ideal(&t, options).map(|_| (t, false)),
+        (Some(t), true) => arb.preview_ideal(&t, options).map(|_| (t, false)),
         (None, true) => arb.preview_frozen_tree(options).map(|t| (t, false)),
         (tree, false) => {
             let limit = cfg
@@ -880,25 +883,6 @@ pub fn options(
     cfg: &modpkg_config::Config,
     run_root_scripts: bool,
 ) -> modpkg_arborist::ReifyOptions<'_> {
-    let contains = |key: &str, kind: &str| {
-        cfg.get_all(key)
-            .iter()
-            .flat_map(|s| s.split(','))
-            .any(|k| k.trim() == kind)
-    };
-    let production = std::env::var("NODE_ENV").is_ok_and(|s| s == "production");
-    let omit = |kind: &str| {
-        let legacy = match kind {
-            "dev" => cfg.get("production").map(|v| v == "true"),
-            "optional" => cfg.get("optional").map(|v| v == "false"),
-            _ => None,
-        };
-        !contains("include", kind)
-            && legacy.unwrap_or_else(|| {
-                contains("omit", kind)
-                    || (kind == "dev" && production && cfg.get_all("omit").is_empty())
-            })
-    };
     let host = modpkg_npm_install_checks::Environment::current();
     let os = cfg.get("os").unwrap_or(host.os);
     modpkg_arborist::ReifyOptions {
@@ -920,9 +904,9 @@ pub fn options(
         }),
         strict_allow_scripts: cfg.get("strict-allow-scripts") == Some("true"),
         omit: modpkg_arborist::Flags {
-            dev: omit("dev"),
-            peer: omit("peer"),
-            optional: omit("optional"),
+            dev: cfg.dependency_omitted("dev"),
+            peer: cfg.dependency_omitted("peer"),
+            optional: cfg.dependency_omitted("optional"),
             ..Default::default()
         },
         ignore_scripts: cfg.get("ignore-scripts") == Some("true"),

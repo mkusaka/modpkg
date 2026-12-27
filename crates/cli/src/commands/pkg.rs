@@ -24,10 +24,10 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
     let mut force = config.get("force") == Some("true");
     selection.args.retain(|arg| {
         match arg.as_str() {
-            "--json=true" => json = true,
-            "--json=false" | "--no-json" => json = false,
-            "--force=true" | "-f" | "--force" => force = true,
-            "--force=false" | "--no-force" => force = false,
+            "--json=true" | "--no-json=false" => json = true,
+            "--json=false" | "--no-json" | "--no-json=true" => json = false,
+            "--force=true" | "-f" | "--force" | "--no-force=false" => force = true,
+            "--force=false" | "--no-force" | "--no-force=true" => force = false,
             "--global=false" | "--no-global" => (),
             _ => return true,
         }
@@ -185,6 +185,23 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
     Ok(())
 }
 
+// JSON.parse and JSON.stringify share one Number type. Restrict the
+// conversion to exact integers in the new value, leaving existing fields
+// and large integer literals untouched.
+fn normalize_numbers(value: &mut Value) {
+    match value {
+        Value::Object(map) => map.values_mut().for_each(normalize_numbers),
+        Value::Array(items) => items.iter_mut().for_each(normalize_numbers),
+        Value::Number(number) if number.is_f64() => {
+            let n = number.as_f64().unwrap();
+            if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+                *value = Value::from(n as i64);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn set(args: &[String], json: bool) -> Result<(), String> {
     let Options {
         selection,
@@ -205,7 +222,9 @@ pub fn set(args: &[String], json: bool) -> Result<(), String> {
                 })
                 .ok_or(usage)?;
             let value = if json {
-                serde_json::from_str(raw).map_err(|e| format!("EJSONPARSE: {e}"))?
+                let mut v = serde_json::from_str(raw).map_err(|e| format!("EJSONPARSE: {e}"))?;
+                normalize_numbers(&mut v);
+                v
             } else {
                 Value::String(raw.into())
             };

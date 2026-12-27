@@ -279,10 +279,14 @@ fn normalize(path: &Path) -> PathBuf {
 
 /// Convert an absolute path to a path relative to a normalized base.
 pub fn relative(base: &Path, path: &Path) -> PathBuf {
+    relative_path(base, path, false)
+}
+
+fn relative_path(base: &Path, path: &Path, fold_case: bool) -> PathBuf {
     let common = base
         .components()
         .zip(path.components())
-        .take_while(|(a, b)| a == b)
+        .take_while(|(a, b)| a == b || fold_case && a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
         .count();
     let mut rel = PathBuf::new();
     for _ in base.components().skip(common) {
@@ -290,6 +294,35 @@ pub fn relative(base: &Path, path: &Path) -> PathBuf {
     }
     rel.extend(path.components().skip(common));
     rel
+}
+
+// Preserve the home shorthand in the saved spec. Like URL resolution,
+// collapse dot segments within it and keep a final directory slash.
+// A parent outside the home subtree must not be silently re-rooted.
+fn home_save(path: &Path, source: &str) -> PathBuf {
+    if !source
+        .split(std::path::is_separator)
+        .any(|part| matches!(part, "." | ".."))
+    {
+        return path.to_owned();
+    }
+    let mut save = PathBuf::from("~");
+    for component in path.components().skip(1) {
+        match component {
+            Component::ParentDir if save == Path::new("~") => return path.to_owned(),
+            Component::ParentDir => {
+                save.pop();
+            }
+            Component::CurDir => {}
+            part => save.push(part),
+        }
+    }
+    if source.ends_with(std::path::is_separator)
+        || matches!(source.rsplit(std::path::is_separator).next(), Some("." | ".."))
+    {
+        save.push("");
+    }
+    save
 }
 
 fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
@@ -314,6 +347,17 @@ fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
     } else {
         source
     };
+    // npm's file://folder/subdir compatibility form is local. Passing
+    // two leading slashes directly to Windows would create a UNC path.
+    #[cfg(windows)]
+    let source = if res.raw_spec.starts_with("file://")
+        && source.starts_with("//")
+        && !source.starts_with("///")
+    {
+        &source[1..]
+    } else {
+        source
+    };
     // The URL form file:////host/share retains the UNC authority after
     // removing the two URL separators. Windows paths need native slashes.
     #[cfg(windows)]
@@ -327,13 +371,14 @@ fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
     let (fetch, save) = if let Ok(tail) = path.strip_prefix("~") {
         let home =
             std::env::home_dir().ok_or_else(|| error("EINVALIDFILE", "Missing home directory"))?;
-        (normalize(&home.join(tail)), path.to_owned())
+        (normalize(&home.join(tail)), home_save(path, source))
     } else {
         let resolved = normalize(&base.join(path));
         let save = if path.has_root() {
             resolved.clone()
         } else {
-            relative(&base, &resolved)
+            // path.win32.relative compares path components without case.
+            relative_path(&base, &resolved, cfg!(windows))
         };
         (resolved, save)
     };

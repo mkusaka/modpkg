@@ -47,7 +47,11 @@ pub(crate) fn start(name: &'static str) -> Option<Span> {
 /// Delay formatting node paths until there is an active listener.
 pub(crate) fn start_node(phase: &'static str, location: &str) -> Option<Span> {
     let mut span = start(phase)?;
-    let label = if location.is_empty() { "#root" } else { location };
+    let label = if location.is_empty() {
+        "#root"
+    } else {
+        location
+    };
     span.name = Cow::Owned(format!("{phase}:{label}"));
     Some(span)
 }

@@ -236,6 +236,8 @@ fn takes_value(arg: &str) -> bool {
                 | "--node-gyp"
                 | "--tag"
                 | "--otp"
+                | "--only"
+                | "--also"
                 | "--omit"
                 | "--include"
                 | "--save-prefix"
@@ -279,9 +281,10 @@ pub fn usage_requested(args: &[String]) -> Option<Usage> {
     let mut it = options.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "-?" | "-H" => requested = Some(Usage::Help),
-            "-h" | "--help" if cmd != "trust" => requested = Some(Usage::Help),
-            "--usage" | "--usage=true" if cmd != "trust" => requested = Some(Usage::Reference),
+            "--help" | "--help=true" if cmd != "trust" => requested = Some(Usage::Help),
+            "-?" | "-H" | "-h" | "--usage" | "--usage=true" if cmd != "trust" => {
+                requested = Some(Usage::Reference)
+            }
             "--no-usage" | "--usage=false" => requested = None,
             flag if flag == "--prefix" || takes_value(flag) => {
                 it.next();
@@ -323,6 +326,18 @@ fn project_boolean(flag: &str) -> bool {
                     | "prefer-online"
                     | "engine-strict"
                     | "install-links"
+                    | "dry-run"
+                    | "prefer-dedupe"
+                    | "strict-npmrc"
+                    | "rebuild-bundle"
+                    | "strict-allow-scripts"
+                    | "allow-unused-patches"
+                    | "ignore-patch-failures"
+                    | "omit-lockfile-registry-resolved"
+                    | "dev"
+                    | "production"
+                    | "optional"
+                    | "long"
                     | "parseable"
                     | "json"
             )
@@ -416,6 +431,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--no-timing"
             | "-?"
             | "-H"
+            | "-h"
             | "--usage"
             | "--no-workspaces"
             | "--dry-run"
@@ -423,7 +439,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--include-workspace-root" => i += 1,
             "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
             | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
-            | "--workspace" | "--omit" | "--include" => i += 2,
+            | "--workspace" | "--omit" | "--include" | "--also" | "--only" => i += 2,
             "--prefix" => {
                 let value = args
                     .get(i + 1)
@@ -452,8 +468,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut family = args.get(i).and_then(|s| deref(s));
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let install = matches!(family, Some("install" | "update" | "uninstall" | "ci"));
+    let pkg = family == Some("pkg");
     if !run
         && !install
+        && !pkg
         && let Some(value) = first_value
     {
         family = None;
@@ -547,7 +565,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 args.drain(range);
             }
         }
-        if run || install {
+        if run || install || pkg {
             project_options(args, run);
         }
         if command == "pkg" {
@@ -682,6 +700,9 @@ mod tests {
         assert!(scan(&["i", "--workspace", "app", "-?"]));
         assert!(!scan(&["i", "--workspace", "--help"]));
         assert!(!scan(&["x", "tool", "--help"]));
+        assert!(!scan(&["x", "tool", "-?"]));
+        assert!(!scan(&["i", "-w", "-H"]));
+        assert!(!scan(&["run", "build", "--", "-h"]));
         assert!(!scan(&["x", "--call", "--help"]));
         assert!(!scan(&["rum", "test", "--", "-C", "child", "-h"]));
         assert!(!scan(&["trust", "github", "--usage"]));

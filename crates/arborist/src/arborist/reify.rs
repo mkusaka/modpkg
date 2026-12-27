@@ -1058,6 +1058,21 @@ impl Arborist {
     }
 
     pub fn validate_ideal(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
+        self.check_ideal(tree, options, false)
+    }
+
+    /// Read-only install plans may describe registry packages without digests.
+    /// The plan carries no authorization to extract or persist those packages.
+    pub fn preview_ideal(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
+        self.check_ideal(tree, options, true)
+    }
+
+    fn check_ideal(
+        &self,
+        tree: &Tree,
+        options: ReifyOptions,
+        preview: bool,
+    ) -> Result<(), Error> {
         let lock = Shrinkwrap {
             ancient: false,
             header: Default::default(),
@@ -1078,7 +1093,7 @@ impl Arborist {
                 })
                 .collect(),
         };
-        self.validate_lock(&lock, options, &tree.overlays, None, false)?;
+        self.validate_lock(&lock, options, &tree.overlays, None, preview)?;
         self.verify_patches(tree)?;
         self.validate_graph(tree, tree.trust_optional_peers)
     }

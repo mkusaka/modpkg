@@ -122,14 +122,33 @@ impl Range {
         self.set.iter().any(|g| test_group(g, v, self.options))
     }
 
-    // Boolean callers do not need an owned raw string, group vector or
-    // display cache. Keep the full constructor for union simplification.
+    // The predicate only needs one result per group. Parse every branch:
+    // a later invalid range can reject a match, and a wildcard supersedes
+    // explicit prerelease comparisons regardless of its position.
     pub(crate) fn test_spec(spec: &str, v: &SemVer, options: Options) -> bool {
-        if spec.contains("||") {
-            return Self::parse_with(spec, options).is_ok_and(|range| range.test(v));
+        let raw = normalize(spec);
+        if !raw.contains("||") {
+            return parsed_group(&raw, options)
+                .is_ok_and(|group| !group.is_empty() && test_group(&group, v, options));
         }
-        parsed_group(&normalize(spec), options)
-            .is_ok_and(|group| !group.is_empty() && test_group(&group, v, options))
+        let mut wildcard = None;
+        let mut matched = false;
+        for part in raw.split("||") {
+            let Ok(group) = parsed_group(part.trim_matches(whitespace), options) else {
+                return false;
+            };
+            let Some(first) = group.first() else {
+                continue;
+            };
+            if wildcard.is_none() {
+                if first.semver.is_none() {
+                    wildcard = Some(test_group(&group, v, options));
+                } else if !matched && !null_set(first) {
+                    matched = test_group(&group, v, options);
+                }
+            }
+        }
+        wildcard.unwrap_or(matched)
     }
     pub fn try_intersects(&self, other: Option<&Self>) -> Result<bool, Error> {
         Ok(self.intersects(other.ok_or(Error::MissingRange)?))
@@ -489,21 +508,53 @@ mod tests {
     #[test]
     fn predicate_matches_constructed_ranges_in_every_mode() {
         let specs = [
-            "", "*", "^1", "1.2.3+build", "01.02.03", "v1.2.3", "invalid",
-            ">1.1.0 invalid", "1.0 - 2.0", "~> 1.2", ">=1.2.3-rc.1 <2",
-            "\u{feff}>=1.2.0\u{2003}\t \r\n<2\u{a0}", "<0.0.0-0 || ^1",
-            "1 || *", "<0.0.0-0 || <0.0.0-0", "<0.0.0-0.1 || ^2",
+            "",
+            "*",
+            "^1",
+            "1.2.3+build",
+            "01.02.03",
+            "v1.2.3",
+            "invalid",
+            ">1.1.0 invalid",
+            "1.0 - 2.0",
+            "~> 1.2",
+            ">=1.2.3-rc.1 <2",
+            "\u{feff}>=1.2.0\u{2003}\t \r\n<2\u{a0}",
+            "<0.0.0-0 || ^1",
+            "1 || *",
+            "<0.0.0-0 || <0.0.0-0",
+            "<0.0.0-0.1 || ^2",
+            "1 || invalid",
+            "1 || invalid || 2",
+            "invalid || invalid",
+            ">=1.2.3-rc.1 || *",
+            "* || >=1.2.3-rc.1",
+            ">=1.2.3-rc.1 || || invalid",
+            "||",
+            "1 || 2 || 3 || 4 || 5",
         ];
         for loose in [false, true] {
             for include_prerelease in [false, true] {
-                let opts = Options { loose, include_prerelease };
+                let opts = Options {
+                    loose,
+                    include_prerelease,
+                };
                 for spec in specs {
-                    let raw = spec.split(whitespace).filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>().join(" ");
+                    let raw = spec
+                        .split(whitespace)
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     assert_eq!(normalize(spec).as_ref(), raw.as_str());
                     let range = Range::parse_with(spec, opts);
                     for version in [
-                        "invalid", "0.0.0-0", "1.2.3-rc.2", "1.2.3", "1.3.0-beta", "02.0.0", "2.0.1",
+                        "invalid",
+                        "0.0.0-0",
+                        "1.2.3-rc.2",
+                        "1.2.3",
+                        "1.3.0-beta",
+                        "02.0.0",
+                        "2.0.1",
                     ] {
                         let expected = range.as_ref().is_ok_and(|r| {
                             SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v))

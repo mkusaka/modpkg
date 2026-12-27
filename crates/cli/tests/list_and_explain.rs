@@ -442,3 +442,73 @@ fn explain_synthesizes_absent_workspace_links_only_with_linked_strategy() {
     assert_eq!(linked[0]["isWorkspace"], true);
     assert_eq!(linked[0]["linksIn"][0]["location"], "node_modules/api");
 }
+
+#[test]
+fn dependency_selection_filters_ls_root_edges_but_keeps_explanations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    manifest(
+        root,
+        "",
+        json!({
+            "name":"root",
+            "version":"1.0.0",
+            "dependencies":{"prod":"1"},
+            "devDependencies":{"dev":"1"},
+            "optionalDependencies":{"opt":"1"},
+            "peerDependencies":{"peer":"1"}
+        }),
+    );
+    for name in ["dev", "opt", "peer", "prod", "transitive"] {
+        let mut pkg = json!({"name":name,"version":"1.0.0"});
+        if name == "prod" {
+            pkg["optionalDependencies"] = json!({"transitive":"1"});
+        }
+        manifest(root, &format!("node_modules/{name}"), pkg);
+    }
+    let query = |args: &[&str], flags: &[&str], env: &str| -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .args(args)
+            .arg("--json")
+            .args(flags)
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("NODE_ENV", env)
+            .env("npm_config_offline", "true")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {flags:?}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let cases: &[(&[&str], &str)] = &[
+        (&["--production"], "opt peer prod"),
+        (&["--only", "production"], "opt peer prod"),
+        (&["--production", "false"], "dev opt peer prod"),
+        (&["--production", "--dev"], "dev opt peer prod"),
+        (&["--production", "--include=dev"], "dev opt peer prod"),
+        (&["--only=prod", "--also", "dev"], "dev opt peer prod"),
+        (&["--omit", "dev", "--no-production"], "dev opt peer prod"),
+        (&["--no-optional"], "dev peer prod"),
+        (&["--optional=false", "--omit=peer"], "dev prod"),
+        (&["--omit=peer", "--omit=optional"], "dev prod"),
+    ];
+    for &(flags, expected) in cases {
+        let result = query(&["ls", "--all"], flags, "development");
+        let deps = &result["dependencies"];
+        let entries = deps.as_object().unwrap();
+        let mut names: Vec<_> = entries.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names.join(" "), expected, "{flags:?}");
+        assert_eq!(deps["prod"]["dependencies"]["transitive"]["version"], "1.0.0");
+        let reason = query(&["explain", "dev"], flags, "development");
+        assert_eq!(reason[0]["name"], "dev");
+        assert_eq!(reason[0]["dev"], true);
+    }
+    let production = query(&["ls"], &[], "production");
+    assert!(production["dependencies"].get("dev").is_none());
+    fs::write(root.join(".npmrc"), "omit[]=dev\nomit[]=peer\n").unwrap();
+    let configured = query(&["ls"], &["--include=dev"], "development");
+    assert_eq!(configured["dependencies"]["dev"]["version"], "1.0.0");
+    assert!(configured["dependencies"].get("peer").is_none());
+}

@@ -1,0 +1,148 @@
+//! Offline end-to-end coverage of npm/cli lib/utils/timers.js with Arborist.
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command};
+
+fn cli(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    cmd.current_dir(root)
+        .env_remove("NPM_CONFIG_TIMING")
+        .env_remove("npm_config_timing")
+        .env_remove("NPM_CONFIG_CACHE")
+        .env("npm_config_cache", root.join("cache"));
+    cmd
+}
+
+fn project(root: &Path) {
+    fs::write(root.join("package.json"), r#"{"name":"private-project"}"#).unwrap();
+    let source = root.join("src");
+    fs::create_dir(&source).unwrap();
+    for name in ["alpha", "beta", "development"] {
+        fs::write(
+            source.join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+        let out = cli(root)
+            .args(["pack", "./src", "--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let pkg = json!({
+        "name":"private-project",
+        "version":"1.0.0",
+        "dependencies":{"alpha":"file:alpha-1.0.0.tgz","beta":"file:beta-1.0.0.tgz"},
+        "devDependencies":{"development":"file:development-1.0.0.tgz"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+}
+
+fn report(logs: &Path) -> Value {
+    let files = fs::read_dir(logs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().ends_with("-timing.json"))
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let raw = fs::read_to_string(&files[0]).unwrap();
+    assert!(!raw.contains("private-project"));
+    assert!(!raw.contains(".tgz"));
+    serde_json::from_str(&raw).unwrap()
+}
+
+#[test]
+fn install_and_ci_time_extracted_packages_without_polluting_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    project(root);
+    for command in ["install", "ci"] {
+        let logs = root.join(format!("{command}-logs"));
+        let out = cli(root)
+            .env("npm_config_timing", "false")
+            .args([
+                command,
+                "--timing",
+                "--offline",
+                "--ignore-scripts",
+                "--omit=dev",
+                "--maxsockets=2",
+                "--no-audit",
+                "--no-fund",
+                "--json",
+                "--logs-dir",
+            ])
+            .arg(&logs)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(summary["added"], 2, "{summary}");
+        assert!(summary.get("timers").is_none());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let data = report(&logs);
+        assert_eq!(data["metadata"]["command"], json!([command]));
+        assert_eq!(data["unfinishedTimers"], json!({}));
+        let timers = &data["timers"];
+        assert!(timers[format!("command:{command}")].is_u64());
+        for name in [
+            "reify",
+            "reify:unpack",
+            "reifyNode:node_modules/alpha",
+            "reifyNode:node_modules/beta",
+        ] {
+            let ms = timers[name].as_u64().unwrap();
+            let message = format!("mod timing {name} Completed in {ms}ms");
+            assert_eq!(stderr.matches(&message).count(), 1, "{stderr}");
+        }
+        assert!(timers.get("reifyNode:node_modules/development").is_none());
+        assert!(!root.join("node_modules/development").exists());
+        if command == "install" {
+            assert!(timers["idealTree:#root"].is_u64());
+            assert!(timers["idealTree:fixDepFlags"].is_u64());
+        }
+    }
+}
+
+#[test]
+fn inherited_timing_obeys_cli_precedence_and_dry_run() {
+    for (key, value, flag, expected) in [
+        ("npm_config_timing", "true", None, true),
+        ("NPM_CONFIG_TIMING", "true", None, true),
+        ("npm_config_timing", "true", Some("--no-timing"), false),
+        ("npm_config_timing", "true", Some("--timing=false"), false),
+        ("npm_config_timing", "false", None, false),
+        ("npm_config_timing", "", None, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"dry-app"}"#).unwrap();
+        let out = cli(root)
+            .env(key, value)
+            .args([
+                "install",
+                "--offline",
+                "--no-audit",
+                "--ignore-scripts",
+                "--dry-run",
+                "--json",
+            ])
+            .args(flag)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(summary["added"], 0);
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.contains("mod timing "), expected, "{stderr}");
+        let logs = root.join("cache/_logs");
+        if expected {
+            let data = report(&logs);
+            assert!(data["timers"]["command:install"].is_u64());
+            assert!(data["timers"].get("reify:unpack").is_none());
+        } else {
+            assert!(!logs.exists());
+        }
+    }
+}

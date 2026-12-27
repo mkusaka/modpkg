@@ -126,3 +126,40 @@ fn workspace_array_edits_preserve_crlf_tabs_and_compact_json() {
         "notes = 'one\\r\\ntwo\\tend'\ntitle = \"Ada's\"\n"
     );
 }
+
+#[test]
+fn pkg_boolean_operands_and_numeric_array_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.join("package.json");
+    std::fs::write(&path, r#"{"name":"p","arr":["a","b","c"]}"#).unwrap();
+    let run = |args: &[&str], ok: bool| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), ok, "{args:?}: {output:?}");
+        output
+    };
+
+    run(&["--json", "false", "pkg", "set", "raw=plain"], true);
+    let numbers = ["pkg", "--json", "true", "set", "data=[1.0,1e3,-0,2.5]"];
+    run(&numbers, true);
+    run(&["pkg", "set", "arr[1.0]=decimal"], true);
+    run(&["pkg", "delete", "arr[0x02]"], true);
+    let expected = r#"{"name":"p","arr":["a","decimal"],"raw":"plain","data":[1,1000,0,2.5]}"#;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    let fields = ["pkg", "get", "--json", "true", "arr[1.0]", "arr[1]"];
+    let get = run(&fields, true);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&get.stdout).unwrap(),
+        serde_json::json!({"arr[1]":"decimal"})
+    );
+    let error = run(&["pkg", "--force", "false", "set", "name.key=k"], false);
+    assert!(String::from_utf8_lossy(&error.stderr).contains("EOVERRIDEVALUE"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+}

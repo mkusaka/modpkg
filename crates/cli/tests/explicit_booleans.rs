@@ -202,3 +202,46 @@ fn flags_before_run_agree_with_exit_json_and_preserve_child_options() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("Missing script: \"missing\""));
     }
 }
+
+#[test]
+fn dry_run_operands_never_become_package_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = r#"{"name":"project","version":"1.0.0"}"#;
+    let lock = serde_json::json!({
+        "name": "project",
+        "version": "1.0.0",
+        "lockfileVersion": 3,
+        "packages": {"": serde_json::from_str::<Value>(manifest).unwrap()}
+    })
+    .to_string();
+    fs::write(root.join("package.json"), manifest).unwrap();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    let keep = root.join("node_modules/keep");
+    fs::create_dir_all(&keep).unwrap();
+    fs::write(keep.join("sentinel"), "ok").unwrap();
+    for flags in [
+        &["--dry-run", "true", "ci"][..],
+        &["ci", "--no-dry-run", "false"],
+        &["install", "--dry-run", "true"],
+        &["--prefer-dedupe", "false", "install", "--dry-run", "true"],
+    ] {
+        let mut args = flags.to_vec();
+        args.extend(["--ignore-scripts", "--fund", "false", "--no-audit", "--json"]);
+        let result = run(root, &args);
+        assert!(result.status.success(), "{flags:?}: {result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["added"], 0);
+        assert_eq!(report["removed"], 1);
+        assert_eq!(report["remove"][0]["name"], "keep");
+        assert_eq!(fs::read_to_string(keep.join("sentinel")).unwrap(), "ok");
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            manifest
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("package-lock.json")).unwrap(),
+            lock
+        );
+    }
+}

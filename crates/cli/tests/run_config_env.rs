@@ -6,7 +6,13 @@ fn probe(args: &[&str], inherited_ignore: bool) -> Vec<Value> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut pkg = json!({"name":"env","version":"1.0.0","scripts":{}});
-    for event in ["preprobe", "probe", "postprobe", "preinstall", "postinstall"] {
+    for event in [
+        "preprobe",
+        "probe",
+        "postprobe",
+        "preinstall",
+        "postinstall",
+    ] {
         pkg["scripts"][event] = "node probe.cjs".into();
     }
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();

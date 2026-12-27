@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Run 52174381452](https://github.com/mkusaka/modpkg/actions/runs/52174381452)
+on 87d9d8d repeated all 261 Linux comparisons with unchanged digests from
+d7d0175. Entry counts were 1,279,575 (ci), 1,278,580 (install) and 322,751
+(ci --omit=dev), with 256 matching hidden locks and five absent on both sides.
+
+[Run 52175080828](https://github.com/mkusaka/modpkg/actions/runs/52175080828)
+on 1382d8f matched tree and public and hidden lock digests for actions/checkout
+(16,734 entries, 128 tests), lowdb (819 entries, 27 tests) and the Homebridge
+plugin template (33,446 entries). The first two enabled installation scripts.
+The template disabled installation scripts, passed lint and synthetic
+registration, and produced identical hashes for all 12 build outputs.
+
 [Run 52169588229](https://github.com/mkusaka/modpkg/actions/runs/52169588229)
 on d7d0175 reproduced the tree, hidden and public lock digests of e795ee0
 in 261 of 261 comparisons. The [script-enabled run on 22e7c0e](https://github.com/mkusaka/modpkg/actions/runs/52172761153)
