@@ -44,6 +44,9 @@ impl Options {
                 "quality" => options.quality = weight()?,
                 "maintenance" => options.maintenance = weight()?,
                 "popularity" => options.popularity = weight()?,
+                "limit" => {
+                    options.limit = value.parse().map_err(|_| "EUSAGE: invalid search limit")?
+                }
                 "from" => {
                     options.from = value.parse().map_err(|_| "EUSAGE: invalid search offset")?
                 }
@@ -77,15 +80,18 @@ pub fn search_url(registry: &str, terms: &[String], options: &Options) -> Result
     ]);
     Ok(url)
 }
-fn results(mut response: Value, detailed: bool) -> Result<Vec<Value>, String> {
-    let Value::Array(mut objects) = response
+fn results(
+    mut response: Value,
+    detailed: bool,
+) -> Result<impl Iterator<Item = Result<Value, String>>, String> {
+    let Value::Array(objects) = response
         .get_mut("objects")
         .ok_or("invalid search results")?
         .take()
     else {
         return Err("invalid search results".into());
     };
-    for obj in &mut objects {
+    Ok(objects.into_iter().map(move |mut obj| {
         let pkg = obj
             .get_mut("package")
             .filter(|p| p.is_object())
@@ -98,13 +104,20 @@ fn results(mut response: Value, detailed: bool) -> Result<Vec<Value>, String> {
                 .to_rfc3339_opts(SecondsFormat::Millis, true)
                 .into();
         }
-        if !detailed {
-            *obj = pkg.take();
-        }
-    }
-    Ok(objects)
+        Ok(if detailed { obj } else { pkg.take() })
+    }))
 }
 pub fn search(cfg: &Config, terms: &[String], options: &Options) -> Result<Vec<Value>, String> {
+    search_stream(cfg, terms, options)?.collect()
+}
+
+/// Iterator counterpart of libnpmsearch.search.stream. The registry transport
+/// buffers JSON. Projection and per-package validation happen on demand.
+pub fn search_stream(
+    cfg: &Config,
+    terms: &[String],
+    options: &Options,
+) -> Result<impl Iterator<Item = Result<Value, String>> + use<>, String> {
     let url = search_url(
         cfg.get("registry").ok_or("Invalid registry")?,
         terms,
@@ -126,10 +139,16 @@ mod tests {
             {"package":{"name":"cool","version":"1.0.0","date":"2024-01-01T01:00:00+03:00"},"score":{"final":0.8}},
             {"package":{"name":"foo","version":"2.0.0"}}
         ]});
-        let packages = results(data.clone(), false).unwrap();
+        let packages = results(data.clone(), false)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(packages[0]["date"], "2023-12-31T22:00:00.000Z");
         assert_eq!(packages[1]["name"], "foo");
-        let detail = results(data, true).unwrap();
+        let detail = results(data, true)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(detail[0]["score"]["final"], 0.8);
         assert_eq!(detail[0]["package"], packages[0]);
     }

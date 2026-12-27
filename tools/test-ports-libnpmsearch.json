@@ -1,0 +1,15 @@
+[
+  ["libnpmsearch", "test/index.js", 15, "basic test no options", "tests/registry.rs::default_and_custom_registry"],
+  ["libnpmsearch", "test/index.js", 40, "basic test", "tests/registry.rs::default_and_custom_registry"],
+  ["libnpmsearch", "test/index.js", 65, "basic test supports nested options", "tests/registry.rs::nested_options"],
+  ["libnpmsearch", "test/index.js", 93, "search.stream", "tests/registry.rs::stream"],
+  ["libnpmsearch", "test/index.js", 118, "accepts a limit option", "tests/registry.rs::limit_offset_and_weights"],
+  ["libnpmsearch", "test/index.js", 139, "accepts a from option", "tests/registry.rs::limit_offset_and_weights"],
+  ["libnpmsearch", "test/index.js", 160, "accepts quality/maintenance/popularity options", "tests/registry.rs::limit_offset_and_weights"],
+  ["libnpmsearch", "test/index.js", 186, "sortBy: quality", "tests/registry.rs::limit_offset_and_weights"],
+  ["libnpmsearch", "test/index.js", 210, "sortBy: popularity", "tests/registry.rs::limit_offset_and_weights"],
+  ["libnpmsearch", "test/index.js", 234, "sortBy: maintenance", "tests/registry.rs::limit_offset_and_weights"],
+  ["libnpmsearch", "test/index.js", 258, "sortBy: optimal", "tests/registry.rs::limit_offset_and_weights"],
+  ["libnpmsearch", "test/index.js", 282, "detailed format", "tests/registry.rs::detailed_format"],
+  ["libnpmsearch", "test/index.js", 328, "space-separates and URI-encodes multiple search params", "tests/registry.rs::multiple_terms"]
+]
