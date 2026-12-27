@@ -105,6 +105,38 @@ impl Tree {
             })
     }
 
+    // A local file: package supplies its own bundled dependencies. Keep
+    // missing bundle edges visible in the graph (npm/cli reify.js), without
+    // asking the registry to repair the author's local development tree.
+    pub(super) fn local_bundle_edge(&self, edge: &crate::Edge) -> bool {
+        if edge.to.is_some()
+            || edge.kind != EdgeType::Prod
+            || edge.from.is_empty()
+            || edge.raw_spec != edge.spec
+            || modpkg_node_semver::Range::parse(&edge.spec).is_err()
+        {
+            return false;
+        }
+        let Some(owner) = self.inventory.get(&edge.from) else {
+            return false;
+        };
+        owner.is_top()
+            && owner.bundles(&edge.name)
+            && !self.is_workspace(owner)
+            && self.root().is_some_and(|root| {
+                root.edges_out.values().any(|request| {
+                    request.kind == EdgeType::Prod
+                        && directory_request("", &request.spec).as_ref() == Some(&edge.from)
+                        && request
+                            .to
+                            .as_deref()
+                            .and_then(|loc| self.inventory.get(loc))
+                            .and_then(|link| link.target.as_ref())
+                            == Some(&edge.from)
+                })
+            })
+    }
+
     /// npm update --save narrows dependency ranges after building the ideal
     /// tree. Keep the reify preview in sync without changing the original
     /// manifest used to detect concurrent edits.
@@ -415,6 +447,13 @@ impl Arborist {
             let unnamed = pkg["name"].as_str().is_none_or(str::is_empty);
             let mut member = Node::new(&target, pkg)?;
             member.unnamed_local = unnamed;
+            if unnamed
+                && !edge.workspace()
+                && !super::bundles::names(&member.package)?.is_empty()
+            {
+                member.name.clone_from(&edge.name);
+                member.package["name"] = edge.name.clone().into();
+            }
             // Resolve workspace directory overrides before inspecting paths.
             // The manifest may refer to a directory that does not exist.
             if edge.kind == EdgeType::Workspace {
@@ -519,6 +558,29 @@ impl Arborist {
                     ));
                 }
                 if root.edges_out.contains_key(&edge.name) {
+                    // An explicit dev self-reference below a linked project
+                    // can coexist with the root's registry copy. Never let
+                    // an arbitrary transitive directory claim a nested slot.
+                    let owner = &locals.nodes[&from];
+                    if !self.linked
+                        && target == from
+                        && edge.kind == EdgeType::Dev
+                        && edge.spec == "file:."
+                        && edge.raw_spec == edge.spec
+                        && owner.package_name().rsplit('/').next() == Some(edge.name.as_str())
+                        && root.edges_out.values().any(|request| {
+                            !request.workspace()
+                                && directory_request("", &request.spec).as_ref() == Some(&from)
+                        })
+                        && !self.directory_blocked(&edge, root)
+                    {
+                        let nested = format!("{from}/{loc}");
+                        let mut link = Node::new(&nested, owner.package.clone())?;
+                        link.target = Some(from.clone());
+                        link.edges_out.clear();
+                        locals.add(link);
+                        continue;
+                    }
                     return Err(Error::new(
                         "ERESOLVE",
                         format!("Conflicting root declaration: {loc}"),

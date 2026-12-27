@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/pruner.js", 98, "prune omit dev with bins", "tests/pruner.rs::prune_omit_dev_with_bins"]
+]

@@ -345,3 +345,95 @@ fn spawn_daemon() {
         assert!(dir.path().join(file).is_file());
     }
 }
+
+// npm/git test/clone.js:180,202. CI exercises the native Windows and POSIX
+// path implementations. null and undefined map to empty and absent refs.
+fn local_matrix(repo: &Path, links: &[(&str, &str)]) {
+    use modpkg_git::{LocalCloneOptions, clone_local};
+    let pin = history(repo);
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    let pull = git(repo, &["rev-parse", "refs/pull/1/head"]);
+    let rando = git(repo, &["rev-parse", "refs/rando/file"]);
+    let remote = Url::from_directory_path(repo).unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    for shallow in [true, false] {
+        let options = LocalCloneOptions {
+            shallow,
+            submodules: links,
+        };
+        for (reference, expected) in [
+            (None, &head),
+            (Some(""), &head),
+            (Some("refs/rando/file"), &rando),
+            (Some("pull/1"), &pull),
+            (Some("699007199254740992.0.0^^"), &pull),
+            (Some("semver:1.x"), &pin),
+            (Some(pin.as_str()), &pin),
+        ] {
+            let dir = clone_local(remote.as_str(), reference, stage.path(), &options)
+                .unwrap_or_else(|e| panic!("ref={reference:?}, shallow={shallow}: {e}"));
+            let sha = git(dir.path(), &["rev-parse", "HEAD"]);
+            assert!(valid_sha(&sha));
+            assert_eq!(&sha, expected);
+            assert_eq!(dir.path().join(".git/shallow").exists(), shallow);
+            if !links.is_empty() {
+                let sub = dir.path().join("fooblz");
+                assert!(sub.is_dir());
+                assert_eq!(fs::read_to_string(sub.join("gleep")).unwrap(), "glorp");
+                assert!(!sub.join("later").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn local_clone_references() {
+    let root = tempfile::tempdir().unwrap();
+    init(root.path());
+    local_matrix(root.path(), &[]);
+}
+
+#[test]
+fn local_clone_with_authorized_gitlink() {
+    use modpkg_git::{LocalCloneOptions, clone_local};
+    let sub = tempfile::tempdir().unwrap();
+    init(sub.path());
+    commit(sub.path(), "gleep", "glorp");
+    let pin = git(sub.path(), &["rev-parse", "HEAD"]);
+    commit(sub.path(), "later", "must not use HEAD");
+
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    init(repo);
+    commit(repo, "file", "data");
+    commit(
+        repo,
+        ".gitmodules",
+        "[submodule \"fooblz\"]\n path = fooblz\n url = ../untrusted\n",
+    );
+    git(
+        repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000",
+            &pin,
+            "fooblz",
+        ],
+    );
+    git(repo, &["commit", "-m", "add submodule"]);
+    let remote = Url::from_directory_path(repo).unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let forbidden = [("fooblz", "https://example.invalid/repo")];
+    for links in [&[][..], &forbidden[..]] {
+        let options = LocalCloneOptions {
+            shallow: true,
+            submodules: links,
+        };
+        assert!(clone_local(remote.as_str(), None, stage.path(), &options).is_err());
+        assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
+    }
+    let source = Url::from_directory_path(sub.path()).unwrap();
+    local_matrix(repo, &[("fooblz", source.as_str())]);
+}

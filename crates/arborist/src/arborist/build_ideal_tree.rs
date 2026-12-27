@@ -328,8 +328,10 @@ impl Arborist {
         let mut repaired = HashSet::new();
         let mut visited = HashSet::new();
         let mut updated = Vec::new();
-        while let Some((from, peer_only)) =
-            peer_queue.pop_front().map(|loc| (loc, true)).or_else(|| {
+        while let Some((from, peer_only)) = peer_queue
+            .pop_front()
+            .map(|loc| (loc, true))
+            .or_else(|| {
                 pending
                     .pop_with_deferred(&mut deferred_members)
                     .map(|loc| (loc, false))
@@ -363,7 +365,9 @@ impl Arborist {
             let first_peer = peer_queue.len();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
-                if extract.is_none() && tree.pending_archive_member(&edge) {
+                if tree.local_bundle_edge(&edge)
+                    || extract.is_none() && tree.pending_archive_member(&edge)
+                {
                     continue;
                 }
                 edge.check_remote()?;
@@ -684,6 +688,7 @@ impl Arborist {
             }
             if let Some(edge) = node.edges_out.values().find(|edge| {
                 !(tree.edge_installable(edge)
+                    || tree.local_bundle_edge(edge)
                     || extract.is_none()
                         && (tree.pending_archive_member(edge)
                             || tree.pending_metadata_link(edge).is_some())

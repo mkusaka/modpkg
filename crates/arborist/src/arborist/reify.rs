@@ -614,7 +614,14 @@ impl Arborist {
             }
             if let Some(local) = locals.get(location) {
                 if local.target.is_some() {
-                    validate_location(location, lock)?;
+                    if let Some((base, relative)) = workspace::split(location, &module_paths) {
+                        if local.target.as_deref() != Some(base) {
+                            return Err(Error::new("EINVALIDLOCATION", location));
+                        }
+                        validate_parents(relative, |key| key == relative)?;
+                    } else {
+                        validate_location(location, lock)?;
+                    }
                 }
                 continue;
             }
@@ -823,7 +830,9 @@ impl Arborist {
             }
             for edge in node.edges_out.values() {
                 edge.check_remote()?;
-                if deferred.contains(location) && node.bundles(&edge.name) {
+                if tree.local_bundle_edge(edge)
+                    || deferred.contains(location) && node.bundles(&edge.name)
+                {
                     continue;
                 }
                 // Frozen installs trust optional peer ranges in existing locks.
@@ -1460,6 +1469,11 @@ impl Arborist {
                     if !inert.contains(target) {
                         stage_ancestor_link(&stage.0, location, target)?;
                     }
+                    continue;
+                }
+                if workspace::split(location, &workspaces).is_some_and(|(base, _)| base == target) {
+                    // The parent link already owns the lifecycle queue.
+                    super::local::link_directory(location, target, &stage.0, false)?;
                     continue;
                 }
                 let manifest = if target.is_empty() {

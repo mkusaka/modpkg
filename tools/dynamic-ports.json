@@ -5398,5 +5398,247 @@
         "rust": "tests/docs_commands.rs::command_reference_matches_pinned_usage"
       }
     ]
+  },
+  {
+    "crate": "git",
+    "file": "test/clone.js",
+    "line": 180,
+    "expression": "`ref=${ref}`",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
+    "cases": [
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          true,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          true,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          true,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          true,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          true,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          true,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=repoSha",
+        "inputs": [
+          true,
+          "repoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          null,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          null,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          null,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          null,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          null,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          null,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      },
+      {
+        "name": "ref=repoSha",
+        "inputs": [
+          null,
+          "repoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_references"
+      }
+    ]
+  },
+  {
+    "crate": "git",
+    "file": "test/clone.js",
+    "line": 202,
+    "expression": "`ref=${ref}`",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
+    "cases": [
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          true,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          true,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          true,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          true,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          true,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          true,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=submodsRepoSha",
+        "inputs": [
+          true,
+          "submodsRepoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          null,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          null,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          null,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          null,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          null,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          null,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      },
+      {
+        "name": "ref=submodsRepoSha",
+        "inputs": [
+          null,
+          "submodsRepoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
+      }
+    ]
   }
 ]

@@ -185,6 +185,10 @@ fn prune_omit_dev_with_bins() {
     opts.omit.dev = true;
     arb.prune(opts, true).unwrap();
     assert!(!links.is_empty());
+    #[cfg(windows)]
+    assert!(modules.join(".bin/yes.cmd").is_file());
+    #[cfg(unix)]
+    assert!(modules.join(".bin/yes").is_symlink());
     for link in &links {
         assert!(link.symlink_metadata().is_ok());
     }
@@ -199,6 +203,8 @@ fn prune_omit_dev_with_bins() {
     let hidden: Value = serde_json::from_slice(&data).unwrap();
     assert_eq!(hidden["packages"], json!({}));
     assert!(!yes.exists());
+    let actual = arb.load_actual().unwrap();
+    assert!(actual.inventory.get("node_modules/yes").is_none());
     for link in links {
         let error = link.symlink_metadata().unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);

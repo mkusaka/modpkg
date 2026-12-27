@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 145, "bundled file dep with same name as other dep", "tests/reify_conflict.rs::bundled_file_dep_with_same_name_as_other_dep"]
+]

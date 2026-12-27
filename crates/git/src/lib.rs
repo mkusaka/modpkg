@@ -9,7 +9,8 @@ pub use which::{GitBinary, NoGit, which, which_in};
 mod archive;
 pub use archive::checkout as clone;
 pub use archive::{
-    CommitMismatch, archive, archive_tree, checkout, checkout_local_ancestor, first_parent,
+    CommitMismatch, LocalCloneOptions, archive, archive_tree, checkout, checkout_local_ancestor,
+    clone_local, first_parent,
 };
 mod errors;
 mod local;

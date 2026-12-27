@@ -6,6 +6,9 @@ use crate::{
 use std::io::{Error, ErrorKind, Read, Result};
 use std::process::Stdio;
 
+mod local;
+pub use local::{LocalCloneOptions, clone_local};
+
 pub fn archive(remote: &str, sha: &str, offline: bool) -> Result<Vec<u8>> {
     archive_tree(remote, sha, offline, None)
 }
@@ -92,12 +95,22 @@ fn mismatch(sha: &str, head: &str) -> Error {
 /// Resolve only a bounded first-parent offset from an already pinned head.
 /// No user-provided revision expression is passed to Git.
 pub fn first_parent(remote: &str, sha: &str, offset: u16, offline: bool) -> Result<String> {
+    first_parent_with(remote, sha, offset, offline, &[])
+}
+
+fn first_parent_with(
+    remote: &str,
+    sha: &str,
+    offset: u16,
+    offline: bool,
+    submodules: &[(&str, &str)],
+) -> Result<String> {
     if offset > 128 {
         return Err(Error::other("EGITPATHSPEC: git ancestry limit exceeded"));
     }
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir()?;
-    fetch(dir.path(), &url, sha, true, offset + 1)?;
+    fetch_tree(dir.path(), &url, sha, true, Some(offset + 1), submodules)?;
     let rev = format!("{sha}~{offset}^{{commit}}");
     let out = git(dir.path(), &url)?
         .args(["rev-parse", "--verify", &rev])
@@ -110,6 +123,23 @@ pub fn first_parent(remote: &str, sha: &str, offset: u16, offline: bool) -> Resu
 }
 
 fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool, depth: u16) -> Result<()> {
+    fetch_tree(dir, url, sha, bare, Some(depth), &[]).map(|_| ())
+}
+
+struct Gitlink {
+    path: String,
+    sha: String,
+    remote: String,
+}
+
+fn fetch_tree(
+    dir: &std::path::Path,
+    url: &url::Url,
+    sha: &str,
+    bare: bool,
+    depth: Option<u16>,
+    submodules: &[(&str, &str)],
+) -> Result<Vec<Gitlink>> {
     if !valid_sha(sha) {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -136,17 +166,19 @@ fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool, depth: u1
         init.push("--bare");
     }
     run(&init)?;
-    let fetched = run(&[
-        "fetch",
-        "--quiet",
-        &format!("--depth={depth}"),
+    let mut args = vec!["fetch", "--quiet"];
+    let depth_arg = depth.map(|n| format!("--depth={n}"));
+    if let Some(arg) = depth_arg.as_deref() {
+        args.push(arg);
+    }
+    args.extend([
         "--no-tags",
         "--no-recurse-submodules",
         "--",
         url.as_str(),
         sha,
     ]);
-    if let Err(error) = fetched {
+    if let Err(error) = run(&args) {
         // Some Git versions treat a full hex branch name as an object ID
         // and reject it before updating FETCH_HEAD. Report the local branch
         // mismatch, but never use that branch to supply archive content.
@@ -172,11 +204,23 @@ fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool, depth: u1
         ));
     }
     let files = run(&["ls-tree", "-r", "-z", sha])?;
+    let mut links = Vec::new();
     for line in files.split(|b| *b == 0).filter(|line| !line.is_empty()) {
         let (info, path) = std::str::from_utf8(line)
             .ok()
             .and_then(|line| line.split_once('\t'))
             .ok_or_else(|| Error::other("EGITCHECKOUT: invalid tree entry"))?;
+        if let Some(pin) = info.strip_prefix("160000 commit ")
+            && let Some(&(_, remote)) = submodules.iter().find(|(name, _)| *name == path)
+        {
+            local::validate_link(path, pin, remote)?;
+            links.push(Gitlink {
+                path: path.into(),
+                sha: pin.into(),
+                remote: remote.into(),
+            });
+            continue;
+        }
         if !(info.starts_with("100644 blob ") || info.starts_with("100755 blob "))
             || path
                 .split('/')
@@ -187,7 +231,7 @@ fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool, depth: u1
             ));
         }
     }
-    Ok(())
+    Ok(links)
 }
 
 /// Check out a verified commit into an exclusively owned temporary repository.
@@ -202,7 +246,12 @@ pub fn checkout(
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir_in(std::path::absolute(parent)?)?;
     fetch(dir.path(), &url, sha, false, 1)?;
-    let status = git(dir.path(), &url)?
+    checkout_tree(dir.path(), &url, sha)?;
+    Ok(dir)
+}
+
+fn checkout_tree(dir: &std::path::Path, url: &url::Url, sha: &str) -> Result<()> {
+    let status = git(dir, url)?
         .args([
             "checkout",
             "--quiet",
@@ -216,7 +265,7 @@ pub fn checkout(
     if !status.success() {
         return Err(Error::other("EGITCHECKOUT: checkout failed"));
     }
-    Ok(dir)
+    Ok(())
 }
 
 /// Resolve HEAD~offset in a trusted local repository. Replacement refs are
