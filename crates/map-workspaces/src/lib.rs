@@ -296,6 +296,53 @@ pub fn map_workspaces(pkg: &Value, cwd: &Path, ignore: &[&str]) -> Result<Worksp
     map_with_reader(pkg, cwd, ignore, |path| fs::read(path))
 }
 
+// A broad glob includes ordinary build directories. Avoid descending only
+// when a subtree cannot yield a match. In particular, !target excludes the
+// directory itself, while !target/** also excludes all its descendants.
+fn workspace_entries<'a>(
+    cwd: &'a Path,
+    patterns: &'a Patterns,
+) -> impl Iterator<Item = Result<walkdir::DirEntry, walkdir::Error>> + 'a {
+    let mut roots = IndexSet::<&str>::new();
+    let literals_only = patterns.patterns.iter().all(|pattern| {
+        if let Some(Segment::Literal(name)) = pattern.parts.first() {
+            roots.insert(name.as_ref());
+            true
+        } else {
+            false
+        }
+    });
+    let excluded: IndexSet<&str> = patterns
+        .negated
+        .iter()
+        .filter_map(|pattern| match pattern.parts.as_slice() {
+            [Segment::Literal(name), Segment::Globstar] => Some(name.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let allow_hidden = patterns.patterns.iter().any(|pattern| {
+        let source = pattern.full.glob().glob();
+        source != "." && source.contains('.')
+    });
+    WalkDir::new(cwd).into_iter().filter_entry(move |entry| {
+        if !entry.file_type().is_dir() {
+            return false;
+        }
+        if entry.depth() == 0 {
+            return true;
+        }
+        let name = entry.file_name().to_string_lossy();
+        let name: &str = &name;
+        if name == "node_modules" || (!allow_hidden && name.starts_with('.')) {
+            return false;
+        }
+        if entry.depth() != 1 {
+            return true;
+        }
+        (!literals_only || roots.contains(name)) && !excluded.contains(name)
+    })
+}
+
 fn map_with_reader(
     pkg: &Value,
     cwd: &Path,
@@ -313,14 +360,8 @@ fn map_with_reader(
         patterns.negated.push(Pattern::new(p)?);
     }
     let mut matches = Vec::new();
-    for entry in WalkDir::new(cwd)
-        .into_iter()
-        .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != "node_modules")
-    {
+    for entry in workspace_entries(cwd, &patterns) {
         let entry = entry.map_err(|e| error("EIO", e.to_string()))?;
-        if !entry.file_type().is_dir() {
-            continue;
-        }
         let key = if entry.depth() == 0 {
             ".".to_owned()
         } else {
@@ -483,6 +524,68 @@ mod tests {
             ]
             .map(|key| Path::new(key).join("package.json"))
         );
+    }
+
+    #[test]
+    fn workspace_walk_prunes_only_unreachable_subtrees() {
+        // Disk snapshots from npm/map-workspaces 5efc5e30, with package
+        // names n0..n12 assigned to these directories in fixture order.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let keys = [
+            ".git",
+            ".git/hooks",
+            ".git/pkg",
+            ".cache/.local",
+            "target",
+            "target/debug",
+            "packages/a",
+            "packages/.nested",
+            "packages/.nested/test",
+            "packages/b",
+            "other/.foo",
+            "other/not-hidden",
+            "target/node_modules/pkg",
+        ];
+        for (i, key) in keys.iter().enumerate() {
+            let path = root.join(key);
+            fs::create_dir_all(&path).unwrap();
+            let manifest = json!({"name": format!("n{i}")});
+            fs::write(path.join("package.json"), manifest.to_string()).unwrap();
+        }
+        let rows = json!([
+            [["**"],["n11","n6","n9","n4","n5"]],
+            [["**","!target/**"],["n11","n6","n9"]],
+            [["**","!target"],["n11","n6","n9","n5"]],
+            [["**",".git/pkg"],["n11","n6","n9","n4","n5","n2"]],
+            [["packages/*"],["n6","n9"]],
+            [["packages/.nested/**"],["n7","n8"]],
+            [["{.git,packages}/*"],["n1","n2","n6","n9"]],
+            [["**/.nested/**"],["n7","n8"]],
+        ]);
+        for row in rows.as_array().unwrap() {
+            let pkg = json!({"workspaces": row[0]});
+            let result = map_workspaces(&pkg, root, &[]).unwrap();
+            let names = result.into_keys().collect::<Vec<_>>();
+            assert_eq!(json!(names), row[1], "{}", row[0]);
+        }
+
+        let visited = |globs| {
+            let pkg = json!({"workspaces": globs});
+            let patterns = get_patterns(&pkg).unwrap();
+            workspace_entries(root, &patterns)
+                .map(|entry| entry.unwrap().into_path())
+                .collect::<IndexSet<_>>()
+        };
+        let all = visited(json!(["**"]));
+        assert!(all.contains(&root.join("target/debug")));
+        assert!(!all.contains(&root.join(".git")));
+        assert!(!all.contains(&root.join("packages/.nested")));
+        assert!(!all.contains(&root.join("target/node_modules")));
+        assert!(!visited(json!(["packages/*"])).contains(&root.join("target")));
+        assert!(!visited(json!(["**", "!target/**"])).contains(&root.join("target")));
+        assert!(visited(json!(["**", "!target"])).contains(&root.join("target/debug")));
+        assert!(visited(json!(["**", ".git/pkg"])).contains(&root.join(".git/pkg")));
     }
 
     #[test]

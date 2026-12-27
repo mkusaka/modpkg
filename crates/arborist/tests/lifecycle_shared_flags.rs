@@ -4,7 +4,9 @@ use modpkg_arborist::{Arborist, Flags, ReifyOptions};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
-const NAMES: [&str; 5] = ["dev-mix", "dev-only", "opt-only", "peer-mix", "prod-mix"];
+const NAMES: [&str; 6] = [
+    "dev-mix", "dev-only", "dev-peer", "opt-only", "peer-mix", "prod-mix",
+];
 const PROBE: &str = r#"
     const keys = ['dev', 'optional', 'peer', 'dev_optional']
     const flags = keys.map(key => process.env['npm_package_' + key] || '')
@@ -27,12 +29,13 @@ fn setup(root: &Path) -> Arborist {
             "prod-mix":"file:prod-mix.tgz","dev-mix":"file:dev-mix.tgz",
             "peer-mix":"file:peer-mix.tgz","opt-only":"file:opt-only.tgz"
         },
-        "devDependencies":{"dev-only":"file:dev-only.tgz"}
+        "devDependencies":{"dev-only":"file:dev-only.tgz","dev-peer":"file:dev-peer.tgz"}
     });
     let mut workspace = json!({
         "version":"1.0.0","dependencies":{"prod-mix":"file:../../prod-mix.tgz"},
         "devDependencies":{"dev-mix":"file:../../dev-mix.tgz"},
-        "peerDependencies":{"peer-mix":"1.0.0"}
+        "peerDependencies":{"peer-mix":"1.0.0","dev-peer":"1.0.0"},
+        "peerDependenciesMeta":{"dev-peer":{"optional":true}}
     });
     let mut lock = json!({"lockfileVersion":3,"requires":true,"packages":{
         "":project,"packages/member":workspace,
@@ -52,6 +55,7 @@ fn setup(root: &Path) -> Arborist {
     lock["packages"]["node_modules/dev-only"]["dev"] = true.into();
     lock["packages"]["node_modules/opt-only"]["optional"] = true.into();
     lock["packages"]["node_modules/dev-mix"]["devOptional"] = true.into();
+    lock["packages"]["node_modules/dev-peer"]["devOptional"] = true.into();
     fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
     fs::write(root.join("package.json"), project.to_string()).unwrap();
     workspace["name"] = "member".into();
@@ -71,11 +75,24 @@ fn shared_omit_flags_at_install_and_workspace_prepare() {
     let arb = setup(root);
     let public = root.join("package-lock.json");
     let original = fs::read(&public).unwrap();
+    // A workspace optional peer can supply the optional half of a shared
+    // dependency. Omitting dev and peer together still keeps this package.
+    let graph = arb.frozen_tree().unwrap();
+    let flags = graph.calc_dep_flags(Flags::default());
+    let overlap = Flags {
+        dev_optional: true,
+        ..Default::default()
+    };
+    assert_eq!(flags["node_modules/dev-peer"], overlap);
+    assert_eq!(flags["node_modules/dev-mix"], overlap);
+    assert_eq!(flags["node_modules/peer-mix"], Flags::default());
+    assert_eq!(flags["node_modules/prod-mix"], Flags::default());
     for (dev, optional, peer) in [
         (false, false, false),
         (true, false, false),
         (false, true, false),
         (false, false, true),
+        (true, false, true),
         (true, true, false),
     ] {
         let options = ReifyOptions {
@@ -104,7 +121,7 @@ fn shared_omit_flags_at_install_and_workspace_prepare() {
             let present = match name {
                 "dev-only" => !dev,
                 "opt-only" => !optional,
-                "dev-mix" => !(dev && optional),
+                "dev-mix" | "dev-peer" => !(dev && optional),
                 _ => true,
             };
             let loc = format!("node_modules/{name}");
@@ -120,7 +137,7 @@ fn shared_omit_flags_at_install_and_workspace_prepare() {
                 ("dev", name == "dev-only"),
                 ("optional", name == "opt-only"),
                 ("peer", false),
-                ("devOptional", name == "dev-mix"),
+                ("devOptional", matches!(name, "dev-mix" | "dev-peer")),
             ] {
                 let value = record.get(field).and_then(Value::as_bool);
                 assert_eq!(value, active.then_some(true), "{name}");

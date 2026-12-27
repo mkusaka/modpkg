@@ -352,6 +352,19 @@ fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
     } else {
         source
     };
+    // Arborist records canonical Windows drive paths with forward slashes.
+    // Restore the verbatim prefix before interpreting file://folder below.
+    #[cfg(windows)]
+    let canonical_drive = res
+        .raw_spec
+        .strip_prefix("file://?/")
+        .filter(|tail| {
+            tail.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && tail.get(1..3) == Some(":/")
+        })
+        .map(|_| source.replace('/', r"\"));
+    #[cfg(windows)]
+    let source = canonical_drive.as_deref().unwrap_or(source);
     // npm's file://folder/subdir compatibility form is local. Passing
     // two leading slashes directly to Windows would create a UNC path.
     #[cfg(windows)]

@@ -730,7 +730,7 @@ pub(super) fn link_directory(
 
 pub(crate) fn is_tarball(spec: &str) -> bool {
     (spec.starts_with("file:") || spec.starts_with("./"))
-        && (spec.ends_with(".tgz") || spec.ends_with(".tar.gz"))
+        && modpkg_pacote::file::archive_suffix(spec)
 }
 
 // A file dependency of an archive is relative to the archive's containing

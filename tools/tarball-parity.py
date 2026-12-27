@@ -14,7 +14,7 @@ import tempfile
 snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 
 
-def archive(fmt):
+def archive(fmt, compressed):
     files = [
         ("package.json", b'{"name":"sample","version":"1.0.0","bin":{"sample":"lib/cli.js"}}', 0o644),
         ("lib/cli.js", b"#!/usr/bin/env node\nconsole.log('sample')\n", 0o644),
@@ -32,7 +32,7 @@ def archive(fmt):
     if fmt != tarfile.USTAR_FORMAT:
         files.append(("lib/" + "nested/" * 18 + "index.js", b"module.exports=1", 0o640))
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz", format=fmt) as tar:
+    with tarfile.open(fileobj=buf, mode="w:gz" if compressed else "w", format=fmt) as tar:
         empty = tarfile.TarInfo("package/unused/")
         empty.type = tarfile.DIRTYPE
         tar.addfile(empty)
@@ -44,12 +44,12 @@ def archive(fmt):
     return buf.getvalue()
 
 
-def install(root, command, payload, mask):
+def install(root, command, payload, mask, filename):
     root.mkdir()
-    (root / "sample.tgz").write_bytes(payload)
-    manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:sample.tgz"}}
+    (root / filename).write_bytes(payload)
+    manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:" + filename}}
     digest = base64.b64encode(hashlib.sha512(payload).digest()).decode()
-    dep = {"version": "1.0.0", "resolved": "file:sample.tgz", "integrity": "sha512-" + digest}
+    dep = {"version": "1.0.0", "resolved": "file:" + filename, "integrity": "sha512-" + digest}
     dep["bin"] = {"sample": "lib/cli.js"}
     lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
             "packages": {"": manifest, "node_modules/sample": dep}}
@@ -75,15 +75,16 @@ def install(root, command, payload, mask):
 def replay(mod, npm):
     for kind, fmt in (("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
                       ("pax", tarfile.PAX_FORMAT)):
-        payload = archive(fmt)
-        for mask in (-1,) if os.name == "nt" else (0o022, 0o077):
-            with tempfile.TemporaryDirectory() as tmp:
-                ref = install(Path(tmp) / "npm", npm, payload, mask)
-                actual = install(Path(tmp) / "mod", mod, payload, mask)
-                for name in sorted(ref.keys() | actual.keys()):
-                    if ref.get(name) != actual.get(name):
-                        raise AssertionError((kind, oct(mask), name, ref.get(name), actual.get(name)))
-                print(kind, oct(mask), len(ref), "entries match including hidden lock")
+        for filename in ("sample.tgz", "sample.tar"):
+            payload = archive(fmt, filename.endswith(".tgz"))
+            for mask in (-1,) if os.name == "nt" else (0o022, 0o077):
+                with tempfile.TemporaryDirectory() as tmp:
+                    ref = install(Path(tmp) / "npm", npm, payload, mask, filename)
+                    actual = install(Path(tmp) / "mod", mod, payload, mask, filename)
+                    for name in sorted(ref.keys() | actual.keys()):
+                        if ref.get(name) != actual.get(name):
+                            raise AssertionError((kind, filename, oct(mask), name, ref.get(name), actual.get(name)))
+                    print(kind, filename, oct(mask), len(ref), "entries match including hidden lock")
 
 
 if __name__ == "__main__":

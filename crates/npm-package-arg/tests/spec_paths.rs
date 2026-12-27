@@ -175,3 +175,18 @@ fn local_urls_and_relative_saves_use_native_path_rules() {
         assert_eq!(spec.kind, kind);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn canonical_drive_archive_round_trips_through_arborist_file_specs() {
+    let path = r"\\?\D:\fixtures\mkdirp\-\mkdirp-1.0.2.tgz";
+    let saved = "file://?/D:/fixtures/mkdirp/-/mkdirp-1.0.2.tgz";
+    let spec = npa(&format!("file:{path}"), base()).unwrap();
+    assert_eq!(spec.kind, Kind::File);
+    assert_eq!(spec.fetch_spec.as_deref(), Some(path));
+    assert_eq!(spec.save_spec.as_deref(), Some(saved));
+    let restored = modpkg_npm_package_arg::resolve(Some("mkdirp"), saved, base()).unwrap();
+    assert_eq!(restored.fetch_spec, spec.fetch_spec);
+    assert_eq!(restored.save_spec, spec.save_spec);
+    assert_eq!(restored.kind, Kind::File);
+}

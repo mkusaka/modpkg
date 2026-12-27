@@ -61,5 +61,8 @@ fn archive_versions_remain_relative_to_the_workspace() {
 #[test]
 fn different_archive_pin_cannot_be_rebased() {
     let lock = legacy("file:vendor/child-1.0.0.tgz", "file:other/child-1.0.0.tgz");
-    assert_eq!(Shrinkwrap::from_json(lock).unwrap_err().code, "EINVALIDLOCK");
+    assert_eq!(
+        Shrinkwrap::from_json(lock).unwrap_err().code,
+        "EINVALIDLOCK"
+    );
 }

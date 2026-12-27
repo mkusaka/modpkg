@@ -1,4 +1,4 @@
-//! In-project gzip tarballs, adapted from pacote/lib/file.js.
+//! In-project tarballs, adapted from pacote/lib/file.js.
 use modpkg_npm_package_arg::{Kind, resolve};
 use modpkg_ssri::{Integrity, from_data};
 use serde_json::Value;
@@ -8,19 +8,25 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// The native extractor handles uncompressed POSIX tar and gzip archives.
+/// Callers still validate the file path, source and integrity separately.
+pub fn archive_suffix(input: &str) -> bool {
+    [".tgz", ".tar.gz", ".tar"].iter().any(|suffix| {
+        input
+            .get(input.len().saturating_sub(suffix.len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+    })
+}
+
 fn local_path(root: &Path, raw: &str) -> io::Result<(PathBuf, String)> {
     let invalid = || {
         Error::new(
             ErrorKind::InvalidInput,
-            "EINVALIDFILE: expected a regular in-project .tgz or .tar.gz file",
+            "EINVALIDFILE: expected a regular in-project .tgz, .tar.gz or .tar file",
         )
     };
     let input = raw.strip_prefix("file:").unwrap_or(raw);
-    let suffix = input.to_ascii_lowercase();
-    if !suffix.ends_with(".tgz") && !suffix.ends_with(".tar.gz")
-        || input.contains(':')
-        || cfg!(unix) && input.contains('\\')
-    {
+    if !archive_suffix(input) || input.contains(':') || cfg!(unix) && input.contains('\\') {
         return Err(invalid());
     }
     let root = root.canonicalize()?;
@@ -387,6 +393,34 @@ pub(crate) fn packument(package: &Value, tag: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_in_project_tar_manifest_and_extraction() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let data = br#"{"name":"sample","version":"1.0.0"}"#;
+        let mut archive = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        archive
+            .append_data(&mut header, "package/package.json", &data[..])
+            .unwrap();
+        let bytes = archive.into_inner().unwrap();
+        for name in ["sample.tar", "sample.TAR"] {
+            fs::write(root.join(name), &bytes).unwrap();
+            let pkg = manifest(root, &format!("file:{name}")).unwrap();
+            assert_eq!(pkg["name"], "sample");
+            assert_eq!(pkg["version"], "1.0.0");
+        }
+        let dest = root.join("target");
+        fs::create_dir(&dest).unwrap();
+        extract(&bytes, &dest).unwrap();
+        assert_eq!(fs::read(dest.join("package.json")).unwrap(), &data[..]);
+        for name in ["sample.tar.bak", "sample.tar/", "x", "é"] {
+            assert!(!archive_suffix(name));
+        }
+    }
+
     // FileFetcher reads eagerly. Inject the final read failure before
     // exposing either a stream of bytes or its on-disk destination.
     #[test]

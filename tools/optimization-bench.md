@@ -130,6 +130,12 @@ remain open. Keep the rewritten executable out of release artifacts.
 
 ## PERF-020 HTTP/3 negotiation
 
+The HTTP transport comparison workflow runs on changes to the probe,
+its tests or that workflow. It uses a digest-pinned Node 24 container
+with Debian trixie packages and requires ten transfers for each protocol.
+A skipped negotiation fails this dedicated job. The Rust registry client
+is not involved in this measurement.
+
 Run the optional transport probe with Node 24, curl 8.1+ with HTTP/3,
 OpenSSL 3 and Caddy 2.8+ on PATH. The tests require only Node.
 

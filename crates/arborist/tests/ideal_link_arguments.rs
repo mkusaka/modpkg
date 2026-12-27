@@ -48,6 +48,19 @@ fn archive_under_a_linked_global_prefix() {
         .unwrap()
         .preview_global_project(&cwd, source, |_| panic!("unexpected registry request"))
         .unwrap();
+    // The graph retains the canonical archive URL even when the printable
+    // edge below is relative to a different prefix. On Windows this includes
+    // the verbatim drive prefix in the portable file://?/C:/... spelling.
+    let tree = project.tree();
+    let edge = &tree.root().unwrap().edges_out["mkdirp"];
+    let child = tree.inventory.get("node_modules/mkdirp").unwrap();
+    let path = cwd.join(source).to_string_lossy().replace('\\', "/");
+    assert_eq!(edge.spec, format!("file:{path}"));
+    assert_eq!(child.package["resolved"], edge.spec);
+    assert!(child.dep_valid(&edge.spec), "{}", edge.spec);
+    assert!(tree.edge_valid(edge));
+    let other = edge.spec.replace("mkdirp-1.0.2.tgz", "mkdirp-1.0.3.tgz");
+    assert!(!child.dep_valid(&other));
     snapshot(
         &cwd,
         project.printable(),

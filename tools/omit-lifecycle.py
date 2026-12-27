@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 SHARED = ("prod-mix", "peer-mix", "dev-mix")
-NAMES = (*SHARED, "opt-only", "dev-only")
+NAMES = (*SHARED, "dev-peer", "opt-only", "dev-only")
 FLAGS = ("dev", "optional", "peer", "devOptional")
 PROBE = """
 const fs = require('node:fs')
@@ -47,17 +47,19 @@ def fixture(root):
     project = {
         "name": "project", "version": "1.0.0", "workspaces": ["packages/*"],
         "optionalDependencies": {n: f"file:{n}.tgz" for n in (*SHARED, "opt-only")},
-        "devDependencies": {"dev-only": "file:dev-only.tgz"},
+        "devDependencies": {"dev-only": "file:dev-only.tgz", "dev-peer": "file:dev-peer.tgz"},
     }
     workspace = {"version": "1.0.0",
                  "dependencies": {"prod-mix": "file:../../prod-mix.tgz"},
                  "devDependencies": {"dev-mix": "file:../../dev-mix.tgz"},
-                 "peerDependencies": {"peer-mix": "1.0.0"}}
+                 "peerDependencies": {"peer-mix": "1.0.0", "dev-peer": "1.0.0"},
+                 "peerDependenciesMeta": {"dev-peer": {"optional": True}}}
     packages = {"": project, "packages/member": workspace,
                 "node_modules/member": {"resolved": "packages/member", "link": True}}
     for name in NAMES:
         packages["node_modules/" + name] = archive(root, name)
-    for name, flag in [("dev-mix", "devOptional"), ("opt-only", "optional"), ("dev-only", "dev")]:
+    for name, flag in [("dev-peer", "devOptional"), ("dev-mix", "devOptional"),
+                       ("opt-only", "optional"), ("dev-only", "dev")]:
         packages["node_modules/" + name][flag] = True
     lock = {"name": "project", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
             "packages": packages}
@@ -77,7 +79,7 @@ def exercise(root, command):
     env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root), "NODE_ENV": "fixture",
            "npm_config_offline": "true", "npm_config_cache": str(root / "cache"),
            "npm_config_ignore_scripts": "false"}
-    for omit in [(), ("dev",), ("optional",), ("peer",), ("dev", "optional")]:
+    for omit in [(), ("dev",), ("optional",), ("peer",), ("dev", "peer"), ("dev", "optional")]:
         options = ["ci", "--offline", "--no-audit", "--no-fund", "--foreground-scripts"]
         options.extend("--omit=" + kind for kind in omit)
         run = subprocess.run(command + options, cwd=root, env=env, timeout=30,
@@ -106,6 +108,7 @@ def verify(command):
             wanted["opt-only"] = ["optional"]
         if not {"dev", "optional"}.issubset(omit):
             wanted["dev-mix"] = ["devOptional"]
+            wanted["dev-peer"] = ["devOptional"]
         assert installed == sorted(wanted), (omit, installed)
         assert records == wanted, (omit, records)
         assert events == [installed], (omit, events)
@@ -120,7 +123,7 @@ if __name__ == "__main__":
     npm = ["node", str(Path(sys.argv[1]).resolve())]
     version = subprocess.check_output([*npm, "--version"], text=True).strip()
     reference = verify(npm)
-    print(f"Verified five offline omission cases with npm {version}")
+    print(f"Verified six offline omission cases with npm {version}")
     if len(sys.argv) > 2:
         actual = verify([str(Path(sys.argv[2]).resolve())])
         assert actual == reference, (actual, reference)

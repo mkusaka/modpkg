@@ -329,8 +329,7 @@ fn extract_with_cache(
         .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
     if cfg.get("install-links") == Some("true")
         && url.starts_with("file:")
-        && !url.ends_with(".tgz")
-        && !url.ends_with(".tar.gz")
+        && !modpkg_pacote::file::archive_suffix(url)
     {
         // Revalidate the declared source after root lifecycle hooks. Never
         // pack an arbitrary directory supplied only by lockfile metadata.

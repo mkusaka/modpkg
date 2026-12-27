@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux job 161345542519](https://github.com/mkusaka/modpkg/actions/runs/52177077545/job/161345542519)
+on b2b495e passed all 3,879 Nextest tests without skips, Clippy, doctests,
+the gzip extraction matrix, npm CLI comparisons, the frozen monorepo plan,
+SBOM schemas, the semver differential suite, lock/cache interop and the
+local CLI package smoke test. The formatting job failed on that revision.
+Windows and macOS were cancelled for that run. This is a Linux baseline,
+not evidence for the entire matrix or later changes.
+
 [Linux release replay](https://github.com/mkusaka/modpkg/actions/runs/52177077646)
 on b2b495e matched both pinned offline installation trees over one warmup
 and three measured pairs. See [samples and conditions](tools/optimization-bench.md).
@@ -118,8 +126,8 @@ unselected owners. An exact incoming pin protects only its own provider.
 
 ## Compatibility backlog
 
-The Linux [tarball replay](tools/tarball-parity.py) constructs USTAR, GNU
-and PAX packages and compares npm and mod under umasks 022 and 077. It
+The Linux [tarball replay](tools/tarball-parity.py) constructs plain and gzip-compressed
+USTAR, GNU and PAX packages and compares npm and mod under umasks 022 and 077. It
 checks binary bytes, Unicode and long paths, file and directory modes,
 empty directories, .gitignore and .npmignore ordering, and both lockfiles.
 The comparison uses offline local archives with installation scripts disabled.

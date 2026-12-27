@@ -1,0 +1,43 @@
+name: HTTP transport comparison
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/http3.yml'
+      - 'tools/http3-bench.cjs'
+      - 'tools/test-http3-bench.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Node 24 on Debian trixie supplies a curl package with HTTP/3 support.
+    container: node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
+    steps:
+      - name: Install distro transport tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git caddy curl openssl
+          node --version
+          curl -q --version
+          caddy version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the harness and measure ten alternating pairs
+        run: |
+          node --test tools/test-http3-bench.cjs
+          node tools/http3-bench.cjs 10 > result.json
+          cat result.json
+          node -e '
+            const result = require("./result.json")
+            if (result.status !== "ok" || result.samples.length !== 20 ||
+                result.samples.filter(row => row.protocol === "3").length !== 10 ||
+                result.samples.filter(row => row.protocol === "2").length !== 10) {
+              throw Error("Expected ten confirmed HTTP/2 and HTTP/3 transfers each")
+            }
+            console.log("### Loopback transport medians (ms)")
+            console.log("HTTP/2", result.median_ms["2"], "HTTP/3", result.median_ms["3"])
+          ' >> "$GITHUB_STEP_SUMMARY"
