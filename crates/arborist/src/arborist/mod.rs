@@ -63,6 +63,7 @@ pub struct Arborist {
     save: bool,
     include_workspace_root: bool,
     legacy_peer_deps: bool,
+    strict_peer_deps: bool,
     frozen_locations: Option<std::collections::HashSet<String>>,
     overlays: Overlays,
 }
@@ -136,6 +137,12 @@ impl Arborist {
         self
     }
 
+    /// Reject transitive conflicts that npm would otherwise resolve with a warning.
+    pub fn with_strict_peer_deps(mut self, enabled: bool) -> Self {
+        self.strict_peer_deps = enabled;
+        self
+    }
+
     /// Ignore peer edges when building a tree, without modifying the manifest.
     pub fn with_legacy_peer_deps(mut self, enabled: bool) -> Self {
         self.legacy_peer_deps = enabled;
@@ -160,6 +167,7 @@ impl Arborist {
             save: true,
             include_workspace_root: false,
             legacy_peer_deps: false,
+            strict_peer_deps: false,
             overlays: Overlays::new(),
         }
     }

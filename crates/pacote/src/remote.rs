@@ -1,5 +1,6 @@
 //! Direct tarball URLs, adapted from pacote/lib/remote.js. The caller checks
 //! that the request came from the root package before fetching a dependency.
+use modpkg_cacache::VerifiedContent;
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, PackageSpec};
 use modpkg_npm_registry_fetch::{get_remote, validate_remote_url};
@@ -46,10 +47,7 @@ pub fn manifest(config: &Config, spec: &PackageSpec) -> Result<Value, String> {
 }
 /// Reification always requires an integrity value, even for an offline cache hit.
 pub fn tarball(config: &Config, resolved: &str, sri: &str) -> io::Result<Vec<u8>> {
-    allowed(config, resolved)?;
-    super::cached_tarball(sri, &config.cache(), config.offline(), || {
-        get_remote(resolved, config)
-    })
+    verified_remote(config, resolved, sri)?.into_bytes()
 }
 
 /// Only attach registry credentials to tarballs within the selected registry
@@ -60,28 +58,18 @@ pub fn registry_tarball(
     resolved: &str,
     sri: &str,
 ) -> io::Result<Vec<u8>> {
-    let denied = || {
-        Error::new(
-            ErrorKind::PermissionDenied,
-            "EALLOWREMOTE: tarball outside selected registry",
-        )
-    };
-    if modpkg_npm_registry_fetch::in_registry(registry, resolved) {
-        super::tarball_with_config(resolved, sri, config)
-    } else if config.get("allow-remote") == Some("all") {
-        tarball(config, resolved, sri)
-    } else {
-        Err(denied())
-    }
+    verified_origin(config, registry, resolved, sri)?.into_bytes()
 }
 
 /// A version-only lock reaches RemoteFetcher via manifest resolution.
 /// npm cannot take its early by-digest shortcut without an upfront pin.
 pub fn version_tarball(config: &Config, url: &str, sri: &str) -> io::Result<Vec<u8>> {
-    use modpkg_cacache::entry_index::{HTTP_KEY, find, read_entry, record};
-    use modpkg_npm_registry_fetch::{
-        get_with_cacheability, metadata::public_record, public_metadata,
-    };
+    verified_version(config, url, sri)?.into_bytes()
+}
+
+pub fn verified_version(config: &Config, url: &str, sri: &str) -> io::Result<VerifiedContent> {
+    use modpkg_cacache::entry_index::{HTTP_KEY, find, record};
+    use modpkg_npm_registry_fetch::{metadata::public_record, public_metadata};
 
     let cache = config.cache();
     let integrity = Integrity::parse(sri)?;
@@ -90,13 +78,23 @@ pub fn version_tarball(config: &Config, url: &str, sri: &str) -> io::Result<Vec<
         && let Some(item) = find(&cache, &format!("{HTTP_KEY}{url}"))?
             .filter(|item| public_record(&item["metadata"], url))
     {
-        match read_entry(&cache, &item) {
-            Ok(data) if integrity.check_data(&data).is_ok() => return Ok(data),
-            Ok(_) if config.offline() => {
-                return Err(Error::new(ErrorKind::InvalidData, "EINTEGRITY"));
+        let cached = (|| {
+            let key = Integrity::parse(item["integrity"].as_str().unwrap_or_default())?;
+            let mut entry = modpkg_cacache::read_verified(&cache, &key)?;
+            if item["size"]
+                .as_u64()
+                .is_some_and(|size| size != entry.size())
+            {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "EBADSIZE: cache entry size mismatch",
+                ));
             }
-            Err(error) if config.offline() => return Err(error),
-            _ => {}
+            entry.check_pin(&integrity)?;
+            Ok(entry)
+        })();
+        if cached.is_ok() || config.offline() {
+            return cached;
         }
     }
     if config.offline() {
@@ -106,18 +104,17 @@ pub fn version_tarball(config: &Config, url: &str, sri: &str) -> io::Result<Vec<
     // This is deliberately after the strict offline URL lookup.
     if config.prefer_offline()
         && public_metadata(url, config)?
-        && let Ok(bytes) = modpkg_cacache::read(&cache, &integrity)
+        && let Ok(bytes) = modpkg_cacache::read_verified(&cache, &integrity)
     {
         return Ok(bytes);
     }
-    let (bytes, cacheable) = get_with_cacheability(url, config)?;
-    if cacheable {
-        modpkg_cacache::write(&cache, &integrity, &bytes)?;
-        record(&cache, url, &integrity, bytes.len())?;
-    } else {
-        integrity.check_data(&bytes)?;
+    let (mut archive, cacheable) =
+        modpkg_npm_registry_fetch::get_verified_archive(url, config, false, &integrity)?;
+    if cacheable && public_metadata(url, config)? {
+        archive.publish(&cache)?;
+        record(&cache, url, &integrity, archive.size() as usize)?;
     }
-    Ok(bytes)
+    Ok(archive)
 }
 
 use url::{Position, Url};
@@ -267,4 +264,76 @@ pub fn extract(
     };
     super::extract(&bytes, dest)?;
     Ok(digest)
+}
+
+/// Resolve an explicitly authorized, integrity-pinned remote dependency.
+pub fn verified_remote(config: &Config, url: &str, sri: &str) -> io::Result<VerifiedContent> {
+    allowed(config, url)?;
+    verified_download(config, url, sri, true)
+}
+
+/// Apply the same host and origin checks as registry_download before any
+/// cache lookup. A cache hit may never bypass source policy.
+pub fn verified_registry(
+    config: &Config,
+    registry: &str,
+    resolved: &str,
+    sri: &str,
+) -> io::Result<VerifiedContent> {
+    let mode = config.get("replace-registry-host").unwrap_or("npmjs");
+    let url = registry_resolved(resolved, registry, mode)
+        .ok_or_else(|| Error::other("ERESOLVED: invalid tarball URL"))?;
+    verified_origin(config, registry, &url, sri)
+}
+fn verified_origin(
+    config: &Config,
+    registry: &str,
+    url: &str,
+    sri: &str,
+) -> io::Result<VerifiedContent> {
+    if modpkg_npm_registry_fetch::in_registry(registry, url) {
+        verified_download(config, url, sri, false)
+    } else if config.get("allow-remote") == Some("all") {
+        verified_remote(config, url, sri)
+    } else {
+        Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "EALLOWREMOTE: tarball outside selected registry",
+        ))
+    }
+}
+
+fn verified_download(
+    config: &Config,
+    url: &str,
+    sri: &str,
+    remote: bool,
+) -> io::Result<VerifiedContent> {
+    let key = Integrity::parse(sri)?;
+    let cache = config.cache();
+    let cached = || match modpkg_cacache::read_verified(&cache, &key) {
+        Ok(data) => Ok(Some(data)),
+        Err(e) if e.kind() == ErrorKind::NotFound && config.offline() => {
+            Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"))
+        }
+        Err(e)
+            if !config.offline()
+                && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    };
+    if let Some(data) = cached()? {
+        return Ok(data);
+    }
+    let flight = super::inflight::Download::new(&cache, sri);
+    let _guard = flight.lock.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(data) = cached()? {
+        return Ok(data);
+    }
+    let (mut data, _) = modpkg_npm_registry_fetch::get_verified_archive(url, config, remote, &key)?;
+    // Only the verified content address is stored, never the URL or headers.
+    data.publish(&cache)?;
+    Ok(data)
 }

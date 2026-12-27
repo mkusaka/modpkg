@@ -347,10 +347,14 @@ fn transitive_directory_policy() {
                 Some("parent")
             );
             let edge = &tree.inventory.get("parent").unwrap().edges_out[child];
-            assert!(edge.optional() && edge.to.is_none());
-            assert!(tree.lockfile().unwrap()["packages"]
-                .get("node_modules/opt-child")
-                .is_none());
+            // build-ideal-tree.js records the failed optional branch for
+            // diagnostics while leaving it out of the serialized lock.
+            assert!(edge.optional());
+            let location = edge.to.as_deref().unwrap();
+            let blocked = tree.inventory.get(location).unwrap();
+            assert!(blocked.inert());
+            assert_eq!(blocked.errors[0].code, "EALLOWDIRECTORY");
+            assert!(tree.lockfile().unwrap()["packages"].get(location).is_none());
         }
     }
 }

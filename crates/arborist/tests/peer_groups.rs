@@ -71,6 +71,20 @@ fn split_groups(major: u8, hoisted: &str, nested: &str, root_version: &str, nest
             Some(version)
         );
     }
+    let warnings: Vec<_> = tree.peer_overrides().collect();
+    if major == 3 {
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].name, name("j"));
+        assert_eq!(warnings[0].spec, "2");
+        assert!(warnings[0].from.ends_with(&name("y")));
+        let failure = Arborist::new(".")
+            .with_strict_peer_deps(true)
+            .build_ideal_tree_at(root.clone(), Some(&tree), &[], |e| panic!("{e:?}"))
+            .unwrap_err();
+        assert_eq!(failure.code, "ERESOLVE");
+    } else {
+        assert!(warnings.is_empty());
+    }
     let replay =
         Arborist::build_ideal_tree_with_lock(root, Some(&tree), |e| panic!("{e:?}")).unwrap();
     assert_eq!(tree.lockfile_v3().unwrap(), replay.lockfile_v3().unwrap());
@@ -87,4 +101,36 @@ fn nest_y_with_j2() {
 #[test]
 fn nest_y_without_a_direct_provider_request() {
     split_groups(4, "x", "y", "1.0.0", "2.0.0");
+}
+
+#[test]
+fn nested_explicit_provider_overrides_transitive_peer() {
+    split_groups(3, "x", "y", "1.0.0", "3.0.0");
+}
+
+#[test]
+fn explicit_root_provider_wins_when_parent_also_peers_on_it() {
+    let a = "@isaacs/testing-transitive-conflicted-peer-a";
+    let b = "@isaacs/testing-transitive-conflicted-peer-b";
+    let c = "@isaacs/testing-transitive-conflicted-peer-c";
+    let root = json!({"dependencies":{(a):"1",(b):"2"}});
+    let build = |strict| {
+        Arborist::new(".").with_strict_peer_deps(strict).build_ideal_tree_at(root.clone(),None,&[],|edge|{
+        let manifest=match edge.name.as_str(){
+            name if name==a=>json!({"name":a,"version":"1.0.0","dependencies":{(c):"1"},"peerDependencies":{(b):"1||2"}}),
+            name if name==c=>json!({"name":c,"version":"1.0.0","peerDependencies":{(b):"1"}}),
+            name if name==b=>json!({"name":b,"version":format!("{}.0.0",edge.spec)}),
+            _=>panic!("{edge:?}"),
+        };
+        Ok(manifest)
+    })
+    };
+    let tree = build(false).unwrap();
+    let expected = format!("node_modules/{a}/node_modules/{c}");
+    let overridden = tree.peer_overrides().collect::<Vec<_>>();
+    assert_eq!(overridden.len(), 1);
+    assert_eq!(overridden[0].from, expected);
+    assert_eq!(overridden[0].to, Some(format!("node_modules/{b}")));
+    assert_eq!(tree.inventory.iter().len(), 4);
+    assert_eq!(build(true).unwrap_err().code, "ERESOLVE");
 }

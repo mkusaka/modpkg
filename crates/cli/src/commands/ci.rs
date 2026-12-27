@@ -36,6 +36,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             if matches!(
                 positive,
                 "legacy-peer-deps"
+                    | "strict-peer-deps"
                     | "dry-run"
                     | "json"
                     | "strict-allow-scripts"
@@ -194,16 +195,9 @@ fn extract_with_cache(
     dest: &Path,
     cache: Option<&modpkg_pacote::extracted::ExtractionCache>,
 ) -> Result<(), Error> {
-    let unpack = |data: &[u8]| {
-        match cache {
-            Some(cache) => cache.extract(
-                node.package["integrity"].as_str().unwrap_or_default(),
-                data,
-                dest,
-            ),
-            None => modpkg_pacote::extract(data, dest),
-        }
-        .map_err(|e| Error::new("ETAR", e.to_string()))
+    let unpack = |content, pin: &str| {
+        modpkg_pacote::extracted::extract_verified(content, pin, dest, cache)
+            .map_err(|e| Error::new("ETAR", e.to_string()))
     };
     // Derive the registry from a validated incoming edge. A missing URL
     // never authorizes replacing a digest already pinned in the lock.
@@ -220,16 +214,13 @@ fn extract_with_cache(
             .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
         let locked = node.package.get("integrity");
         if let Some(sri) = locked {
-            let key = sri
-                .as_str()
-                .and_then(|raw| modpkg_ssri::Integrity::parse(raw).ok())
-                .ok_or_else(|| Error::new("EINTEGRITY", name))?;
+            let pin = sri.as_str().ok_or_else(|| Error::new("EINTEGRITY", name))?;
+            let key =
+                modpkg_ssri::Integrity::parse(pin).map_err(|_| Error::new("EINTEGRITY", name))?;
             // npm's content cache can contain a verified tarball without
             // any corresponding packument. This also supports offline ci.
-            match modpkg_cacache::read(&cfg.cache(), &key) {
-                Ok(bytes) => {
-                    return unpack(&bytes);
-                }
+            match modpkg_cacache::read_verified(&cfg.cache(), &key) {
+                Ok(content) => return unpack(content, pin),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) if e.kind() == std::io::ErrorKind::InvalidData && !cfg.offline() => {}
                 Err(e) => return Err(Error::new("EFETCH", e.to_string())),
@@ -260,9 +251,9 @@ fn extract_with_cache(
                 let sri = pkg["integrity"]
                     .as_str()
                     .ok_or_else(|| Error::new("EINTEGRITY", name))?;
-                let bytes = modpkg_pacote::remote::version_tarball(cfg, &url, sri)
+                let content = modpkg_pacote::remote::verified_version(cfg, &url, sri)
                     .map_err(|e| Error::new("EFETCH", format!("{name}: {e}")))?;
-                return unpack(&bytes);
+                return unpack(content, sri);
             }
         }
         return extract_with_cache(cfg, root, &hydrated, dest, cache);
@@ -305,7 +296,7 @@ fn extract_with_cache(
         if !modpkg_pacote::remote::matches_origin(&spec, url) {
             return Err(Error::new("EALLOWREMOTE", "Remote source mismatch"));
         }
-        modpkg_pacote::remote::tarball(cfg, url, sri)
+        modpkg_pacote::remote::verified_remote(cfg, url, sri)
     } else if url.starts_with("file:") {
         if cfg.get("allow-file") == Some("none")
             || (cfg.get("allow-file").unwrap_or("all") != "all"
@@ -334,10 +325,10 @@ fn extract_with_cache(
                 "Conflicting registry identities",
             ));
         }
-        registry_download(cfg, target, url, sri).map(|(_, data)| data)
+        modpkg_pacote::remote::verified_registry(cfg, registry, url, sri)
     }
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
-    unpack(&data)
+    unpack(data, sri)
 }
 pub(super) fn script_arborist(
     cfg: &modpkg_config::Config,
@@ -394,6 +385,7 @@ pub(super) fn reify_selected(
         extract_with_cache(cfg, &root, node, dest, reuse.then_some(&cache))
     };
     let mut arb = script_arborist(cfg, command)?
+        .with_strict_peer_deps(strict_peers(cfg))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     if command == "ci" {
         arb = arb.with_clean_before_scripts();
@@ -497,6 +489,9 @@ pub(super) fn reify_selected(
             e.to_string()
         }
     })?;
+    if command == "ci" {
+        warn_peer_overrides(&tree);
+    }
     if quiet {
         return Ok(());
     }
@@ -728,4 +723,17 @@ fn remote_denied(cfg: &modpkg_config::Config, arb: &Arborist) -> bool {
         }
     }
     false
+}
+
+pub(super) fn strict_peers(cfg: &modpkg_config::Config) -> bool {
+    cfg.get("strict-peer-deps") == Some("true") && cfg.get("force") != Some("true")
+}
+
+pub(super) fn warn_peer_overrides(tree: &modpkg_arborist::Tree) {
+    for edge in tree.peer_overrides() {
+        eprintln!(
+            "mod warn ERESOLVE overriding peer dependency\nmod warn peer {}@{} from {}",
+            edge.name, edge.spec, edge.from
+        );
+    }
 }

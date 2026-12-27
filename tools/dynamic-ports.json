@@ -220,5 +220,39 @@
         "rust": "tests/ci.rs::install_orphan_file_link_denied_strict"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/approve-scripts.js",
+    "line": 1052,
+    "expression": "`prune keeps denies with a ${state} hidden lockfile`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "prune keeps denies with a missing hidden lockfile",
+        "rust": "tests/approvals.rs::stale_store_denials"
+      },
+      {
+        "name": "prune keeps denies with a stale hidden lockfile",
+        "rust": "tests/approvals.rs::stale_store_denials"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/install-scripts.js",
+    "line": 151,
+    "expression": "json ? 'json' : 'text'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "text",
+        "rust": "tests/approvals.rs::list_extraneous"
+      },
+      {
+        "name": "json",
+        "rust": "tests/approvals.rs::list_extraneous"
+      }
+    ]
   }
 ]

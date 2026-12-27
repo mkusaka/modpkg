@@ -263,7 +263,7 @@ impl Arborist {
     // requirement is satisfied by a reachable package at the root.
     fn frozen_registry_edits(&self, lock: &Shrinkwrap, pkg: &Value) -> Result<bool, Error> {
         let previous = self.read_virtual(lock.clone(), None)?;
-        Self::validate_graph(&previous, true)?;
+        self.validate_graph(&previous, true)?;
         let flags = previous.calc_dep_flags(Flags::default());
         let empty = serde_json::Map::new();
         for key in ["dependencies", "devDependencies"] {
@@ -399,7 +399,7 @@ impl Arborist {
         }
         tree.repair_shadowed_edges()?;
         self.verify_patches(&tree)?;
-        Self::validate_graph(&tree, true)?;
+        self.validate_graph(&tree, true)?;
         // A clean install trusts peerOptional lock entries but omits providers
         // reachable only through optional peer edges.
         if tree.inventory.iter().any(|(_, n)| {
@@ -581,7 +581,7 @@ impl Arborist {
             .collect())
     }
 
-    fn validate_graph(tree: &Tree, frozen: bool) -> Result<(), Error> {
+    fn validate_graph(&self, tree: &Tree, frozen: bool) -> Result<(), Error> {
         tree.validate_bundles()?;
         // A file URL in the lock alone is not an authorization. Trace only
         // matching archive edges from the project, excluding disconnected
@@ -668,7 +668,7 @@ impl Arborist {
                 {
                     continue;
                 }
-                if !tree.edge_valid(edge) {
+                if !tree.edge_valid(edge) && !self.check_peer_override(tree, edge)? {
                     return Err(Error::new(
                         "EUSAGE",
                         format!(
@@ -870,7 +870,7 @@ impl Arborist {
         };
         self.validate_lock(&lock, options, &tree.overlays, false, false)?;
         self.verify_patches(tree)?;
-        Self::validate_graph(tree, tree.trust_optional_peers)
+        self.validate_graph(tree, tree.trust_optional_peers)
     }
 
     fn root_script(&self, tree: &Tree, event: &str, options: ReifyOptions) -> Result<(), Error> {
@@ -1037,7 +1037,12 @@ impl Arborist {
                         continue;
                     }
                     let dest = stage.0.join(location);
-                    fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
+                    // The staging root was created before the first batch.
+                    // Scoped and nested packages still need their parents.
+                    let parent = dest.parent().unwrap();
+                    if parent != modules {
+                        fs::create_dir_all(parent).map_err(io_error)?;
+                    }
                     fs::create_dir(&dest).map_err(io_error)?;
                     attempted_extraction = true;
                     if uncached

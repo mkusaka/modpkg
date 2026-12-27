@@ -6,9 +6,15 @@ on:
       - '.github/workflows/corpus.yml'
       - 'tools/projects.txt'
       - 'tools/lifecycle-parity.py'
-      - 'crates/arborist/src/arborist/reify.rs'
-      - 'crates/arborist/src/arborist/workspace_modules.rs'
-      - 'crates/arborist/src/shrinkwrap/**'
+      - 'Cargo.lock'
+      - 'crates/arborist/src/**'
+      - 'crates/cacache/src/**'
+      - 'crates/pacote/src/**'
+      - 'crates/npm-registry-fetch/src/**'
+      - 'crates/ssri/src/**'
+      - 'crates/bin-links/src/**'
+      - 'crates/cli/src/commands/ci.rs'
+      - 'crates/cli/src/commands/install.rs'
       - 'tools/tree-parity.py'
   workflow_dispatch:
 permissions:

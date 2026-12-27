@@ -152,10 +152,10 @@ impl Node {
 fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error> {
     let mut packages = Vec::new();
     for entry in children(root, dir, files)? {
-        if !entry.is_file()
-            && entry
-                .file_name()
-                .is_some_and(|s| s.to_string_lossy().starts_with('@'))
+        if entry
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().starts_with('@'))
+            && !entry.is_file()
         {
             packages.extend(children(root, &entry, files)?);
         } else {
@@ -182,67 +182,7 @@ impl Arborist {
 
     fn read_actual(&self, files: bool, force_actual: bool) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
-        let mut inventory = Inventory::default();
-        let mut seen = HashSet::new();
-        let mut queue = vec![root.clone()];
-        while let Some(path) = queue.pop() {
-            let location = relative(&root, &path)?;
-            let actual = match path.canonicalize() {
-                Ok(real) => real,
-                Err(err) => {
-                    let mut node = Node::new(&location, json!({}))?;
-                    node.errors.push(io_error(err));
-                    inventory.add(node);
-                    continue;
-                }
-            };
-            let target = relative(&root, &actual)?;
-            if location != target {
-                let mut link = load_fs_node(&location, &actual)?;
-                link.target = Some(target.clone());
-                link.edges_out.clear();
-                inventory.add(link);
-            }
-            if !seen.insert(target.clone()) {
-                continue;
-            }
-            let mut node = load_fs_node(&target, &actual)?;
-            if target.is_empty() && !node.package["workspaces"].is_null() {
-                let workspaces = modpkg_map_workspaces::map_workspaces(&node.package, &root, &[])
-                    .map_err(|e| Error::new(e.code, e.message))?;
-                queue.extend(workspaces.values().cloned());
-                node.load_workspaces(workspaces, &root)?;
-            }
-            // The store itself is intentionally excluded from the root
-            // scan. Follow declared sibling edges only, including optional
-            // dependencies which do not report "missing" when unresolved.
-            if let Some(slot) = node.store_slot().filter(|_| !node.edges_out.is_empty()) {
-                let dir = root.join(slot).join("node_modules");
-                for entry in module_children(&root, &dir, false)? {
-                    let key = relative(&dir, &entry)?;
-                    if node.edges_out.contains_key(&key) {
-                        queue.push(entry);
-                    }
-                }
-            }
-            inventory.add(node);
-            if files && actual.is_file() {
-                continue;
-            }
-            let packages = module_children(&root, &actual.join("node_modules"), files)?;
-            queue.extend(packages.into_iter().rev());
-        }
-        let original = None;
-        let mut tree = Tree {
-            unreviewed_scripts: Vec::new(),
-            trust_optional_peers: false,
-            legacy_peer_deps: self.legacy_peer_deps,
-            overlays: Default::default(),
-            inventory,
-            original,
-        };
-        tree.resolve_edges();
-        tree.apply_overrides()?;
+        let mut tree = self.scan_actual(&root, files, None)?;
         let hidden = (!force_actual)
             .then(|| crate::Shrinkwrap::load_hidden(&root, &tree).ok())
             .flatten();
@@ -265,6 +205,98 @@ impl Arborist {
         } else {
             decorate_actual(&root, &mut tree, force_actual);
         }
+        Ok(tree)
+    }
+
+    /// Read installed manifests and edges under a canonical project root.
+    /// The no-change check has already compared the entire hidden lock, and
+    /// needs the filesystem inventory without decorating it from either lock.
+    pub(crate) fn scan_actual(
+        &self,
+        root: &Path,
+        files: bool,
+        mut bin_dirs: Option<&mut HashSet<PathBuf>>,
+    ) -> Result<Tree, Error> {
+        let mut inventory = Inventory::default();
+        let mut seen = HashSet::new();
+        let mut queue = vec![root.to_owned()];
+        while let Some(path) = queue.pop() {
+            let location = relative(root, &path)?;
+            let actual = match path.canonicalize() {
+                Ok(real) => real,
+                Err(err) => {
+                    let mut node = Node::new(&location, json!({}))?;
+                    node.errors.push(io_error(err));
+                    inventory.add(node);
+                    continue;
+                }
+            };
+            let target = relative(root, &actual)?;
+            if location != target {
+                let mut link = load_fs_node(&location, &actual)?;
+                link.target = Some(target.clone());
+                link.edges_out.clear();
+                inventory.add(link);
+            }
+            if !seen.insert(target.clone()) {
+                continue;
+            }
+            let mut node = load_fs_node(&target, &actual)?;
+            if target.is_empty() && !node.package["workspaces"].is_null() {
+                let workspaces = modpkg_map_workspaces::map_workspaces(&node.package, root, &[])
+                    .map_err(|e| Error::new(e.code, e.message))?;
+                queue.extend(workspaces.values().cloned());
+                node.load_workspaces(workspaces, root)?;
+            }
+            // The store itself is intentionally excluded from the root
+            // scan. Follow declared sibling edges only, including optional
+            // dependencies which do not report "missing" when unresolved.
+            if let Some(slot) = node.store_slot().filter(|_| !node.edges_out.is_empty()) {
+                let dir = root.join(slot).join("node_modules");
+                for entry in module_children(root, &dir, false)? {
+                    let key = relative(&dir, &entry)?;
+                    if node.edges_out.contains_key(&key) {
+                        queue.push(entry);
+                    }
+                }
+            }
+            inventory.add(node);
+            if files && actual.is_file() {
+                continue;
+            }
+            let modules = actual.join("node_modules");
+            if let Some(dirs) = bin_dirs.as_deref_mut() {
+                // The no-change check must reject symlinked module directories
+                // and inspect bin links in each existing one. For a leaf this
+                // one lstat also avoids canonicalizing a nonexistent path.
+                match modules.symlink_metadata() {
+                    Ok(meta) if meta.is_dir() => {
+                        dirs.insert(modules.join(".bin"));
+                    }
+                    Ok(_) => {
+                        return Err(Error::new(
+                            "EINVALIDLOCATION",
+                            modules.display().to_string(),
+                        ))
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(io_error(e)),
+                }
+            }
+            let packages = module_children(root, &modules, files)?;
+            queue.extend(packages.into_iter().rev());
+        }
+        let original = None;
+        let mut tree = Tree {
+            unreviewed_scripts: Vec::new(),
+            trust_optional_peers: false,
+            legacy_peer_deps: self.legacy_peer_deps,
+            overlays: Default::default(),
+            inventory,
+            original,
+        };
+        tree.resolve_edges();
+        tree.apply_overrides()?;
         Ok(tree)
     }
 }

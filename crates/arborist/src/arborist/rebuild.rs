@@ -160,7 +160,20 @@ impl Tree {
                         })
                 })
             });
-        is_script_allowed(policy, resolved, registry)
+        let decision = is_script_allowed(policy, resolved, registry);
+        if task.link && decision != Some(false) {
+            if let Some(target) = node
+                .target
+                .as_deref()
+                .filter(|t| !t.is_empty() && !t.starts_with("node_modules/"))
+            {
+                let key = crate::install_scripts::local_link_key(&task.location, target);
+                if let Some(allowed) = policy.get(&key).and_then(Value::as_bool) {
+                    return Some(allowed);
+                }
+            }
+        }
+        decision
     }
 
     pub(super) fn build_queues(

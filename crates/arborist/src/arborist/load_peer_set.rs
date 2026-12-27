@@ -3,7 +3,7 @@
 use crate::{Edge, Error, Node, Tree};
 use modpkg_node_semver::Range;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 #[derive(Default)]
 pub(super) struct PeerSet {
@@ -107,7 +107,7 @@ impl Tree {
                 }
             }
         }
-        let mut moves = std::collections::BTreeMap::new();
+        let mut moves = BTreeMap::new();
         for (name, group) in groups {
             let [a, b] = group.as_slice() else { continue };
             if modpkg_node_semver::intersects(&a.spec, &b.spec) != Ok(false) {
@@ -130,7 +130,9 @@ impl Tree {
                 }
                 let (inner, outer) = match (host.dep_valid(&a.spec), host.dep_valid(&b.spec)) {
                     (true, false) => (a, b),
-                    (false, true) => (b, a),
+                    // When the first range conflicts it stays at the
+                    // root, even if the second also needs an override.
+                    (false, _) => (b, a),
                     _ => continue,
                 };
                 moves.insert(provider, local);
@@ -150,6 +152,78 @@ impl Tree {
             }
         }
         moves.retain(|from, to| from != to);
+        self.relocate_peer_set(moves, peers, pending)
+    }
+
+    // An incompatible upgrade at the project root can leave a second
+    // entry into the old peer set. Nest that complete set beneath its
+    // remaining owner, keeping its locked versions and integrity metadata.
+    pub(super) fn nest_previous_peers(
+        &mut self,
+        edge: &Edge,
+        replacement: &Node,
+        peers: &mut VecDeque<String>,
+        pending: &mut VecDeque<String>,
+    ) -> bool {
+        let Some(location) = edge.to.as_deref() else {
+            return false;
+        };
+        let current = &self.inventory.nodes[location];
+        if current.version == replacement.version
+            || !current.edges_out.values().any(Edge::peer)
+            || !self.inventory.nodes[""].package["overrides"].is_null()
+            || !current.edges_in.iter().any(|(from, name)| {
+                let request = &self.inventory.nodes[from].edges_out[name];
+                request.peer() && !replacement.dep_valid(&request.spec)
+            })
+        {
+            return false;
+        }
+        let entries = self.peer_entry_sets(location);
+        let [(entry, group)] = entries.as_slice() else {
+            return false;
+        };
+        if entry.kind != crate::EdgeType::Prod
+            || !entry.from.starts_with("node_modules/")
+            || entry.from.contains("/node_modules/")
+            || group.contains(entry.from.as_str())
+        {
+            return false;
+        }
+        let mut moves = BTreeMap::new();
+        for &member in group {
+            let node = &self.inventory.nodes[member];
+            if member.contains("/node_modules/")
+                || node
+                    .edges_out
+                    .values()
+                    .any(|e| !e.peer() || e.to.as_deref().is_none_or(|to| !group.contains(to)))
+                || node.edges_in.iter().any(|(from, name)| {
+                    !(group.contains(from.as_str())
+                        || from == &entry.from && name == &entry.name
+                        || from.is_empty() && name == &edge.name)
+                })
+                || self.inventory.nodes[&entry.from]
+                    .edges_out
+                    .get(&node.name)
+                    .is_some_and(Edge::peer)
+            {
+                return false;
+            }
+            moves.insert(
+                member.to_owned(),
+                crate::can_place_dep::child_location(&entry.from, &node.name),
+            );
+        }
+        self.relocate_peer_set(moves, peers, pending)
+    }
+
+    fn relocate_peer_set(
+        &mut self,
+        moves: BTreeMap<String, String>,
+        peers: &mut VecDeque<String>,
+        pending: &mut VecDeque<String>,
+    ) -> bool {
         if moves.is_empty() {
             return false;
         }
@@ -183,5 +257,87 @@ impl Tree {
         }
         self.resolve_edges();
         true
+    }
+}
+
+impl Tree {
+    // An explicit sibling dependency can win over a conflicting peer from
+    // the same transitive branch. Root and workspace declarations never
+    // qualify, and the peer edge stays invalid for graph diagnostics.
+    pub(super) fn overridden_peer(&self, edge: &Edge) -> bool {
+        if edge.kind != crate::EdgeType::Peer || edge.override_key.is_some() {
+            return false;
+        }
+        let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
+            return false;
+        };
+        if !parent.starts_with("node_modules/") {
+            return false;
+        }
+        let Some(target) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
+            return false;
+        };
+        let Some(owner) = self.inventory.get(parent) else {
+            return false;
+        };
+        let Some(consumer) = self.inventory.get(&edge.from) else {
+            return false;
+        };
+        let Some(declared) = owner.edges_out.get(&edge.name) else {
+            return false;
+        };
+        if target.target.is_some()
+            || consumer.target.is_some()
+            || target.dep_valid(&edge.spec)
+            || !owner.edges_out.get(&consumer.name).is_some_and(|e| {
+                e.kind == crate::EdgeType::Prod
+                    && e.to.as_deref() == Some(&consumer.location)
+                    && self.edge_valid(e)
+            })
+        {
+            return false;
+        }
+        // If the owner itself has a valid peer request, its child cannot
+        // shadow that provider. Honor the nearest explicit dependency.
+        let provider = if declared.peer() && self.edge_valid(declared) {
+            let Some(ancestor) = self.deepest_nesting_target(parent, &edge.name) else {
+                return false;
+            };
+            let Some(explicit) = ancestor.edges_out.get(&edge.name) else {
+                return false;
+            };
+            explicit
+        } else {
+            declared
+        };
+        provider.kind == crate::EdgeType::Prod
+            && provider.to.as_deref() == Some(&target.location)
+            && self.edge_valid(provider)
+            && modpkg_node_semver::intersects(&provider.spec, &edge.spec) == Ok(false)
+    }
+
+    pub fn peer_overrides(&self) -> impl Iterator<Item = &Edge> {
+        self.inventory
+            .iter()
+            .flat_map(|(_, n)| n.edges_out.values())
+            .filter(|edge| self.overridden_peer(edge))
+    }
+}
+
+impl crate::Arborist {
+    pub(super) fn check_peer_override(&self, tree: &Tree, edge: &Edge) -> Result<bool, Error> {
+        if !tree.overridden_peer(edge) {
+            return Ok(false);
+        }
+        if self.strict_peer_deps {
+            return Err(Error::new(
+                "ERESOLVE",
+                format!(
+                    "Cannot resolve peer {}@{} from {}",
+                    edge.name, edge.spec, edge.from
+                ),
+            ));
+        }
+        Ok(true)
     }
 }

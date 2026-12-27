@@ -1,7 +1,7 @@
 //! npm/cli lib/commands/team.js and libnpmteam.
 use super::access::{endpoint, entity, read};
 pub fn team(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, fields) = super::config::parse_options(args)?;
+    let (cfg, fields, silent) = super::access::membership_options(args)?;
     let usage = "EUSAGE: mod team ls <org>[:team] | create|destroy <org>:<team> | add|rm <org>:<team> <user>";
     let [command, raw, rest @ ..] = fields.as_slice() else {
         return Err(usage.into());
@@ -20,7 +20,7 @@ pub fn team(args: &[String], json: bool) -> Result<(), String> {
             }
             _ => return Err(usage.into()),
         };
-        return change(&cfg, org, team, command, user, json);
+        return change(&cfg, org, team, command, user, json, silent);
     }
     if !rest.is_empty() {
         return Err(usage.into());
@@ -43,6 +43,9 @@ pub fn team(args: &[String], json: bool) -> Result<(), String> {
         println!("{}", serde_json::to_string_pretty(&rows).unwrap());
     } else {
         let parseable = cfg.get("parseable") == Some("true");
+        if silent && !parseable {
+            return Ok(());
+        }
         if !parseable {
             let noun = if team.is_some() { "user" } else { "team" };
             let plural = if rows.len() == 1 { "" } else { "s" };
@@ -68,6 +71,7 @@ fn change(
     command: &str,
     user: Option<&str>,
     json: bool,
+    silent: bool,
 ) -> Result<(), String> {
     use modpkg_npm_registry_fetch::{delete, delete_json, put_json};
     use serde_json::json;
@@ -102,7 +106,7 @@ fn change(
                 "{}",
                 json!({"team":entity,"user":user,"action":command,"dryRun":true})
             );
-        } else {
+        } else if !silent {
             println!("Dry run: {description}");
         }
         return Ok(());
@@ -128,7 +132,7 @@ fn change(
     } else if cfg.get("parseable") == Some("true") {
         let user = user.map(|u| format!("{u}\t")).unwrap_or_default();
         println!("{user}{entity}\t{action}");
-    } else {
+    } else if !silent {
         println!("{description}");
     }
     Ok(())

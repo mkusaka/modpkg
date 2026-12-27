@@ -10,7 +10,7 @@ pub fn invocation_directory() -> Option<&'static std::path::Path> {
     INVOCATION_DIRECTORY.get().map(PathBuf::as_path)
 }
 
-const NAMES: &[(&str, &str)] = &[
+pub(crate) const NAMES: &[(&str, &str)] = &[
     ("access", "access"),
     ("approve-scripts", "approve-scripts"),
     ("audit", "audit"),

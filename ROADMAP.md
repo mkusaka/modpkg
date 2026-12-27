@@ -170,11 +170,32 @@ and 8, and npm used 15 in each run. Warm offline installs accepted no
 connections. The Linux CI alias benchmark checks serial reuse on HTTP/1.1.
 TLS and mixed-origin measurements are still open.
 
+### Incremental scans and verified downloads
+
+PERF-009 instrumentation on Linux compared Rust call sites against
+6f14fb2 for an unchanged 100-package install. Canonicalization calls
+fell from 304 to 203 and symlink metadata reads from 407 to 305.
+Removing one dependency reduced staging parent creation calls from
+99 to zero. With no hidden lock and one missing asset per package,
+batching directory checks reduced metadata reads in diff.rs from
+4,655 to 2,576. These counts measure selected Rust calls, not syscalls.
+
+For PERF-014, verified downloads above 4 MiB spill to a private temporary
+file. Callers requesting a byte vector still materialize it. Two Linux
+Ohm development runs per build compared 6f14fb2 with the streaming
+change using tools/bench.py --count 1 --extra-files 1 --file-bytes 33554432
+--runs 2 --resources. Cold peak RSS fell from 35,672–35,852 KiB to
+18,068–18,216 KiB and warm RSS from 34,080–35,012 to 17,416–17,532 KiB.
+Median cold time rose from 7,438 to 8,580 ms and warm time fell from
+7,425 to 6,813 ms. Both builds made one cold request and zero warm
+requests with matching trees and locks. Two runs under contention
+are insufficient to establish a speed improvement.
+
 ## Upstream inventory
 
 After the script policy, release age, peer and registry command batches the reviewed
-literal count is 2,532 of 4,727, leaving 2,195 unmapped.
-Six dynamic sites have 42 reviewed cases tracked separately. The
+literal count is 2,672 of 4,727, leaving 2,055 unmapped.
+Eight dynamic sites have 46 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

@@ -144,13 +144,11 @@ impl Arborist {
         {
             return None;
         }
-        let actual = if inert.is_empty() {
-            self.load_actual()
-        } else {
-            // A file at an omitted package path still needs to be removed.
-            self.load_actual_for_diff()
-        }
-        .ok()?;
+        // Include files at omitted package paths, which need to be removed.
+        let mut bin_dirs = HashSet::new();
+        let actual = self
+            .scan_actual(&root, !inert.is_empty(), Some(&mut bin_dirs))
+            .ok()?;
         // Diff.calculate treats inert nodes as absent. Do not recompute
         // flags on a pruned ideal tree: shared dev/optional paths still
         // contribute to the metadata in the hidden lock.
@@ -158,7 +156,6 @@ impl Arborist {
             return None;
         }
         let mut expected = HashSet::new();
-        let mut bin_dirs = HashSet::from([modules.join(".bin")]);
         for (loc, node) in ideal.inventory.iter() {
             if loc.is_empty() || inert.contains(loc) {
                 continue;
@@ -199,13 +196,6 @@ impl Arborist {
                     || path.join("binding.gyp").exists())
             {
                 return None;
-            }
-            let nested = path.join("node_modules");
-            if let Ok(meta) = nested.symlink_metadata() {
-                if !meta.is_dir() {
-                    return None;
-                }
-                bin_dirs.insert(nested.join(".bin"));
             }
             if options.no_bin_links {
                 continue;
@@ -284,12 +274,17 @@ fn collect_omissions(
     staged: &Path,
     omitted: &mut Vec<std::path::PathBuf>,
 ) -> std::io::Result<bool> {
+    // The second pass only has to probe names that were not just verified.
+    // Cap each directory's set and use the filesystem for unmatched spellings
+    // (including case-insensitive aliases), as well as oversized directories.
+    let mut verified = HashSet::new();
     for item in fs::read_dir(current)? {
         let item = item?;
-        if item.file_name() == "node_modules" {
+        let name = item.file_name();
+        if name == "node_modules" {
             continue;
         }
-        let path = staged.join(item.file_name());
+        let path = staged.join(&name);
         let existing = item.file_type()?;
         let expected = path.symlink_metadata()?;
         if existing.is_dir() && expected.is_dir() {
@@ -303,16 +298,21 @@ fn collect_omissions(
         {
             return Ok(false);
         }
+        if verified.len() < 512 {
+            verified.insert(name);
+        }
     }
     for item in fs::read_dir(staged)? {
         let item = item?;
-        if item.file_name() == "node_modules" {
+        let name = item.file_name();
+        if name == "node_modules" {
             continue;
         }
-        if current
-            .join(item.file_name())
-            .symlink_metadata()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        if !verified.contains(&name)
+            && current
+                .join(name)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
             omitted.push(item.path());
         }

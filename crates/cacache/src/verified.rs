@@ -1,0 +1,168 @@
+//! Bounded-memory integrity checks. Readers see only private snapshots, never
+//! a shared cache file that can change between verification and extraction.
+use crate::{content::read::with_content_sri, content_path};
+use modpkg_ssri::{Hash, Integrity, IntegrityStream};
+use std::{
+    fs::File,
+    io::{self, Cursor, Error, ErrorKind, Read, Seek},
+    path::Path,
+};
+use tempfile::SpooledData;
+
+/// Keep the same cutoff used by pacote's repeated-extraction cache.
+const MEMORY_LIMIT: usize = 4 * 1024 * 1024;
+
+pub struct VerifiedContent {
+    storage: SpooledData,
+    hash: Hash,
+    size: u64,
+}
+
+impl VerifiedContent {
+    /// No bytes are exposed until EOF, size and integrity all agree.
+    pub fn from_reader(reader: impl Read, pin: &Integrity, size: Option<u64>) -> io::Result<Self> {
+        let mut stream = IntegrityStream::new(&[&pin.preferred().algorithm])?;
+        let mut spool =
+            tempfile::spooled_tempfile(if size.is_some_and(|s| s > MEMORY_LIMIT as u64) {
+                0
+            } else {
+                MEMORY_LIMIT
+            });
+        stream.copy_to(reader, &mut spool)?;
+        let verified = stream.finish(Some(pin), size)?;
+        spool.rewind()?;
+        Ok(Self {
+            storage: spool.into_inner(),
+            hash: verified.verified.expect("checked integrity"),
+            size: verified.size,
+        })
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+    pub fn digest(&self) -> &Hash {
+        &self.hash
+    }
+    pub fn as_slice(&self) -> Option<&[u8]> {
+        match &self.storage {
+            SpooledData::InMemory(cursor) => Some(cursor.get_ref()),
+            SpooledData::OnDisk(_) => None,
+        }
+    }
+    /// A URL index and a package manifest may use different algorithms.
+    /// Check both against the same private snapshot.
+    pub fn check_pin(&mut self, pin: &Integrity) -> io::Result<()> {
+        if pin.candidates().any(|hash| hash == &self.hash) {
+            return Ok(());
+        }
+        match &mut self.storage {
+            SpooledData::InMemory(data) => pin.check_data(data.get_ref()).map(|_| ()),
+            SpooledData::OnDisk(file) => {
+                file.rewind()?;
+                let checked = pin.check_stream(&mut *file, Some(self.size));
+                file.rewind()?;
+                checked.map(|_| ())
+            }
+        }
+    }
+
+    /// Compatibility for callers whose return type explicitly requires owned bytes.
+    pub fn into_bytes(self) -> io::Result<Vec<u8>> {
+        match self.storage {
+            SpooledData::InMemory(cursor) => Ok(cursor.into_inner()),
+            SpooledData::OnDisk(mut file) => {
+                file.rewind()?;
+                let size = usize::try_from(self.size)
+                    .map_err(|_| Error::other("archive exceeds address space"))?;
+                let mut bytes = vec![0; size];
+                file.read_exact(&mut bytes)?;
+                Ok(bytes)
+            }
+        }
+    }
+
+    /// Publish only a complete verified snapshot. Keep the staging handle
+    /// private for extraction even after publishing the cache entry.
+    pub fn publish(&mut self, cache: &Path) -> io::Result<()> {
+        if let Some(bytes) = self.as_slice() {
+            return crate::publish(cache, &self.hash, bytes);
+        }
+        let SpooledData::OnDisk(file) = &mut self.storage else {
+            unreachable!()
+        };
+        let path = content_path(cache, &self.hash);
+        crate::util::mkdir(cache)?;
+        crate::util::check_parent(cache, &path, true)?;
+        let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        file.rewind()?;
+        let count = io::copy(file, staged.as_file_mut())?;
+        file.rewind()?;
+        if count != self.size {
+            return Err(Error::new(
+                ErrorKind::UnexpectedEof,
+                "EBADSIZE: incomplete cache write",
+            ));
+        }
+        match staged.into_temp_path().persist_noclobber(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if crate::publication_conflict(&e.error, &path) => {
+                let existing = File::open(&path)?;
+                let pin = Integrity::parse(&self.hash.to_string())?;
+                match pin.check_stream(existing, Some(self.size)) {
+                    Ok(_) => Ok(()),
+                    Err(err) if err.kind() == ErrorKind::InvalidData => {
+                        e.path.persist(&path).map_err(|e| e.error)
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+            Err(e) => Err(e.error),
+        }
+    }
+}
+impl Read for VerifiedContent {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.storage {
+            SpooledData::InMemory(data) => data.read(buf),
+            SpooledData::OnDisk(file) => file.read(buf),
+        }
+    }
+}
+
+pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedContent> {
+    with_content_sri(pin, |hash| {
+        let mut file = File::open(content_path(cache, hash))?;
+        let size = file.metadata()?.len();
+        if size <= MEMORY_LIMIT as u64 {
+            // Keep a single exact-size allocation for ordinary packages.
+            let mut bytes = vec![0; size as usize];
+            if let Err(e) = file.read_exact(&mut bytes) {
+                if e.kind() == ErrorKind::UnexpectedEof {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "EINTEGRITY: truncated cache entry",
+                    ));
+                }
+                return Err(e);
+            }
+            if file.read(&mut [0])? != 0 {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "EINTEGRITY: cache entry grew",
+                ));
+            }
+            hash.check_data(&bytes)?;
+            Ok(VerifiedContent {
+                storage: SpooledData::InMemory(Cursor::new(bytes)),
+                size,
+                hash: hash.clone(),
+            })
+        } else {
+            // Each filename binds a particular digest, including for SRI
+            // alternatives. Another candidate may not occupy this slot.
+            let exact = Integrity::parse(&hash.to_string())?;
+            VerifiedContent::from_reader(file, &exact, Some(size))
+        }
+    })
+}

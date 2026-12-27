@@ -198,7 +198,7 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "access",
-        "list packages [user-or-team] | list collaborators [package] | get status [package]\n  mod access set status=public|private [package]\n  mod access grant <read-only|read-write> <org:team> [package]\n  mod access revoke <org:team> [package]",
+        "list packages [user-or-team] | list collaborators [package] | get status [package]\n  mod access set status=public|private [package]\n  mod access set mfa=none|publish|automation [package]\n  mod access grant <read-only|read-write> <org:team> [package]\n  mod access revoke <org:team> [package]",
         "Inspect or change package access. Use --dry-run to preview changes. Writes require --registry.",
     ),
     (

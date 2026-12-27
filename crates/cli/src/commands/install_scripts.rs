@@ -154,8 +154,8 @@ pub fn run(command: &str, args: &[String], json_output: bool) -> Result<(), Stri
     let original = policy.clone();
     let listing = matches!(mode, "ls" | "list");
     let arb = Arborist::new(&root);
-    let nodes = if listing {
-        arb.pending_install_scripts()
+    let nodes = if listing || (!all && matches!(mode, "approve" | "deny")) {
+        arb.review_install_scripts()
     } else if mode == "prune" && policy.as_object().unwrap().is_empty() {
         Ok(Vec::new())
     } else {

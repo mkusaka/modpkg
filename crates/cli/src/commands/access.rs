@@ -6,6 +6,25 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 use url::Url;
 
+pub(super) fn membership_options(args: &[String]) -> Result<(Config, Vec<String>, bool), String> {
+    let mut flags = args.to_owned();
+    flags.retain(|a| {
+        !matches!(
+            a.as_str(),
+            "-s" | "--silent" | "--silent=true" | "--loglevel=silent"
+        )
+    });
+    let (cfg, fields) = super::config::parse_options(&flags)?;
+    let silent = flags.len() != args.len() || cfg.get("loglevel") == Some("silent");
+    if cfg
+        .get("dry-run")
+        .is_some_and(|s| !matches!(s, "true" | "false"))
+    {
+        return Err("EUSAGE: invalid dry-run setting".into());
+    }
+    Ok((cfg, fields, silent))
+}
+
 pub(super) fn entity(raw: &str) -> Result<(&str, Option<&str>), String> {
     let raw = raw.strip_prefix('@').unwrap_or(raw);
     let (scope, team) = raw
@@ -91,7 +110,13 @@ fn package_info(cfg: &Config, arg: Option<&str>, status: bool) -> Result<Value, 
 
 pub fn access(args: &[String], json: bool) -> Result<(), String> {
     let (cfg, fields) = super::config::parse_options(args)?;
-    let usage = "EUSAGE: mod access list packages | list collaborators | get status | set status=public|private | grant <read-only|read-write> <org:team> | revoke <org:team>";
+    if cfg
+        .get("dry-run")
+        .is_some_and(|s| !matches!(s, "true" | "false"))
+    {
+        return Err("EUSAGE: invalid dry-run setting".into());
+    }
+    let usage = "EUSAGE: mod access list packages | list collaborators | get status | set status=public|private | set mfa=none|publish|automation | grant <read-only|read-write> <org:team> | revoke <org:team>";
     let [command, sub, args @ ..] = fields.as_slice() else {
         return Err(usage.into());
     };
@@ -116,30 +141,40 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
             );
         }
         ("revoke", _) if args.len() <= 1 => return permissions(&cfg, sub, first, None, json),
-        ("set", "status=public" | "status=private") if args.len() <= 1 => {
+        ("set", setting) if args.len() <= 1 => {
+            let (body, visibility) = match setting {
+                "status=public" => (json!({"access":"public"}), true),
+                "status=private" => (json!({"access":"restricted"}), true),
+                "mfa=none" | "2fa=none" => (json!({"publish_requires_tfa":false}), false),
+                "mfa=publish" | "2fa=publish" => (
+                    json!({"publish_requires_tfa":true,"automation_token_overrides_tfa":false}),
+                    false,
+                ),
+                "mfa=automation" | "2fa=automation" => (
+                    json!({"publish_requires_tfa":true,"automation_token_overrides_tfa":true}),
+                    false,
+                ),
+                _ => return Err(usage.into()),
+            };
             let spec = package(first)?;
-            let name = spec
-                .name
-                .as_deref()
-                .filter(|s| s.starts_with('@'))
-                .ok_or("EUSAGE: This command is only available for scoped packages.")?;
+            let name = spec.name.as_deref().ok_or("missing package name")?;
+            if visibility && spec.scope.is_none() {
+                return Err("EUSAGE: This command is only available for scoped packages.".into());
+            }
             let escaped = spec.escaped_name.as_deref().ok_or("invalid package name")?;
             let url = super::ping::endpoint(
                 cfg.registry_for(name),
                 &format!("-/package/{escaped}/access"),
             )?;
-            let target = if sub == "status=public" {
-                "public"
-            } else {
-                "restricted"
-            };
-            let body = json!({"access":target});
             if cfg.get("dry-run") == Some("true") {
                 return preview(name, "set", &body, json);
             }
             super::deprecate::check_registry(&cfg, &url)?;
             modpkg_npm_registry_fetch::post_json(url.as_str(), &cfg, body.to_string().as_bytes())
                 .map_err(|e| e.to_string())?;
+            if !visibility {
+                return Ok(());
+            }
             package_info(&cfg, Some(name), true)
                 .map_err(|e| format!("Access updated. Could not refresh status: {e}"))?
         }

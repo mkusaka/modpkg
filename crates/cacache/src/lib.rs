@@ -11,6 +11,7 @@ mod put;
 pub use put::{PutOptions, put, put_stream, write_data};
 mod maintenance;
 pub mod util;
+mod verified;
 mod verify;
 pub use content::read::{copy, has_content, probe, read, read_with_size, remove_content};
 pub use content::write::{write_stream, write_with_stream};
@@ -21,6 +22,7 @@ use std::{
     io::{ErrorKind, Result, Write},
     path::{Path, PathBuf},
 };
+pub use verified::{VerifiedContent, read_verified};
 pub use verify::{VerifyStats, verify};
 fn content_path(cache: &Path, hash: &Hash) -> PathBuf {
     let hex = hash.hex_digest();

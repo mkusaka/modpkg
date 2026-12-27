@@ -93,6 +93,37 @@ fn materialize(input: &mut File, output: &mut File) -> io::Result<()> {
     Ok(())
 }
 
+/// Consume a verified snapshot without allocating the entire tarball. Keep
+/// small repeated archives eligible for the existing extraction cache.
+pub fn extract_verified(
+    content: modpkg_cacache::VerifiedContent,
+    pin: &str,
+    dest: &Path,
+    cache: Option<&ExtractionCache>,
+) -> io::Result<()> {
+    if let Some(bytes) = content.as_slice() {
+        return match cache {
+            Some(cache) => cache.extract(pin, bytes, dest),
+            None => super::extract(bytes, dest),
+        };
+    }
+    if !dest.symlink_metadata()?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid extraction directory",
+        ));
+    }
+    use io::{BufRead, BufReader};
+    let mut reader = BufReader::new(content);
+    let prefix = reader.fill_buf()?;
+    if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar") {
+        super::unpack(reader, dest)?;
+    } else {
+        super::unpack(flate2::bufread::GzDecoder::new(reader), dest)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

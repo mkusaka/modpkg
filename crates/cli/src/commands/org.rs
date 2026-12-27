@@ -1,53 +1,80 @@
 //! npm/cli lib/commands/org.js and libnpmorg.
 use super::access::{endpoint, entity, read};
-use std::collections::BTreeMap;
+
 pub fn org(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, fields) = super::config::parse_options(args)?;
+    let (cfg, fields, silent) = super::access::membership_options(args)?;
     let usage =
         "EUSAGE: mod org ls <organization> [user] | set <org> <user> [role] | rm <org> <user>";
+    if fields
+        .first()
+        .is_some_and(|v| matches!(v.as_str(), "ls" | "list" | "add" | "set" | "rm"))
+        && fields.get(1).is_none_or(String::is_empty)
+    {
+        return Err("EUSAGE: First argument `orgname` is required.".into());
+    }
     let [command, scope, rest @ ..] = fields.as_slice() else {
         return Err(usage.into());
     };
-    let (org, team) = entity(scope)?;
+    let (org, team) = entity(scope.strip_prefix('~').unwrap_or(scope))?;
     if team.is_some() {
         return Err(usage.into());
     }
     if matches!(command.as_str(), "add" | "set" | "rm") {
+        if rest.first().is_none_or(String::is_empty) {
+            return Err("EUSAGE: Second argument `username` is required.".into());
+        }
         let (user, role) = match rest {
             [user] => (user, "developer"),
             [user, role] if command != "rm" => (user, role.as_str()),
             _ => return Err(usage.into()),
         };
-        let (user, t) = entity(user)?;
-        if t.is_some() || !matches!(role, "owner" | "admin" | "developer") {
+        let (user, t) = entity(user.strip_prefix('~').unwrap_or(user))?;
+        let role = if role.is_empty() { "developer" } else { role };
+        if !matches!(role, "owner" | "admin" | "developer") {
+            return Err("EUSAGE: Third argument `role` must be one of `owner`, `admin`, or `developer`, with `developer` being the default value if omitted.".into());
+        }
+        if t.is_some() {
             return Err(usage.into());
         }
-        return change(&cfg, org, user, (command != "rm").then_some(role), json);
+        return change(
+            &cfg,
+            org,
+            user,
+            (command != "rm").then_some(role),
+            json,
+            silent,
+        );
     }
     if !matches!(command.as_str(), "ls" | "list") || rest.len() > 1 {
         return Err(usage.into());
     }
     let data = read(&cfg, &endpoint(&cfg, &format!("-/org/{org}/user"))?)?;
-    let mut roster = BTreeMap::new();
+    let mut roster = serde_json::Map::new();
     for (name, value) in data.as_object().ok_or("invalid registry roster")? {
         if rest.first().is_none_or(|user| name == user) {
-            roster.insert(name, value.as_str().ok_or("invalid registry role")?);
+            let role = value.as_str().ok_or("invalid registry role")?;
+            roster.insert(name.clone(), role.into());
         }
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&roster).unwrap());
     } else {
-        let separator = if cfg.get("parseable") == Some("true") {
+        let parseable = cfg.get("parseable") == Some("true");
+        if silent && !parseable {
+            return Ok(());
+        }
+        let separator = if parseable {
             println!("user\trole");
             "\t"
         } else {
+            roster.sort_keys();
             " - "
         };
         for (name, role) in roster {
             println!(
                 "{}{separator}{}",
                 name.escape_default(),
-                role.escape_default()
+                role.as_str().unwrap().escape_default()
             );
         }
     }
@@ -60,6 +87,7 @@ fn change(
     user: &str,
     role: Option<&str>,
     json: bool,
+    silent: bool,
 ) -> Result<(), String> {
     use modpkg_npm_registry_fetch::{delete_json, put_json};
     use serde_json::{Value, json};
@@ -70,6 +98,8 @@ fn change(
                 "{}",
                 json!({"dryRun":true,"org":org,"user":user,"role":role,"action":if role.is_some(){"set"}else{"rm"}})
             );
+        } else if silent {
+            return Ok(());
         } else if let Some(role) = role {
             println!("Would set {user} as {role} in {org}.");
         } else {
@@ -97,7 +127,7 @@ fn change(
             println!("{}", serde_json::to_string_pretty(&result).unwrap());
         } else if parseable {
             println!("org\torgsize\tuser\trole\n{org}\t{size}\t{user}\t{role}");
-        } else {
+        } else if !silent {
             println!(
                 "Added {user} as {role} to {org}. You now have {size} member{} in this org.",
                 plural(size)
@@ -122,7 +152,7 @@ fn change(
             );
         } else if parseable {
             println!("user\torg\tuserCount\tdeleted\n{user}\t{org}\t{count}\ttrue");
-        } else {
+        } else if !silent {
             println!(
                 "Successfully removed {user} from {org}. You now have {count} member{} in this org.",
                 plural(count)

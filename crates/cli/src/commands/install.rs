@@ -274,6 +274,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         .with_workspace_root(include_root)
         .with_save(persist || !run_root)
         .with_install_strategy(super::ci::strategy(&cfg)?)
+        .with_strict_peer_deps(super::ci::strict_peers(&cfg))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let previous = if !use_lock {
         None
@@ -594,6 +595,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             |node, dest| super::ci::extract_node(&cfg, &bundle_root, node, dest),
         )
         .map_err(|e| e.to_string())?;
+    super::ci::warn_peer_overrides(&ideal);
     if cfg.get("dry-run") == Some("true") {
         return reify(&cfg, Some(ideal), false, cmd);
     }

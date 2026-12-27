@@ -16,8 +16,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
     else {
-        println!("{BASH}");
-        return Ok(());
+        return dump_script();
     };
     let words = if args.first().is_some_and(|s| s == "--") {
         &args[1..]
@@ -27,10 +26,38 @@ pub fn completion(args: &[String]) -> Result<(), String> {
     let Some(previous) = words.get(..index) else {
         return Ok(());
     };
-    let prefix = words.get(index).map(String::as_str).unwrap_or_default();
+    if previous.iter().any(|s| s == "--") {
+        return Ok(());
+    }
+    let previous = previous.iter().map(|s| unescape(s)).collect::<Vec<_>>();
+    let previous = previous.as_slice();
+    let word = words.get(index).map(String::as_str).unwrap_or_default();
+    let partial = partial_word(word);
+    let prefix = partial.as_str();
+    if index == 2
+        && previous[1] == "completion"
+        && let Some(home) = env::var_os("HOME")
+    {
+        for file in [".zshrc", ".bashrc"] {
+            let item = format!(">>,~/{file}");
+            if item.starts_with(prefix) && std::path::Path::new(&home).join(file).is_file() {
+                println!("{item}");
+            }
+        }
+        return Ok(());
+    }
+    if index >= 2 && previous[1] == "trust" {
+        trust(previous, prefix);
+        return Ok(());
+    }
     let mut candidates = BTreeSet::new();
     let mut filter = prefix;
     if prefix.starts_with('-') {
+        // The full shell protocol completes command-specific definitions only.
+        // Direct callers using just COMP_CWORD retain the mod flag shortcuts.
+        if env::var_os("COMP_LINE").is_some() {
+            return Ok(());
+        }
         candidates.extend(
             [
                 "--offline",
@@ -46,7 +73,23 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             .map(String::from),
         );
     } else if index == 1 {
-        candidates.extend(super::help::COMMANDS.iter().map(|e| e.0.to_owned()));
+        let matches: Vec<_> = crate::utils::cmd_list::NAMES
+            .iter()
+            .copied()
+            .filter(|(name, _)| name.starts_with(prefix))
+            .collect();
+        if let Some((_, canonical)) = matches.first()
+            && matches.iter().all(|(_, name)| name == canonical)
+        {
+            if canonical.starts_with(prefix) {
+                println!("{canonical}");
+            }
+        } else {
+            for (name, _) in matches {
+                println!("{name}");
+            }
+        }
+        return Ok(());
     } else if index >= 2 && previous.get(1).is_some_and(|s| s == "install-scripts") {
         let modes = ["approve", "deny", "ls", "prune"];
         if let Some(mode) = previous.get(2) {
@@ -65,6 +108,46 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         if let Some(fields) = super::view::completion(&previous[2]) {
             candidates.extend(fields);
         }
+    } else if index >= 2
+        && previous
+            .get(1)
+            .is_some_and(|s| matches!(s.as_str(), "access" | "team" | "org"))
+    {
+        let options: &[&str] = match previous {
+            [_, command] if command == "org" => &["set", "rm", "ls"],
+            [_, command, sub] if command == "org" => match sub.as_str() {
+                "add" | "set" | "rm" | "ls" => &[],
+                _ => return Err(format!("{} not recognized", sub.escape_default())),
+            },
+            [_, command] if command == "team" => &["create", "destroy", "add", "rm", "ls"],
+            [_, command, sub] if command == "team" => match sub.as_str() {
+                "create" | "destroy" | "add" | "rm" | "ls" => &[],
+                _ => return Err(format!("{} not recognized", sub.escape_default())),
+            },
+            [_, _] => &["get", "grant", "list", "revoke", "set"],
+            [_, _, sub] => match sub.as_str() {
+                "list" | "ls" => &["packages", "collaborators"],
+                "get" => &["status"],
+                "set" => &[
+                    "status=public",
+                    "status=private",
+                    "mfa=none",
+                    "mfa=publish",
+                    "mfa=automation",
+                    "2fa=none",
+                    "2fa=publish",
+                    "2fa=automation",
+                ],
+                "grant" => &["read-only", "read-write"],
+                "revoke" => &[],
+                _ => return Err(format!("{} not recognized", sub.escape_default())),
+            },
+            _ => &[],
+        };
+        for word in options.iter().filter(|s| s.starts_with(prefix)) {
+            println!("{word}");
+        }
+        return Ok(());
     } else if index >= 2 && previous.get(1).is_some_and(|s| s == "owner") {
         let options = match previous {
             [_, _] => vec!["add".into(), "rm".into(), "ls".into()],
@@ -266,4 +349,110 @@ fn safe_candidate(value: &str) -> bool {
     value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"-_@./:".contains(&b))
+}
+
+fn dump_script() -> Result<(), String> {
+    use std::io::{self, Write};
+    if cfg!(windows)
+        && !matches!(
+            env::var("MSYSTEM").as_deref(),
+            Ok("MINGW32" | "MINGW64" | "UCRT64" | "CLANG32" | "CLANG64" | "CLANGARM64")
+        )
+        && env::var("TERM").as_deref() != Ok("cygwin")
+    {
+        return Err("ENOTSUP: mod completion supported only in MINGW / Git bash on Windows".into());
+    }
+    // Process substitution can close the pipe after consuming the script.
+    match writeln!(io::stdout().lock(), "{BASH}") {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn unescape(word: &str) -> String {
+    if let Some(rest) = word.strip_prefix('\'') {
+        rest.strip_suffix('\'').unwrap_or(rest).to_owned()
+    } else {
+        word.replace("\\ ", " ")
+    }
+}
+
+fn partial_word(word: &str) -> String {
+    let Some((line, point)) = env::var("COMP_LINE").ok().zip(
+        env::var("COMP_POINT")
+            .ok()
+            .and_then(|p| p.parse::<usize>().ok()),
+    ) else {
+        return unescape(word);
+    };
+    let before = &line[..line
+        .char_indices()
+        .nth(point)
+        .map_or(line.len(), |(i, _)| i)];
+    if before.ends_with(word) {
+        return unescape(word);
+    }
+    let partial = before
+        .rsplit_once(char::is_whitespace)
+        .map_or(before, |(_, v)| v);
+    if word.starts_with(partial) {
+        unescape(partial)
+    } else {
+        unescape(word)
+    }
+}
+
+fn trust(previous: &[String], prefix: &str) {
+    let Some(provider) = previous.get(2) else {
+        for name in ["github", "gitlab", "circleci", "list", "revoke"] {
+            if name.starts_with(prefix) {
+                println!("{name}");
+            }
+        }
+        return;
+    };
+    if !prefix.starts_with('-') {
+        return;
+    }
+    let mut names = match provider.as_str() {
+        "github" => vec!["file", "repository", "repo", "environment", "env"],
+        "gitlab" => vec!["file", "project", "environment", "env"],
+        "circleci" => vec![
+            "org-id",
+            "project-id",
+            "pipeline-definition-id",
+            "vcs-origin",
+            "context-id",
+        ],
+        "list" => vec!["json", "registry"],
+        "revoke" => vec!["id", "dry-run", "registry"],
+        _ => return,
+    };
+    let boolean = match provider.as_str() {
+        "list" => vec!["json"],
+        "revoke" => vec!["dry-run"],
+        _ => {
+            let publish = [
+                "allow-publish",
+                "allow-stage-publish",
+                "allow-staged-publish",
+            ];
+            names.extend(publish);
+            names.extend(["dry-run", "json", "registry", "yes"]);
+            let mut flags = publish.to_vec();
+            flags.extend(["dry-run", "json", "yes"]);
+            flags
+        }
+    };
+    let dashes = &prefix[..prefix.len() - prefix.trim_start_matches('-').len()];
+    for name in names
+        .into_iter()
+        .map(|s| format!("{dashes}{s}"))
+        .chain(boolean.into_iter().map(|s| format!("{dashes}no-{s}")))
+    {
+        if name.starts_with(prefix) {
+            println!("{name}");
+        }
+    }
 }

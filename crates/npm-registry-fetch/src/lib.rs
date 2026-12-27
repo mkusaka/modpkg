@@ -475,6 +475,39 @@ fn request_with<T>(
     }
     Err(Error::other("registry request failed"))
 }
+/// Read an integrity-pinned tarball into a private verified snapshot. Retry
+/// transport interruptions only, never an integrity mismatch. Direct remote
+/// URLs are anonymous and cannot follow redirects.
+pub fn get_verified_archive(
+    raw: &str,
+    c: &Config,
+    remote: bool,
+    pin: &modpkg_ssri::Integrity,
+) -> io::Result<(modpkg_cacache::VerifiedContent, bool)> {
+    if remote {
+        validate_remote_url(raw)?;
+    }
+    request_with(raw, c, remote, None, &GetOptions::default(), |body| {
+        let length = body.content_length();
+        let response = body.with_config().limit(256 * 1024 * 1024);
+        match modpkg_cacache::VerifiedContent::from_reader(response.reader(), pin, length) {
+            Ok(data) => Ok(Some(data)),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::UnexpectedEof
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

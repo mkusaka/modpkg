@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 3276, "upgrade a partly overlapping peer set", "tests/peer_upgrades.rs::nest_old_cycle_preserving_unmodified_consumer"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3293, "fail to upgrade a partly overlapping peer set", "tests/peer_upgrades.rs::reject_upgrade_when_another_root_entry_requires_the_old_peers"]
+]

@@ -254,6 +254,9 @@ impl Arborist {
                     }
                     continue;
                 }
+                if !explicit && self.check_peer_override(&tree, &edge)? {
+                    continue;
+                }
                 if tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional {
                     continue;
                 }
@@ -347,6 +350,13 @@ impl Arborist {
                         format!("No matching version for {name}@{}", edge.spec),
                     ));
                 }
+                if from.is_empty()
+                    && explicit
+                    && self.install_strategy == crate::InstallStrategy::Hoisted
+                    && tree.nest_previous_peers(&edge, &dep, &mut peer_queue, &mut pending)
+                {
+                    requests = crate::place_dep::Requests::default();
+                }
                 let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
                 let placed = tree.place_dep_request(
                     &edge,
@@ -421,6 +431,7 @@ impl Arborist {
             }
             if let Some(edge) = node.edges_out.values().find(|edge| {
                 !(tree.edge_valid(edge)
+                    || !self.strict_peer_deps && tree.overridden_peer(edge)
                     || tree.locked_optional_peer(edge)
                     || tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional)
             }) {

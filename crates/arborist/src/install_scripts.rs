@@ -18,6 +18,10 @@ pub struct InstallScripts {
     pub resolved: Option<String>,
 }
 
+pub(crate) fn local_link_key(loc: &str, target: &str) -> String {
+    format!("file:{}{target}", "../".repeat(loc.matches('/').count()))
+}
+
 impl InstallScripts {
     pub fn pin(&self) -> String {
         self.version.as_ref().map_or_else(
@@ -27,7 +31,15 @@ impl InstallScripts {
     }
     pub fn decision(&self, policy: &Value) -> Option<bool> {
         if let Some(url) = &self.resolved {
-            return is_script_allowed(policy, url, self.version.is_some());
+            let decision = is_script_allowed(policy, url, self.version.is_some());
+            if self.key.starts_with("file:") && self.key != *url {
+                let local = policy.get(&self.key).and_then(Value::as_bool);
+                if local == Some(false) || decision == Some(false) {
+                    return Some(false);
+                }
+                return local.or(decision);
+            }
+            return decision;
         }
         omitted_decision(policy, &self.name)
     }
@@ -59,10 +71,13 @@ impl Arborist {
     pub fn install_scripts(&self) -> Result<Vec<InstallScripts>, Error> {
         self.collect_install_scripts(false)
     }
-    pub fn pending_install_scripts(&self) -> Result<Vec<InstallScripts>, Error> {
+    pub fn review_install_scripts(&self) -> Result<Vec<InstallScripts>, Error> {
         self.collect_install_scripts(true)
     }
-    fn collect_install_scripts(&self, listing: bool) -> Result<Vec<InstallScripts>, Error> {
+    fn collect_install_scripts(
+        &self,
+        include_locked_extras: bool,
+    ) -> Result<Vec<InstallScripts>, Error> {
         let tree = self.load_actual()?;
         let flags = tree.calc_dep_flags(Flags::default());
         let lock = match Shrinkwrap::load(&self.path) {
@@ -70,12 +85,14 @@ impl Arborist {
             Err(e) if e.code == "ENOLOCK" => None,
             Err(e) => return Err(e),
         };
+        let hidden = std::cell::OnceCell::new();
         let mut results = Vec::new();
         for (loc, node) in tree.inventory.iter() {
-            if !loc.starts_with("node_modules/")
-                || (!listing && flags[loc].extraneous)
+            if node.is_in_store()
+                || !loc.starts_with("node_modules/")
+                || (!include_locked_extras && flags[loc].extraneous)
                 || node.package["inBundle"] == true
-                || (!listing && node.edges_in.is_empty())
+                || (!include_locked_extras && node.edges_in.is_empty())
             {
                 continue;
             }
@@ -90,17 +107,52 @@ impl Arborist {
                 let Some(edge) = tree.root().and_then(|root| root.edges_out.get(&node.name)) else {
                     continue;
                 };
-                if edge.kind == EdgeType::Workspace
-                    || !tree.edge_valid(edge)
-                    || target.is_empty()
-                    || target.starts_with("node_modules/")
-                {
+                if edge.kind == EdgeType::Workspace || target.is_empty() {
                     continue;
                 }
-                let spec = format!("file:{target}");
-                (node.name.clone(), None, spec.clone(), Some(spec))
-            } else if listing && (flags[loc].extraneous || node.edges_in.is_empty()) {
-                // Disk-only packages can be displayed but never supply an approval key.
+                if target.starts_with("node_modules/") {
+                    let Some(stored) = tree
+                        .inventory
+                        .get(target)
+                        .filter(|n| n.is_in_store() && n.target.is_none())
+                    else {
+                        continue;
+                    };
+                    let spec = resolve(Some(&edge.name), &edge.spec, Path::new("."))
+                        .map_err(|_| Error::new("EINVALIDSPEC", loc))?;
+                    let source = spec.sub_spec.as_deref().unwrap_or(&spec);
+                    let Some(name) = source.name.as_ref().filter(|name| {
+                        matches!(source.kind, Kind::Tag | Kind::Version | Kind::Range)
+                            && stored.name == **name
+                    }) else {
+                        continue;
+                    };
+                    // Only a current hidden lock can prove a store target's registry version.
+                    let trusted = hidden
+                        .get_or_init(|| Shrinkwrap::load_hidden(&self.path, &tree).ok())
+                        .as_ref()
+                        .and_then(|lock| lock.packages.get(target))
+                        .and_then(|entry| entry["resolved"].as_str())
+                        .and_then(|url| version_from_tgz(url).map(|pair| (url, pair)))
+                        .filter(|(_, (real, v))| {
+                            real == name && stored.version.as_deref() == Some(*v)
+                        });
+                    (
+                        name.clone(),
+                        trusted.as_ref().map(|(_, (_, v))| v.to_string()),
+                        name.clone(),
+                        trusted.map(|(url, _)| url.to_owned()),
+                    )
+                } else {
+                    if !tree.edge_valid(edge) {
+                        continue;
+                    }
+                    let spec = format!("file:{target}");
+                    let key = local_link_key(loc, target);
+                    (node.name.clone(), None, key, Some(spec))
+                }
+            } else if include_locked_extras && (flags[loc].extraneous || node.edges_in.is_empty()) {
+                // Disk-only entries require a matching registry identity from the root lock.
                 let Some(meta) = meta else { continue };
                 let Some(url) = meta["resolved"].as_str() else {
                     continue;
@@ -110,6 +162,7 @@ impl Arborist {
                 };
                 if meta["link"] == true
                     || name != node.name
+                    || name != node.package_name()
                     || meta["version"] != version
                     || meta["version"] != node.package["version"]
                 {

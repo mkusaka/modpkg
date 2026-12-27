@@ -344,3 +344,40 @@ fn incremental_preserves_private_cache_modes() {
         );
     }
 }
+
+#[test]
+fn wide_checkout_keeps_verified_files_and_preserves_only_real_omissions() {
+    let (_tmp, arb) = checkout();
+    let folder = arb.path.join("node_modules/foo/lib");
+    for i in 0..520 {
+        fs::write(folder.join(format!("part-{i}")), i.to_string()).unwrap();
+    }
+    let wide = |node: &Node, dest: &Path| {
+        archive(node, dest)?;
+        for i in 0..521 {
+            fs::write(dest.join(format!("lib/part-{i}")), i.to_string()).unwrap();
+        }
+        Ok(())
+    };
+    let run = || {
+        arb.reify_incremental(arb.load_virtual().unwrap(), Default::default(), wide)
+            .unwrap()
+            .1
+    };
+    assert!(!run());
+    for i in 0..520 {
+        assert_eq!(
+            fs::read_to_string(folder.join(format!("part-{i}"))).unwrap(),
+            i.to_string()
+        );
+    }
+    assert!(!folder.join("part-520").exists());
+    assert!(run());
+
+    // A same-length mismatch still requires the entire verified archive.
+    fs::remove_file(arb.path.join("node_modules/.package-lock.json")).unwrap();
+    fs::write(folder.join("part-519"), "cor").unwrap();
+    assert!(!run());
+    assert_eq!(fs::read(folder.join("part-519")).unwrap(), b"519");
+    assert_eq!(fs::read(folder.join("part-520")).unwrap(), b"520");
+}

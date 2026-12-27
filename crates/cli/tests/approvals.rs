@@ -376,3 +376,219 @@ fn list_extraneous() {
     run(p, &[APPROVE, "--all"], "");
     assert!(policy(p).is_null());
 }
+
+fn save(path: &Path, v: Value) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, v.to_string()).unwrap();
+}
+fn load(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+fn link(target: &str, dest: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, dest).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target.replace('/', "\\"), dest).unwrap();
+}
+#[test]
+fn multi_version() {
+    for arg in ["lodash", "lodash@4.17.21", "lodash@^4"] {
+        let d = setup(&["top-of-tree"], Value::Null, true);
+        let p = d.path();
+        let lockpath = p.join("package-lock.json");
+        let mut lock = load(&lockpath);
+        lock["packages"]["node_modules/top-of-tree"]["dependencies"] = json!({"lodash":"3.10.1"});
+        save(
+            &p.join("node_modules/top-of-tree/package.json"),
+            json!({"name":"top-of-tree","version":"1.0.0"}),
+        );
+        for (location, version) in [
+            ("node_modules/lodash", "4.17.21"),
+            ("node_modules/top-of-tree/node_modules/lodash", "3.10.1"),
+        ] {
+            save(
+                &p.join(location).join("package.json"),
+                json!({"name":"lodash","version":version,"scripts":{"install":"echo install"}}),
+            );
+            lock["packages"][location] = json!({"version":version,"resolved":format!("https://registry.npmjs.org/lodash/-/lodash-{version}.tgz"),"hasInstallScript":true});
+        }
+        save(&lockpath, lock);
+        let info = report(p, &[APPROVE, PENDING]);
+        let a = info["allowScripts"].as_array().unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0]["name"], "lodash");
+        let mut keys = a[0]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["key"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, ["lodash@3.10.1", "lodash@4.17.21"]);
+        run(p, &[APPROVE, arg], "");
+        assert_eq!(
+            policy(p),
+            if arg == "lodash" {
+                json!({"lodash@3.10.1":true,"lodash@4.17.21":true})
+            } else {
+                json!({"lodash@4.17.21":true})
+            }
+        );
+    }
+}
+#[test]
+fn bundled_is_excluded() {
+    for parent_scripts in [true, false] {
+        let d = setup(&["parent-pkg"], Value::Null, true);
+        let p = d.path();
+        let loc = "node_modules/parent-pkg/node_modules/inner";
+        let mut parent = json!({"name":"parent-pkg","version":"1.0.0","dependencies":{"inner":"*"},"bundleDependencies":["inner"]});
+        if parent_scripts {
+            parent["scripts"] = json!({"install":"echo install"});
+        }
+        save(&p.join("node_modules/parent-pkg/package.json"), parent);
+        save(
+            &p.join(loc).join("package.json"),
+            json!({"name":"inner","version":"1.0.0","scripts":{"install":"echo inner"}}),
+        );
+        let path = p.join("package-lock.json");
+        let mut lock = load(&path);
+        lock["packages"][loc] = json!({"version":"1.0.0","inBundle":true,"hasInstallScript":true});
+        save(&path, lock);
+        run(p, &[APPROVE, "inner"], "ENOMATCH");
+        let (out, err) = run(p, &[APPROVE, "--all"], "");
+        assert!(!err.contains("inner"));
+        if !parent_scripts {
+            assert!(out.contains("No packages with unreviewed install scripts"));
+        }
+        assert_eq!(
+            policy(p),
+            if parent_scripts {
+                json!({"parent-pkg@1.0.0":true})
+            } else {
+                Value::Null
+            }
+        );
+    }
+}
+#[test]
+fn native_gyp() {
+    let d = setup(&["native-pkg"], Value::Null, true);
+    let p = d.path();
+    save(
+        &p.join("node_modules/native-pkg/package.json"),
+        json!({"name":"native-pkg","version":"1.0.0"}),
+    );
+    fs::write(p.join("node_modules/native-pkg/binding.gyp"), "{}").unwrap();
+    assert!(
+        run(p, &[APPROVE, PENDING], "")
+            .0
+            .contains("native-pkg@1.0.0 (install: node-gyp rebuild)")
+    );
+}
+#[test]
+fn local_link() {
+    for cmd in [APPROVE, DENY] {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let pkg =
+            json!({"name":"host","version":"1.0.0","dependencies":{"foo":"file:./local-foo"}});
+        save(&p.join("package.json"), pkg.clone());
+        save(
+            &p.join("package-lock.json"),
+            json!({"lockfileVersion":3,"packages":{"":pkg,"local-foo":{"name":"local-foo","version":"1.0.0","hasInstallScript":true},"node_modules/foo":{"resolved":"local-foo","link":true}}}),
+        );
+        save(
+            &p.join("local-foo/package.json"),
+            json!({"name":"local-foo","version":"1.0.0","scripts":{"install":"echo install"}}),
+        );
+        fs::create_dir(p.join("node_modules")).unwrap();
+        link("../local-foo", &p.join("node_modules/foo"));
+        run(p, &[cmd, "foo"], "");
+        assert_eq!(policy(p), json!({"file:../local-foo":cmd==APPROVE}));
+    }
+}
+const SLOT: &str = ".store/canvas@1.0.0-c2FsdHNhbHRzYWx0c2FsdA";
+fn store_fixture(policy: Value, resolved: bool) -> tempfile::TempDir {
+    let d = setup(&["canvas"], policy, resolved);
+    let p = d.path();
+    let modules = p.join("node_modules");
+    let target = format!("{SLOT}/node_modules/canvas");
+    fs::create_dir_all(modules.join(SLOT).join("node_modules")).unwrap();
+    fs::rename(modules.join("canvas"), modules.join(&target)).unwrap();
+    link(&target, &modules.join("canvas"));
+    let lock = load(&p.join("package-lock.json"));
+    let hidden = modules.join(".package-lock.json");
+    save(
+        &hidden,
+        json!({"lockfileVersion":3,"requires":true,"packages":{
+        (format!("node_modules/{SLOT}")):{},
+        (format!("node_modules/{target}")):lock["packages"]["node_modules/canvas"],
+        "node_modules/canvas":{"resolved":format!("node_modules/{target}"),"link":true}
+        }}),
+    );
+    fs::OpenOptions::new()
+        .write(true)
+        .open(hidden)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+    d
+}
+#[test]
+fn linked_registry() {
+    for (cmd, arg, resolved) in [
+        (APPROVE, "canvas", true),
+        (APPROVE, "--all", true),
+        (DENY, "canvas", true),
+        (APPROVE, "canvas", false),
+    ] {
+        let d = store_fixture(Value::Null, resolved);
+        let p = d.path();
+        run(p, &[cmd, arg], "");
+        assert_eq!(
+            policy(p),
+            if cmd == DENY {
+                json!({"canvas":false})
+            } else if resolved {
+                json!({"canvas@1.0.0":true})
+            } else {
+                json!({"canvas":true})
+            }
+        );
+        assert_eq!(report(p, &[APPROVE, PENDING]), json!({"allowScripts":[]}));
+    }
+    let d = store_fixture(
+        json!({"canvas@1.0.0":true,(format!("file:{SLOT}/node_modules/canvas")):true}),
+        true,
+    );
+    let out = run(d.path(), &["install-scripts", "prune"], "").0;
+    assert!(out.contains("file:.store") && out.contains("(package not installed)"));
+    assert_eq!(policy(d.path()), json!({"canvas@1.0.0":true}));
+}
+#[test]
+fn stale_store_denials() {
+    for missing in [true, false] {
+        let original = json!({"canvas":true,"canvas@1.0.0":false});
+        let d = store_fixture(original.clone(), true);
+        let hidden = d.path().join("node_modules/.package-lock.json");
+        if missing {
+            fs::remove_file(hidden).unwrap();
+        } else {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(hidden)
+                .unwrap()
+                .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap();
+        }
+        let nodes = modpkg_arborist::Arborist::new(d.path())
+            .install_scripts()
+            .unwrap();
+        let n = nodes.iter().find(|n| n.name == "canvas").unwrap();
+        assert!(n.version.is_none());
+        assert_eq!(n.decision(&original), Some(false));
+        run(d.path(), &["install-scripts", "prune"], "");
+        assert_eq!(policy(d.path()), original);
+    }
+}
