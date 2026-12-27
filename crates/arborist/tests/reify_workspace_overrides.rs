@@ -41,8 +41,10 @@ fn root_file_overrides_are_visible_to_workspaces() {
         "../print"
     );
     fs::write(path.join("package-lock.json"), lock.to_string()).unwrap();
-    arb.reify_tree(tree, Default::default(), |_, _| panic!("unexpected extract"))
-        .unwrap();
+    arb.reify_tree(tree, Default::default(), |_, _| {
+        panic!("unexpected extract")
+    })
+    .unwrap();
     let check = || {
         for (name, location) in [("print", "print"), ("second", "nested/goodbye")] {
             let link = path.join("node_modules").join(name);

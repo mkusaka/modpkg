@@ -1,0 +1,101 @@
+//! Queue direct project repairs from a caller-supplied advisory plan.
+//! As with build_ideal_tree_at, this builds a graph without writing it to disk.
+use crate::{Arborist, Edge, Error, Tree};
+use modpkg_node_semver::{Range, SemVer};
+use serde_json::Value;
+
+/// A direct dependency affected by an advisory or by its child dependency.
+/// The report producer supplies versions eligible under its advisory and
+/// release policies. No additional registry versions are inferred here.
+pub struct RootFix<'a> {
+    pub name: &'a str,
+    pub range: &'a str,
+    pub eligible: &'a [&'a str],
+}
+
+impl Arborist {
+    /// Rebuild a direct production edge, letting normal placement resolve
+    /// changes in its outgoing dependencies. Force permits widening a pin
+    /// within the current compatible release line, never a major upgrade.
+    pub fn build_audit_update(
+        &self,
+        lock: &Tree,
+        fix: RootFix<'_>,
+        force: bool,
+        mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        mut warn: impl FnMut(&str, &str),
+    ) -> Result<Tree, Error> {
+        let invalid = || Error::new("EAUDIT", "Invalid direct dependency repair");
+        let project = lock.root().ok_or_else(invalid)?;
+        let request = project.edges_out.get(fix.name).ok_or_else(invalid)?;
+        let location = request.to.as_deref().ok_or_else(invalid)?;
+        let node = lock.inventory.get(location).ok_or_else(invalid)?;
+        let mut root = project.package.clone();
+        if !modpkg_validate_npm_package_name::validate(fix.name).valid_for_old_packages
+            || node.target.is_some()
+            || node.package_name() != fix.name
+            || root["dependencies"][fix.name] != request.spec
+            || !lock.edge_valid(request)
+        {
+            return Err(invalid());
+        }
+        let current = SemVer::parse(node.version()).map_err(|_| invalid())?;
+        let declared = Range::parse(&request.spec).map_err(|_| invalid())?;
+        let compatible = Range::parse(&format!("^{current}")).map_err(|_| invalid())?;
+        let mut best = None;
+        for value in fix.eligible {
+            let candidate = SemVer::parse(value).map_err(|_| invalid())?;
+            let in_range = declared.test(&candidate);
+            if candidate <= current
+                || !candidate.prerelease.is_empty()
+                || !(in_range || force && compatible.test(&candidate))
+            {
+                continue;
+            }
+            best = best.max(Some((in_range, candidate)));
+        }
+        let mut updates = Vec::new();
+        let mut notice = None;
+        let mut selected = None;
+        if let Some((in_range, version)) = best {
+            let version = version.to_string();
+            if !in_range {
+                root["dependencies"][fix.name] = version.clone().into();
+                notice = Some(format!(
+                    "Updating {} to {version}, which is outside your stated dependency range.",
+                    fix.name
+                ));
+            }
+            selected = Some(version);
+            updates.push(fix.name.to_owned());
+        } else if force && fix.eligible.is_empty() {
+            let range = fix.range.escape_default();
+            notice = Some(format!("No fix available for {}@{range}", fix.name));
+        }
+        let tree = self.build_ideal_tree_at(root, Some(lock), &updates, |edge| {
+            if edge.from.is_empty() && edge.name == fix.name {
+                if let Some(pin) = &selected {
+                    let mut exact = edge.clone();
+                    exact.spec.clone_from(pin);
+                    exact.raw_spec.clone_from(pin);
+                    let manifest = fetch(&exact)?;
+                    if manifest["name"] != fix.name || manifest["version"] != *pin {
+                        return Err(invalid());
+                    }
+                    return Ok(manifest);
+                }
+            }
+            fetch(edge)
+        })?;
+        if let Some(pin) = selected {
+            let installed = tree.inventory.get(location).ok_or_else(invalid)?;
+            if installed.version() != pin {
+                return Err(invalid());
+            }
+        }
+        if let Some(message) = notice {
+            warn("audit", &message);
+        }
+        Ok(tree)
+    }
+}

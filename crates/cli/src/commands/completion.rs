@@ -61,6 +61,14 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         trust(previous, prefix);
         return Ok(());
     }
+    if index >= 2 && previous[1] == "unpublish" && !prefix.starts_with('-') {
+        for name in super::unpublish::completion(index - 2, prefix)? {
+            if safe_candidate(&name) {
+                println!("{name}");
+            }
+        }
+        return Ok(());
+    }
     if index >= 2 && previous[1] == "deprecate" && !prefix.starts_with('-') {
         if index == 2 {
             for name in super::deprecate::completion(prefix)? {

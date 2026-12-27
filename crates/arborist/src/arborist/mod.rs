@@ -63,6 +63,7 @@ pub struct Arborist {
     allow_all_scripts: bool,
     global_scripts: bool,
     script_policy: Option<serde_json::Value>,
+    install_links: bool,
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
@@ -179,6 +180,13 @@ impl Arborist {
         self
     }
 
+    /// Pack direct local directories instead of linking them. Workspaces
+    /// always remain links, independent of the requested install strategy.
+    pub fn with_install_links(mut self, enabled: bool) -> Self {
+        self.install_links = enabled;
+        self
+    }
+
     pub fn with_install_strategy(mut self, strategy: InstallStrategy) -> Self {
         // Linked installation keeps the ordinary hoisted ideal tree and lock.
         self.linked = strategy == InstallStrategy::Linked;
@@ -227,6 +235,7 @@ impl Arborist {
             allow_all_scripts: false,
             global_scripts: false,
             script_policy: None,
+            install_links: false,
             allow_root_directories: false,
             locked_directories: None,
             install_strategy: InstallStrategy::default(),

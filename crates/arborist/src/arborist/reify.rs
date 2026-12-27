@@ -546,7 +546,15 @@ impl Arborist {
                     return Err(Error::new("EINVALIDLOCATION", location));
                 }
                 check_supported(&node.package)?;
-                if !node.package["bin"].is_null() && !options.no_bin_links {
+                if !node.is_top() {
+                    validate_location(location, lock)?;
+                    if meta["resolved"] != node.package["resolved"]
+                        || meta.get("integrity").is_some()
+                        || meta["inBundle"] == true
+                    {
+                        return Err(Error::new("EINVALIDLOCATION", location));
+                    }
+                } else if !node.package["bin"].is_null() && !options.no_bin_links {
                     let base = self.path.join(location).canonicalize().map_err(io_error)?;
                     for (_, src) in modpkg_bin_links::bins(&node.package) {
                         let path = base.join(src);
@@ -713,6 +721,20 @@ impl Arborist {
                 .filter_map(|(_, n)| (n.is_top() && tree.is_workspace(n)).then_some(n)),
         );
         while let Some(parent) = pending.pop() {
+            if self.install_links && parent.location.is_empty() {
+                for edge in parent.edges_out.values() {
+                    if edge.workspace()
+                        || edge.spec != edge.raw_spec
+                        || super::local::edge_directory(edge).is_none()
+                        || !tree.edge_valid(edge)
+                    {
+                        continue;
+                    }
+                    if let Some(location) = edge.to.as_deref() {
+                        archives.insert(location);
+                    }
+                }
+            }
             for edge in parent
                 .edges_out
                 .values()

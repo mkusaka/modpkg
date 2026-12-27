@@ -242,3 +242,84 @@ fn workspace_identity_and_revision() {
     assert!(err.contains("ECONFLICT"), "{err}");
     assert!(req.iter().all(|(method, _)| method.starts_with("GET ")));
 }
+
+// Exercise registry choice with read-only previews. The write path still
+// requires explicit confirmation of a matching registry.
+#[test]
+fn preview_registry_selection() {
+    for mode in ["manifest", "explicit", "named", "scoped"] {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = format!("http://{}/", listener.local_addr().unwrap());
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let fallback = format!("http://{}/", other.local_addr().unwrap());
+        let name = if mode == "scoped" {
+            "@npm/test-package"
+        } else {
+            PKG
+        };
+        let registry = if matches!(mode, "manifest" | "named") {
+            &target
+        } else {
+            &fallback
+        };
+        write(
+            dir,
+            json!({
+                "name":PKG, "version":"1.0.0",
+                "publishConfig":{"registry":registry,"other":"private-fixture-value"}
+            }),
+        );
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for (key, _) in std::env::vars_os() {
+            if key
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .starts_with("npm_config_")
+            {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(dir)
+            .env("HOME", dir)
+            .env("USERPROFILE", dir)
+            .env("NO_PROXY", "*")
+            .env("npm_config_registry", &fallback)
+            .args(["unpublish", "--force", "--dry-run", "--fetch-retries=0"]);
+        match mode {
+            "explicit" => {
+                cmd.args(["--registry", &target]);
+            }
+            "named" => {
+                cmd.arg(PKG);
+            }
+            "scoped" => {
+                fs::write(dir.join(".npmrc"), format!("@npm:registry={target}\n")).unwrap();
+                cmd.arg(name);
+            }
+            _ => {}
+        }
+        let replies = vec![("200 OK", single(name, "1.0.0"))];
+        let server = registry::serve(listener.try_clone().unwrap(), replies);
+        drop(other);
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{mode}: {out:?}");
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        let escaped = name.replace('/', "%2f");
+        assert_eq!(requests[0].0, format!("GET /{escaped}?write=true"));
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
+        let stdout = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(stdout, format!("- {name}\n"));
+        let log = String::from_utf8(out.stderr).unwrap();
+        assert!(log.contains("using --force Recommended protections disabled."));
+        assert_eq!(
+            log.contains(r#"Unknown publishConfig config "other""#),
+            mode != "scoped",
+            "{log}"
+        );
+        assert!(!log.contains("private-fixture-value"));
+    }
+}

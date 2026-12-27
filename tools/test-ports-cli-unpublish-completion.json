@@ -1,0 +1,51 @@
+[
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    565,
+    "completing with multiple versions from the registry",
+    "src/commands/unpublish.rs::version_candidates"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    589,
+    "no versions retrieved",
+    "src/commands/unpublish.rs::version_candidates"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    611,
+    "packages starting with same letters",
+    "src/commands/unpublish.rs::name_candidates"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    636,
+    "no packages retrieved",
+    "src/commands/unpublish.rs::name_candidates"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    653,
+    "no pkg name to complete",
+    "src/commands/unpublish.rs::name_candidates"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    674,
+    "logged out user",
+    "src/commands/unpublish.rs::logged_out"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    689,
+    "too many args",
+    "src/commands/unpublish.rs::extra_arguments"
+  ]
+]

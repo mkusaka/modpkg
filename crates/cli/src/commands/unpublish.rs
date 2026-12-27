@@ -38,6 +38,11 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         .map(|p| p.canonicalize())
         .transpose()
         .map_err(|e| e.to_string())?;
+    let warn = !silent && cfg.get("loglevel") != Some("error");
+    if warn && force {
+        eprintln!("mod warn using --force Recommended protections disabled.");
+    }
+    let mut diagnostics = modpkg_config::Diagnostics::default();
     let mut plans = Vec::new();
     for (member, path) in selection.targets {
         if path.join("package.json").is_symlink() {
@@ -117,6 +122,17 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
                 }
             }
         }
+        if warn
+            && manifest["name"] == name
+            && let Some(settings) = manifest["publishConfig"].as_object()
+        {
+            for key in settings.keys().filter(|key| {
+                cfg.source(key) != Some(modpkg_config::Source::Cli)
+                    && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            }) {
+                diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
+            }
+        }
         let registry = if manifest["name"] == name
             && cfg.source("registry") != Some(modpkg_config::Source::Cli)
         {
@@ -142,6 +158,9 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
             raw
         };
         plans.push((spec, registry.to_owned()));
+    }
+    for warning in diagnostics.take_warnings() {
+        eprintln!("mod warn unpublish {warning}");
     }
     let prepared = plans
         .iter()
@@ -170,4 +189,139 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Shell completion must never start an account lookup by default.
+pub(super) fn completion(previous: usize, prefix: &str) -> Result<Vec<String>, String> {
+    if previous > 0 || std::env::var("MOD_REGISTRY_COMPLETION").as_deref() != Ok("1") {
+        return Ok(Vec::new());
+    }
+    let (cfg, _) = super::config::parse_options(&[])?;
+    if cfg.offline() || cfg.source("registry") == Some(modpkg_config::Source::Project) {
+        return Ok(Vec::new());
+    }
+    complete_with(
+        prefix,
+        || super::whoami::identity(&cfg),
+        |owner| super::access::get_packages(&cfg, owner),
+        |escaped| {
+            let registry = cfg.get("registry").ok_or("Invalid registry")?;
+            let mut target = super::ping::endpoint(registry, escaped)?;
+            target.set_query(Some("write=true"));
+            super::access::read(&cfg, &target)
+        },
+    )
+}
+
+fn complete_with(
+    prefix: &str,
+    identity: impl FnOnce() -> Result<String, String>,
+    packages: impl FnOnce(&str) -> Result<Value, String>,
+    packument: impl FnOnce(&str) -> Result<Value, String>,
+) -> Result<Vec<String>, String> {
+    let Ok(owner) = identity() else {
+        return Ok(Vec::new());
+    };
+    if owner.is_empty() {
+        return Ok(Vec::new());
+    }
+    let access = packages(&owner)?;
+    let entries = access.as_object().ok_or("Invalid package permissions")?;
+    let partial = prefix
+        .char_indices()
+        .skip(1)
+        .find(|(_, c)| *c == '@')
+        .map_or(prefix, |(end, _)| &prefix[..end]);
+    let names: Vec<_> = entries
+        .keys()
+        .filter(|name| name.starts_with(partial) && !name.starts_with('-'))
+        .cloned()
+        .collect();
+    let [name] = names.as_slice() else {
+        return Ok(names);
+    };
+    if prefix.is_empty() {
+        return Ok(names);
+    }
+    let spec = resolve(Some(name), "*", std::path::Path::new(".")).map_err(|e| e.to_string())?;
+    let escaped = spec.escaped_name.ok_or("Invalid package name")?;
+    let data = packument(&escaped)?;
+    let versions: Vec<_> = data["versions"]
+        .as_object()
+        .into_iter()
+        .flat_map(|versions| versions.keys())
+        .filter(|v| modpkg_node_semver::SemVer::parse(v).is_ok())
+        .map(|v| format!("{name}@{v}"))
+        .collect();
+    Ok(if versions.is_empty() { names } else { versions })
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn available(prefix: &str, names: Value, versions: Option<Value>) -> Vec<String> {
+        let mut called = false;
+        let expected = versions.is_some();
+        let candidates = complete_with(
+            prefix,
+            || Ok("fixture".into()),
+            |owner| {
+                assert_eq!(owner, "fixture");
+                Ok(names)
+            },
+            |escaped| {
+                called = true;
+                assert_eq!(escaped, "test-package");
+                Ok(json!({"versions":versions.unwrap()}))
+            },
+        )
+        .unwrap();
+        assert_eq!(called, expected);
+        candidates
+    }
+
+    #[test]
+    fn version_candidates() {
+        let names = json!({"test-package":"write"});
+        let versions = json!({"1.0.0":{},"1.0.1":{}});
+        assert_eq!(
+            available("test-package", names.clone(), Some(versions)),
+            ["test-package@1.0.0", "test-package@1.0.1"]
+        );
+        assert_eq!(
+            available("test-package", names, Some(json!({}))),
+            ["test-package"]
+        );
+    }
+
+    #[test]
+    fn name_candidates() {
+        let names = json!({"test-package":"write","test-packagea":"write","test-packageb":"write"});
+        assert_eq!(
+            available("test-package", names, None),
+            ["test-package", "test-packagea", "test-packageb"]
+        );
+        assert!(available("pkg", json!({}), None).is_empty());
+        let names = json!({"test-package":"write","test-packagea":"write"});
+        assert_eq!(available("", names, None), ["test-package", "test-packagea"]);
+    }
+
+    #[test]
+    fn logged_out() {
+        let names = complete_with(
+            "test-package",
+            || Err("E404".into()),
+            |_| panic!("no account"),
+            |_| panic!("no package"),
+        )
+        .unwrap();
+        assert!(names.is_empty());
+    }
+
+    #[test]
+    fn extra_arguments() {
+        assert!(completion(1, "").unwrap().is_empty());
+    }
 }

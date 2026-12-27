@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/load-actual.js", 562, "load global space with link deps", "tests/global_actual.rs::global_space_with_links"]
+]

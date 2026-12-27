@@ -63,6 +63,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
                     | "dangerously-allow-all-scripts"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
+                    | "install-links"
                     | "foreground-scripts"
                     | "engine-strict"
                     | "force"
@@ -226,7 +227,7 @@ pub(super) fn extract_node(
 
 // Git tracks files that npm excludes. Apply the same native packlist and
 // portable tar writer as pack, without authorizing any lifecycle hooks.
-fn pack_git_checkout(dir: &Path) -> std::io::Result<Vec<u8>> {
+fn pack_directory(dir: &Path) -> std::io::Result<Vec<u8>> {
     let options = modpkg_libnpmpack::Options {
         destination: dir.into(),
         dry_run: true,
@@ -312,6 +313,28 @@ fn extract_with_cache(
     let url = node.package["resolved"]
         .as_str()
         .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+    if cfg.get("install-links") == Some("true")
+        && url.starts_with("file:")
+        && !url.ends_with(".tgz")
+        && !url.ends_with(".tar.gz")
+    {
+        // Revalidate the declared source after root lifecycle hooks. Never
+        // pack an arbitrary directory supplied only by lockfile metadata.
+        let declared = ["dependencies", "devDependencies", "optionalDependencies"]
+            .iter()
+            .filter_map(|key| root[*key][&node.name].as_str())
+            .find(|spec| spec.starts_with("file:") || spec.starts_with("./"))
+            .ok_or_else(|| Error::new("EINVALIDLOCATION", &node.name))?;
+        let (source, _) = Arborist::new(".").local_package(declared)?;
+        if url.strip_prefix("file:") != Some(source.as_str())
+            || node.location != format!("node_modules/{}", node.name)
+        {
+            return Err(Error::new("EINVALIDLOCATION", url));
+        }
+        let data = pack_directory(Path::new(&source))
+            .map_err(|e| Error::new("EPACK", e.to_string()))?;
+        return modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()));
+    }
     if url.starts_with("git+") {
         if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
             return Err(Error::new("EALLOWGIT", &node.name));
@@ -329,7 +352,7 @@ fn extract_with_cache(
                 "Only directly declared Git sources are supported",
             ));
         }
-        let data = modpkg_pacote::git::tarball_with_pack(cfg, url, pack_git_checkout)
+        let data = modpkg_pacote::git::tarball_with_pack(cfg, url, pack_directory)
             .map_err(|e| Error::new("EGITCHECKOUT", e.to_string()))?;
         return modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()));
     }
@@ -442,6 +465,7 @@ pub(super) fn reify_selected(
         Ok(())
     };
     let mut arb = script_arborist(cfg, command)?
+        .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(strategy(cfg)?)
         .with_strict_peer_deps(strict_peers(cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))

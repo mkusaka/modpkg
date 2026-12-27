@@ -282,7 +282,7 @@ impl Arborist {
         files: bool,
         bin_dirs: Option<&mut HashSet<PathBuf>>,
     ) -> Result<Tree, Error> {
-        self.scan_with_bundles(root, files, bin_dirs, &HashMap::new())
+        self.scan_with_bundles(root, files, bin_dirs, &HashMap::new(), None)
     }
 
     /// PackWalker may include an explicitly bundled sibling via its logical
@@ -292,7 +292,14 @@ impl Arborist {
             return self.load_actual();
         }
         let root = self.path.canonicalize().map_err(io_error)?;
-        self.scan_with_bundles(&root, false, None, links)
+        self.scan_with_bundles(&root, false, None, links, None)
+    }
+
+    /// A global prefix is a container, not a project. Read neither its
+    /// manifest nor its locks. Filter only direct children before descent.
+    pub fn load_global_actual(&self, include: impl Fn(&str) -> bool) -> Result<Tree, Error> {
+        let root = self.path.canonicalize().map_err(io_error)?;
+        self.scan_with_bundles(&root, false, None, &HashMap::new(), Some(&include))
     }
 
     fn scan_with_bundles(
@@ -301,6 +308,7 @@ impl Arborist {
         files: bool,
         mut bin_dirs: Option<&mut HashSet<PathBuf>>,
         links: &HashMap<String, PathBuf>,
+        global: Option<&dyn Fn(&str) -> bool>,
     ) -> Result<Tree, Error> {
         let mut inventory = Inventory::default();
         let mut extensions = PackageExtensions::default();
@@ -343,6 +351,17 @@ impl Arborist {
             }
             if !seen.insert(target.clone()) {
                 continue;
+            }
+            if target.is_empty() {
+                if let Some(include) = global {
+                    let modules = root.join("node_modules");
+                    for child in module_children(root, &modules, false)? {
+                        if include(&relative(&modules, &child)?) {
+                            queue.push(child);
+                        }
+                    }
+                    continue;
+                }
             }
             let mut node = load_fs_node(&target, &actual, false)?;
             if target.is_empty() {
@@ -419,6 +438,20 @@ impl Arborist {
                     node.package["packageExtensionsApplied"] = meta.clone();
                 }
             }
+        }
+        if global.is_some() {
+            let mut deps = serde_json::Map::new();
+            for (location, node) in inventory.iter() {
+                if location != format!("node_modules/{}", node.name) {
+                    continue;
+                }
+                let spec = match &node.target {
+                    Some(target) => format!("file:{}", root.join(target).display()),
+                    None => "*".to_owned(),
+                };
+                deps.insert(node.name.clone(), spec.into());
+            }
+            inventory.add(Node::new("", json!({"dependencies":deps}))?);
         }
         let original = None;
         let mut tree = Tree {

@@ -196,7 +196,7 @@ impl Arborist {
         let mut root = json!({"dependencies":{}});
         let mut updates = Vec::new();
         let actual = match self.path.canonicalize() {
-            Ok(path) => Some(self.scan_actual(&path, false, None)?),
+            Ok(_) => Some(self.load_global_actual(|_| true)?),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(Error::new("EIO", e.to_string())),
         };

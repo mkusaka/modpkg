@@ -291,6 +291,13 @@ impl Tree {
             return source.is_top()
                 && crate::arborist::local::edge_directory(edge).is_some_and(|requested| {
                     target.target.as_deref() == Some(&requested)
+                        || (edge.from.is_empty()
+                            && !edge.workspace()
+                            && target.target.is_none()
+                            && target.package["resolved"]
+                                .as_str()
+                                .and_then(|s| s.strip_prefix("file:"))
+                                == Some(requested.as_str()))
                         || self.shadowed_local(&requested, Some(edge))
                 });
         }

@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/reify.js", 3190, "should not throw when trying to update a link dep", "../cli/tests/install_links.rs::updating_link_keeps_declared_request"],
+  ["arborist", "test/arborist/reify.js", 3222, "when true, packs and extracts instead of symlinks", "tests/reify_install_links.rs::install_links_packs_directory"],
+  ["arborist", "test/arborist/reify.js", 3252, "when false, symlinks", "tests/reify_install_links.rs::default_links_directory"],
+  ["arborist", "test/arborist/reify.js", 3282, "when symlinks exist, installLinks set to true replaces them with dirs", "tests/reify_install_links.rs::replaces_link_with_directory"],
+  ["arborist", "test/arborist/reify.js", 3317, "when directories exist, installLinks set to false replaces them with symlinks", "tests/reify_install_links.rs::replaces_directory_with_link"],
+  ["arborist", "test/arborist/reify.js", 3352, "when installLinks is true, dependencies of links are installed", "tests/reify_install_links.rs::packs_with_dependencies"],
+  ["arborist", "test/arborist/reify.js", 3388, "workspaces are always symlinks, even with installLinks set to true", "tests/reify_install_links.rs::preserves_workspace_link"]
+]

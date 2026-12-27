@@ -1,0 +1,99 @@
+{
+  "mkdirp": [
+    {
+      "name": "mkdirp",
+      "version": "0.5.0",
+      "dependencies": {
+        "minimist": "0.0.8"
+      },
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.0.tgz"
+    },
+    {
+      "name": "mkdirp",
+      "version": "0.5.1",
+      "dependencies": {
+        "minimist": "0.0.8"
+      },
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.1.tgz"
+    },
+    {
+      "name": "mkdirp",
+      "version": "0.5.2",
+      "dependencies": {
+        "minimist": "^1.2.5"
+      },
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.2.tgz"
+    },
+    {
+      "name": "mkdirp",
+      "version": "0.5.3",
+      "dependencies": {
+        "minimist": "^1.2.5"
+      },
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.3.tgz"
+    },
+    {
+      "name": "mkdirp",
+      "version": "0.5.4",
+      "dependencies": {
+        "minimist": "^1.2.5"
+      },
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.4.tgz"
+    },
+    {
+      "name": "mkdirp",
+      "version": "1.0.4",
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.4.tgz"
+    },
+    {
+      "name": "mkdirp",
+      "version": "0.5.5",
+      "dependencies": {
+        "minimist": "^1.2.5"
+      },
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.5.tgz"
+    }
+  ],
+  "minimist": [
+    {
+      "name": "minimist",
+      "version": "0.0.8",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.8.tgz"
+    },
+    {
+      "name": "minimist",
+      "version": "1.2.0",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.0.tgz"
+    },
+    {
+      "name": "minimist",
+      "version": "1.2.1",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.1.tgz"
+    },
+    {
+      "name": "minimist",
+      "version": "1.2.2",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.2.tgz"
+    },
+    {
+      "name": "minimist",
+      "version": "1.2.3",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.3.tgz"
+    },
+    {
+      "name": "minimist",
+      "version": "1.2.4",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.4.tgz"
+    },
+    {
+      "name": "minimist",
+      "version": "0.2.1",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.2.1.tgz"
+    },
+    {
+      "name": "minimist",
+      "version": "1.2.5",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.5.tgz"
+    }
+  ]
+}

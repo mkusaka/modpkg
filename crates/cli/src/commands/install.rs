@@ -442,6 +442,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         .with_workspace_root(include_root)
         .with_save(persist || !run_root)
         .with_yarn_hints(use_lock && cmd != "update")
+        .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(super::ci::strategy(&cfg)?)
         .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
         .with_strict_peer_deps(super::ci::strict_peers(&cfg))

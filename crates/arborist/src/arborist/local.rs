@@ -384,6 +384,31 @@ impl Arborist {
                 pkg = edited.clone();
             }
             let location = format!("node_modules/{}", edge.name);
+            if self.install_links && !edge.workspace() {
+                super::reify::validate_parents(&location, |key| key == location)?;
+                if !super::bundles::names(&pkg)?.is_empty() {
+                    return Err(Error::new("ENOTSUP", "Bundled local directory copy"));
+                }
+                // A directory manifest is not itself a trusted lock entry.
+                let fields = pkg.as_object_mut().expect("local_package checks objects");
+                for key in [
+                    "integrity",
+                    "inBundle",
+                    "patched",
+                    "link",
+                    "devDependencies",
+                    "packageExtensionsApplied",
+                ] {
+                    fields.remove(key);
+                }
+                pkg["resolved"] = format!("file:{target}").into();
+                let mut copy = Node::new(&location, pkg)?;
+                if self.legacy_peer_deps {
+                    copy.ignore_peers();
+                }
+                locals.add(copy);
+                continue;
+            }
             let mut link = Node::new(&location, pkg.clone())?;
             link.target = Some(target.clone());
             link.edges_out.clear();
@@ -440,7 +465,7 @@ impl Arborist {
     fn load_link_dependencies(&self, locals: &mut Inventory, root: &Node) -> Result<(), Error> {
         let mut pending: Vec<_> = locals
             .iter()
-            .filter(|(_, node)| node.target.is_none())
+            .filter(|(_, node)| node.target.is_none() && node.is_top())
             .map(|(loc, _)| loc.to_owned())
             .collect();
         while let Some(from) = pending.pop() {

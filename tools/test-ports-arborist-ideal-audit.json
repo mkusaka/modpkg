@@ -1,0 +1,23 @@
+[
+  [
+    "arborist",
+    "test/arborist/build-ideal-tree.js",
+    830,
+    "update mkdirp to non-minimist-using version",
+    "tests/ideal_audit.rs::repair_within_deprecated_range"
+  ],
+  [
+    "arborist",
+    "test/arborist/build-ideal-tree.js",
+    875,
+    "force a new mkdirp (but not semver major)",
+    "tests/ideal_audit.rs::force_compatible_pin"
+  ],
+  [
+    "arborist",
+    "test/arborist/build-ideal-tree.js",
+    945,
+    "no fix available",
+    "tests/ideal_audit.rs::no_fix_available"
+  ]
+]
