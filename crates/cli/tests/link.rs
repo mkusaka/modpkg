@@ -125,3 +125,83 @@ fn global_tarball_install_preserves_existing_prefix_and_local_project() {
         manifest
     );
 }
+
+// npm/cli test/lib/commands/update.js, "update --global".
+// Exercise prefix selection through the filesystem instead of a mocked Arborist.
+#[test]
+fn update_global_uses_selected_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = dir.path().join("global");
+    let modules = prefix.join(if cfg!(windows) {
+        "node_modules"
+    } else {
+        "lib/node_modules"
+    });
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["update", "--global", "--prefix"])
+            .arg(&prefix)
+            .args(["--offline", "--json", "--cache"])
+            .arg(dir.path().join("cache"))
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!modules.exists());
+    for part in [".staging/tool", ".hidden", "alias"] {
+        let path = modules.join(part);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            r#"{"name":"real","version":"1.0.0"}"#,
+        )
+        .unwrap();
+    }
+    let out = run();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["changed"],
+        0
+    );
+    let scoped = modules.join("@org/tool");
+    fs::create_dir_all(&scoped).unwrap();
+    fs::write(
+        scoped.join("package.json"),
+        r#"{"name":"@org/tool","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let out = run();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("ENOTCACHED"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn update_depth_warns_without_limiting_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("package.json"), "{}").unwrap();
+    for (flags, warn) in [
+        (vec!["--depth", "1"], true),
+        (vec!["--depth=1"], true),
+        (vec!["--depth=0"], false),
+        (vec![], false),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["update", "--dry-run", "--ignore-scripts", "--offline"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("The --depth option no longer has any effect"),
+            warn,
+            "{out:?}"
+        );
+    }
+}

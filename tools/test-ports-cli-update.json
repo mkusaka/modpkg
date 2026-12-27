@@ -1,0 +1,2 @@
+[["cli","test/lib/commands/update.js",62,"update --depth=<number>","tests/link.rs::update_depth_warns_without_limiting_updates"],
+["cli","test/lib/commands/update.js",74,"update --global","tests/link.rs::update_global_uses_selected_prefix"]]

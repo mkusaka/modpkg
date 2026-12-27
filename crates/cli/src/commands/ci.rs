@@ -66,6 +66,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                 .ok_or("EUSAGE: missing value")?,
             "--lockfile-version"
             | "--tag"
+            | "--depth"
             | "--script-shell"
             | "--node-gyp"
             | "--install-strategy"

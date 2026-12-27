@@ -259,6 +259,48 @@ fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+// Discover only direct registry installations. Never follow links into
+// workspaces or interpret a nested dependency as a global package.
+fn installed_names(modules: &Path) -> Result<Vec<String>, String> {
+    if modules.is_symlink() {
+        return Err("EINVALIDLOCATION: unexpected symlink".into());
+    }
+    if !modules.try_exists().map_err(io_error)? {
+        return Ok(Vec::new());
+    }
+    let mut names = Vec::new();
+    let mut pending = vec![(modules.to_owned(), String::new())];
+    while let Some((dir, scope)) = pending.pop() {
+        for entry in fs::read_dir(dir).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            if !entry.file_type().map_err(io_error)?.is_dir() {
+                continue;
+            }
+            let Ok(part) = entry.file_name().into_string() else {
+                continue;
+            };
+            if part.starts_with('.') {
+                continue;
+            }
+            if scope.is_empty() && part.starts_with('@') {
+                pending.push((entry.path(), format!("{part}/")));
+                continue;
+            }
+            let name = format!("{scope}{part}");
+            let manifest = entry.path().join("package.json");
+            if !manifest.is_file() || manifest.is_symlink() {
+                continue;
+            }
+            super::link::check(&name)?;
+            if PackageJson::load(&entry.path())?.content["name"] == name {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if cmd == "ci" {
         return Err("ECIGLOBAL: `mod ci` does not work for global packages".into());
@@ -275,7 +317,8 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             "-g" | "--global" | "--location=global" => {}
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
-            "--registry" | "--cache" | "--omit" | "--include" | "--allow-file" | "--cafile" => {
+            "--depth" | "--registry" | "--cache" | "--omit" | "--include" | "--allow-file"
+            | "--cafile" => {
                 flags.push(arg.clone());
                 flags.push(it.next().ok_or("Missing value")?.clone());
             }
@@ -283,10 +326,11 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             _ => specs.push(arg),
         }
     }
-    if specs.is_empty() {
+    if specs.is_empty() && cmd != "update" {
         return Err(format!("EUSAGE: mod {cmd} -g <package>"));
     }
     let cfg = super::ci::config(&flags)?;
+    super::install::warn_update_depth(cmd, &cfg);
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
         return Err("Unsupported project prefix".into());
     }
@@ -305,8 +349,13 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     if cmd == "update" {
         let mut changed = 0;
-        for name in specs {
-            if update_one(&cfg, &base, name)? {
+        let names = if specs.is_empty() {
+            installed_names(&base.join("node_modules"))?
+        } else {
+            specs.into_iter().cloned().collect()
+        };
+        for name in names {
+            if update_one(&cfg, &base, &name)? {
                 changed += 1;
             }
         }

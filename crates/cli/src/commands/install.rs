@@ -101,6 +101,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             | "--replace-registry-host"
             | "--cache"
             | "--min-release-age"
+            | "--depth"
             | "--before" => {
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
@@ -110,6 +111,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let cfg = config(&flags)?;
+    warn_update_depth(cmd, &cfg);
     let lock_version = cfg
         .get("lockfile-version")
         .map(|v| match v {
@@ -487,4 +489,19 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         f.persist("package-lock.json").map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+// npm/cli lib/commands/update.js (RFC 19).
+pub(super) fn warn_update_depth(cmd: &str, cfg: &modpkg_config::Config) {
+    if cmd == "update"
+        && cfg
+            .get("depth")
+            .and_then(|v| v.parse::<i64>().ok())
+            .is_some_and(|n| n != 0)
+        && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+    {
+        eprintln!(
+            "mod warn update The --depth option no longer has any effect. See RFC0019.\nmod warn update https://github.com/npm/rfcs/blob/latest/implemented/0019-remove-update-depth-option.md"
+        );
+    }
 }

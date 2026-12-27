@@ -50,9 +50,9 @@ cargo test --workspace --locked --doc
 - Install registry packages or local archives using `mod install -g <spec>`
   and remove matching packages with `mod uninstall -g <name>`. Use an isolated
   absolute `--prefix`. Existing packages and bin collisions are rejected.
-  Update a named registry package with `mod update -g <name>`. The replacement
-  is staged before the previous installation is retired. Updating all global
-  packages at once, aliases during removal and linked package removal are unsupported.
+  Use `mod update -g <name>` for a single registry package or `mod update -g`
+  to scan the prefix for installed packages, skipping links and aliases. Each replacement
+  is staged before the previous installation is retired. Aliases during removal and linked package removal are unsupported.
 - Inspect advisories with `mod audit`. Preview repairs with `mod audit fix --dry-run`.
   Repairs require an in-range version, unchanged outgoing dependency requirements
   and a second advisory check. Use `--package-lock-only` to skip reinstallation.

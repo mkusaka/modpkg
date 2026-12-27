@@ -305,5 +305,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     assert json.loads(installed.read_text())["version"] == "2.0.0"
     global_run("rm", "multi")
     assert not installed.exists()
+    global_run("install", "multi@1.0.0")
+    global_run("update", "--dry-run")
+    assert json.loads(installed.read_text())["version"] == "1.0.0"
+    global_run("update")
+    assert json.loads(installed.read_text())["version"] == "2.0.0"
     srv.shutdown()
     print("pkg get, clean install, offline replay, lock mismatch and workspace edits passed")
