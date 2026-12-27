@@ -56,10 +56,20 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         if let Some(fields) = super::view::completion(&previous[2]) {
             candidates.extend(fields);
         }
+    } else if index >= 3 && previous.get(1).is_some_and(|s| s == "audit") {
+        if !matches!(previous[2].as_str(), "fix" | "signatures") {
+            return Err(format!(
+                "EUSAGE: {} not recognized",
+                previous[2].escape_default()
+            ));
+        }
     } else if index == 2 {
         let cmd = previous
             .get(1)
             .and_then(|s| crate::utils::cmd_list::deref(s));
+        if cmd == Some("audit") {
+            candidates.extend(["fix", "signatures"].map(String::from));
+        }
         if cmd == Some("cache") {
             for name in ["add", "clean", "verify", "ls", "npx"] {
                 if name.starts_with(prefix) {

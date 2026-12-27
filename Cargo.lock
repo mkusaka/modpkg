@@ -587,6 +587,7 @@ dependencies = [
  "modpkg-npm-install-checks",
  "modpkg-npm-package-arg",
  "modpkg-package-json",
+ "modpkg-pacote",
  "modpkg-run-script",
  "modpkg-ssri",
  "serde_json",
@@ -736,6 +737,8 @@ name = "modpkg-libnpmpack"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "icu_collator",
+ "icu_locale_core",
  "modpkg-config",
  "modpkg-node-semver",
  "modpkg-npm-package-arg",
@@ -884,6 +887,7 @@ dependencies = [
 name = "modpkg-pacote"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "flate2",
  "globset",
  "modpkg-cacache",
@@ -895,10 +899,12 @@ dependencies = [
  "modpkg-npm-registry-fetch",
  "modpkg-package-json",
  "modpkg-ssri",
+ "ring",
  "rustix",
  "serde_json",
  "tar",
  "tempfile",
+ "url",
 ]
 
 [[package]]

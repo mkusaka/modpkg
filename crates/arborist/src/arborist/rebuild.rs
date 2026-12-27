@@ -366,7 +366,8 @@ impl Tree {
         let inert = self.inert(options)?;
         let mut unreviewed = Vec::new();
         for (loc, node) in self.inventory.iter() {
-            if node.is_top()
+            if arb.outside_selection(loc)
+                || node.is_top()
                 || node.target.is_some()
                 || flags[loc].extraneous
                 || inert.contains(loc)

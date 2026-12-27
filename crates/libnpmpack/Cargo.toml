@@ -12,6 +12,8 @@ path = "workspaces/libnpmpack"
 revision = "7acc37758c66bd6c7fb04d80e21b61c2e886a71a"
 
 [dependencies]
+icu_collator = "2.4"
+icu_locale_core = "2.4"
 modpkg-config = { path = "../config" }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }
 modpkg-pacote = { path = "../pacote" }

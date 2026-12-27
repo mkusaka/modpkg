@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/commands/install.js", 998, "should install unhoisted module with --workspace flag", "tests/ci.rs::selected_workspace_installs_only_nested_package"],
+  ["cli", "test/lib/commands/install.js", 1026, "should install hoisted module with --workspace flag", "tests/ci.rs::selected_workspace_installs_only_hoisted_package"],
+  ["cli", "test/lib/commands/install.js", 1054, "should show install keeps dirty --workspace flag", "tests/ci.rs::selected_workspace_preserves_dirty_unselected_package"]
+]

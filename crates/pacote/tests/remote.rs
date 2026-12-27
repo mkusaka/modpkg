@@ -147,3 +147,127 @@ fn registry_tarball_requires_origin_and_directory_before_cache_lookup() {
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{bad}");
     }
 }
+
+const ABBREV: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+
+#[test]
+fn bad_integrity() {
+    let d = tempfile::tempdir().unwrap();
+    let (url, server) = serve(ABBREV.to_vec(), "200 OK");
+    let cfg = config(d.path(), &url, "root", false);
+    let pin = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+    let err = modpkg_pacote::remote::extract(&cfg, &url, Some(pin), d.path()).unwrap_err();
+    server.join().unwrap();
+    assert!(err.to_string().starts_with("EINTEGRITY"), "{err}");
+    let detail = err
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<modpkg_pacote::remote::IntegrityError>()
+        .unwrap();
+    assert_eq!(detail.expected.to_string(), pin);
+    assert!(!d.path().join("package.json").exists());
+}
+
+#[test]
+fn known_integrity() {
+    let d = tempfile::tempdir().unwrap();
+    let (url, server) = serve(ABBREV.to_vec(), "200 OK");
+    let cfg = config(d.path(), &url, "root", false);
+    let pin = modpkg_ssri::from_data(ABBREV, "sha512")
+        .unwrap()
+        .to_string();
+    let got = modpkg_pacote::remote::extract(&cfg, &url, Some(&pin), d.path()).unwrap();
+    server.join().unwrap();
+    assert_eq!(got.to_string(), pin);
+    assert!(d.path().join("abbrev.js").is_file());
+}
+
+#[test]
+fn missing_tarball() {
+    let d = tempfile::tempdir().unwrap();
+    let body = json!({"error":"not found"});
+    let (url, server) = serve(body.to_string().into_bytes(), "404 Not Found");
+    let cfg = config(d.path(), &url, "root", false);
+    let err = modpkg_pacote::remote::extract(&cfg, &url, None, d.path()).unwrap_err();
+    server.join().unwrap();
+    let http = err
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<modpkg_npm_registry_fetch::errors::HttpError>()
+        .unwrap();
+    assert_eq!(http.status.as_u16(), 404);
+    assert_eq!(http.code, "E404");
+    assert_eq!(http.json().unwrap(), body);
+    assert_eq!(http.package.as_ref(), Some(&url));
+}
+
+#[test]
+fn not_a_tarball() {
+    let d = tempfile::tempdir().unwrap();
+    let mut body = b"this is lovely data but not a tarball".to_vec();
+    body.resize(body.len() + 2048, 0);
+    let (url, server) = serve(body, "200 OK");
+    let cfg = config(d.path(), &url, "root", false);
+    let err = modpkg_pacote::remote::extract(&cfg, &url, None, d.path()).unwrap_err();
+    server.join().unwrap();
+    assert_eq!(
+        err.to_string(),
+        "TAR_BAD_ARCHIVE: Unrecognized archive format"
+    );
+}
+
+#[test]
+fn fetch_timeout() {
+    let d = tempfile::tempdir().unwrap();
+    // Keep the listening socket open without ever returning a response.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/timeout", listener.local_addr().unwrap());
+    let cfg = Config::load_from(
+        d.path(),
+        &BTreeMap::new(),
+        &BTreeMap::from([
+            ("allow-remote".into(), "root".into()),
+            ("fetch-timeout".into(), "80".into()),
+            ("fetch-retries".into(), "0".into()),
+        ]),
+        None,
+    )
+    .unwrap();
+    let err = modpkg_pacote::remote::extract(&cfg, &url, None, d.path()).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(err.to_string().starts_with("ERR_SOCKET_TIMEOUT"));
+    assert!(err.to_string().contains("timeout"));
+}
+
+#[test]
+fn replace_registry_host_always() {
+    for host in ["registry.npmjs.org", "registry.somethingelse.org"] {
+        let d = tempfile::tempdir().unwrap();
+        let (url, server) = serve(ABBREV.to_vec(), "200 OK");
+        let registry = url.strip_suffix("example.tgz").unwrap();
+        let cfg = Config::load_from(
+            d.path(),
+            &BTreeMap::new(),
+            &BTreeMap::from([
+                ("registry".into(), registry.into()),
+                ("cache".into(), d.path().join("cache").display().to_string()),
+                ("replace-registry-host".into(), "always".into()),
+            ]),
+            None,
+        )
+        .unwrap();
+        let pin = modpkg_ssri::from_data(ABBREV, "sha512")
+            .unwrap()
+            .to_string();
+        assert_eq!(cfg.get("replace-registry-host"), Some("always"));
+        let got = modpkg_pacote::remote::registry_archive(
+            &cfg,
+            registry,
+            &format!("https://{host}/example.tgz"),
+            &pin,
+        )
+        .unwrap();
+        assert_eq!(got, ABBREV);
+        server.join().unwrap();
+    }
+}

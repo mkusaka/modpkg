@@ -1,0 +1,1537 @@
+{
+  "keys": {
+    "981": [
+      {
+        "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+        "expires": null,
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg=="
+      }
+    ],
+    "1271": [],
+    "1287": [
+      {
+        "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+        "expires": "2021-01-11T15:45:42.144Z",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg=="
+      }
+    ],
+    "1302": [
+      {
+        "keyid": "SHA256:2l3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+        "expires": null,
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg=="
+      }
+    ]
+  },
+  "packs": {
+    "981-kms-demo": {
+      "name": "kms-demo",
+      "versions": {
+        "1.0.0": {
+          "name": "kms-demo",
+          "version": "1.0.0",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/kms-demo/-/kms-demo-1.0.0.tgz",
+            "integrity": "sha512-QqZ7VJ/8xPkS9s2IWB7Shj3qTJdcRyeXKbPQnsZjsPEwvutGv0EGeVchPcauoiDFJlGbZMFq5GDCurAGNSghJQ==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "MEUCIDrLNspFeU5NZ6d55ycVBZIMXnPJi/XnI1Y2dlJvK8P1AiEAnXjn1IOMUd+U7YfPH+FNjwfLq+jCwfH8uaxocq+mpPk="
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.0.0": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1016-node-fetch": {
+      "name": "node-fetch",
+      "versions": {
+        "1.7.1": {
+          "name": "node-fetch",
+          "version": "1.7.1",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/node-fetch/-/node-fetch-1.7.1.tgz",
+            "integrity": "sha512-j8XsFGCLw79vWXkZtMSmmLaOk9z5SQ9bV/tkbZVCqvgwzrjAGq66igobLofHtF63NvMTp2WjytpsNTGKa+XRIQ==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "MEYCIQDEn2XrrMXlRm+wh2tOIUyb0Km3ZujfT+6Mf61OXGK9zQIhANnPauUwx3N9RcQYQakDpOmLvYzNkySh7fmzmvyhk21j"
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.7.1": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1066-async": {
+      "name": "async",
+      "versions": {
+        "2.5.0": {
+          "name": "async",
+          "version": "2.5.0",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/async/-/async-2.5.0.tgz",
+            "integrity": "sha512-e+lJAJeNWuPCNyxZKOBdaJGyLGHugXVQtrAwtuAe2vhxTYxFTKE73p8JuTmdH0qdQZtDvI4dhJwjZc5zsfIsYw==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "MEUCIQCM8cX2U3IVZKKhzQx1w5AlNSDUI+fVf4857K1qT0NTNgIgdT4qwEl/kg2vU1uIWUI0bGikRvVHCHlRs1rgjPMpRFA="
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "2.5.0": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1066-node-fetch": {
+      "name": "node-fetch",
+      "versions": {
+        "1.6.0": {
+          "name": "node-fetch",
+          "version": "1.6.0",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/node-fetch/-/node-fetch-1.6.0.tgz",
+            "integrity": "sha512-QqZ7VJ/8xPkS9s2IWB7Shj3qTJdcRyeXKbPQnsZjsPEwvutGv0EGeVchPcauoiDFJlGbZMFq5GDCurAGNSghJQ==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "bogus"
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.6.0": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1189-kms-demo": {
+      "name": "kms-demo",
+      "versions": {
+        "1.0.0": {
+          "name": "kms-demo",
+          "version": "1.0.0",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/kms-demo/-/kms-demo-1.0.0.tgz",
+            "integrity": "sha512-QqZ7VJ/8xPkS9s2IWB7Shj3qTJdcRyeXKbPQnsZjsPEwvutGv0EGeVchPcauoiDFJlGbZMFq5GDCurAGNSghJQ==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "bogus"
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.0.0": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1205-async": {
+      "name": "async",
+      "versions": {
+        "1.1.1": {
+          "name": "async",
+          "version": "1.1.1",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/async/-/async-1.1.1.tgz"
+          }
+        }
+      },
+      "time": {
+        "1.1.1": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1241-async": {
+      "name": "async",
+      "versions": {
+        "1.1.1": {
+          "name": "async",
+          "version": "1.1.1",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/async/-/async-1.1.1.tgz",
+            "integrity": "sha512-QqZ7VJ/8xPkS9s2IWB7Shj3qTJdcRyeXKbPQnsZjsPEwvutGv0EGeVchPcauoiDFJlGbZMFq5GDCurAGNSghJQ==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "bogus"
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.1.1": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1256-kms-demo": {
+      "name": "kms-demo",
+      "versions": {
+        "1.0.0": {
+          "name": "kms-demo",
+          "version": "1.0.0",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/kms-demo/-/kms-demo-1.0.0.tgz"
+          }
+        }
+      },
+      "time": {
+        "1.0.0": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1424-@npmcli/arborist": {
+      "name": "@npmcli/arborist",
+      "versions": {
+        "1.0.14": {
+          "name": "@npmcli/arborist",
+          "version": "1.0.14",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/@npmcli/arborist/-/@npmcli/arborist-1.0.14.tgz",
+            "integrity": "sha512-caa8hv5rW9VpQKk6tyNRvSaVDySVjo9GkI7Wj/wcsFyxPm3tYrEsFyTjSnJH8HCIfEGVQNjqqKXaXLFVp7UBag=="
+          }
+        }
+      },
+      "time": {
+        "1.0.14": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1486-@npmcli/arborist": {
+      "name": "@npmcli/arborist",
+      "versions": {
+        "1.0.14": {
+          "name": "@npmcli/arborist",
+          "version": "1.0.14",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/@npmcli/arborist/-/@npmcli/arborist-1.0.14.tgz",
+            "integrity": "sha512-caa8hv5rW9VpQKk6tyNRvSaVDySVjo9GkI7Wj/wcsFyxPm3tYrEsFyTjSnJH8HCIfEGVQNjqqKXaXLFVp7UBag==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "MEUCIAvNpR3G0j7WOPUuVMhE0ZdM8PnDNcsoeFD8Iwz9YWIMAiEAn8cicDC2Sf9MFQydqTv6S5XYsAh9Af1sig1nApNI11M="
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.0.14": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "1529-@npmcli/arborist": {
+      "name": "@npmcli/arborist",
+      "versions": {
+        "1.0.14": {
+          "name": "@npmcli/arborist",
+          "version": "1.0.14",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/@npmcli/arborist/-/@npmcli/arborist-1.0.14.tgz",
+            "integrity": "sha512-caa8hv5rW9VpQKk6tyNRvSaVDySVjo9GkI7Wj/wcsFyxPm3tYrEsFyTjSnJH8HCIfEGVQNjqqKXaXLFVp7UBag==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "bogus"
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.0.14": "2025-07-01T00:00:00.000Z"
+      }
+    },
+    "2227-light-cycle": {
+      "name": "light-cycle",
+      "versions": {
+        "1.4.2": {
+          "name": "light-cycle",
+          "version": "1.4.2",
+          "dist": {
+            "tarball": "https://registry.npmjs.org/light-cycle/-/light-cycle-1.4.2.tgz",
+            "integrity": "sha512-badZ3KMUaGwQfVcHjXTXSecYSXxT6f99bT+kVzBqmO10U1UNlEthJ1XAok97E4gfDRTA2JJ3r0IeMPtKf0EJMw==",
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "MEUCIQDXjoxQz4MzPqaIuy2RJmBlcFp0UD3h9EhKZxxEz9IYZAIgLO0znG5aGciTAg4u8fE0/UXBU4gU7JcvTZGxW2BmKGw="
+              }
+            ]
+          }
+        }
+      },
+      "time": {
+        "1.4.2": "2025-07-01T00:00:00.000Z"
+      }
+    }
+  },
+  "fixtures": {
+    "981": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "kms-demo": "1.0.0"
+        }
+      },
+      "node_modules": {
+        "kms-demo": {
+          "package.json": {
+            "name": "kms-demo",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "scratch",
+            "version": "1.0.0",
+            "dependencies": {
+              "kms-demo": "^1.0.0"
+            }
+          },
+          "node_modules/kms-demo": {
+            "version": "1.0.0"
+          }
+        },
+        "dependencies": {
+          "kms-demo": {
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "1016": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "get": "npm:node-fetch@^1.0.0"
+        }
+      },
+      "node_modules": {
+        "get": {
+          "package.json": {
+            "name": "node-fetch",
+            "version": "1.7.1"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "test-dep",
+            "version": "1.0.0",
+            "dependencies": {
+              "get": "npm:node-fetch@^1.0.0"
+            }
+          },
+          "node_modules/demo": {
+            "name": "node-fetch",
+            "version": "1.7.1"
+          }
+        },
+        "dependencies": {
+          "get": {
+            "version": "npm:node-fetch@1.7.1"
+          }
+        }
+      }
+    },
+    "1066": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "kms-demo": "^1.0.0",
+          "node-fetch": "^1.6.0"
+        },
+        "devDependencies": {
+          "async": "~2.1.0"
+        }
+      },
+      "node_modules": {
+        "kms-demo": {
+          "package.json": {
+            "name": "kms-demo",
+            "version": "1.0.0"
+          }
+        },
+        "async": {
+          "package.json": {
+            "name": "async",
+            "version": "2.5.0"
+          }
+        },
+        "node-fetch": {
+          "package.json": {
+            "name": "node-fetch",
+            "version": "1.6.0"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "test-dep",
+            "version": "1.0.0",
+            "dependencies": {
+              "kms-demo": "^1.0.0",
+              "node-fetch": "^1.6.0"
+            },
+            "devDependencies": {
+              "async": "~2.1.0"
+            }
+          },
+          "node_modules/kms-demo": {
+            "version": "1.0.0"
+          },
+          "node_modules/async": {
+            "version": "2.5.0"
+          },
+          "node_modules/node-fetch": {
+            "version": "1.6.0"
+          }
+        },
+        "dependencies": {
+          "kms-demo": {
+            "version": "1.0.0"
+          },
+          "node-fetch": {
+            "version": "1.6.0"
+          },
+          "async": {
+            "version": "2.5.0"
+          }
+        }
+      }
+    },
+    "1174": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "kms-demo": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "kms-demo": {
+          "package.json": {
+            "name": "kms-demo",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "scratch",
+            "version": "1.0.0",
+            "peerDependencies": {
+              "kms-demo": "^1.0.0"
+            }
+          },
+          "node_modules/kms-demo": {
+            "version": "1.0.0"
+          }
+        },
+        "dependencies": {
+          "kms-demo": {
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "1205": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "kms-demo": "^1.0.0"
+        },
+        "devDependencies": {
+          "async": "~1.1.0"
+        }
+      },
+      "node_modules": {
+        "kms-demo": {
+          "package.json": {
+            "name": "kms-demo",
+            "version": "1.0.0"
+          }
+        },
+        "async": {
+          "package.json": {
+            "name": "async",
+            "version": "1.1.1",
+            "dependencies": {
+              "kms-demo": "^1.0.0"
+            }
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "scratch",
+            "version": "1.0.0",
+            "dependencies": {
+              "kms-demo": "^1.0.0"
+            },
+            "devDependencies": {
+              "async": "~1.0.0"
+            }
+          },
+          "node_modules/kms-demo": {
+            "version": "1.0.0"
+          },
+          "node_modules/async": {
+            "version": "1.1.1"
+          }
+        },
+        "dependencies": {
+          "kms-demo": {
+            "version": "1.0.0"
+          },
+          "async": {
+            "version": "1.1.1",
+            "dependencies": {
+              "kms-demo": "^1.0.0"
+            }
+          }
+        }
+      }
+    },
+    "1424": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "@npmcli/arborist": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "@npmcli/arborist": {
+          "package.json": {
+            "name": "@npmcli/arborist",
+            "version": "1.0.14"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "test-dep",
+            "version": "1.0.0",
+            "dependencies": {
+              "@npmcli/arborist": "^1.0.0"
+            }
+          },
+          "node_modules/@npmcli/arborist": {
+            "version": "1.0.14"
+          }
+        },
+        "dependencies": {
+          "@npmcli/arborist": {
+            "version": "1.0.14"
+          }
+        }
+      }
+    },
+    "1695": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "@npmcli/arborist": "^1.0.0",
+          "kms-demo": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "@npmcli/arborist": {
+          "package.json": {
+            "name": "@npmcli/arborist",
+            "version": "1.0.14"
+          }
+        },
+        "kms-demo": {
+          "package.json": {
+            "name": "kms-demo",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "test-dep",
+            "version": "1.0.0",
+            "dependencies": {
+              "@npmcli/arborist": "^1.0.0",
+              "kms-demo": "^1.0.0"
+            }
+          },
+          "node_modules/@npmcli/arborist": {
+            "version": "1.0.14"
+          },
+          "node_modules/kms-demo": {
+            "version": "1.0.0"
+          }
+        },
+        "dependencies": {
+          "@npmcli/arborist": {
+            "version": "1.0.14"
+          },
+          "kms-demo": {
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "1749": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0"
+      }
+    },
+    "1800": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "kms-demo": "^1.0.0"
+        },
+        "optionalDependencies": {
+          "lorem": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "kms-demo": {
+          "package.json": {
+            "name": "kms-demo",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "scratch",
+            "version": "1.0.0",
+            "dependencies": {
+              "kms-demo": "^1.0.0"
+            },
+            "optionalDependencies": {
+              "lorem": "^1.0.0"
+            }
+          },
+          "node_modules/kms-demo": {
+            "version": "1.0.0"
+          }
+        },
+        "dependencies": {
+          "kms-demo": {
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "1816": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "kms-demo": "1.0.0"
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "scratch",
+            "version": "1.0.0",
+            "dependencies": {
+              "kms-demo": "^1.0.0"
+            }
+          },
+          "node_modules/kms-demo": {
+            "version": "1.0.0"
+          }
+        },
+        "dependencies": {
+          "kms-demo": {
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "1828": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "devDependencies": {
+          "chai": "^1.0.0"
+        }
+      },
+      "node_modules": {}
+    },
+    "1849": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": ">=^2"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "1877": {
+      "package.json": {
+        "name": "delta",
+        "version": "1.0.0",
+        "dependencies": {
+          "cat": "github:username/foo"
+        }
+      },
+      "node_modules": {
+        "cat": {
+          "package.json": {
+            "name": "cat",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "1906": {},
+    "2227": {
+      "package.json": {
+        "name": "workspaces-project",
+        "version": "1.0.0",
+        "workspaces": [
+          "packages/*"
+        ],
+        "dependencies": {
+          "kms-demo": "^1.0.0"
+        }
+      },
+      "node_modules": {
+        "a": {
+          "symlink": "../packages/a"
+        },
+        "b": {
+          "symlink": "../packages/b"
+        },
+        "c": {
+          "symlink": "../packages/c"
+        },
+        "kms-demo": {
+          "package.json": {
+            "name": "kms-demo",
+            "version": "1.0.0"
+          }
+        },
+        "async": {
+          "package.json": {
+            "name": "async",
+            "version": "2.5.0"
+          }
+        },
+        "light-cycle": {
+          "package.json": {
+            "name": "light-cycle",
+            "version": "1.4.2"
+          }
+        }
+      },
+      "packages": {
+        "a": {
+          "package.json": {
+            "name": "a",
+            "version": "1.0.0",
+            "dependencies": {
+              "b": "^1.0.0",
+              "async": "^2.0.0"
+            }
+          }
+        },
+        "b": {
+          "package.json": {
+            "name": "b",
+            "version": "1.0.0",
+            "dependencies": {
+              "light-cycle": "^1.0.0"
+            }
+          }
+        },
+        "c": {
+          "package.json": {
+            "name": "c",
+            "version": "1.0.0"
+          }
+        }
+      }
+    }
+  },
+  "cases": {
+    "981": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "996": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--min-release-age=99999"
+      ],
+      "code": 0
+    },
+    "1016": {
+      "fixture": "1016",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "node-fetch": "1016-node-fetch"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "1066": {
+      "fixture": "1066",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo",
+        "async": "1066-async",
+        "node-fetch": "1066-node-fetch"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 3 packages in xxx\n\n2 packages have verified registry signatures\n\n1 package has an invalid registry signature:\n\nnode-fetch@1.6.0 (https://registry.npmjs.org/)\n\nSomeone might have tampered with this package since it was published on the registry!"
+    },
+    "1174": {
+      "fixture": "1174",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "1189": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1189-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 1 package in xxx\n\n1 package has an invalid registry signature:\n\nkms-demo@1.0.0 (https://registry.npmjs.org/)\n\nSomeone might have tampered with this package since it was published on the registry!"
+    },
+    "1205": {
+      "fixture": "1205",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo",
+        "async": "1205-async"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 2 packages in xxx\n\n1 package has a verified registry signature\n\n1 package has a missing registry signature but the registry is providing signing keys:\n\nasync@1.1.1 (https://registry.npmjs.org/)"
+    },
+    "1223": {
+      "fixture": "1205",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1189-kms-demo",
+        "async": "1205-async"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 2 packages in xxx\n\n1 package has a missing registry signature but the registry is providing signing keys:\n\nasync@1.1.1 (https://registry.npmjs.org/)\n\n1 package has an invalid registry signature:\n\nkms-demo@1.0.0 (https://registry.npmjs.org/)\n\nSomeone might have tampered with this package since it was published on the registry!"
+    },
+    "1241": {
+      "fixture": "1205",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1189-kms-demo",
+        "async": "1241-async"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 2 packages in xxx\n\n2 packages have invalid registry signatures:\n\nasync@1.1.1 (https://registry.npmjs.org/)\nkms-demo@1.0.0 (https://registry.npmjs.org/)\n\nSomeone might have tampered with these packages since they were published on the registry!"
+    },
+    "1256": {
+      "fixture": "1205",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1256-kms-demo",
+        "async": "1205-async"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 2 packages in xxx\n\n2 packages have missing registry signatures but the registry is providing signing keys:\n\nasync@1.1.1 (https://registry.npmjs.org/)\nkms-demo@1.0.0 (https://registry.npmjs.org/)"
+    },
+    "1271": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "1271",
+      "status": 404,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "no corresponding public key can be found"
+    },
+    "1287": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "1287",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "the corresponding public key has expired"
+    },
+    "1302": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "1302",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "no corresponding public key can be found"
+    },
+    "1317": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1256-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 1 package in xxx\n\n1 package has a missing registry signature but the registry is providing signing keys:\n\nkms-demo@1.0.0 (https://registry.npmjs.org/)"
+    },
+    "1335": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1256-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "expected": "audited 1 package in xxx\n\n1 package has a missing registry signature but the registry is providing signing keys:\n\nkms-demo@1.0.0 (https://registry.npmjs.org/)"
+    },
+    "1353": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--json"
+      ],
+      "code": 0,
+      "expected": {
+        "invalid": [],
+        "missing": []
+      }
+    },
+    "1371": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1189-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--json"
+      ],
+      "code": 1,
+      "expected": {
+        "invalid": [
+          {
+            "code": "EINTEGRITYSIGNATURE",
+            "message": "kms-demo@1.0.0 has an invalid registry signature with keyid: SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA and signature: bogus",
+            "integrity": "sha512-QqZ7VJ/8xPkS9s2IWB7Shj3qTJdcRyeXKbPQnsZjsPEwvutGv0EGeVchPcauoiDFJlGbZMFq5GDCurAGNSghJQ==",
+            "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+            "location": "node_modules/kms-demo",
+            "name": "kms-demo",
+            "registry": "https://registry.npmjs.org/",
+            "resolved": "https://registry.npmjs.org/kms-demo/-/kms-demo-1.0.0.tgz",
+            "signature": "bogus",
+            "type": "dependencies",
+            "version": "1.0.0"
+          }
+        ],
+        "missing": []
+      }
+    },
+    "1388": {
+      "fixture": "1205",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1189-kms-demo",
+        "async": "1205-async"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--json"
+      ],
+      "code": 1,
+      "expected": {
+        "invalid": [
+          {
+            "code": "EINTEGRITYSIGNATURE",
+            "message": "kms-demo@1.0.0 has an invalid registry signature with keyid: SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA and signature: bogus",
+            "integrity": "sha512-QqZ7VJ/8xPkS9s2IWB7Shj3qTJdcRyeXKbPQnsZjsPEwvutGv0EGeVchPcauoiDFJlGbZMFq5GDCurAGNSghJQ==",
+            "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+            "location": "node_modules/kms-demo",
+            "name": "kms-demo",
+            "registry": "https://registry.npmjs.org/",
+            "resolved": "https://registry.npmjs.org/kms-demo/-/kms-demo-1.0.0.tgz",
+            "signature": "bogus",
+            "type": "dependencies",
+            "version": "1.0.0"
+          }
+        ],
+        "missing": [
+          {
+            "location": "node_modules/async",
+            "name": "async",
+            "registry": "https://registry.npmjs.org/",
+            "resolved": "https://registry.npmjs.org/async/-/async-1.1.1.tgz",
+            "version": "1.1.1"
+          }
+        ]
+      }
+    },
+    "1406": {
+      "fixture": "1205",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--omit=dev"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "1424": {
+      "fixture": "1424",
+      "registry": "https://verdaccio-clone2.org/",
+      "keys": "1271",
+      "status": 404,
+      "packs": {
+        "@npmcli/arborist": "1424-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--scope=@npmcli"
+      ],
+      "code": 1,
+      "error": "found no dependencies to audit that were installed from a supported registry"
+    },
+    "1455": {
+      "fixture": "1424",
+      "registry": "https://verdaccio-clone2.org/",
+      "keys": "1271",
+      "status": 400,
+      "packs": {
+        "@npmcli/arborist": "1424-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--scope=@npmcli"
+      ],
+      "code": 1,
+      "error": "found no dependencies to audit that were installed from a supported registry"
+    },
+    "1486": {
+      "fixture": "1424",
+      "registry": "https://verdaccio-clone.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "@npmcli/arborist": "1486-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--scope=@npmcli"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "1529": {
+      "fixture": "1424",
+      "registry": "https://verdaccio-clone.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "@npmcli/arborist": "1529-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--scope=@npmcli"
+      ],
+      "code": 1,
+      "expected": "audited 1 package in xxx\n\n1 package has an invalid registry signature:\n\n@npmcli/arborist@1.0.14 (https://verdaccio-clone.org/)\n\nSomeone might have tampered with this package since it was published on the registry!"
+    },
+    "1571": {
+      "fixture": "1424",
+      "registry": "https://verdaccio-clone.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "@npmcli/arborist": "1424-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--scope=@npmcli"
+      ],
+      "code": 1,
+      "expected": "audited 1 package in xxx\n\n1 package has a missing registry signature but the registry is providing signing keys:\n\n@npmcli/arborist@1.0.14 (https://verdaccio-clone.org/)"
+    },
+    "1607": {
+      "fixture": "1424",
+      "registry": "https://verdaccio-clone.org/npm/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "@npmcli/arborist": "1486-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--scope=@npmcli"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "1651": {
+      "fixture": "1424",
+      "registry": "https://verdaccio-clone.org/npm/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "@npmcli/arborist": "1486-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--scope=@npmcli"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "1695": {
+      "fixture": "1695",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo",
+        "@npmcli/arborist": "1486-@npmcli/arborist"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 0,
+      "expected": "audited 2 packages in xxx\n\n2 packages have verified registry signatures"
+    },
+    "1749": {
+      "fixture": "1749",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "1271",
+      "status": 200,
+      "packs": {},
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "found no installed dependencies to audit"
+    },
+    "1800": {
+      "fixture": "1800",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 0,
+      "expected": "audited 1 package in xxx\n\n1 package has a verified registry signature"
+    },
+    "1816": {
+      "fixture": "1816",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {},
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "found no dependencies to audit that were installed from a supported registry"
+    },
+    "1828": {
+      "fixture": "1828",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {},
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "found no dependencies to audit that were installed from a supported registry"
+    },
+    "1849": {
+      "fixture": "1849",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "1271",
+      "status": 200,
+      "packs": {},
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "found no dependencies to audit that were installed from a supported registry"
+    },
+    "1877": {
+      "fixture": "1877",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {},
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 1,
+      "error": "found no dependencies to audit that were installed from a supported registry"
+    },
+    "1906": {
+      "fixture": "1906",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "1271",
+      "status": 200,
+      "packs": {},
+      "args": [
+        "audit",
+        "signatures",
+        "--global"
+      ],
+      "code": 1,
+      "error": "`npm audit signatures` does not support global packages"
+    },
+    "1918": {
+      "fixture": "981",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "1189-kms-demo"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--color=always"
+      ],
+      "code": 1,
+      "expected": "audited 1 package in xxx\n\n1 package has an \u001b[91minvalid\u001b[39m registry signature:\n\n\u001b[31mkms-demo@1.0.0\u001b[39m (https://registry.npmjs.org/)\n\nSomeone might have tampered with this package since it was published on the registry!"
+    },
+    "2227": {
+      "fixture": "2227",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "kms-demo": "981-kms-demo",
+        "async": "1066-async",
+        "light-cycle": "2227-light-cycle"
+      },
+      "args": [
+        "audit",
+        "signatures"
+      ],
+      "code": 0,
+      "expected": "audited 3 packages in xxx\n\n3 packages have verified registry signatures"
+    },
+    "2280": {
+      "fixture": "2227",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "981",
+      "status": 200,
+      "packs": {
+        "async": "1066-async",
+        "light-cycle": "2227-light-cycle"
+      },
+      "args": [
+        "audit",
+        "signatures",
+        "--workspace=./packages/a"
+      ],
+      "code": 0,
+      "expected": "audited 2 packages in xxx\n\n2 packages have verified registry signatures"
+    },
+    "2335": {
+      "fixture": "2227",
+      "registry": "https://registry.npmjs.org/",
+      "keys": "1271",
+      "status": 200,
+      "packs": {},
+      "args": [
+        "audit",
+        "signatures",
+        "--no-workspaces"
+      ],
+      "code": 1,
+      "error": "found no installed dependencies to audit"
+    }
+  },
+  "project": {
+    "package.json": {
+      "name": "test-dep",
+      "version": "1.0.0",
+      "dependencies": {
+        "test-dep-a": "*"
+      }
+    },
+    "package-lock.json": {
+      "name": "test-dep",
+      "version": "1.0.0",
+      "lockfileVersion": 2,
+      "requires": true,
+      "packages": {
+        "": {
+          "xname": "scratch",
+          "version": "1.0.0",
+          "dependencies": {
+            "test-dep-a": "*"
+          },
+          "devDependencies": {}
+        },
+        "node_modules/test-dep-a": {
+          "name": "test-dep-a",
+          "version": "1.0.0"
+        }
+      },
+      "dependencies": {
+        "test-dep-a": {
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "human": "# npm audit report\n\ntest-dep-a  1.0.0\nSeverity: high\nTest advisory 100 - https://github.com/advisories/GHSA-100\nfix available via `npm audit fix`\nnode_modules/test-dep-a\n\n1 high severity vulnerability\n\nTo address all issues, run:\n  npm audit fix",
+  "json": {
+    "auditReportVersion": 2,
+    "vulnerabilities": {
+      "test-dep-a": {
+        "name": "test-dep-a",
+        "severity": "high",
+        "isDirect": true,
+        "via": [
+          {
+            "source": 100,
+            "name": "test-dep-a",
+            "dependency": "test-dep-a",
+            "title": "Test advisory 100",
+            "url": "https://github.com/advisories/GHSA-100",
+            "severity": "high",
+            "cwe": [
+              "cwe-0"
+            ],
+            "cvss": {
+              "score": 0
+            },
+            "range": "*"
+          }
+        ],
+        "effects": [],
+        "range": "*",
+        "nodes": [
+          "node_modules/test-dep-a"
+        ],
+        "fixAvailable": false
+      }
+    },
+    "metadata": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 0,
+        "high": 1,
+        "critical": 0,
+        "total": 1
+      },
+      "dependencies": {
+        "prod": 2,
+        "dev": 0,
+        "optional": 0,
+        "peer": 0,
+        "peerOptional": 0,
+        "total": 1
+      }
+    }
+  }
+}

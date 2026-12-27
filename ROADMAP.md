@@ -56,14 +56,14 @@ options and workspace behavior. Use isolated registries for writes.
 The [Rust matrix on 6ead1a0](https://github.com/mkusaka/modpkg/actions/runs/52105787063)
 passed on Linux, macOS and Windows after correcting directory link fixtures.
 The pack comparison checks all uncompressed tar bytes for a scoped package
-with a binary, README and nested file. It verifies each reported size and
+with a binary, README, nested file, long and Unicode names and numeric ordering. It verifies each reported size and
 digest against its own archive. Compressed streams still differ between
 the Rust and Node compressors. This does not establish publish byte parity.
 
 ## Compatibility backlog
 
 Checked items have a repeatable test for the stated scope. They do not certify
-all npm inputs. At [8e7d059](https://github.com/mkusaka/modpkg/actions/runs/52103694003)
+all npm inputs. At [6ead1a0](https://github.com/mkusaka/modpkg/actions/runs/52105787026)
 all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden
 locks and five production installations created no module tree on either side.
 The 87 projects contributed 1,279,575 entries for ci, 1,278,580 for install
@@ -172,9 +172,9 @@ TLS and mixed-origin measurements are still open.
 
 ## Upstream inventory
 
-After the cache, optional failure, retained link and pack batches the reviewed
-literal count is 2,125 of 4,727, leaving 2,602 unmapped.
-Five dynamic sites have 34 reviewed cases tracked separately. The
+After the audit, registry, workspace selection and tar batches the reviewed
+literal count is 2,221 of 4,727, leaving 2,506 unmapped.
+Six dynamic sites have 42 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

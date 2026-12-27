@@ -86,12 +86,20 @@ fn visit(
                 .inventory
                 .get(real)
                 .ok_or_else(|| io::Error::other("Missing bundled link target"))?;
-            if child.errors.iter().any(|e| e.code != "ENOENT") {
-                return Err(io::Error::other("Invalid bundled package manifest"));
-            }
             let path = root.join(real).canonicalize()?;
             if !path.starts_with(&root) || !target.location.starts_with("node_modules/") {
                 return Err(io::Error::other("Unsupported bundled dependency location"));
+            }
+            // npm packs a zero-byte manifest as a file with no dependency metadata.
+            if child.errors.iter().any(|e| {
+                e.code != "ENOENT"
+                    && !(e.code == "EJSONPARSE"
+                        && path
+                            .join("package.json")
+                            .symlink_metadata()
+                            .is_ok_and(|m| m.is_file() && m.len() == 0))
+            }) {
+                return Err(io::Error::other("Invalid bundled package manifest"));
             }
             let kind = if target.target.is_some() {
                 super::Kind::Link

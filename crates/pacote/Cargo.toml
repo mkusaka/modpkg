@@ -6,6 +6,9 @@ license = "ISC"
 publish = false
 
 [dependencies]
+base64 = "0.22"
+ring = "0.17"
+url = "2"
 modpkg-git = { path = "../git" }
 modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-cacache = { path = "../cacache" }

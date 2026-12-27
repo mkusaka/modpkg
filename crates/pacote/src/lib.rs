@@ -5,6 +5,7 @@ pub mod git;
 mod inflight;
 pub mod registry;
 pub mod remote;
+pub mod signatures;
 // &[u8] already implements BufRead. Decode verified tarballs directly
 // without allocating another input buffer and copying the compressed bytes.
 use flate2::bufread::GzDecoder;

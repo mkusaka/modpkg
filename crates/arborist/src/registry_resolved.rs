@@ -1,66 +1,8 @@
 //! npm/cli workspaces/arborist/lib/{registry-resolved,registry-package-name}.js.
 use crate::{Node, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
+pub use modpkg_pacote::remote::registry_resolved;
 use std::{collections::BTreeSet, path::Path};
-use url::{Position, Url};
-
-fn contains(path: &str, prefix: &str) -> bool {
-    path == prefix
-        || path
-            .strip_prefix(prefix)
-            .is_some_and(|tail| tail.starts_with('/'))
-}
-fn parse(raw: &str) -> Option<Url> {
-    let url = Url::parse(raw).ok()?;
-    (matches!(url.scheme(), "https" | "http")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && !raw.contains('\\')
-        && !raw.chars().any(char::is_control))
-    .then_some(url)
-}
-
-/// Rewrite only the fetch target. The stored lockfile keeps its original URL.
-pub fn registry_resolved(raw: &str, registry: &str, replace: &str) -> Option<String> {
-    if raw.starts_with("file:") || raw.starts_with("git+") {
-        return Some(raw.into());
-    }
-    let source = parse(raw)?;
-    let mut target = parse(registry)?;
-    let replace = match replace {
-        "" | "npmjs" => "registry.npmjs.org",
-        value => value,
-    };
-    let match_url = if replace.contains("://") {
-        Some(parse(replace)?)
-    } else {
-        None
-    };
-    let host_matches = if let Some(url) = &match_url {
-        url[Position::BeforeHost..Position::AfterPort]
-            == source[Position::BeforeHost..Position::AfterPort]
-    } else {
-        replace == "always" || source.host_str() == Some(replace)
-    };
-    let prefix = match_url
-        .as_ref()
-        .map_or("", |u| u.path().trim_end_matches('/'));
-    if replace == "never" || !host_matches || !contains(source.path(), prefix) {
-        return Some(raw.into());
-    }
-    let base = target.path().trim_end_matches('/');
-    let path = if !prefix.is_empty() {
-        format!("{base}{}", &source.path()[prefix.len()..])
-    } else if !base.is_empty() && !contains(source.path(), base) {
-        format!("{base}{}", source.path())
-    } else {
-        source.path().into()
-    };
-    target.set_path(&path);
-    Some(target.into())
-}
 
 impl Tree {
     /// Use trusted dependency names, never a tarball's self-reported package name.

@@ -129,7 +129,7 @@ const LOOSE: ParseOptions = ParseOptions {
     loose: true,
     include_prerelease: false,
 };
-fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<Value, Error> {
+fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Error> {
     let name = pack["name"].as_str();
     let label = name.unwrap_or("undefined");
     let empty = Map::new();
@@ -217,6 +217,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<Value, Error> {
             .or_else(|| staged.get(&v))
             .or_else(|| restricted.get(&v))
             .filter(|_| before(&v))
+            .map(|entry| (v, entry))
     } else {
         let range = Range::parse_with(&request, LOOSE).ok();
         let matches = |v: &str| {
@@ -234,7 +235,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<Value, Error> {
             && !deprecated(m)
             && !staged.contains_key(v)
         {
-            return Ok(m.clone());
+            return Ok((v.to_string(), m.clone()));
         }
         let mut entries: Vec<_> = versions
             .iter()
@@ -262,18 +263,19 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<Value, Error> {
                 SemVer::parse_with(v, LOOSE).ok(),
             ))
         });
-        entries.first().map(|(_, m)| *m)
+        entries.into_iter().next().map(|(v, m)| (v.clone(), m))
     };
     let suffix = o
         .before
         .map(|t| format!(" with a date before {t}"))
         .unwrap_or_default();
-    let mut result = selected.cloned().ok_or_else(|| {
+    let (listing, manifest) = selected.ok_or_else(|| {
         error(
             "ETARGET",
             format!("No matching version found for {label}@{wanted}{suffix}."),
         )
     })?;
+    let mut result = manifest.clone();
     if let Some(v) = result["version"].as_str()
         && avoided(v)
     {
@@ -285,11 +287,11 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<Value, Error> {
                 ..o.clone()
             };
             for (major, target) in [(false, format!("^{v}")), (true, "*".into())] {
-                let mut next = pick(pack, &target, &loose)?;
+                let (key, mut next) = pick(pack, &target, &loose)?;
                 if next["_shouldAvoid"] != true {
                     next["_outsideDependencyRange"] = true.into();
                     next["_isSemVerMajor"] = major.into();
-                    return Ok(next);
+                    return Ok((key, next));
                 }
             }
             return Err(error(
@@ -298,10 +300,20 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<Value, Error> {
             ));
         }
     }
-    Ok(result)
+    Ok((listing, result))
 }
 pub fn pick_manifest(packument: &Value, wanted: &str, options: &Options) -> Result<Value, Error> {
-    let mut picked = pick(packument, wanted, options)?;
+    pick_manifest_with_key(packument, wanted, options).map(|(_, value)| value)
+}
+
+/// Retain the exact version-map key separately from the manifest's own version.
+/// A package's declared identity must not determine which listing was chosen.
+pub fn pick_manifest_with_key(
+    packument: &Value,
+    wanted: &str,
+    options: &Options,
+) -> Result<(String, Value), Error> {
+    let (key, mut picked) = pick(packument, wanted, options)?;
     normalize_bin(&mut picked);
     let policy = &packument["policyRestrictions"];
     if let Some(version) = picked["version"].as_str()
@@ -323,5 +335,5 @@ pub fn pick_manifest(packument: &Value, wanted: &str, options: &Options) -> Resu
             avoid: options.avoid.clone(),
         });
     }
-    Ok(picked)
+    Ok((key, picked))
 }

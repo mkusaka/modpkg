@@ -8,7 +8,12 @@ use std::{
 };
 
 type Key = (PathBuf, String);
-type Flights = HashMap<Key, Arc<Mutex<()>>>;
+#[derive(Default)]
+struct Flight {
+    lock: Arc<Mutex<()>>,
+    users: usize,
+}
+type Flights = HashMap<Key, Flight>;
 static ACTIVE: LazyLock<Mutex<Flights>> = LazyLock::new(Mutex::default);
 
 pub(crate) struct Download {
@@ -20,7 +25,9 @@ impl Download {
     pub fn new(cache: &Path, sri: &str) -> Self {
         let key = (cache.to_owned(), sri.to_owned());
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        let lock = Arc::clone(active.entry(key.clone()).or_default());
+        let flight = active.entry(key.clone()).or_default();
+        flight.users += 1;
+        let lock = Arc::clone(&flight.lock);
         Self { key, lock }
     }
 }
@@ -28,9 +35,13 @@ impl Download {
 impl Drop for Download {
     fn drop(&mut self) {
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        // Only this handle and the table remain. Lookup and removal use
-        // the same mutex so a newly arriving caller cannot lose its entry.
-        if Arc::strong_count(&self.lock) == 2 {
+        // Rust drops the Arc field after Drop::drop returns. Counting Arc
+        // references here can leave the final two handles seeing each other
+        // even though neither is still using the flight. Track active handles
+        // under the table mutex so lookup and the last release are atomic.
+        let flight = active.get_mut(&self.key).expect("registered flight");
+        flight.users -= 1;
+        if flight.users == 0 {
             active.remove(&self.key);
         }
     }
@@ -78,6 +89,22 @@ mod tests {
                 .unwrap()
                 .contains_key(&(tmp.path().to_owned(), sri))
         );
+    }
+
+    #[test]
+    fn concurrent_releases_remove_the_entry_even_with_a_retained_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = (tmp.path().to_owned(), String::from("concurrent-release"));
+        let first = Download::new(&key.0, &key.1);
+        // Simulate a handle whose field destructor has not run yet.
+        let retained = Arc::clone(&first.lock);
+        let second = Download::new(&key.0, &key.1);
+        assert!(Arc::ptr_eq(&retained, &second.lock));
+        drop(first);
+        assert!(ACTIVE.lock().unwrap().contains_key(&key));
+        drop(second);
+        assert!(!ACTIVE.lock().unwrap().contains_key(&key));
+        drop(retained);
     }
 
     #[test]

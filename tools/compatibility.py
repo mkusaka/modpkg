@@ -228,7 +228,7 @@ def pack(root, command):
     root.mkdir()
     (root / "lib").mkdir()
     (root / "package.json").write_bytes(b'{"name":"@team/test","version":"1.0.0","bin":"bin.js"}\n')
-    for path in ["README.md", "bin.js", "lib/test.js"]:
+    for path in ["README.md", "bin.js", "lib/test.js", "a" * 104 + ".txt", "\u65e5\u672c\u8a9e.txt", "file10.js", "file2.js"]:
         (root / path).write_bytes(b"hello\n")
     output = subprocess.check_output(command + ["pack", "--json", "--ignore-scripts"],
                                      cwd=root, timeout=30)

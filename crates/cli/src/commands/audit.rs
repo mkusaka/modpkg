@@ -5,13 +5,44 @@ use modpkg_arborist::{
 };
 use serde_json::{Value, json};
 mod fix;
+mod signatures;
 
 pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
-    let (cfg, rest) = super::config::parse_options(args)?;
+    let started = std::time::Instant::now();
+    let selection = super::workspaces::select_implicit(args)?;
+    let mut lock = None;
+    let options = selection
+        .args
+        .iter()
+        .filter_map(|s| match s.as_str() {
+            "--no-package-lock" | "--package-lock=false" => {
+                lock = Some(false);
+                None
+            }
+            "--package-lock" | "--package-lock=true" => {
+                lock = Some(true);
+                None
+            }
+            "-g" => Some("--global".to_string()),
+            _ => Some(s.clone()),
+        })
+        .collect::<Vec<_>>();
+    let (cfg, rest) = super::config::parse_options(&options)?;
+    if rest == ["signatures"] {
+        return signatures::audit(&cfg, &selection, args, json);
+    }
+    if selection.workspace_prefix.is_some() {
+        return Err("ENOTSUP: workspace advisory audit unavailable".into());
+    }
+    if rest == ["fix"] && !lock.unwrap_or(cfg.get("package-lock") != Some("false")) {
+        return Err("EUSAGE: fix cannot be used without a package-lock".into());
+    }
     let fixing = rest == ["fix"];
     let preview = cfg.get("dry-run") == Some("true");
     if !rest.is_empty() && !fixing {
-        return Err("EUSAGE: mod audit [fix] [--dry-run] [--json] [--audit-level level]".into());
+        return Err(
+            "EUSAGE: mod audit [fix|signatures] [--dry-run] [--json] [--audit-level level]".into(),
+        );
     }
     if cfg.get("global") == Some("true") {
         return Err("EAUDITGLOBAL: audit does not support testing globals".into());
@@ -34,15 +65,43 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let bulk = query(&cfg, &report)?;
     let (result, fail) = report.report(&bulk, level).map_err(|e| e.to_string())?;
     let (result, fail) = if fixing {
-        let (summary, fail) = fix::plan(&cfg, &mut tree, &bulk, &result, level, !preview)?;
+        let (summary, fail) = fix::plan(
+            &cfg,
+            &mut tree,
+            &bulk,
+            &result,
+            level,
+            if preview {
+                fix::Mode::Preview
+            } else {
+                fix::Mode::Apply
+            },
+        )?;
+        let mut added = 0;
         if !preview && summary["changed"] != 0 {
             let path = "package-lock.json";
             let reference = std::fs::read(path).map_err(|e| e.to_string())?;
-            let lock = tree.lockfile().map_err(|e| e.to_string())?;
+            let mut lock = tree.lockfile().map_err(|e| e.to_string())?;
+            if lock["packages"].is_object()
+                && std::path::Path::new("package.json").is_file()
+                && let Some(root) = tree.root()
+            {
+                // Use the actual project manifest after a repair, not stale root metadata.
+                lock["packages"][""] =
+                    modpkg_arborist::Shrinkwrap::meta_from_node(root, Default::default())
+                        .map_err(|e| e.to_string())?;
+            }
             let output = modpkg_arborist::Shrinkwrap::render(&lock, &reference)
                 .map_err(|e| e.to_string())?;
             let staged = super::install::stage(path, &output)?;
             if cfg.get("package-lock-only") != Some("true") {
+                added = summary["change"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|row| row["to"]["path"].as_str())
+                    .filter(|path| !std::path::Path::new(path).join("package.json").is_file())
+                    .count();
                 super::ci::reify_quiet(&cfg, Some(tree), false, true, "audit")?;
             }
             staged.persist(path).map_err(|e| e.to_string())?;
@@ -51,22 +110,44 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
             println!("{}", serde_json::to_string_pretty(&summary).unwrap());
             return Ok(i32::from(fail));
         }
-        for change in summary["change"].as_array().unwrap() {
-            println!(
-                "change {} {} => {}",
-                change["from"]["name"].as_str().unwrap().escape_default(),
-                change["from"]["version"].as_str().unwrap().escape_default(),
-                change["to"]["version"].as_str().unwrap().escape_default()
-            );
-        }
         if preview {
+            for change in summary["change"].as_array().unwrap() {
+                println!(
+                    "change {} {} => {}",
+                    change["from"]["name"].as_str().unwrap().escape_default(),
+                    change["from"]["version"].as_str().unwrap().escape_default(),
+                    change["to"]["version"].as_str().unwrap().escape_default()
+                );
+            }
             println!("Dry run, {} proposed changes", summary["changed"]);
         } else {
-            println!("changed {} packages", summary["changed"]);
+            let changed = summary["change"].as_array().unwrap().len() - added;
+            let parts = [("added", added), ("changed", changed)]
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(|(action, count)| {
+                    format!(
+                        "{action} {count} package{}",
+                        if count == 1 { "" } else { "s" }
+                    )
+                })
+                .collect::<Vec<_>>();
+            let status = if parts.is_empty() {
+                "up to date".into()
+            } else {
+                parts.join(", ")
+            };
+            let audited = &summary["audited"];
+            println!(
+                "\n{status}, and audited {audited} package{} in {}ms\n",
+                if audited == 1 { "" } else { "s" },
+                started.elapsed().as_millis()
+            );
         }
         (summary["audit"].clone(), fail)
     } else {
-        (result, fail)
+        let (details, _) = fix::plan(&cfg, &mut tree, &bulk, &result, level, fix::Mode::Report)?;
+        (details, fail)
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&result).unwrap());
@@ -88,18 +169,42 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                         via["url"].as_str().unwrap_or_default().escape_default()
                     );
                 }
+                if item["fixAvailable"] == true && item["fixBlockedByReleaseAge"].is_null() {
+                    println!("fix available via `mod audit fix`");
+                } else if item["fixAvailable"] == false {
+                    println!("No fix available");
+                }
+                for loc in item["nodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    println!("{}", loc.escape_default());
+                }
                 println!();
             }
         }
-        println!(
-            "found {} {}",
-            findings.len(),
-            if findings.len() == 1 {
-                "vulnerability"
-            } else {
-                "vulnerabilities"
+        if findings.len() == 1 && !fixing {
+            let item = findings.values().next().unwrap();
+            println!(
+                "1 {} severity vulnerability",
+                item["severity"].as_str().unwrap()
+            );
+            if item["fixAvailable"] == true && item["fixBlockedByReleaseAge"].is_null() {
+                println!("\nTo address all issues, run:\n  mod audit fix");
             }
-        );
+        } else {
+            println!(
+                "found {} {}",
+                findings.len(),
+                if findings.len() == 1 {
+                    "vulnerability"
+                } else {
+                    "vulnerabilities"
+                }
+            );
+        }
     }
     Ok(i32::from(fail))
 }

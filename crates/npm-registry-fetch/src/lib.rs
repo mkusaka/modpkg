@@ -339,30 +339,26 @@ pub fn get_remote(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
     request_get(raw, c, true).map(|p| p.0)
 }
 fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool)> {
-    get_buffered(raw, c, remote, None)
+    get_buffered(raw, c, remote, None, &GetOptions::default())
 }
 /// Attach a package identifier to structured registry errors.
 pub fn get_for_spec(raw: &str, c: &Config, spec: &str) -> io::Result<Vec<u8>> {
-    get_buffered(raw, c, false, Some(spec)).map(|p| p.0)
+    get_buffered(raw, c, false, Some(spec), &GetOptions::default()).map(|p| p.0)
 }
 fn get_buffered(
     raw: &str,
     c: &Config,
     remote: bool,
     spec: Option<&str>,
+    options: &GetOptions<'_>,
 ) -> io::Result<(Vec<u8>, bool)> {
-    request_with(
-        raw,
-        c,
-        remote,
-        spec,
-        &GetOptions::default(),
-        |body| match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
+    request_with(raw, c, remote, spec, options, |body| {
+        match body.with_config().limit(256 * 1024 * 1024).read_to_vec() {
             Ok(bytes) => Ok(Some(bytes)),
             Err(ureq::Error::Io(_) | ureq::Error::Timeout(_)) => Ok(None),
             Err(_) => Err(Error::other("failed to read registry response")),
-        },
-    )
+        }
+    })
 }
 // None requests a retry after a buffered body read failed. A streaming
 // consumer may already have emitted values, so it must never request replay.
@@ -396,6 +392,12 @@ fn request_with<T>(
         for hop in 0..=5 {
             options.check()?;
             let mut request = agent.get(current.as_str());
+            if options.install_metadata && !remote {
+                request = request.header(
+                    "accept",
+                    "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*",
+                );
+            }
             if hop == 0 && !remote {
                 for (name, value) in request::headers(&current, c) {
                     request = request.header(name, value);

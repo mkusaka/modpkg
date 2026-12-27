@@ -1,0 +1,8 @@
+[
+  ["cli", "test/lib/utils/tar.js", 30, "should log tarball contents", "tests/pack.rs::tar_notices_with_bundle"],
+  ["cli", "test/lib/utils/tar.js", 62, "should log tarball contents of a scoped package", "tests/pack.rs::tar_notices_with_bundle"],
+  ["cli", "test/lib/utils/tar.js", 94, "should log tarball contents with unicode", "tests/pack.rs::unicode_notice"],
+  ["cli", "test/lib/utils/tar.js", 112, "should getContents of a tarball with only a package.json", "tests/pack.rs::only_package_json"],
+  ["cli", "test/lib/utils/tar.js", 149, "should getContents of a tarball with a node_modules directory included", "tests/pack.rs::explicit_directories"],
+  ["cli", "test/lib/utils/tar.js", 229, "should log byte sizes correctly", "src/commands/pack/notices.rs::units"]
+]

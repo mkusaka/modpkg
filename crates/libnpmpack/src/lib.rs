@@ -1,6 +1,7 @@
 //! Local directory packing from libnpmpack, pacote/lib/dir and npm/cli/lib/utils/tar.
 mod header;
 mod inspect;
+mod order;
 mod source;
 use flate2::{Compression, write::GzEncoder};
 pub use inspect::{inspect, inspect_manifest};
@@ -13,7 +14,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
-use tar::{Builder, Header};
+use tar::Builder;
 
 pub struct Options {
     pub dry_run: bool,
@@ -204,19 +205,7 @@ impl Package {
             if bins.contains(&path) {
                 mode |= 0o111;
             }
-            let target = Path::new("package").join(&path);
-            match header::portable(&target, mode, data.len() as u64) {
-                Ok(header) => tar.append(&header, data.as_slice())?,
-                Err(_) => {
-                    // Preserve extended path support for names beyond USTAR limits.
-                    let mut header = Header::new_ustar();
-                    header.set_mode(mode);
-                    header.set_size(data.len() as u64);
-                    header.set_mtime(499_162_500);
-                    header.set_entry_type(tar::EntryType::Regular);
-                    tar.append_data(&mut header, &target, data.as_slice())?;
-                }
-            }
+            header::append(&mut tar, &path, mode, &data)?;
             unpacked += data.len();
             files.push(json!({"path":path,"size":data.len(),"mode":mode}));
         }
@@ -233,10 +222,7 @@ impl Package {
             temp.persist(&dest)?;
         }
         self.lifecycle("postpack", &self.manifest, options, Some(&integrity))?;
-        files.sort_by_cached_key(|v| {
-            let path = v["path"].as_str().unwrap_or_default();
-            (path.starts_with(char::is_lowercase), path.to_lowercase())
-        });
+        crate::order::sort(&mut files);
         Ok(Archive {
             manifest: current.content,
             contents: json!({"id":format!("{}@{}",self.name,self.version),"name":self.name,"version":self.version,

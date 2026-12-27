@@ -84,6 +84,9 @@ fn retained_link_warns() {
 fn retained_link_json() {
     let tmp = fixture(SCRIPT);
     let root = tmp.path();
+    // On macOS the process cwd resolves the /var symlink to /private/var.
+    #[cfg(unix)]
+    let root = &root.canonicalize().unwrap();
     for _ in 0..2 {
         let out = install(root, &["--json"], true);
         let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();

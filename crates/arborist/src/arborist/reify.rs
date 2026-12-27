@@ -559,7 +559,10 @@ impl Arborist {
                     .as_str()
                     .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
                 || !(meta["integrity"].as_str().is_some_and(|s| !s.is_empty())
-                    || preview && local_tarball.is_none() && meta.get("integrity").is_none())
+                    // Unselected packages are never fetched on install -w.
+                    // As in a preview, allow an absent digest only there.
+                    || (preview || !frozen && self.outside_selection(location))
+                        && local_tarball.is_none() && meta.get("integrity").is_none())
                 || meta["version"].as_str().is_none()
             {
                 if meta["inBundle"] == true {
@@ -944,7 +947,7 @@ impl Arborist {
         );
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = tree.inert_with_flags(options, &flags)?;
-        if !incremental && self.frozen_locations.is_some() {
+        if self.frozen_locations.is_some() {
             inert.extend(
                 tree.inventory
                     .iter()
@@ -968,6 +971,15 @@ impl Arborist {
             workspace::clean(&self.path, &workspaces)?;
         }
         self.root_script(&tree, "preinstall", options)?;
+        // install.js dispatches the owner's preinstall first. Check only
+        // reachable packages in the pruned ideal tree before extraction.
+        if incremental
+            && options.strict_allow_scripts
+            && !options.ignore_scripts
+            && !self.allow_all_scripts
+        {
+            tree.preflight_scripts(self, options)?;
+        }
         if incremental && self.unchanged(&tree, options, &flags, &inert) {
             if !inert.is_empty() {
                 for location in &inert {
@@ -1242,18 +1254,23 @@ impl Arborist {
             }
             self.finish_install(&tree, options)
         };
+        let mut active = workspaces.clone();
+        if incremental && self.frozen_locations.is_some() {
+            active.retain(|name| !self.outside_selection(name));
+            workspace::preserve_unselected(self, &stage.0, &mut hidden)?;
+        }
         if incremental || clean_before_preinstall {
-            workspace::preserve_unmanaged(&self.path, &stage.0, &workspaces, incremental)?;
+            workspace::preserve_unmanaged(&self.path, &stage.0, &active, incremental)?;
         }
         // Linked lifecycle scripts run against the proposed root and workspace
         // directories. On failure, restore every previous directory together.
         if !workspaces.is_empty() {
-            workspace::retain_workspace_dirs(&self.path, &stage.0, &workspaces)?;
+            workspace::retain_workspace_dirs(&self.path, &stage.0, &active)?;
             for task in &mut staged {
                 task.path = self.path.join(&task.location);
             }
             let mut unreviewed = Vec::new();
-            workspace::publish(&self.path, &stage.0, &workspaces, || {
+            workspace::publish(&self.path, &stage.0, &active, || {
                 unreviewed = tree
                     .build_queues(self, staged, options, &project["allowScripts"])?
                     .unreviewed_scripts;

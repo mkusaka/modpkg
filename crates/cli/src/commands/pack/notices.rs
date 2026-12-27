@@ -12,7 +12,7 @@ fn bytes(n: u64, space: bool) -> String {
     format!("{rounded:.1}{gap}{unit}")
 }
 
-pub(super) fn report(data: &Value, unicode: bool) {
+pub(crate) fn report(data: &Value, unicode: bool) {
     let string = |key: &str| data[key].as_str().unwrap_or_default();
     let count = |key: &str| data[key].as_u64().unwrap_or_default();
     let label = if unicode { "📦 " } else { "package:" };
@@ -80,8 +80,16 @@ pub(super) fn report(data: &Value, unicode: bool) {
 fn units() {
     for (n, s) in [
         (0, "0 B"),
+        (1, "1 B"),
+        (10, "10 B"),
         (999, "999 B"),
         (1000, "1.0 kB"),
+        (1001, "1.0 kB"),
+        (1500, "1.5 kB"),
+        (999999, "1.0 MB"),
+        (1000000, "1.0 MB"),
+        (999999999, "1.0 GB"),
+        (1000000000, "1.0 GB"),
         (999949, "999.9 kB"),
         (999950, "1.0 MB"),
         (999950000, "1.0 GB"),

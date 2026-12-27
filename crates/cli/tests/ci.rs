@@ -783,6 +783,17 @@ fn registry_tarball_is_allowed_with_remote_disabled() {
 // A missing intermediate package leaves this script-bearing lock entry
 // unreachable from both workspace links and file dependencies.
 fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bool) {
+    orphan_install("ci", workspace, denied, strict, json_output, false);
+}
+
+fn orphan_install(
+    cmd: &str,
+    workspace: bool,
+    denied: bool,
+    strict: bool,
+    json_output: bool,
+    required_scripts: bool,
+) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let app = json!({"name":"app","version":"1.0.0","dependencies":{"abbrev":"1.0.0"}});
@@ -791,6 +802,9 @@ fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bo
     } else {
         json!({"name":"project","version":"1.0.0","dependencies":{"app":"file:app"}})
     };
+    if required_scripts {
+        pkg["scripts"] = json!({"preinstall":"echo root-preinstall > events"});
+    }
     let lock_root = pkg.clone();
     if denied {
         pkg["allowScripts"] = json!({"orphan":false});
@@ -798,7 +812,10 @@ fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bo
     fs::create_dir(root.join("app")).unwrap();
     fs::write(root.join("app/package.json"), app.to_string()).unwrap();
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
-    let meta = cached_package(root, "abbrev", json!({"version":"1.0.0"}));
+    let mut meta = cached_package(root, "abbrev", json!({"version":"1.0.0"}));
+    if required_scripts {
+        meta["hasInstallScript"] = true.into();
+    }
     let orphan = "app/node_modules/abbrev/node_modules/orphan";
     let bytes=json!({"lockfileVersion":3,"packages":{
         "":lock_root,"app":app,"node_modules/app":{"resolved":"app","link":true},
@@ -810,7 +827,7 @@ fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bo
     command
         .current_dir(root)
         .args([
-            "ci",
+            cmd,
             "--offline",
             "--cache",
             "cache",
@@ -822,6 +839,24 @@ fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bo
         command.arg("--json");
     }
     let out = command.output().unwrap();
+    if required_scripts {
+        assert!(!out.status.success(), "{out:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains("ESTRICTALLOWSCRIPTS")
+                && err.contains(
+                    "1 package(s) have install scripts not covered by allowScripts:\n  abbrev@1.0.0"
+                ),
+            "{err}"
+        );
+        assert!(!err.contains("orphan@"), "{err}");
+        assert_eq!(
+            fs::read_to_string(root.join("events")).unwrap().trim(),
+            "root-preinstall"
+        );
+        assert!(!root.join("node_modules/abbrev").exists());
+        return;
+    }
     assert!(out.status.success(), "{out:?}");
     assert!(!String::from_utf8_lossy(&out.stderr).contains("install-scripts"));
     assert_eq!(
@@ -833,10 +868,12 @@ fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bo
         "test file"
     );
     assert!(!root.join(orphan).exists());
-    assert_eq!(
-        fs::read_to_string(root.join("package-lock.json")).unwrap(),
-        bytes
-    );
+    if cmd == "ci" {
+        assert_eq!(
+            fs::read_to_string(root.join("package-lock.json")).unwrap(),
+            bytes
+        );
+    }
     if json_output {
         let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert!(result.get("unreviewedScripts").is_none());
@@ -1233,4 +1270,275 @@ fn strict_rejects_native_optional_dependency() {
 #[test]
 fn strict_native_upgrade_preserves_previous_package() {
     strict_native_install(false, true);
+}
+
+#[test]
+fn install_orphan_workspace_unreviewed() {
+    orphan_install("install", true, false, false, false, false);
+}
+
+#[test]
+fn install_orphan_workspace_unreviewed_strict() {
+    orphan_install("install", true, false, true, false, false);
+}
+
+#[test]
+fn install_orphan_workspace_denied() {
+    orphan_install("install", true, true, false, false, false);
+}
+
+#[test]
+fn install_orphan_workspace_denied_strict() {
+    orphan_install("install", true, true, true, false, false);
+}
+
+#[test]
+fn install_orphan_file_link_unreviewed() {
+    orphan_install("install", false, false, false, false, false);
+}
+
+#[test]
+fn install_orphan_file_link_unreviewed_strict() {
+    orphan_install("install", false, false, true, false, false);
+}
+
+#[test]
+fn install_orphan_file_link_denied() {
+    orphan_install("install", false, true, false, false, false);
+}
+
+#[test]
+fn install_orphan_file_link_denied_strict() {
+    orphan_install("install", false, true, true, false, false);
+}
+
+#[test]
+fn install_json_excludes_orphan() {
+    orphan_install("install", true, false, true, true, false);
+}
+
+#[test]
+fn install_required_unreviewed_sibling_rejected() {
+    orphan_install("install", true, false, true, false, true);
+}
+
+// npm/cli install.js --workspace cases. Only the selected tarballs are
+// in the cache, so fetching the other member's lock entry must fail.
+fn filtered_install(nested: bool, dirty: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"app","workspaces":["workspace-a","workspace-b"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+    let second = if nested { "abbrev" } else { "lodash" };
+    for (name, dep, version) in [
+        ("workspace-a", "abbrev", "1.1.0"),
+        ("workspace-b", second, "1.1.1"),
+    ] {
+        let entry = json!({"name":name,"version":"1.0.0","dependencies":{(dep):version}});
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("package.json"), entry.to_string()).unwrap();
+        lock["packages"][name] = entry;
+        lock["packages"][format!("node_modules/{name}")] = json!({"link":true,"resolved":name});
+    }
+    lock["packages"]["node_modules/abbrev"] = json!({"version":"1.1.0","resolved":"https://registry.npmjs.org/abbrev/-/abbrev-1.1.0.tgz"});
+    let target = if nested {
+        "workspace-b/node_modules/abbrev"
+    } else {
+        "node_modules/lodash"
+    };
+    lock["packages"][target] = cached_package(root, second, json!({"version":"1.1.1"}));
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let other = root.join("node_modules/abbrev");
+    if dirty {
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join("package.json"),
+            r#"{"name":"abbrev","version":"1.1.0"}"#,
+        )
+        .unwrap();
+        fs::write(other.join("dirty"), "keep me").unwrap();
+        fs::create_dir_all(root.join("workspace-a/node_modules")).unwrap();
+        fs::write(root.join("workspace-a/node_modules/untouched"), "keep me").unwrap();
+    }
+    for selector in ["--workspace=workspace-b", "-w=workspace-b"] {
+        let out = invoke(root, &["install", "--no-audit", selector]);
+        assert_eq!(out["removed"], 0);
+        assert_eq!(
+            read(root, &format!("{target}/package.json"))["version"],
+            "1.1.1"
+        );
+        assert!(!root.join("node_modules/workspace-a").exists());
+        let hidden = read(root, "node_modules/.package-lock.json");
+        assert_eq!(hidden["packages"][target]["version"], "1.1.1");
+        if dirty {
+            assert_eq!(fs::read_to_string(other.join("dirty")).unwrap(), "keep me");
+            assert_eq!(
+                fs::read_to_string(root.join("workspace-a/node_modules/untouched")).unwrap(),
+                "keep me"
+            );
+            assert_eq!(
+                hidden["packages"]["node_modules/abbrev"]["version"],
+                "1.1.0"
+            );
+        } else {
+            assert!(!other.exists());
+            assert!(hidden["packages"].get("node_modules/abbrev").is_none());
+        }
+        let public = read(root, "package-lock.json");
+        assert_eq!(
+            public["packages"]["node_modules/abbrev"]["version"],
+            "1.1.0"
+        );
+    }
+}
+
+#[test]
+fn selected_workspace_installs_only_nested_package() {
+    filtered_install(true, false);
+}
+#[test]
+fn selected_workspace_installs_only_hoisted_package() {
+    filtered_install(false, false);
+}
+#[test]
+fn selected_workspace_preserves_dirty_unselected_package() {
+    filtered_install(false, true);
+}
+
+#[test]
+fn selected_workspace_installs_shared_dependencies_and_optional_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"app","workspaces":["a","b"],"dependencies":{"root-only":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+    for name in ["a", "b"] {
+        let entry = json!({"name":name,"version":"1.0.0","dependencies":{"shared":"1.0.0"}});
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("package.json"), entry.to_string()).unwrap();
+        lock["packages"][name] = entry;
+        lock["packages"][format!("node_modules/{name}")] = json!({"link":true,"resolved":name});
+    }
+    for name in ["shared", "root-only"] {
+        lock["packages"][format!("node_modules/{name}")] =
+            cached_package(root, name, json!({"version":"1.0.0"}));
+    }
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let out = invoke(root, &["install", "-w", "b", "--no-audit"]);
+    assert_eq!(out["added"], 2);
+    assert!(root.join("node_modules/shared/package.json").is_file());
+    assert!(root.join("node_modules/b/package.json").is_file());
+    assert!(!root.join("node_modules/a").exists());
+    assert!(!root.join("node_modules/root-only").exists());
+    let out = invoke(
+        root,
+        &[
+            "install",
+            "--workspace=b",
+            "--include-workspace-root",
+            "--no-audit",
+        ],
+    );
+    assert_eq!(out["added"], 1);
+    assert!(root.join("node_modules/root-only/package.json").is_file());
+    assert!(!root.join("node_modules/a").exists());
+    let out = invoke(root, &["install", "--workspace=a", "--no-audit"]);
+    assert_eq!(out["added"], 1);
+    assert!(root.join("node_modules/a/package.json").is_file());
+    assert!(root.join("node_modules/b/package.json").is_file());
+    assert!(root.join("node_modules/root-only/package.json").is_file());
+}
+
+#[test]
+fn selected_workspace_failure_rolls_back_and_does_not_rebuild_siblings() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let pkg = json!({"name":"project","workspaces":["a","b"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for (name, script) in [
+        ("a", "echo unrelated > ran"),
+        ("b", "node -e \"process.exit(7)\""),
+    ] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(
+            root.join(name).join("package.json"),
+            json!({"name":name,"version":"1.0.0","scripts":{"install":script}}).to_string(),
+        )
+        .unwrap();
+    }
+    let old = root.join("node_modules/unselected");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(
+        old.join("package.json"),
+        r#"{"name":"unselected","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(old.join("dirty"), "original").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "install",
+            "--workspace=b",
+            "--offline",
+            "--no-audit",
+            "--no-fund",
+        ])
+        .env("npm_config_cache", root.join("cache"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("ELIFECYCLE"),
+        "{out:?}"
+    );
+    assert!(!root.join("a/ran").exists());
+    assert!(!root.join("node_modules/b").is_symlink());
+    assert!(!root.join("package-lock.json").exists());
+    assert_eq!(fs::read_to_string(old.join("dirty")).unwrap(), "original");
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_workspace_never_copies_via_escaping_symlink() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("package.json"), r#"{"workspaces":["b"]}"#).unwrap();
+    fs::create_dir(root.join("b")).unwrap();
+    fs::write(
+        root.join("b/package.json"),
+        r#"{"name":"b","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let old = root.join("node_modules/unselected");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(
+        old.join("package.json"),
+        r#"{"name":"unselected","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("untouched"), "original").unwrap();
+    std::os::unix::fs::symlink("../../untouched", old.join("outside")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "install",
+            "--workspace=b",
+            "--offline",
+            "--ignore-scripts",
+            "--no-audit",
+        ])
+        .env("npm_config_cache", root.join("cache"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EINVALIDLOCATION"),
+        "{out:?}"
+    );
+    assert!(old.join("outside").is_symlink());
+    assert_eq!(
+        fs::read_to_string(root.join("untouched")).unwrap(),
+        "original"
+    );
 }

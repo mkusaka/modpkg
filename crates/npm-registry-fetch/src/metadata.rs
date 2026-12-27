@@ -91,6 +91,20 @@ pub fn index_packument(url: &str, c: &Config) -> std::io::Result<()> {
     }
     Ok(())
 }
+/// Request a specific metadata representation for an in-memory fetcher.
+/// Abbreviated responses must never enter the full-document disk index.
+pub fn request_packument(url: &str, c: &Config, full: bool) -> std::io::Result<(Value, bool)> {
+    let options = super::GetOptions {
+        install_metadata: !full,
+        ..Default::default()
+    };
+    let (bytes, cacheable) = super::get_buffered(url, c, false, None, &options)?;
+    let pack = serde_json::from_slice(&bytes).map_err(|e| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, format!("EJSONPARSE: {e}"))
+    })?;
+    Ok((pack, cacheable))
+}
+
 pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
     let shared = super::public_metadata(url, c).map_err(|e| e.to_string())?;
     fetch(url, c, shared)

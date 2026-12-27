@@ -311,3 +311,128 @@ pub(super) fn preserve_unmanaged(
     }
     Ok(())
 }
+
+/// npm install -w leaves packages outside the selected dependency closure
+/// as installed. Use the actual inventory, never the unselected lock entries.
+/// The workspace's own node_modules remains outside the swap entirely.
+pub(super) fn preserve_unselected(
+    arb: &crate::Arborist,
+    stage: &Path,
+    hidden: &mut serde_json::Value,
+) -> Result<(), Error> {
+    let modules = arb.path.join("node_modules");
+    if !directory(&modules)? {
+        return Ok(());
+    }
+    let actual = arb.load_actual()?;
+    let flags = actual.calc_dep_flags(Default::default());
+    let mut kept = BTreeSet::new();
+    for (loc, node) in actual.inventory.iter() {
+        if !arb.outside_selection(loc) || loc != format!("node_modules/{}", node.name) {
+            continue;
+        }
+        super::reify::validate_parents(loc, |_| true)?;
+        let source = arb.path.join(loc);
+        if !directory(source.parent().unwrap())? {
+            return Err(invalid(&source));
+        }
+        if let Some(target) = &node.target {
+            if !source.is_symlink() || target.is_empty() {
+                return Err(invalid(&source));
+            }
+            arb.local_package(target)?;
+            super::local::link_directory(loc, target, stage, false)?;
+            kept.insert(target.clone());
+        } else {
+            if !directory(&source)? {
+                continue;
+            }
+            let dest = stage.join(loc);
+            fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
+            copy_unselected(&source, &dest, &source.canonicalize().map_err(io_error)?)?;
+        }
+        kept.insert(loc.to_owned());
+        let bins = modules.join(".bin");
+        if directory(&bins)? {
+            for (name, _) in modpkg_bin_links::bins(&node.package) {
+                let names = if cfg!(windows) {
+                    vec![format!("{name}.cmd"), format!("{name}.ps1"), name]
+                } else {
+                    vec![name]
+                };
+                for name in names {
+                    let from = bins.join(&name);
+                    let to = stage.join("node_modules/.bin").join(&name);
+                    if from.symlink_metadata().is_err() || to.symlink_metadata().is_ok() {
+                        continue;
+                    }
+                    fs::create_dir_all(to.parent().unwrap()).map_err(io_error)?;
+                    copy_unselected(&from, &to, &source.canonicalize().map_err(io_error)?)?;
+                }
+            }
+        }
+    }
+    for (loc, node) in actual.inventory.iter() {
+        let top = loc
+            .strip_prefix("node_modules/")
+            .and_then(|s| {
+                s.find("/node_modules/")
+                    .map(|i| &loc[..i + "node_modules/".len()])
+            })
+            .unwrap_or(loc);
+        if !kept.contains(top) || !node.errors.is_empty() || hidden["packages"].get(loc).is_some() {
+            continue;
+        }
+        hidden["packages"][loc] = crate::Shrinkwrap::meta_from_node(node, flags[loc])?;
+    }
+    if let Some(packages) = hidden["packages"].as_object_mut() {
+        packages.sort_keys();
+    }
+    Ok(())
+}
+
+fn copy_unselected(source: &Path, dest: &Path, base: &Path) -> Result<(), Error> {
+    let meta = source.symlink_metadata().map_err(io_error)?;
+    if meta.is_symlink() {
+        let target = fs::read_link(source).map_err(io_error)?;
+        if target.is_absolute() || !source.canonicalize().map_err(io_error)?.starts_with(base) {
+            return Err(invalid(source));
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, dest).map_err(io_error)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::{symlink_dir, symlink_file, FileTypeExt};
+            if meta.file_type().is_symlink_dir() {
+                symlink_dir(target, dest)
+            } else {
+                symlink_file(target, dest)
+            }
+            .map_err(io_error)?;
+        }
+        return Ok(());
+    }
+    if meta.is_dir() {
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700)
+            .create(dest)
+            .map_err(io_error)?;
+        #[cfg(not(unix))]
+        fs::create_dir(dest).map_err(io_error)?;
+        for entry in fs::read_dir(source).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            copy_unselected(&entry.path(), &dest.join(entry.file_name()), base)?;
+        }
+    } else if meta.is_file() {
+        let mut input = fs::File::open(source).map_err(io_error)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut output = options.open(dest).map_err(io_error)?;
+        io::copy(&mut input, &mut output).map_err(io_error)?;
+    } else {
+        return Err(invalid(source));
+    }
+    fs::set_permissions(dest, cache_permissions(meta)).map_err(io_error)
+}

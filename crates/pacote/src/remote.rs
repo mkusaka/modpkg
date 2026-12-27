@@ -119,3 +119,140 @@ pub fn version_tarball(config: &Config, url: &str, sri: &str) -> io::Result<Vec<
     }
     Ok(bytes)
 }
+
+use url::{Position, Url};
+
+fn contains(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+fn parse(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    (matches!(url.scheme(), "https" | "http")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && !raw.contains('\\')
+        && !raw.chars().any(char::is_control))
+    .then_some(url)
+}
+
+/// Rewrite only the fetch target. The stored lockfile keeps its original URL.
+pub fn registry_resolved(raw: &str, registry: &str, replace: &str) -> Option<String> {
+    if raw.starts_with("file:") || raw.starts_with("git+") {
+        return Some(raw.into());
+    }
+    let source = parse(raw)?;
+    let mut target = parse(registry)?;
+    let replace = match replace {
+        "" | "npmjs" => "registry.npmjs.org",
+        value => value,
+    };
+    let match_url = if replace.contains("://") {
+        Some(parse(replace)?)
+    } else {
+        None
+    };
+    let host_matches = if let Some(url) = &match_url {
+        url[Position::BeforeHost..Position::AfterPort]
+            == source[Position::BeforeHost..Position::AfterPort]
+    } else {
+        replace == "always" || source.host_str() == Some(replace)
+    };
+    let prefix = match_url
+        .as_ref()
+        .map_or("", |u| u.path().trim_end_matches('/'));
+    if replace == "never" || !host_matches || !contains(source.path(), prefix) {
+        return Some(raw.into());
+    }
+    let base = target.path().trim_end_matches('/');
+    let path = if !prefix.is_empty() {
+        format!("{base}{}", &source.path()[prefix.len()..])
+    } else if !base.is_empty() && !contains(source.path(), base) {
+        format!("{base}{}", source.path())
+    } else {
+        source.path().into()
+    };
+    target.set_path(&path);
+    Some(target.into())
+}
+
+/// Apply registry host replacement only to registry tarballs. Direct remote
+/// dependencies retain their caller-approved origin.
+pub fn registry_archive(
+    config: &Config,
+    registry: &str,
+    resolved: &str,
+    sri: &str,
+) -> io::Result<Vec<u8>> {
+    let mode = config.get("replace-registry-host").unwrap_or("npmjs");
+    let url = registry_resolved(resolved, registry, mode)
+        .ok_or_else(|| Error::other("ERESOLVED: invalid tarball URL"))?;
+    registry_tarball(config, registry, &url, sri)
+}
+
+#[derive(Debug)]
+pub struct IntegrityError {
+    pub expected: Integrity,
+}
+
+impl std::fmt::Display for IntegrityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EINTEGRITY: remote tarball digest mismatch")
+    }
+}
+impl std::error::Error for IntegrityError {}
+
+/// First downloads may compute a digest only for explicitly permitted URLs.
+/// Lockfile consumers always use the pinned tarball path.
+pub fn extract(
+    config: &Config,
+    resolved: &str,
+    sri: Option<&str>,
+    dest: &Path,
+) -> io::Result<Integrity> {
+    allowed(config, resolved)?;
+    let expected = sri.map(Integrity::parse).transpose()?;
+    let bytes = match sri {
+        Some(sri) => tarball(config, resolved, sri),
+        None => get_remote(resolved, config),
+    }
+    .map_err(|mut error| {
+        if let Some(http) = error
+            .get_mut()
+            .and_then(|e| e.downcast_mut::<modpkg_npm_registry_fetch::errors::HttpError>())
+        {
+            http.package = Some(resolved.to_string());
+        } else if error.kind() == ErrorKind::TimedOut {
+            return Error::new(
+                ErrorKind::TimedOut,
+                "ERR_SOCKET_TIMEOUT: tarball fetch timeout",
+            );
+        } else if let Some(pin) = &expected
+            && error.to_string().starts_with("EINTEGRITY")
+        {
+            return Error::new(
+                ErrorKind::InvalidData,
+                IntegrityError {
+                    expected: pin.clone(),
+                },
+            );
+        }
+        error
+    })?;
+    if !bytes.starts_with(&[0x1f, 0x8b]) && bytes.get(257..262) != Some(b"ustar") {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "TAR_BAD_ARCHIVE: Unrecognized archive format",
+        ));
+    }
+    let digest = match expected {
+        Some(pin) => pin,
+        None => Integrity::parse(&modpkg_ssri::from_data(&bytes, "sha512")?.to_string())?,
+    };
+    super::extract(&bytes, dest)?;
+    Ok(digest)
+}

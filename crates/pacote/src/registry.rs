@@ -2,11 +2,13 @@
 use globset::GlobBuilder;
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, resolve};
-use modpkg_npm_pick_manifest::{Options, pick_manifest, timestamp};
+use modpkg_npm_pick_manifest::{Options, pick_manifest_with_key, timestamp};
 use modpkg_ssri::{Hash, Integrity};
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     path::Path,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -81,26 +83,11 @@ pub fn pick_options(config: &Config, name: &str) -> Result<Options, String> {
 }
 
 pub fn manifest(config: &Config, name: &str, spec: &str) -> Result<Value, String> {
-    let request = resolve(Some(name), spec, Path::new(".")).map_err(|e| e.to_string())?;
-    // Alias installation paths belong to Arborist. Registry selection, age exemptions,
-    // package identity and version selection refer to the original package.
-    let request = request.sub_spec.as_deref().unwrap_or(&request);
-    let name = request
-        .name
-        .as_deref()
-        .ok_or("missing registry package name")?;
-    let spec = request.fetch_spec.as_deref().unwrap_or(&request.raw_spec);
-    if !matches!(request.kind, Kind::Tag | Kind::Version | Kind::Range) {
-        return Err("ENOTSUP: expected registry package".into());
-    }
-    let escaped = request
-        .escaped_name
-        .as_deref()
-        .ok_or("invalid package name")?;
-    let url = modpkg_npm_registry_fetch::endpoint(config.registry_for(name), escaped)?;
-    let opts = pick_options(config, name)?;
-    let pack = packument(url.as_str(), config)?;
-    from_packument(&pack, name, spec, &opts)
+    // Installers use the persistent full-document index so that offline
+    // commands can reuse the same record for selection and display.
+    RegistryFetcher::new(config, name, spec, None)?
+        .with_full_metadata()
+        .select()
 }
 
 /// Resolve a version using the same metadata snapshot that was audited.
@@ -110,28 +97,353 @@ pub fn from_packument(
     spec: &str,
     opts: &Options,
 ) -> Result<Value, String> {
-    let mut selected =
-        pick_manifest(pack, spec, opts).map_err(|e| format!("{}: {}", e.code, e.message))?;
+    select_manifest(pack, name, spec, opts, &mut None)
+}
+
+/// Error context for callers inspecting a rejected package. These fields
+/// contain untrusted manifest text, so CLI errors expose only the error code.
+pub struct ManifestMismatch {
+    pub expected: Value,
+    pub found: String,
+    pub message: String,
+}
+
+fn select_manifest(
+    pack: &Value,
+    name: &str,
+    spec: &str,
+    opts: &Options,
+    mismatch: &mut Option<ManifestMismatch>,
+) -> Result<Value, String> {
+    let (key, mut selected) = pick_manifest_with_key(pack, spec, opts)
+        .map_err(|e| format!("{}: {}", e.code, e.message))?;
     let v = selected["version"]
         .as_str()
         .ok_or("EMANIFESTMISMATCH: missing version")?;
-    if selected["name"] != name
-        || pack["versions"][v]["dist"] != selected["dist"]
-        || selected["_id"]
-            .as_str()
-            .is_some_and(|id| id != format!("{name}@{v}"))
+    let picked = format!("{}@{v}", selected["name"].as_str().unwrap_or("undefined"));
+    *mismatch = if selected["name"] != name {
+        Some(ManifestMismatch {
+            expected: name.into(),
+            message: format!(
+                "{name} registry manifest has mismatched package name: expected {name} but got {picked}"
+            ),
+            found: picked,
+        })
+    } else if let Some(id) = selected["_id"].as_str().filter(|id| *id != picked) {
+        Some(ManifestMismatch {
+            message: format!(
+                "{picked} registry manifest has mismatched id: expected {picked} but got {id}"
+            ),
+            expected: picked.into(),
+            found: id.into(),
+        })
+    } else if key != v {
+        Some(ManifestMismatch {
+            expected: serde_json::json!([key]),
+            message: format!(
+                "{picked} registry manifest has mismatched version: listed in the packument as {key}"
+            ),
+            found: picked,
+        })
+    } else {
+        None
+    };
+    if mismatch.is_some() {
+        return Err(format!("EMANIFESTMISMATCH: {name}"));
+    }
+    let published = &pack["versions"][v]["dist"];
+    if published != &selected["dist"]
+        && !(opts.include_staged
+            && pack["stagedVersions"]["versions"][v]["dist"] == selected["dist"])
     {
-        return Err(format!("EMANIFESTMISMATCH: {name}@{v}"));
+        return Err(format!("EMANIFESTMISMATCH: {name}"));
     }
     let dist = &selected["dist"];
     let resolved = dist["tarball"]
         .as_str()
         .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-        .ok_or("invalid dist.tarball")?
+        .ok_or_else(|| format!("Invalid package manifest: no `dist.tarball` field ({name})"))?
         .to_string();
     selected["integrity"] = integrity(dist)?.into();
     selected["resolved"] = resolved.into();
     Ok(selected)
+}
+
+/// In-memory packuments scoped to a single immutable configuration. A
+/// different registry credential set always gets a separate cache.
+pub struct PackumentCache<'a> {
+    config: &'a Config,
+    documents: Mutex<HashMap<String, Arc<Value>>>,
+}
+impl<'a> PackumentCache<'a> {
+    pub fn new(config: &'a Config) -> Self {
+        Self {
+            config,
+            documents: Mutex::default(),
+        }
+    }
+    pub fn fetcher(
+        &'a self,
+        name: &str,
+        spec: &str,
+        expected: Option<&str>,
+    ) -> Result<RegistryFetcher<'a>, String> {
+        let mut f = RegistryFetcher::new(self.config, name, spec, expected)?;
+        f.cache = Some(self);
+        Ok(f)
+    }
+    pub fn get(&self, key: &str) -> Option<Arc<Value>> {
+        self.documents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
+    }
+    pub fn insert(&self, key: String, pack: Arc<Value>) {
+        self.documents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, pack);
+    }
+}
+
+/// Structured signature failure details. Like registry response bodies,
+/// signature and URL fields are untrusted data, not terminal output.
+pub struct SignatureFailure {
+    pub error: super::signatures::VerifyError,
+    pub resolved: String,
+    pub integrity: String,
+}
+
+/// A single registry request. Resolve, inspect and extract refer to the same
+/// metadata snapshot, even when the registry changes between calls.
+pub struct RegistryFetcher<'a> {
+    config: &'a Config,
+    name: String,
+    spec: String,
+    url: String,
+    expected: Option<Integrity>,
+    options: Options,
+    verification_keys: Option<&'a [Value]>,
+    signature_failure: Option<SignatureFailure>,
+    mismatch: Option<ManifestMismatch>,
+    metadata: Option<Arc<Value>>,
+    cache: Option<&'a PackumentCache<'a>>,
+    full: bool,
+    package: Option<Value>,
+}
+
+impl<'a> RegistryFetcher<'a> {
+    pub fn new(
+        config: &'a Config,
+        name: &str,
+        spec: &str,
+        expected: Option<&str>,
+    ) -> Result<Self, String> {
+        let request = resolve(Some(name), spec, Path::new(".")).map_err(|e| e.to_string())?;
+        let request = request.sub_spec.as_deref().unwrap_or(&request);
+        if !matches!(request.kind, Kind::Tag | Kind::Version | Kind::Range) {
+            return Err("ENOTSUP: expected registry package".into());
+        }
+        let name = request
+            .name
+            .as_deref()
+            .ok_or("missing registry package name")?;
+        let escaped = request
+            .escaped_name
+            .as_deref()
+            .ok_or("invalid package name")?;
+        let url = modpkg_npm_registry_fetch::endpoint(config.registry_for(name), escaped)?;
+        let spec = request.fetch_spec.as_deref().unwrap_or(&request.raw_spec);
+        let options = pick_options(config, name)?;
+        Ok(Self {
+            config,
+            name: name.to_owned(),
+            spec: if spec.is_empty() {
+                "*".into()
+            } else {
+                spec.into()
+            },
+            url: url.into(),
+            expected: expected
+                .map(Integrity::parse)
+                .transpose()
+                .map_err(|e| e.to_string())?,
+            metadata: None,
+            cache: None,
+            full: config.offline() || config.prefer_offline() || options.before.is_some(),
+            options,
+            verification_keys: None,
+            signature_failure: None,
+            mismatch: None,
+            package: None,
+        })
+    }
+    /// Keys are supplied by the caller for this exact registry. Verify
+    /// each provided signature before caching the selected manifest.
+    pub fn with_verification(mut self, keys: &'a [Value]) -> Self {
+        self.package = None;
+        self.signature_failure = None;
+        self.verification_keys = Some(keys);
+        self.with_full_metadata()
+    }
+    pub fn manifest_mismatch(&self) -> Option<&ManifestMismatch> {
+        self.mismatch.as_ref()
+    }
+    pub fn signature_failure(&self) -> Option<&SignatureFailure> {
+        self.signature_failure.as_ref()
+    }
+    pub fn with_avoid(mut self, avoid: &str) -> Self {
+        self.package = None;
+        self.options.avoid = Some(avoid.into());
+        self
+    }
+    pub fn with_staged(mut self) -> Self {
+        self.package = None;
+        self.options.include_staged = true;
+        self.with_full_metadata()
+    }
+    pub fn with_full_metadata(mut self) -> Self {
+        if !self.full {
+            self.metadata = None;
+            self.package = None;
+            self.full = true;
+        }
+        self
+    }
+    pub fn full_metadata(&self) -> bool {
+        self.full
+    }
+
+    fn load(&mut self) -> Result<Arc<Value>, String> {
+        loop {
+            let kind = if self.full { "full" } else { "corgi" };
+            let key = format!("{kind}:{}", self.url);
+            if let Some(hit) = self.cache.and_then(|cache| cache.get(&key)) {
+                return Ok(hit);
+            }
+            if self.full
+                && (self.cache.is_none() || self.config.offline() || self.config.prefer_offline())
+            {
+                return packument(&self.url, self.config).map(Arc::new);
+            }
+            match modpkg_npm_registry_fetch::metadata::request_packument(
+                &self.url,
+                self.config,
+                self.full,
+            ) {
+                Ok((pack, cacheable)) => {
+                    let pack = Arc::new(pack);
+                    if cacheable && let Some(cache) = self.cache {
+                        cache.insert(key, pack.clone());
+                    }
+                    return Ok(pack);
+                }
+                Err(e)
+                    if !self.full
+                        && e.get_ref()
+                            .and_then(|detail| {
+                                detail
+                                    .downcast_ref::<modpkg_npm_registry_fetch::errors::HttpError>()
+                            })
+                            .is_some_and(|http| http.status.as_u16() == 404) =>
+                {
+                    self.full = true;
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+    pub fn packument(&mut self) -> Result<&Value, String> {
+        if self.metadata.is_none() {
+            self.metadata = Some(self.load()?);
+        }
+        Ok(self.metadata.as_deref().unwrap())
+    }
+    fn select(&mut self) -> Result<Value, String> {
+        self.packument()?;
+        self.signature_failure = None;
+        self.mismatch = None;
+        let mut selected = select_manifest(
+            self.metadata.as_ref().unwrap(),
+            &self.name,
+            &self.spec,
+            &self.options,
+            &mut self.mismatch,
+        )?;
+        if let Some(keys) = self.verification_keys {
+            let published = self.metadata.as_ref().unwrap()["time"]
+                [selected["version"].as_str().unwrap()]
+            .as_str();
+            if let Err(error) = super::signatures::verify(&selected, keys, published) {
+                // Do not echo registry-supplied signature values to the CLI.
+                let reason = format!("{}: registry signature verification failed", error.code);
+                self.signature_failure = Some(SignatureFailure {
+                    error,
+                    resolved: selected["resolved"].as_str().unwrap().into(),
+                    integrity: selected["integrity"].as_str().unwrap().into(),
+                });
+                return Err(reason);
+            }
+        }
+        if let Some(mut pinned) = self.expected.clone() {
+            let declared = Integrity::parse(selected["integrity"].as_str().unwrap())
+                .map_err(|e| e.to_string())?;
+            pinned
+                .merge(&declared)
+                .map_err(|e| format!("EINTEGRITY: {e}"))?;
+            selected["integrity"] = pinned.to_string().into();
+        }
+        Ok(selected)
+    }
+    pub fn manifest(&mut self) -> Result<&Value, String> {
+        if self.package.is_none() {
+            let mut pkg = self.select()?;
+            pkg["_id"] = format!("{}@{}", self.name, pkg["version"].as_str().unwrap()).into();
+            pkg["_integrity"] = pkg["integrity"].clone();
+            pkg["_resolved"] = pkg["resolved"].clone();
+            // Expose registry metadata without claiming it was verified.
+            pkg.as_object_mut().unwrap().remove("_signatures");
+            if pkg["dist"]["signatures"].is_array() {
+                pkg["_signatures"] = pkg["dist"]["signatures"].clone();
+            }
+            self.package = Some(pkg);
+        }
+        Ok(self.package.as_ref().unwrap())
+    }
+    pub fn resolve(&mut self) -> Result<&str, String> {
+        Ok(self.manifest()?["resolved"].as_str().unwrap())
+    }
+    pub fn tarball(&mut self) -> Result<Vec<u8>, String> {
+        let package = self.manifest()?;
+        let original = package["resolved"].as_str().unwrap().to_owned();
+        let sri = integrity(&package["dist"])?;
+        let registry = self.config.registry_for(&self.name);
+        let data = super::remote::registry_archive(self.config, registry, &original, &sri)
+            .map_err(|e| e.to_string())?;
+        // A stronger algorithm supplied by a registry must not override a
+        // caller's weaker lock pin. Validate the two independently.
+        if let Some(pin) = &self.expected {
+            pin.check_data(&data).map_err(|e| e.to_string())?;
+        }
+        Ok(data)
+    }
+    /// The caller provides a fresh staging directory, as for crate::extract.
+    pub fn extract(&mut self, dest: &Path) -> Result<Value, String> {
+        let data = self.tarball()?;
+        let package = self.package.as_ref().unwrap();
+        let mut all =
+            Integrity::parse(package["integrity"].as_str().unwrap()).map_err(|e| e.to_string())?;
+        if all.preferred().algorithm != "sha512" {
+            let strong = modpkg_ssri::from_data(&data, "sha512").map_err(|e| e.to_string())?;
+            all.merge(&Integrity::parse(&strong.to_string()).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        }
+        super::extract(&data, dest).map_err(|e| e.to_string())?;
+        Ok(
+            serde_json::json!({"resolved":package["resolved"],"integrity":all.to_string(),"from":format!("{}@{}",self.name,self.spec)}),
+        )
+    }
 }
 
 #[cfg(test)]

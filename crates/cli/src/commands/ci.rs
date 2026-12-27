@@ -165,14 +165,6 @@ pub fn ci(args: &[String]) -> Result<(), String> {
     let cfg = config(&selection.args)?;
     reify_selected(&cfg, None, true, false, "ci", Some(scope))
 }
-pub fn reify(
-    cfg: &modpkg_config::Config,
-    ideal: Option<modpkg_arborist::Tree>,
-    run_root_scripts: bool,
-    command: &str,
-) -> Result<(), String> {
-    reify_quiet(cfg, ideal, run_root_scripts, false, command)
-}
 /// Return the effective URL alongside the bytes for the npm cache index.
 pub(super) fn registry_download(
     cfg: &modpkg_config::Config,
@@ -376,7 +368,7 @@ pub fn reify_quiet(
     reify_selected(cfg, ideal, run_root_scripts, quiet, command, None)
 }
 
-fn reify_selected(
+pub(super) fn reify_selected(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
     run_root_scripts: bool,
@@ -410,8 +402,14 @@ fn reify_selected(
         arb = arb.with_root_directories(ideal.as_ref());
     }
     if let Some(scope) = scope.filter(|scope| scope.filtered()) {
-        let tree = arb.load_virtual_for_install().map_err(|e| e.to_string())?;
-        if let Some(paths) = scope.dependencies(&tree) {
+        let frozen;
+        let tree = if let Some(tree) = &ideal {
+            tree
+        } else {
+            frozen = arb.load_virtual_for_install().map_err(|e| e.to_string())?;
+            &frozen
+        };
+        if let Some(paths) = scope.dependencies(tree) {
             let selected = tree
                 .inventory
                 .iter()
@@ -541,6 +539,11 @@ fn reify_selected(
         }
         if let Some(old) = actual {
             for (loc, node) in old.inventory.iter() {
+                // Unlike ci, a workspace install keeps the existing payload
+                // outside its selection even though it is not reified.
+                if command == "install" && arb.outside_selection(loc) {
+                    continue;
+                }
                 if (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))
                     && (tree.inventory.get(loc).is_none() || omitted(loc))
                 {

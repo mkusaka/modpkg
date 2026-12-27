@@ -1,5 +1,5 @@
 //! Ordinary registry dependency path for install, update and uninstall.
-use super::ci::{config, reify};
+use super::ci::config;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::Value;
@@ -256,6 +256,10 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?
     } else {
         Default::default()
+    };
+    let scope = (run_root && !members.is_empty()).then(|| selection.scope(args));
+    let reify = |cfg: &modpkg_config::Config, ideal, run_scripts, command: &str| {
+        super::ci::reify_selected(cfg, ideal, run_scripts, false, command, scope)
     };
     let mut arb = Arborist::new(".")
         .with_save(persist || !run_root)

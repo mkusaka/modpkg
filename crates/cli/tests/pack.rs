@@ -487,3 +487,119 @@ fn explicit_workspace_root() {
     );
     assert!(!cwd.join("child-1.0.0.tgz").exists());
 }
+
+// npm/cli test/lib/utils/tar.js
+fn contents_report(blob: &[u8], files: Value, bundled: Value, unpacked: usize) {
+    let info = modpkg_libnpmpack::inspect(blob).unwrap();
+    assert_eq!(
+        info,
+        json!({"id":"my-cool-pkg@1.0.0","name":"my-cool-pkg","version":"1.0.0","size":blob.len(),"unpackedSize":unpacked,"shasum":modpkg_ssri::from_data(blob,"sha1").unwrap().hex_digest(),"integrity":modpkg_ssri::from_data(blob,"sha512").unwrap().to_string(),"filename":"my-cool-pkg-1.0.0.tgz","entryCount":files.as_array().unwrap().len(),"files":files,"bundled":bundled})
+    );
+}
+#[test]
+fn only_package_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("package.json"),
+        serde_json::to_string_pretty(&json!({"name":"my-cool-pkg","version":"1.0.0"})).unwrap(),
+    )
+    .unwrap();
+    let name = run(cwd, &[], true);
+    contents_report(
+        &fs::read(cwd.join(name.trim())).unwrap(),
+        json!([{"path":"package.json","size":49,"mode":420}]),
+        json!([]),
+        49,
+    );
+}
+#[test]
+fn explicit_directories() {
+    contents_report(
+        include_bytes!("fixtures/explicit-directories.tgz"),
+        json!([
+        {"path":"","size":0,"mode":493},
+        {"path":"node_modules/","size":0,"mode":493},
+        {"path":"node_modules/bundle-dep/","size":0,"mode":493},
+        {"path":"node_modules/bundle-dep/package.json","size":48,"mode":420},
+        {"path":"package.json","size":49,"mode":420}
+        ]),
+        json!(["bundle-dep"]),
+        97,
+    );
+}
+#[test]
+fn unicode_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .args(["pack", "--dry-run", "--unicode"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("📦  demo@1.0.0")
+    );
+}
+
+#[test]
+fn tar_notices_with_bundle() {
+    for name in ["my-cool-pkg", "@myscope/my-cool-pkg"] {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path();
+        let manifest=json!({"name":name,"version":"1.0.0","bundleDependencies":["bundle-dep"],"dependencies":{"bundle-dep":"1.0.0"}}).to_string();
+        fs::write(cwd.join("package.json"), &manifest).unwrap();
+        for (path, body) in [("cat", "meow"), ("chai", "blub"), ("dog", "woof")] {
+            fs::write(cwd.join(path), body).unwrap();
+        }
+        fs::create_dir_all(cwd.join("node_modules/bundle-dep")).unwrap();
+        fs::write(cwd.join("node_modules/bundle-dep/package.json"), "").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .args(["pack", "--dry-run", "--no-unicode"])
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let log = String::from_utf8(out.stderr).unwrap();
+        let lines = log
+            .lines()
+            .filter_map(|s| s.strip_prefix("mod notice "))
+            .filter(|s| {
+                !s.starts_with("package size: ")
+                    && !s.starts_with("shasum: ")
+                    && !s.starts_with("integrity: ")
+            })
+            .collect::<Vec<_>>();
+        let filename = name.trim_start_matches('@').replace('/', "-");
+        assert_eq!(
+            lines,
+            [
+                &format!("package: {name}@1.0.0"),
+                "Tarball Contents",
+                "4B cat",
+                "4B chai",
+                "4B dog",
+                &format!("{}B package.json", manifest.len()),
+                "Bundled Dependencies",
+                "bundle-dep",
+                "Tarball Details",
+                &format!("name: {name}"),
+                "version: 1.0.0",
+                &format!("filename: {filename}-1.0.0.tgz"),
+                &format!("unpacked size: {} B", manifest.len() + 12),
+                "bundled deps: 1",
+                "bundled files: 0",
+                "own files: 5",
+                "total files: 5"
+            ],
+            "{log}"
+        );
+    }
+}

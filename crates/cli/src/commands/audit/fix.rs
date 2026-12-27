@@ -72,30 +72,48 @@ fn choose(
         .find_map(|(_, v)| pick_manifest(pack, v, opts).ok().map(|_| v.to_owned()))
 }
 
+pub(super) enum Mode {
+    Report,
+    Preview,
+    Apply,
+}
+
 pub(super) fn plan(
     cfg: &Config,
     tree: &mut Tree,
     bulk: &Value,
     initial: &Value,
     level: usize,
-    apply: bool,
+    mode: Mode,
 ) -> Result<(Value, bool), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut proposed = Vec::new();
+    let mut details = initial.clone();
+    let mut blocked = Vec::new();
+    let report_only = matches!(mode, Mode::Report);
     for (name, item) in initial["vulnerabilities"].as_object().unwrap() {
+        let detail = &mut details["vulnerabilities"][name];
+        if item["range"] == "*" {
+            detail["fixAvailable"] = false.into();
+            continue;
+        }
         let locations = item["nodes"].as_array().unwrap();
         let nodes = locations
             .iter()
             .filter_map(|loc| tree.inventory.get(loc.as_str()?))
             .filter(|node| constraints(tree, node).is_some())
             .collect::<Vec<_>>();
-        if nodes.is_empty() {
+        if nodes.is_empty() || (report_only && nodes.len() != locations.len()) {
             continue;
         }
         let target = resolve(Some(name), "*", Path::new(".")).map_err(|e| e.to_string())?;
         let escaped = target.escaped_name.ok_or("EAUDIT: invalid package name")?;
         let url = super::super::ping::endpoint(cfg.registry_for(name), &escaped)?;
-        let pack = packument(url.as_str(), cfg)?;
+        let pack = match packument(url.as_str(), cfg) {
+            Ok(doc) => doc,
+            Err(_) if report_only => continue,
+            Err(e) => return Err(e),
+        };
         if pack["name"] != *name || !pack["versions"].is_object() {
             return Err("EAUDIT: invalid registry metadata".into());
         }
@@ -115,9 +133,13 @@ pub(super) fn plan(
                 .map_err(|_| "EAUDIT: invalid advisory range")
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut available = true;
         for node in nodes {
             if let Some(v) = choose(tree, node, &pack, &avoid, &opts) {
-                let manifest = if apply {
+                if report_only {
+                    continue;
+                }
+                let manifest = if matches!(mode, Mode::Apply) {
                     Some(modpkg_pacote::registry::from_packument(
                         &pack, name, &v, &opts,
                     )?)
@@ -125,8 +147,49 @@ pub(super) fn plan(
                     None
                 };
                 proposed.push((node.clone(), v, manifest));
+            } else if let Some(before) = opts.before
+                && let Some(version) = choose(
+                    tree,
+                    node,
+                    &pack,
+                    &avoid,
+                    &modpkg_npm_pick_manifest::Options {
+                        before: None,
+                        ..opts.clone()
+                    },
+                )
+            {
+                if detail["fixBlockedByReleaseAge"].is_null() {
+                    blocked.push(name.as_str());
+                }
+                let cutoff = chrono::DateTime::from_timestamp_millis(before)
+                    .map(|date| date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+                detail["fixBlockedByReleaseAge"] = json!({"version":version,"before":cutoff});
+            } else {
+                available = false;
             }
         }
+        detail["fixAvailable"] = available.into();
+        if report_only && let Some(versions) = pack["versions"].as_object() {
+            let mut matching = versions.keys().filter(|version| {
+                SemVer::parse(version).is_ok_and(|v| avoid.iter().any(|r| r.test(&v)))
+            });
+            if let Some(version) = matching.next()
+                && matching.next().is_none()
+            {
+                detail["range"] = version.clone().into();
+            }
+        }
+    }
+    if report_only {
+        return Ok((details, false));
+    }
+    if !blocked.is_empty() {
+        eprintln!(
+            "mod warn audit {} package(s) left at a vulnerable version because a fix is newer than the release-age cutoff: {}.",
+            blocked.len(),
+            blocked.join(", ").escape_default()
+        );
     }
     for (node, v, manifest) in &proposed {
         let mut next = node.clone();
@@ -169,6 +232,12 @@ pub(super) fn plan(
         .values_mut()
     {
         item["fixAvailable"] = false.into();
+        if let Some(name) = item["name"].as_str()
+            && let Some(reason) = details["vulnerabilities"][name].get("fixBlockedByReleaseAge")
+        {
+            item["fixBlockedByReleaseAge"] = reason.clone();
+            item["fixAvailable"] = true.into();
+        }
     }
     let funding = if cfg.get("fund") == Some("false") {
         json!(0)
@@ -177,6 +246,6 @@ pub(super) fn plan(
     };
     Ok((
         json!({"added":0,"add":[],"removed":0,"remove":[],"changed":changes.len(),"change":changes,"audited":tree.inventory.iter().len(),"funding":funding,"audit":report}),
-        fail,
+        fail || !blocked.is_empty(),
     ))
 }

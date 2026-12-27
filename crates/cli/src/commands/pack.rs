@@ -1,5 +1,5 @@
 //! Directory, tarball, Git and registry subset of npm/cli lib/commands/pack.js.
-mod notices;
+pub(super) mod notices;
 use modpkg_libnpmpack::{Options, Package, Source};
 use serde_json::Map;
 use std::path::Path;

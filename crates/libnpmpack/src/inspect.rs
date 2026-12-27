@@ -21,30 +21,36 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
     for entry in tar::Archive::new(&mut decoder).entries()? {
         let mut entry = entry?;
         let kind = entry.header().entry_type();
-        if kind.is_dir() {
-            continue;
-        }
         let path = std::str::from_utf8(&entry.path_bytes())
             .ok()
             .and_then(|s| s.strip_prefix("package/"))
             .ok_or_else(|| Error::other("invalid archive path"))?
             .to_string();
-        if !kind.is_file()
+        let component_path = if kind.is_dir() {
+            path.strip_suffix('/').unwrap_or(&path)
+        } else {
+            &path
+        };
+        let root = kind.is_dir() && path.is_empty();
+        if !(kind.is_file() || kind.is_dir())
             || path.contains(['\\', ':'])
             || path.chars().any(char::is_control)
-            || path.split('/').any(|s| matches!(s, "" | ".." | "."))
+            || (!root
+                && component_path
+                    .split('/')
+                    .any(|s| matches!(s, "" | ".." | ".")))
             || names.len() >= 100_000
-            || !names.insert(path.clone())
+            || !names.insert(component_path.to_owned())
         {
             return Err(Error::other("invalid archive entry"));
         }
-        if path == "package.json" {
+        if kind.is_file() && path == "package.json" {
             if entry.size() > 16 * 1024 * 1024 {
                 return Err(Error::other("package.json exceeds size limit"));
             }
             manifest = serde_json::from_reader(&mut entry)?;
         }
-        if let Some(relative) = path.strip_prefix("node_modules/") {
+        if let Some(relative) = component_path.strip_prefix("node_modules/") {
             let mut parts = relative.split('/');
             if let Some(first) = parts.next() {
                 let dep = if first.starts_with('@') {
@@ -52,7 +58,7 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
                 } else {
                     first.to_owned()
                 };
-                if !bundled.contains(&dep) {
+                if !dep.ends_with('/') && !bundled.contains(&dep) {
                     bundled.push(dep)
                 }
             }
@@ -79,10 +85,7 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
         "{}-{version}.tgz",
         name.trim_start_matches('@').replace('/', "-")
     );
-    files.sort_by_cached_key(|v| {
-        let path = v["path"].as_str().unwrap_or_default();
-        (path.starts_with(char::is_lowercase), path.to_lowercase())
-    });
+    crate::order::sort(&mut files);
     let shasum = modpkg_ssri::from_data(data, "sha1")?.hex_digest();
     let integrity = modpkg_ssri::from_data(data, "sha512")?.to_string();
     Ok((

@@ -13,6 +13,9 @@ type Logger<'a> = &'a dyn Fn(&str, &str, &str);
 #[derive(Default)]
 pub struct GetOptions<'a> {
     pub ignore_body: bool,
+    /// Ask for npm's abbreviated install metadata. Other requests retain
+    /// their normal Accept header, including full packument retries.
+    pub install_metadata: bool,
     /// Cooperative cancellation between attempts and redirect hops. In-flight
     /// blocking socket operations remain subject to the configured timeout.
     pub signal: Option<&'a AtomicBool>,

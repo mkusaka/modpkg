@@ -1,0 +1,616 @@
+//! Ported from pacote/test/registry.js. Generate scoped and underscore
+//! archives locally, and use the original abbrev fixture for rewrite tests.
+use modpkg_config::Config;
+use modpkg_pacote::registry::RegistryFetcher;
+use modpkg_ssri::from_data;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    net::TcpListener,
+    thread::JoinHandle,
+};
+
+const ZERO: &str = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+const SCOPED: &str = "@isaacs/namespace-test";
+const ABBREV: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+
+fn archive(name: &str, version: &str) -> Vec<u8> {
+    use flate2::{Compression, write::GzEncoder};
+    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    let manifest = json!({"name":name,"version":version}).to_string();
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o644);
+    header.set_size(manifest.len() as u64);
+    tar.append_data(&mut header, "package/package.json", manifest.as_bytes())
+        .unwrap();
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    config: Config,
+    server: JoinHandle<()>,
+    resolved: String,
+    sri: String,
+}
+fn fixture(
+    name: &str,
+    version: &str,
+    data: &[u8],
+    fetch_tar: bool,
+    options: &[(&str, &str)],
+    modify: impl FnOnce(&mut Value),
+) -> Fixture {
+    let temp = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let mut opts = BTreeMap::from([
+        (
+            "cache".into(),
+            temp.path().join("cache").display().to_string(),
+        ),
+        ("registry".into(), base.clone()),
+        ("fetch-retries".into(), "0".into()),
+        ("fetch-timeout".into(), "3000".into()),
+    ]);
+    for &(key, val) in options {
+        opts.insert(key.into(), val.into());
+    }
+    let config = Config::load_from(temp.path(), &BTreeMap::new(), &opts, None).unwrap();
+    let path = format!(
+        "{name}/-/{}-{version}.tgz",
+        name.rsplit('/').next().unwrap()
+    );
+    let resolved = format!("{base}{path}");
+    let sri = from_data(data, "sha512").unwrap().to_string();
+    let mut pack = json!({"name":name,"dist-tags":{"latest":version},"versions":{(version):{
+        "name":name,"version":version,"_test":true,
+        "dist":{"tarball":resolved,"integrity":sri,"signatures":[{"keyid":"fixture","sig":"opaque"}]}
+    }}});
+    modify(&mut pack);
+    let mut requests = vec![(name.replace('/', "%2f"), pack.to_string().into_bytes())];
+    if fetch_tar {
+        requests.push((path, data.to_vec()));
+    }
+    let server = std::thread::spawn(move || {
+        for (path, data) in requests {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let mut n = 0;
+            while !buf[..n].ends_with(b"\r\n\r\n") {
+                let count = sock.read(&mut buf[n..]).unwrap();
+                assert_ne!(count, 0);
+                n += count;
+            }
+            assert!(buf[..n].starts_with(format!("GET /{path} ").as_bytes()));
+            write!(
+                sock,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                data.len()
+            )
+            .unwrap();
+            sock.write_all(&data).unwrap();
+        }
+    });
+    Fixture {
+        _temp: temp,
+        config,
+        server,
+        resolved,
+        sri,
+    }
+}
+
+#[test]
+fn unqualified_registry_package() {
+    for (name, version) in [("underscore", "1.5.1"), (SCOPED, "1.0.0")] {
+        let bytes = archive(name, version);
+        let weak = from_data(&bytes, "sha1").unwrap();
+        let f = fixture(name, version, &bytes, true, &[], |pack| {
+            if name == "underscore" {
+                let dist = &mut pack["versions"][version]["dist"];
+                dist.as_object_mut().unwrap().remove("integrity");
+                dist["shasum"] = weak.hex_digest().into();
+            }
+        });
+        let mut fetcher = RegistryFetcher::new(&f.config, name, "", None).unwrap();
+        assert_eq!(fetcher.resolve().unwrap(), f.resolved);
+        let pkg = fetcher.manifest().unwrap();
+        assert_eq!(pkg["version"], version);
+        assert_eq!(pkg["_id"], format!("{name}@{version}"));
+        let ptr = std::ptr::from_ref(pkg);
+        assert_eq!(ptr, std::ptr::from_ref(fetcher.manifest().unwrap()));
+        let dest = tempfile::tempdir().unwrap();
+        let result = fetcher.extract(dest.path()).unwrap();
+        let sri = if name == "underscore" {
+            format!("{weak} {}", f.sri)
+        } else {
+            f.sri
+        };
+        assert_eq!(
+            result,
+            json!({"resolved":f.resolved,"integrity":sri,"from":format!("{name}@*")})
+        );
+        assert!(dest.path().join("package.json").is_file());
+        f.server.join().unwrap();
+    }
+}
+
+#[test]
+fn invalid_integrity_before_unpack() {
+    for extract in [false, true] {
+        let f = fixture(SCOPED, "1.0.0", ABBREV, false, &[], |_| {});
+        let mut fetcher = RegistryFetcher::new(&f.config, SCOPED, "*", Some(ZERO)).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let err = if extract {
+            fetcher.extract(dest.path()).unwrap_err()
+        } else {
+            fetcher.manifest().unwrap_err()
+        };
+        assert!(err.starts_with("EINTEGRITY"));
+        assert_eq!(dest.path().read_dir().unwrap().count(), 0);
+        f.server.join().unwrap();
+    }
+}
+
+#[test]
+fn additional_integrity_algorithm() {
+    // Use a valid, wrong SHA-1 pin. The original JS fixture's SHA-1 has
+    // an invalid digest length that strict SSRI parsing rejects up front.
+    let f = fixture(SCOPED, "1.0.0", ABBREV, true, &[], |_| {});
+    let weak = from_data(b"incorrect", "sha1").unwrap().to_string();
+    let mut fetcher = RegistryFetcher::new(&f.config, SCOPED, "*", Some(&weak)).unwrap();
+    assert_eq!(
+        fetcher.manifest().unwrap()["_integrity"],
+        format!("{weak} {}", f.sri)
+    );
+    assert!(fetcher.tarball().unwrap_err().starts_with("EINTEGRITY"));
+    f.server.join().unwrap();
+}
+
+#[test]
+fn matching_integrity_includes_signatures() {
+    let f = fixture(SCOPED, "1.0.0", ABBREV, false, &[], |_| {});
+    let mut fetcher = RegistryFetcher::new(&f.config, SCOPED, "*", Some(&f.sri)).unwrap();
+    let manifest = fetcher.manifest().unwrap();
+    assert_eq!(manifest["_integrity"], f.sri);
+    assert_eq!(
+        manifest["_signatures"],
+        json!([{"keyid":"fixture","sig":"opaque"}])
+    );
+    f.server.join().unwrap();
+}
+
+#[test]
+fn default_tag() {
+    let f = fixture(
+        "abbrev",
+        "1.1.1",
+        ABBREV,
+        false,
+        &[("tag", "stable")],
+        |pack| {
+            pack["dist-tags"]["stable"] = "1.1.0".into();
+            pack["versions"]["1.1.0"] = json!({"name":"abbrev","version":"1.1.0","dist":{"tarball":"https://registry.npmjs.org/abbrev/-/abbrev-1.1.0.tgz","integrity":ZERO}});
+        },
+    );
+    let mut fetcher = RegistryFetcher::new(&f.config, "abbrev", "", None).unwrap();
+    assert_eq!(
+        fetcher.resolve().unwrap(),
+        "https://registry.npmjs.org/abbrev/-/abbrev-1.1.0.tgz"
+    );
+    f.server.join().unwrap();
+}
+
+#[test]
+fn missing_dist_tarball() {
+    let f = fixture("no-tarball", "1.2.3", ABBREV, false, &[], |p| {
+        p["versions"]["1.2.3"]["dist"] = Value::Null
+    });
+    let mut fetcher = RegistryFetcher::new(&f.config, "no-tarball", "", None).unwrap();
+    assert_eq!(
+        fetcher.resolve().unwrap_err(),
+        "Invalid package manifest: no `dist.tarball` field (no-tarball)"
+    );
+    f.server.join().unwrap();
+}
+
+#[test]
+fn registry_metadata_content_length() {
+    let f = fixture("underscore", "1.5.1", ABBREV, false, &[], |_| {});
+    let mut fetcher = RegistryFetcher::new(&f.config, "underscore", "", None).unwrap();
+    let pack = fetcher.packument().unwrap();
+    assert_eq!(pack["name"], "underscore");
+    assert!(pack.get("_contentLength").is_none());
+    f.server.join().unwrap();
+}
+
+#[test]
+fn replace_registry_host() {
+    let original = "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz";
+    for mode in [None, Some("npmjs")] {
+        let opts = mode
+            .map(|m| vec![("replace-registry-host", m)])
+            .unwrap_or_default();
+        let f = fixture("abbrev", "1.1.1", ABBREV, true, &opts, |p| {
+            p["versions"]["1.1.1"]["dist"]["tarball"] = original.into()
+        });
+        let mut fetcher = RegistryFetcher::new(&f.config, "abbrev", "", None).unwrap();
+        let manifest = fetcher.manifest().unwrap();
+        assert_eq!(manifest["dist"]["tarball"], original);
+        assert_eq!(manifest["_test"], true);
+        assert_eq!(fetcher.tarball().unwrap(), ABBREV);
+        f.server.join().unwrap();
+    }
+}
+
+#[test]
+fn never_replace_registry_host() {
+    // Two independent loopback origins stand in for the configured registry
+    // and npmjs. An anonymous cross-origin request needs explicit permission.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let original = format!(
+        "http://{}/abbrev/-/abbrev-1.1.1.tgz",
+        listener.local_addr().unwrap()
+    );
+    let f = fixture(
+        "abbrev",
+        "1.1.1",
+        ABBREV,
+        false,
+        &[("replace-registry-host", "never"), ("allow-remote", "all")],
+        |p| p["versions"]["1.1.1"]["dist"]["tarball"] = original.clone().into(),
+    );
+    let tar = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        let mut buf = [0; 4096];
+        let mut n = 0;
+        while !buf[..n].ends_with(b"\r\n\r\n") {
+            let count = sock.read(&mut buf[n..]).unwrap();
+            assert_ne!(count, 0);
+            n += count;
+        }
+        let headers = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+        assert!(headers.starts_with("get /abbrev/-/abbrev-1.1.1.tgz "));
+        assert!(!headers.contains("authorization"));
+        write!(
+            sock,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            ABBREV.len()
+        )
+        .unwrap();
+        sock.write_all(ABBREV).unwrap();
+    });
+    let mut fetcher = RegistryFetcher::new(&f.config, "abbrev", "", None).unwrap();
+    assert_eq!(f.config.get("replace-registry-host"), Some("never"));
+    assert_eq!(fetcher.manifest().unwrap()["dist"]["tarball"], original);
+    assert_eq!(fetcher.tarball().unwrap(), ABBREV);
+    assert_eq!(fetcher.manifest().unwrap()["_test"], true);
+    f.server.join().unwrap();
+    tar.join().unwrap();
+}
+
+#[test]
+fn cached_packument() {
+    use std::sync::Arc;
+    let d = tempfile::tempdir().unwrap();
+    let cfg = Config::load_from(
+        d.path(),
+        &BTreeMap::new(),
+        &BTreeMap::from([("registry".into(), "http://127.0.0.1:1/".into())]),
+        None,
+    )
+    .unwrap();
+    let cache = modpkg_pacote::registry::PackumentCache::new(&cfg);
+    let pack = Arc::new(
+        json!({"cached":"packument","name":"asdf","versions":{"1.2.3":{"name":"asdf","version":"1.2.3","dist":{"tarball":"http://127.0.0.1:1/asdf/-/asdf-1.2.3.tgz","integrity":ZERO}}}}),
+    );
+    cache.insert("corgi:http://127.0.0.1:1/asdf".into(), pack.clone());
+    let mut fetcher = cache.fetcher("asdf", "1.2", None).unwrap();
+    assert!(std::ptr::eq(fetcher.packument().unwrap(), &*pack));
+    assert_eq!(
+        fetcher.resolve().unwrap(),
+        "http://127.0.0.1:1/asdf/-/asdf-1.2.3.tgz"
+    );
+}
+
+#[test]
+fn full_metadata_does_not_reuse_corgi() {
+    use std::sync::Arc;
+    let f = fixture("underscore", "1.5.1", ABBREV, false, &[], |_| {});
+    let cache = modpkg_pacote::registry::PackumentCache::new(&f.config);
+    let url = format!("{}underscore", f.config.registry_for("underscore"));
+    let short = Arc::new(
+        json!({"name":"underscore","versions":{"1.5.1":{"cached":true,"name":"underscore","version":"1.5.1"}}}),
+    );
+    cache.insert(format!("corgi:{url}"), short.clone());
+    let mut fetcher = cache
+        .fetcher("underscore", "", None)
+        .unwrap()
+        .with_full_metadata();
+    let full = fetcher.packument().unwrap();
+    assert_ne!(full, &*short);
+    assert_eq!(&*cache.get(&format!("full:{url}")).unwrap(), full);
+    assert!(Arc::ptr_eq(
+        &cache.get(&format!("corgi:{url}")).unwrap(),
+        &short
+    ));
+    f.server.join().unwrap();
+}
+
+#[test]
+fn fallback_to_full_metadata() {
+    for found in [true, false] {
+        let d = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let cfg = Config::load_from(
+            d.path(),
+            &BTreeMap::new(),
+            &BTreeMap::from([
+                ("registry".into(), base.clone()),
+                ("fetch-retries".into(), "0".into()),
+                ("fetch-timeout".into(), "3000".into()),
+                ("cache".into(), d.path().display().to_string()),
+            ]),
+            None,
+        )
+        .unwrap();
+        let pack = json!({"name":"no-tarball","dist-tags":{"latest":"1.2.3"},"versions":{"1.2.3":{"name":"no-tarball","version":"1.2.3"}}});
+        let payload = pack.to_string();
+        let server = std::thread::spawn(move || {
+            for abbreviated in [true, false] {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0; 4096];
+                let mut n = 0;
+                while !buf[..n].ends_with(b"\r\n\r\n") {
+                    let count = sock.read(&mut buf[n..]).unwrap();
+                    assert_ne!(count, 0);
+                    n += count;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                assert_eq!(
+                    req.contains("accept: application/vnd.npm.install-v1+json"),
+                    abbreviated
+                );
+                let (status, body) = if !abbreviated && found {
+                    ("200 OK", payload.as_str())
+                } else {
+                    ("404 Not Found", r#"{"error":"not found"}"#)
+                };
+                write!(
+                    sock,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let cache = modpkg_pacote::registry::PackumentCache::new(&cfg);
+        let mut f = cache
+            .fetcher(
+                if found {
+                    "no-tarball"
+                } else {
+                    "thing-is-not-here"
+                },
+                "",
+                None,
+            )
+            .unwrap();
+        if found {
+            assert_eq!(f.packument().unwrap(), &pack);
+            assert!(cache.get(&format!("corgi:{base}no-tarball")).is_none());
+            assert_eq!(
+                &*cache.get(&format!("full:{base}no-tarball")).unwrap(),
+                &pack
+            );
+        } else {
+            assert!(f.resolve().unwrap_err().starts_with("E404"));
+        }
+        assert!(f.full_metadata());
+        server.join().unwrap();
+    }
+}
+
+// npm/pacote test/registry.js, public key and signed metadata only.
+const KEY_ID: &str = "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA";
+const PUBLIC_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg==";
+const SIGNATURE: &str = "MEQCIHXwKYe70+xcDOvFhM1etZQFUKEwz9VarppUbp5/Ie1+AiAM7aZcT1a2JR0oF/XwjNb13YEHwiagnDapLgYbklRvtA==";
+const INTEGRITY: &str = "sha512-5ZYe1LgwHIaag0p9loMwsf5N/wJ4XAuHVNhSO+qulQOXWnyJVuco6IZjo+5u4ZLF/GimdHJcX+QK892ONfOCqQ==";
+fn public_key() -> Value {
+    json!({"keyid":KEY_ID,"expires":null,"key":PUBLIC_KEY,"keytype":"ecdsa-sha2-nistp256","scheme":"ecdsa-sha2-nistp256"})
+}
+fn signed_manifest() -> Value {
+    json!({"name":SCOPED,"version":"1.0.0","dist":{"integrity":INTEGRITY,"tarball":"https://registry.npmjs.org/@isaacs/namespace-test/-/namespace-test-1.0.0.tgz","signatures":[{"keyid":KEY_ID,"sig":SIGNATURE}]}})
+}
+fn signed() -> Fixture {
+    fixture(SCOPED, "1.0.0", ABBREV, false, &[], |p| {
+        p["versions"]["1.0.0"] = signed_manifest();
+        p["time"] = json!({"1.0.0":"2019-06-28T18:46:27.981Z"});
+        p["policyRestrictions"] = json!({"versions":{}});
+    })
+}
+
+#[test]
+fn verifies_signed_manifest() {
+    let keys = [public_key()];
+    for (name, spec, avoid) in [
+        (SCOPED, "*", false),
+        (SCOPED, "1.0.0", false),
+        ("myalias", "npm:@isaacs/namespace-test@1.0.0", false),
+        (SCOPED, "1.0.0", true),
+    ] {
+        let f = signed();
+        let mut fetcher = RegistryFetcher::new(&f.config, name, spec, None)
+            .unwrap()
+            .with_verification(&keys);
+        if avoid {
+            fetcher = fetcher.with_avoid("1.0.0");
+        }
+        let manifest = fetcher.manifest().unwrap();
+        assert_eq!(manifest["_id"], "@isaacs/namespace-test@1.0.0");
+        assert_eq!(manifest["_integrity"], INTEGRITY);
+        assert_eq!(
+            manifest["_signatures"],
+            signed_manifest()["dist"]["signatures"]
+        );
+        if avoid {
+            assert_eq!(manifest["_shouldAvoid"], true);
+        }
+        f.server.join().unwrap();
+    }
+}
+
+#[test]
+fn verifies_at_publication_time() {
+    for (expiration, valid) in [
+        ("2010-01-01T00:00:00.000Z", false),
+        ("2020-06-28T18:46:27.981Z", true),
+    ] {
+        let mut keys = vec![public_key()];
+        keys[0]["expires"] = expiration.into();
+        if valid {
+            keys.push(json!({"keyid":"SHA256:123","expires":null,"key":"123"}));
+        }
+        let f = signed();
+        let mut fetcher = RegistryFetcher::new(&f.config, SCOPED, "", None)
+            .unwrap()
+            .with_verification(&keys);
+        if valid {
+            let manifest = fetcher.manifest().unwrap();
+            assert_eq!(manifest["_integrity"], INTEGRITY);
+            assert_eq!(
+                manifest["_signatures"],
+                signed_manifest()["dist"]["signatures"]
+            );
+        } else {
+            assert!(
+                fetcher
+                    .manifest()
+                    .unwrap_err()
+                    .starts_with("EEXPIREDSIGNATUREKEY")
+            );
+        }
+        f.server.join().unwrap();
+    }
+}
+
+#[test]
+fn requires_matching_public_key() {
+    for keys in [vec![], vec![json!({"keyid":"someotherid"})]] {
+        let f = signed();
+        let mut fetcher = RegistryFetcher::new(&f.config, SCOPED, "", None)
+            .unwrap()
+            .with_verification(&keys);
+        assert!(
+            fetcher
+                .manifest()
+                .unwrap_err()
+                .starts_with("EMISSINGSIGNATUREKEY")
+        );
+        assert!(
+            fetcher
+                .signature_failure()
+                .unwrap()
+                .error
+                .message
+                .contains("@isaacs/namespace-test@1.0.0 has a registry signature")
+        );
+        f.server.join().unwrap();
+    }
+}
+
+#[test]
+fn invalid_registry_signature() {
+    let keys = [public_key()];
+    let url = "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz";
+    let f = fixture("abbrev", "1.1.1", ABBREV, false, &[], |p| {
+        let dist = &mut p["versions"]["1.1.1"]["dist"];
+        dist["tarball"] = url.into();
+        dist["signatures"] = json!([{"keyid":KEY_ID,"sig":"nope"}]);
+    });
+    let mut fetcher = RegistryFetcher::new(&f.config, "abbrev", "", None)
+        .unwrap()
+        .with_verification(&keys);
+    assert!(
+        fetcher
+            .manifest()
+            .unwrap_err()
+            .starts_with("EINTEGRITYSIGNATURE")
+    );
+    let failure = fetcher.signature_failure().unwrap();
+    assert_eq!(failure.error.code, "EINTEGRITYSIGNATURE");
+    assert!(
+        failure
+            .error
+            .message
+            .contains("abbrev@1.1.1 has an invalid registry signature")
+    );
+    assert_eq!(failure.error.keyid, KEY_ID);
+    assert_eq!(failure.error.signature, "nope");
+    assert_eq!(failure.resolved, url);
+    assert_eq!(failure.integrity, f.sri);
+    f.server.join().unwrap();
+}
+
+#[test]
+fn manifest_identity_must_match_listing() {
+    let keys = [public_key()];
+    let signed_id = "@isaacs/namespace-test@1.0.0";
+    for (name, version, case) in [
+        ("victim", "1.0.0", "package"),
+        (SCOPED, "1.0.0", "id"),
+        (SCOPED, "2.0.0", "version"),
+        (SCOPED, "2.0.0", "alongside"),
+        (SCOPED, "2.0.0", "staged"),
+    ] {
+        let f = fixture(name, version, ABBREV, false, &[], |p| {
+            p["versions"][version] = signed_manifest();
+            match case {
+                "id" => p["versions"][version]["_id"] = "another-package@1.0.0".into(),
+                "alongside" => p["versions"]["1.0.0"] = signed_manifest(),
+                "staged" => {
+                    p["versions"] = json!({});
+                    p["stagedVersions"] = json!({"versions":{"2.0.0":signed_manifest()}});
+                }
+                _ => {}
+            }
+        });
+        let mut fetcher = RegistryFetcher::new(&f.config, name, version, None)
+            .unwrap()
+            .with_verification(&keys);
+        if case == "staged" {
+            fetcher = fetcher.with_staged();
+        }
+        assert!(
+            fetcher
+                .manifest()
+                .unwrap_err()
+                .starts_with("EMANIFESTMISMATCH")
+        );
+        let mismatch = fetcher.manifest_mismatch().unwrap();
+        let (expected, found, message) = match case {
+            "package" => (
+                json!("victim"),
+                signed_id,
+                "victim registry manifest has mismatched package name: expected victim but got @isaacs/namespace-test@1.0.0",
+            ),
+            "id" => (
+                json!(signed_id),
+                "another-package@1.0.0",
+                "@isaacs/namespace-test@1.0.0 registry manifest has mismatched id: expected @isaacs/namespace-test@1.0.0 but got another-package@1.0.0",
+            ),
+            _ => (
+                json!(["2.0.0"]),
+                signed_id,
+                "@isaacs/namespace-test@1.0.0 registry manifest has mismatched version: listed in the packument as 2.0.0",
+            ),
+        };
+        assert_eq!(mismatch.expected, expected);
+        assert_eq!(mismatch.found, found);
+        assert_eq!(mismatch.message, message);
+        f.server.join().unwrap();
+    }
+}

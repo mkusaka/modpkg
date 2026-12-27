@@ -1,0 +1,277 @@
+//! npm/cli lib/utils/verify-signatures.js, using the registry keys endpoint.
+//! Sigstore TUF and attestations require independent trust metadata.
+use super::{Arborist, Value, json};
+use modpkg_arborist::EdgeType;
+use modpkg_config::Config;
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Instant,
+};
+
+const UNSUPPORTED: &str =
+    "found no dependencies to audit that were installed from a supported registry";
+
+fn keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
+    let url = super::super::ping::endpoint(registry, "-/npm/v1/keys")?;
+    if cfg.offline() {
+        return Err("ENOTCACHED: Cannot retrieve registry signing keys in offline mode".into());
+    }
+    let body = match modpkg_npm_registry_fetch::get_with_config(url.as_str(), cfg) {
+        Ok(data) => data,
+        Err(e) if e.to_string().starts_with("E404:") || e.to_string().starts_with("E400:") => {
+            return Ok(vec![]);
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut doc: Value =
+        serde_json::from_slice(&body).map_err(|_| "Invalid registry key response")?;
+    doc.get_mut("keys")
+        .and_then(Value::as_array_mut)
+        .map(std::mem::take)
+        .ok_or_else(|| "Invalid registry keys".into())
+}
+
+#[derive(Default)]
+struct Results {
+    audited: usize,
+    valid: usize,
+    invalid: Vec<Value>,
+    missing: Vec<Value>,
+}
+
+impl Results {
+    fn print(&mut self, json: bool, color: bool, start: Instant) -> Result<i32, String> {
+        if self.audited == 0 {
+            return Err(UNSUPPORTED.into());
+        }
+        let status = i32::from(!self.invalid.is_empty() || !self.missing.is_empty());
+        for items in [&mut self.invalid, &mut self.missing] {
+            items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        }
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &json!({"invalid":self.invalid,"missing":self.missing})
+                )
+                .unwrap()
+            );
+            return Ok(status);
+        }
+        let paint = |s: &str, c: u8| {
+            if color {
+                format!("\x1b[{c}m{s}\x1b[{}m", if c == 1 { 22 } else { 39 })
+            } else {
+                s.to_string()
+            }
+        };
+        println!(
+            "audited {} package{} in {}s",
+            self.audited,
+            if self.audited == 1 { "" } else { "s" },
+            start.elapsed().as_secs()
+        );
+        if self.valid > 0 {
+            let word = paint("verified", 1);
+            if self.valid == 1 {
+                println!("\n1 package has a {word} registry signature");
+            } else {
+                println!("\n{} packages have {word} registry signatures", self.valid);
+            }
+        }
+        for (items, word, article, reason) in [
+            (
+                &self.missing,
+                "missing",
+                "a",
+                " but the registry is providing signing keys",
+            ),
+            (&self.invalid, "invalid", "an", ""),
+        ] {
+            if items.is_empty() {
+                continue;
+            }
+            let word = paint(word, 91);
+            if items.len() == 1 {
+                println!("\n1 package has {article} {word} registry signature{reason}:\n");
+            } else {
+                println!(
+                    "\n{} packages have {word} registry signatures{reason}:\n",
+                    items.len()
+                );
+            }
+            for item in items {
+                let id = format!(
+                    "{}@{}",
+                    item["name"].as_str().unwrap(),
+                    item["version"].as_str().unwrap()
+                );
+                println!(
+                    "{} ({})",
+                    paint(&id, 31),
+                    item["registry"].as_str().unwrap()
+                );
+            }
+        }
+        if !self.invalid.is_empty() {
+            let subject = if self.invalid.len() == 1 {
+                "this package since it was"
+            } else {
+                "these packages since they were"
+            };
+            println!("\nSomeone might have tampered with {subject} published on the registry!");
+        }
+        Ok(status)
+    }
+}
+pub(super) fn audit(
+    cfg: &Config,
+    selection: &super::super::workspaces::Selection,
+    args: &[String],
+    json: bool,
+) -> Result<i32, String> {
+    if cfg.get("global") == Some("true") {
+        return Err("EAUDITGLOBAL: `npm audit signatures` does not support global packages".into());
+    }
+    let start = Instant::now();
+    let root = match &selection.workspace_prefix {
+        Some(p) => p.clone(),
+        None => super::super::prefix::local_prefix()?,
+    };
+    let tree = Arborist::new(&root)
+        .load_actual()
+        .map_err(|e| e.to_string())?;
+    let selected = selection.scope(args).dependencies(&tree);
+    let flags = tree.calc_dep_flags(Default::default());
+    let mut seen = HashSet::new();
+    let mut any = false;
+    let mut keys_by_registry = BTreeMap::new();
+    let mut packs = BTreeMap::new();
+    let mut results = Results::default();
+    for (loc, source) in tree.inventory.iter() {
+        if selected
+            .as_ref()
+            .is_some_and(|set| !set.is_empty() && !set.contains(loc))
+        {
+            continue;
+        }
+        for edge in source.edges_out.values() {
+            any = true;
+            let Some(node) = edge.to.as_ref().and_then(|loc| tree.inventory.get(loc)) else {
+                continue;
+            };
+            if node.target.is_some()
+                || edge.kind == EdgeType::Workspace
+                || node.package["inBundle"] == true
+            {
+                continue;
+            }
+            if let Some(f) = flags.get(node.location.as_str())
+                && cfg.get_all("omit").iter().any(|k| match k.as_str() {
+                    "dev" => f.dev,
+                    "optional" => f.optional,
+                    "peer" => f.peer,
+                    _ => false,
+                })
+            {
+                continue;
+            }
+            let Ok(spec) = modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, &root)
+            else {
+                continue;
+            };
+            let spec = spec.sub_spec.as_deref().unwrap_or(&spec);
+            if spec.registry != Some(true) || !seen.insert(&node.location) {
+                continue;
+            }
+            let (Some(name), Some(version), Some(escaped)) =
+                (&spec.name, &node.version, &spec.escaped_name)
+            else {
+                continue;
+            };
+            if modpkg_node_semver::SemVer::parse(version).is_err() {
+                continue;
+            }
+            let registry = cfg.registry_for(name);
+            let url = super::super::ping::endpoint(registry, escaped)?;
+            let keys = match keys_by_registry.entry(registry) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    let public_keys = keys(cfg, registry)?;
+                    eprintln!(
+                        "mod warn audit Using registry signing keys directly. Sigstore TUF verification is unavailable."
+                    );
+                    slot.insert(public_keys)
+                }
+                std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+            };
+            // Check the exact installed version, irrespective of release-age cutoffs.
+            let pack = match packs.entry(url) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    let pack = modpkg_pacote::registry::packument(slot.key().as_str(), cfg)?;
+                    slot.insert(pack)
+                }
+                std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+            };
+            let package = &pack["versions"][version];
+            let id = format!("{name}@{version}");
+            if package["name"] != *name
+                || package["version"] != *version
+                || (!package["_id"].is_null() && package["_id"] != id)
+            {
+                return Err("EMANIFESTMISMATCH: mismatched registry package identity".into());
+            }
+            let dist = &package["dist"];
+            if !dist["attestations"].is_null() {
+                return Err("ENOTSUP: Sigstore attestation verification unavailable".into());
+            }
+            let verification =
+                modpkg_pacote::signatures::verify(package, keys, pack["time"][version].as_str());
+            let mut data =
+                json!({"name":name,"version":version,"location":node.location,"registry":registry});
+            if let Some(i) = dist["integrity"].as_str() {
+                data["integrity"] = i.into();
+            }
+            if let Some(raw) = dist["tarball"].as_str()
+                && modpkg_npm_registry_fetch::validate_remote_url(raw).is_ok()
+            {
+                data["resolved"] = raw.into();
+            }
+            if !keys.is_empty() {
+                results.audited += 1;
+            }
+            match verification {
+                Err(e) if e.code == "EINTEGRITYSIGNATURE" => {
+                    data["code"] = e.code.into();
+                    data["message"] = e.message.into();
+                    data["keyid"] = e.keyid.into();
+                    data["signature"] = e.signature.into();
+                    data["type"] = if edge.optional() {
+                        "optionalDependencies"
+                    } else if edge.peer() {
+                        "peerDependencies"
+                    } else if edge.kind == EdgeType::Dev {
+                        "devDependencies"
+                    } else {
+                        "dependencies"
+                    }
+                    .into();
+                    results.invalid.push(data);
+                }
+                Err(e) => return Err(e.to_string().escape_default().to_string()),
+                Ok(()) if dist["signatures"].as_array().is_some_and(|a| !a.is_empty()) => {
+                    results.valid += 1
+                }
+                Ok(()) if !keys.is_empty() => results.missing.push(data),
+                Ok(()) => {}
+            }
+        }
+    }
+    if !any {
+        return Err("found no installed dependencies to audit".into());
+    }
+    results.print(
+        json,
+        matches!(cfg.get("color"), Some("always" | "true")),
+        start,
+    )
+}

@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/commands/install.js", 933, "JSON excludes the orphan", "tests/ci.rs::install_json_excludes_orphan"],
+  ["cli", "test/lib/commands/install.js", 935, "still rejects a required unreviewed package", "tests/ci.rs::install_required_unreviewed_sibling_rejected"]
+]
