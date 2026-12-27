@@ -11,6 +11,7 @@ use std::{fs, io::ErrorKind, path::Path};
 #[derive(Debug, Clone)]
 pub struct Shrinkwrap {
     pub version: u64,
+    pub(crate) ancient: bool,
     pub(crate) extra: Map<String, Value>,
     pub(crate) header: [Option<String>; 2],
     pub packages: Map<String, Value>,
@@ -227,6 +228,7 @@ impl Shrinkwrap {
         let header = ["name", "version"].map(|key| data[key].as_str().map(String::from));
         Ok(Self {
             version,
+            ancient: version == 1 && data["requires"] != true,
             header,
             packages,
             extra,

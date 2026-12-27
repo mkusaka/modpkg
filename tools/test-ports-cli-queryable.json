@@ -1,0 +1,22 @@
+[
+  ["cli", "test/lib/utils/key-values.js", 5, "defaultPredicate skips null and undefined", "tests/key_values.rs::defaults"],
+  ["cli", "test/lib/utils/key-values.js", 13, "logObject json mode", "tests/key_values.rs::json_mode"],
+  ["cli", "test/lib/utils/key-values.js", 21, "logObject skips null values with default predicate", "tests/key_values.rs::defaults"],
+  ["cli", "test/lib/utils/key-values.js", 31, "logStageItem includes extra properties", "tests/key_values.rs::stage"],
+  ["cli", "test/lib/utils/key-values.js", 50, "logObject with custom predicate", "tests/key_values.rs::custom"],
+  ["cli", "test/lib/utils/key-values.js", 62, "logStageItem without actorType shows actor alone", "tests/key_values.rs::stage"],
+  ["cli", "test/lib/utils/key-values.js", 79, "logStageItem shows status returned by the server", "tests/key_values.rs::stage"],
+  ["cli", "test/lib/utils/key-values.js", 96, "logStageItem omits missing status", "tests/key_values.rs::stage"],
+  ["cli", "test/lib/utils/key-values.js", 113, "logObject with all values skipped produces no output", "tests/key_values.rs::defaults"],
+  ["cli", "test/lib/utils/queryable.js", 5, "retrieve single nested property", "tests/queryable.rs::getters"],
+  ["cli", "test/lib/utils/queryable.js", 21, "query", "tests/queryable.rs::getters"],
+  ["cli", "test/lib/utils/queryable.js", 160, "missing key", "tests/queryable.rs::getters"],
+  ["cli", "test/lib/utils/queryable.js", 172, "no data object", "tests/queryable.rs::no_data_object"],
+  ["cli", "test/lib/utils/queryable.js", 185, "get values", "tests/queryable.rs::getters"],
+  ["cli", "test/lib/utils/queryable.js", 195, "set property values", "tests/queryable.rs::properties"],
+  ["cli", "test/lib/utils/queryable.js", 437, "set arrays", "tests/queryable.rs::arrays"],
+  ["cli", "test/lib/utils/queryable.js", 867, "delete values", "tests/queryable.rs::delete"],
+  ["cli", "test/lib/utils/queryable.js", 924, "logger", "tests/queryable.rs::inspect"],
+  ["cli", "test/lib/utils/queryable.js", 942, "bracket lovers", "tests/queryable.rs::brackets"],
+  ["cli", "test/lib/utils/queryable.js", 967, "forbidden keys", "tests/queryable.rs::forbidden_keys"]
+]

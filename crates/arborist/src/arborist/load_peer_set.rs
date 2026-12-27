@@ -123,7 +123,7 @@ impl Tree {
         parent: &str,
         start: usize,
         peers: &mut VecDeque<String>,
-        pending: &mut VecDeque<String>,
+        pending: &mut super::deps_queue::DepsQueue,
     ) -> bool {
         use crate::can_place_dep::child_location;
         if peers.len() - start < 2
@@ -221,7 +221,7 @@ impl Tree {
         edge: &Edge,
         replacement: &Node,
         peers: &mut VecDeque<String>,
-        pending: &mut VecDeque<String>,
+        pending: &mut super::deps_queue::DepsQueue,
     ) -> bool {
         let Some(location) = edge.to.as_deref() else {
             return false;
@@ -322,7 +322,7 @@ impl Tree {
         &mut self,
         moves: BTreeMap<String, String>,
         peers: &mut VecDeque<String>,
-        pending: &mut VecDeque<String>,
+        pending: &mut super::deps_queue::DepsQueue,
     ) -> bool {
         if moves.is_empty() {
             return false;
@@ -342,7 +342,8 @@ impl Tree {
                 return false;
             }
         }
-        for loc in peers.iter_mut().chain(pending.iter_mut()) {
+        pending.relocate(&moves);
+        for loc in peers.iter_mut() {
             if let Some(to) = moves.get(loc) {
                 loc.clone_from(to);
             }

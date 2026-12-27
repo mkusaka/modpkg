@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/arborist/reify.js", 1948, "properly update one module when multiple are present", "../cli/tests/reify_edits.rs::update_one_global"],
+  ["arborist", "test/arborist/reify.js", 1967, "saving should not replace file: dep with version", "../cli/tests/reify_edits.rs::keep_file_spec"],
+  ["arborist", "test/arborist/reify.js", 2446, "add spec * with semver prefix range gets updated", "../cli/tests/reify_edits.rs::prerelease_latest_range"]
+]

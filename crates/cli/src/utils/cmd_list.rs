@@ -177,6 +177,8 @@ fn exec_takes_value(arg: &str) -> bool {
         "--registry"
             | "--reg"
             | "--cache"
+            | "--logs-dir"
+            | "--logs-max"
             | "--fetch-retries"
             | "--fetch-timeout"
             | "--min-release-age"
@@ -230,6 +232,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "-f"
             | "--force"
             | "--no-force"
+            | "--timing"
+            | "--no-timing"
             | "--no-json"
             | "--no-workspaces"
             | "--json"
@@ -240,9 +244,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--no-fund"
             | "--workspaces"
             | "--include-workspace-root" => i += 1,
-            "--lockfile-version" | "--save-prefix" | "--tag" | "--loglevel" | "--node-gyp"
-            | "--script-shell" | "--registry" | "--cache" | "-w" | "--workspace" | "--omit"
-            | "--include" => i += 2,
+            "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
+            | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
+            | "--workspace" | "--omit" | "--include" => i += 2,
             "--prefix" => {
                 let value = args
                     .get(i + 1)
@@ -300,7 +304,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             while i < end {
                 if matches!(
                     args[i].as_str(),
-                    "--workspace" | "-w" | "--node-gyp" | "--loglevel" | "--script-shell"
+                    "--workspace"
+                        | "-w"
+                        | "--node-gyp"
+                        | "--loglevel"
+                        | "--script-shell"
+                        | "--logs-dir"
+                        | "--logs-max"
                 ) || (command == "exec" && exec_takes_value(&args[i]))
                 {
                     i += 2;
@@ -357,7 +367,7 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
     while let Some(arg) = args.get_mut(index) {
         match arg.as_str() {
             "--" => break,
-            "--workspace" | "-w" => index += 1,
+            "--workspace" | "-w" | "--logs-dir" | "--logs-max" => index += 1,
             "-g" | "--global" | "--global=true" | "--location=global" => {
                 return Err(
                     "EPKGGLOBAL: There's no package.json file to manage on global mode".into(),
@@ -388,6 +398,16 @@ mod tests {
         assert_eq!(deref("instalL"), None);
         assert_eq!(deref("p"), None);
         assert_eq!(deref(""), None);
+    }
+    #[test]
+    fn logs_directory_is_not_a_subcommand() {
+        let mut args = ["--logs-dir", "set", "pkg", "get", "name"]
+            .map(String::from)
+            .to_vec();
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["pkg", "get", "--logs-dir", "set", "name"]);
+        let exec = ["--logs-dir", "exec-logs", "tool", "--timing"].map(String::from);
+        assert_eq!(exec_options_end(&exec), 2);
     }
     #[test]
     fn only_move_command() {

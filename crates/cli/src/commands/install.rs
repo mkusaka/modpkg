@@ -218,6 +218,7 @@ fn save_updates(
     }
     if changed {
         tree.inventory.add(node);
+        tree.refresh_workspace_ranges(location);
     }
     changed
 }
@@ -232,7 +233,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut save = None;
     let mut exact = false;
     let missing = crate::utils::cmd_list::missing_install_prefix();
-    let selection = if let Some(path) = missing {
+    let mut selection = if let Some(path) = missing {
         super::workspaces::select_at(args, false, path.to_owned(), path)?
     } else {
         super::workspaces::select_implicit(args)?
@@ -374,10 +375,24 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         Default::default()
     };
     let scope = (!members.is_empty()).then(|| selection.scope(args));
-    let include_root = selection
-        .targets
-        .iter()
-        .any(|(_, dir)| Some(dir) == selection.workspace_prefix.as_ref());
+    // A project-wide update visits each declared workspace. A named update
+    // can target a dependency found exclusively in a member manifest.
+    let project_update = cmd == "update"
+        && scope.as_ref().is_some_and(|s| !s.filtered())
+        && selection.workspace_prefix.is_none();
+    if project_update {
+        selection.targets.extend(
+            members
+                .iter()
+                .filter(|(_, dir)| **dir != project)
+                .map(|(name, dir)| (Some(name.clone()), dir.clone())),
+        );
+    }
+    let include_root = project_update
+        || selection
+            .targets
+            .iter()
+            .any(|(_, dir)| Some(dir) == selection.workspace_prefix.as_ref());
     let mut arb = Arborist::new(".")
         .with_allow_unused_patches(
             cfg.source("allow-unused-patches") == Some(modpkg_config::Source::Cli)
@@ -390,6 +405,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         .with_strict_peer_deps(super::ci::strict_peers(&cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        arb = arb.with_legacy_warnings(lock_version, super::ci::warn_legacy_lock);
+    }
     let previous = if !use_lock {
         None
     } else {
@@ -774,12 +792,40 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             }
         }
     }
+    // As in build-ideal-tree.js, a project-wide update starts from the
+    // project declarations. A named update considers the current graph,
+    // including constraints from consumers that were not explicitly named.
+    let registry_update = cmd == "update"
+        && members.is_empty()
+        && selection.workspace_prefix.is_none()
+        && project_manifest.get("workspaces").is_none()
+        && lock.as_ref().is_some_and(|tree| {
+            tree.inventory.iter().all(|(_, node)| {
+                node.target.is_none()
+                    && node.package["inBundle"] != true
+                    && node.edges_out.values().all(|edge| {
+                        modpkg_npm_package_arg::resolve(
+                            Some(&edge.name),
+                            &edge.spec,
+                            Path::new("."),
+                        )
+                        .is_ok_and(|request| request.registry == Some(true))
+                    })
+            })
+        });
+    arb = arb.with_named_update(registry_update && !specs.is_empty());
     let old_patches = project_manifest.get("patchedDependencies").cloned();
     let bundle_root = project_manifest.clone();
     let mut ideal = arb
         .build_ideal_tree_with_bundles(
             project_manifest,
-            lock.as_ref(),
+            // npm rebuilds the entire graph on an unfiltered update-all,
+            // refreshing transitive packages as well as direct requests.
+            if (project_update || registry_update) && specs.is_empty() {
+                None
+            } else {
+                lock.as_ref()
+            },
             &updates,
             |edge| {
                 if let Some(pkg) = selected.remove(&(edge.from.clone(), edge.name.clone())) {

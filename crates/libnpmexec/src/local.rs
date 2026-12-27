@@ -102,6 +102,44 @@ impl Directory {
     }
 }
 
+/// A tag is a remote selection, even when there is an installed package of
+/// the same name. Only substitute the local version after comparing sources.
+pub fn installed_tag(
+    root: &Path,
+    raw: &str,
+    resolve: impl FnOnce(&str, &str) -> Result<Value, String>,
+) -> Result<Option<String>, String> {
+    let Ok(spec) = npa(raw, root) else {
+        return Ok(None);
+    };
+    let Some(name) = spec.name.filter(|_| spec.kind == Kind::Tag) else {
+        return Ok(None);
+    };
+    let Ok((modules, pkg)) = super::installed(root, &name) else {
+        return Ok(None);
+    };
+    let Some(dir) = modules.parent() else {
+        return Ok(None);
+    };
+    let Ok(tree) = modpkg_arborist::Arborist::new(dir).load_actual() else {
+        return Ok(None);
+    };
+    let Some(node) = tree.inventory.get(&format!("node_modules/{name}")) else {
+        return Ok(None);
+    };
+    let Some(url) = node.package["resolved"].as_str() else {
+        return Ok(None);
+    };
+    let remote = resolve(&name, &spec.raw_spec)?;
+    let Some(version) = pkg["version"].as_str().and_then(modpkg_node_semver::valid) else {
+        return Ok(None);
+    };
+    Ok(
+        (remote["name"] == name && remote["version"] == version && remote["resolved"] == url)
+            .then(|| format!("{name}@{version}")),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

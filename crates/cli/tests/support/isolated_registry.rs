@@ -79,7 +79,12 @@ impl Registry {
             if synthetic_bins {
                 pkg["bin"] = json!("./bin.js");
             }
-            routes.insert(path, archive.data);
+            if !graph["missingTarballs"]
+                .as_array()
+                .is_some_and(|missing| missing.iter().any(|item| item == &name))
+            {
+                routes.insert(path, archive.data);
+            }
             let doc = packuments.entry(format!("/{name}")).or_insert_with(
                 || json!({"name":name,"dist-tags":{"latest":version},"versions":{}}),
             );

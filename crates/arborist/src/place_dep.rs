@@ -98,6 +98,13 @@ impl Tree {
         policy: CanPlaceDep,
         strategy: InstallStrategy,
     ) -> Result<String, Error> {
+        if let Some(to) = edge
+            .to
+            .as_deref()
+            .filter(|_| !policy.explicit_request && self.edge_valid(edge))
+        {
+            return Ok(to.to_owned());
+        }
         self.place_dep_request(edge, dep, policy, &mut Requests::default(), &[], strategy)
     }
 
@@ -110,13 +117,6 @@ impl Tree {
         peer_constraints: &[Edge],
         strategy: InstallStrategy,
     ) -> Result<String, Error> {
-        if let Some(to) = edge
-            .to
-            .as_deref()
-            .filter(|_| !policy.explicit_request && self.edge_valid(edge))
-        {
-            return Ok(to.to_owned());
-        }
         let mut best = None;
         let mut parent = self
             .deepest_nesting_target(&edge.from, &edge.name)

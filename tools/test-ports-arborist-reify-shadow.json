@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 2187, "nested file: dep keeps extraneous fsChild in package-lock.json", "tests/nested_file.rs::keeps_extraneous_fs_child"]
+]

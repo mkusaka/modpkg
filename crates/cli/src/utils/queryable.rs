@@ -44,7 +44,24 @@ fn string_property(value: &str, key: &str) -> Option<Value> {
     Some(String::from_utf16_lossy(&[unit]).into())
 }
 
+fn validate(data: &Value) -> Result<(), String> {
+    if !data.is_object() && !data.is_array() {
+        return Err("ENOQUERYABLEOBJ: Queryable needs an object to query properties from.".into());
+    }
+    Ok(())
+}
+
+/// npm view unwraps singleton values in text mode. JSON and pkg get retain arrays.
+pub fn get<'a>(projection: &'a Value, field: &str) -> Option<&'a Value> {
+    let value = projection.get(field)?;
+    match value.as_array() {
+        Some(items) if items.len() <= 1 => items.first(),
+        _ => Some(value),
+    }
+}
+
 pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
+    validate(data)?;
     if fields.is_empty() {
         return Ok(data.clone());
     }
@@ -91,16 +108,20 @@ pub fn setter(
     value: Option<Value>,
     force: bool,
 ) -> Result<(), String> {
+    validate(data)?;
     let keys = parse_keys(key, true)?;
     if keys.is_empty() || keys.len() > 120 {
         return Err("EINVALIDSYNTAX: invalid property depth".into());
     }
-    let mut current = data;
-    let mut sparse_budget = 100_000usize;
-    for (position, k) in keys.iter().copied().enumerate() {
+    // Reject invalid paths before constructing any intermediate keys.
+    for &k in &keys {
         if matches!(k, "__proto__" | "prototype" | "constructor") {
             return Err(format!("EFORBIDDENKEY: Forbidden key: \"{k}\""));
         }
+    }
+    let mut current = data;
+    let mut sparse_budget = 100_000usize;
+    for (position, k) in keys.iter().copied().enumerate() {
         let last = position + 1 == keys.len();
         let index = k.parse::<usize>().ok();
         let array_key = index.is_some() || k.is_empty();

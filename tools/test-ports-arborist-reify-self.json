@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 2233, "project with bundled deps and a link dep on itself", "../cli/tests/reify_self.rs::bundled_root_with_self_link"]
+]

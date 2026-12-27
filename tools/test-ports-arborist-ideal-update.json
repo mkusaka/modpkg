@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 712, "flow outdated", "cli:tests/ideal_update.rs::flow_outdated"]
+]

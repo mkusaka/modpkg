@@ -53,7 +53,7 @@ options and workspace behavior. Use isolated registries for writes.
 - [ ] CLI-P2 — publish, unpublish, login, logout, whoami, token, access, owner, team, org, profile, dist-tag, deprecate, version, search, ping
 - [ ] CLI-P3 — remaining commands, aliases, abbreviations, options, diagnostics and output formats across the CLI
 
-The [Rust matrix on 6ead1a0](https://github.com/mkusaka/modpkg/actions/runs/52105787063)
+The [Rust matrix on 4b02338](https://github.com/mkusaka/modpkg/actions/runs/52124924350)
 passed on Linux, macOS and Windows after correcting directory link fixtures.
 The scoped pack fixture compares tar and gzip bytes, including a binary,
 README, nested file, long and Unicode names and numeric ordering. The Linux
@@ -62,10 +62,22 @@ of the 12 pinned npm workspaces packed separately. All 12 matched locally
 with Node 24.24 and npm 12.2.3 using offline mode and disabled scripts.
 This does not establish parity across Node versions or publish lifecycles.
 
+Registry exec under an explicit request checks the selected tag against
+the installed source. Before reusing an execution cache with lifecycle scripts disabled, mod
+compares each package to the integrity-verified archive and checks the
+installed layout under the execution lease. Changed files force a fresh
+install. Windows regenerates executable shims.
+
+Known update difference: on an unnamed workspace root, npm 12.2.3 can
+rewrite unselected dependency ranges with `update --save -w a` or
+`update --save --no-workspaces`. The current implementation preserves
+unselected manifests. The unfiltered workspace update tests do not
+establish parity for that case.
+
 ## Compatibility backlog
 
 Checked items have a repeatable test for the stated scope. They do not certify
-all npm inputs. At [c531bd6](https://github.com/mkusaka/modpkg/actions/runs/52121448057)
+all npm inputs. At [4b02338](https://github.com/mkusaka/modpkg/actions/runs/52124924317)
 all 261 clean comparisons passed on Linux. Of those, 256 had identical hidden
 locks and five production installations created no module tree on either side.
 The 87 projects contributed 1,279,575 entries for ci, 1,278,580 for install
@@ -285,8 +297,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,650 of 4,727, leaving 1,077 unmapped.
-34 dynamic sites have 941 reviewed cases tracked separately. The
+literal count is 3,817 of 4,727, leaving 910 unmapped.
+40 dynamic sites have 973 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

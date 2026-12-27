@@ -1,0 +1,11 @@
+[
+  ["cli", "test/lib/cli/exit-handler.js", 158, "handles unknown error with logs and debug file", "tests/exit_handler.rs::timing_errors"],
+  ["cli", "test/lib/cli/exit-handler.js", 539, "no logs dir", "tests/exit_handler.rs::failed_log_writes"],
+  ["cli", "test/lib/cli/exit-handler.js", 552, "timers fail to write", "tests/exit_handler.rs::failed_log_writes"],
+  ["cli", "test/lib/cli/exit-handler.js", 581, "log files fail to write", "tests/exit_handler.rs::failed_log_writes"],
+  ["cli", "test/lib/cli/exit-handler.js", 651, "timing with no error", "tests/exit_handler.rs::timing_success"],
+  ["cli", "test/lib/cli/exit-handler.js", 677, "timing message hidden by loglevel", "tests/exit_handler.rs::timing_success"],
+  ["cli", "test/lib/cli/exit-handler.js", 774, "call exitHandler with no error", "tests/exit_handler.rs::timing_success"],
+  ["cli", "test/lib/cli/exit-handler.js", 815, "shellout with a numeric error code", "tests/exit_handler.rs::shellout_codes"],
+  ["cli", "test/lib/cli/exit-handler.js", 847, "shellout with json", "tests/exit_handler.rs::shellout_codes"]
+]

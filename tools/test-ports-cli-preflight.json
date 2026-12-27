@@ -1,0 +1,19 @@
+[
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 50, "no-op when strictAllowScripts is not set", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 56, "no-op when dangerouslyAllowAllScripts overrides", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 66, "no-op when ignoreScripts overrides", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 77, "throws when unreviewed install scripts exist (idealTree path)", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 92, "passes when the only unreviewed node is inert (platform-incompatible optional dep)", "arborist:src/arborist/rebuild/preflight.rs::incompatible_optional_script_is_inert"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 161, "does not skip an extraneous target with an incoming link", "arborist:src/arborist/rebuild/preflight.rs::incoming_link_keeps_extraneous_target_in_review"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 175, "skipping an orphan does not skip a required unreviewed package", "arborist:src/arborist/rebuild/preflight.rs::disconnected_ideal_and_required"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 187, "does not skip actual-tree orphans even with an ideal tree", "arborist:src/arborist/rebuild/preflight.rs::actual_tree_keeps_orphans"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 198, "passes when all install-script nodes are explicitly approved", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 211, "passes when all install-script nodes are explicitly denied", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 224, "skips buildIdealTree when arb.idealTree already exists (npm ci path)", "arborist:src/arborist/rebuild/preflight.rs::install_resolves_once_and_ci_reuses_its_plan"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 242, "builds the ideal tree when arb.idealTree is empty (npm install path)", "arborist:src/arborist/rebuild/preflight.rs::install_resolves_once_and_ci_reuses_its_plan"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 259, "uses actualTree when idealTreeOpts is not provided (rebuild path)", "arborist:src/arborist/rebuild/preflight.rs::actual_tree_keeps_orphans"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 273, "error message includes script bodies", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 287, "error label falls back to node.name when package.version is missing", "arborist:src/arborist/rebuild/preflight.rs::missing_version_label"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 312, "project-scoped error suggests install-scripts approve / deny", "arborist:src/arborist/rebuild/preflight.rs::gates_and_explicit_decisions"],
+  ["cli", "test/lib/utils/strict-allow-scripts-preflight.js", 324, "global error points at --allow-scripts, not approve-scripts", "arborist:src/arborist/rebuild/preflight.rs::global_guidance"]
+]

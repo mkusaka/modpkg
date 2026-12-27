@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/reify.js", 3026, "should save many deps in multiple package.json when using save=true", "../cli/tests/reify_update.rs::save_every_member"],
+  ["arborist", "test/arborist/reify.js", 3048, "should not save many deps in multiple package.json when using save=false", "../cli/tests/reify_update.rs::update_lock_only"],
+  ["arborist", "test/arborist/reify.js", 3074, "should not save any with save=false and package-lock=false", "../cli/tests/reify_update.rs::disable_save_and_lock"],
+  ["arborist", "test/arborist/reify.js", 3100, "should update named dep across multiple package.json using save=true", "../cli/tests/reify_update.rs::shared_name"],
+  ["arborist", "test/arborist/reify.js", 3129, "should update single named dep across multiple package.json using save=true", "../cli/tests/reify_update.rs::member_only_name"],
+  ["arborist", "test/arborist/reify.js", 3158, "should preserve exact ranges", "../cli/tests/reify_update.rs::preserve_exact_ranges"],
+  ["arborist", "test/arborist/reify.js", 3171, "should preserve exact ranges, missing actual tree", "../cli/tests/reify_update.rs::preserve_exact_ranges_missing_actual"]
+]

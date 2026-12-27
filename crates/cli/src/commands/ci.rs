@@ -424,6 +424,10 @@ pub(super) fn reify_selected(
         .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     if command == "ci" {
+        if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+            let version = cfg.get("lockfile-version").and_then(|v| v.parse().ok());
+            arb = arb.with_legacy_warnings(version, warn_legacy_lock);
+        }
         arb = arb.with_clean_before_scripts();
     }
     if ideal.is_some() && cfg.get("allow-directory") == Some("none") {
@@ -567,6 +571,11 @@ pub(super) fn reify_selected(
         return Ok(corrected);
     }
     use crate::utils::reify_output;
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        for message in reify_output::workspace::workspace_script_warnings(Some(&tree), &arb.path) {
+            eprintln!("mod warn install-scripts {message}");
+        }
+    }
     let silent = cfg.get("loglevel") == Some("silent");
     let json = cfg.get("json") == Some("true");
     let show_diff = !json && !silent && (dry || cfg.get("long") == Some("true"));
@@ -856,6 +865,14 @@ fn remote_denied(cfg: &modpkg_config::Config, arb: &Arborist) -> bool {
         }
     }
     false
+}
+
+pub(super) fn warn_legacy_lock(heading: &str, message: &str, code: Option<&str>) {
+    let detail = code.map(|code| format!(" ({code})")).unwrap_or_default();
+    for line in message.split('\n') {
+        let space = if line.is_empty() { "" } else { " " };
+        eprintln!("mod warn {heading}{space}{line}{detail}");
+    }
 }
 
 pub(super) fn strict_peers(cfg: &modpkg_config::Config) -> bool {

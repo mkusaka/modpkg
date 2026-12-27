@@ -138,3 +138,159 @@ fn bad_json() {
         );
     }
 }
+
+fn cli(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("USERPROFILE", dir)
+        .env("npm_config_offline", "true")
+        .env("npm_config_cache", dir.join("cache"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+#[test]
+fn shellout_codes() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("package.json"), "{}").unwrap();
+    for json in [false, true] {
+        let mut args = vec!["exec", "--offline"];
+        if json {
+            args.push("--json");
+        }
+        args.extend(["--call", "exit 5"]);
+        let out = cli(d.path(), &args);
+        assert_eq!(out.status.code(), Some(5), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        if json {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+                json!({"error":{"code":5,"summary":"","detail":""}})
+            );
+        } else {
+            assert!(out.stdout.is_empty(), "{out:?}");
+        }
+    }
+    assert!(!d.path().join("cache/_logs").exists());
+}
+
+#[test]
+fn ordinary_outcomes() {
+    let mut h = ExitHandler::default();
+    let mut args = vec!["exec".into(), "--call".into(), "--timing".into()];
+    h.options(&args);
+    h.configure(&mut args, 3).unwrap();
+    assert_eq!(args[2], "--timing");
+    assert_eq!(h.finish(Ok(())), 0);
+    assert_eq!(h.finish(Err("foo bar".into())), 1);
+    assert_eq!(h.finish(Err("banana stand".into())), 1);
+    h.status = 404;
+    assert_eq!(h.finish(Ok(())), 404);
+}
+
+fn file(dir: &std::path::Path, suffix: &str) -> String {
+    let path = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().ends_with(suffix))
+        .unwrap();
+    std::fs::read_to_string(path).unwrap()
+}
+#[test]
+fn timing_success() {
+    for level in ["notice", "silly"] {
+        let d = tempfile::tempdir().unwrap();
+        let out = cli(
+            d.path(),
+            &[
+                "--timing",
+                "--logs-dir",
+                "logs",
+                "doctor",
+                "git",
+                "--offline",
+                "--loglevel",
+                level,
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            message.contains("Timing info written to:"),
+            level == "silly",
+            "{message}"
+        );
+        let v: Value = serde_json::from_str(&file(&d.path().join("logs"), "-timing.json")).unwrap();
+        assert_eq!(v["metadata"]["command"], json!(["doctor"]));
+        assert_eq!(v["metadata"]["version"], env!("CARGO_PKG_VERSION"));
+        assert!(v["metadata"]["logfiles"][0].is_string());
+        assert!(v["timers"]["npm:load"].is_number() && v["timers"]["npm"].is_number());
+        assert!(v["timers"]["command:doctor"].is_number());
+        assert_eq!(v["unfinishedTimers"], json!({}));
+    }
+}
+#[test]
+fn timing_errors() {
+    let d = tempfile::tempdir().unwrap();
+    let mut args = vec![
+        "ci".to_string(),
+        "--timing".into(),
+        "--logs-dir".into(),
+        d.path().display().to_string(),
+        "--loglevel=silly".into(),
+    ];
+    let mut h = ExitHandler::default();
+    h.options(&args);
+    let end = args.len();
+    h.configure(&mut args, end).unwrap();
+    assert_eq!(
+        h.finish(Err(
+            "ECODE: Unknown error at https://user:pass@registry.invalid/".into()
+        )),
+        1
+    );
+    let log = file(d.path(), "-debug-0.log").replace("\r\n", "\n");
+    assert!(log.contains("0 error code ECODE\n1 error Unknown error"));
+    assert!(log.contains("A complete log of this run can be found in:"));
+    assert!(!log.contains("user:pass"));
+    for (i, line) in log.lines().enumerate() {
+        assert!(line.starts_with(&format!("{i} ")));
+    }
+    let v: Value = serde_json::from_str(&file(d.path(), "-timing.json")).unwrap();
+    let unfinished = v["unfinishedTimers"]["command:ci"].as_array().unwrap();
+    assert_eq!(unfinished.len(), 2);
+    assert!(unfinished.iter().all(Value::is_number));
+}
+#[test]
+fn failed_log_writes() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("blocked"), "preserved").unwrap();
+    let out = cli(
+        d.path(),
+        &["ci", "--offline", "--logs-dir=blocked", "--timing"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        err.contains("ENOENT")
+            && err.contains("error writing to the directory")
+            && err.contains("timing could not write timing file"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.path().join("blocked")).unwrap(),
+        "preserved"
+    );
+    let out = cli(
+        d.path(),
+        &["ci", "--offline", "--logs-dir=disabled", "--logs-max=0"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!d.path().join("disabled").exists());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("Log files were not written due to the config logs-max=0"),
+        "{out:?}"
+    );
+}

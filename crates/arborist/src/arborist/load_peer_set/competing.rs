@@ -82,7 +82,7 @@ impl Tree {
         &mut self,
         loc: &mut String,
         peers: &mut VecDeque<String>,
-        pending: &mut VecDeque<String>,
+        pending: &mut super::super::deps_queue::DepsQueue,
     ) -> bool {
         if !loc.contains("/node_modules/")
             || !self.inventory.nodes[""].package["overrides"].is_null()

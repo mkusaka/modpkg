@@ -104,6 +104,7 @@ pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
         let env = super::script_env::script_env(&cfg, &root, "rebuild");
         modpkg_arborist::Arborist::new(&root)
             .with_allow_all_scripts(explicit)
+            .with_global_scripts()
             .with_script_policy(policy)
             .with_script_options(
                 env,

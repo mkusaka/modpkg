@@ -227,7 +227,7 @@ impl Tree {
         self.inert_with_flags(options, &self.calc_dep_flags(Flags::default()))
     }
 
-    fn inert_with_flags(
+    pub(super) fn inert_with_flags(
         &self,
         options: ReifyOptions,
         flags: &indexmap::IndexMap<&str, Flags>,
@@ -300,7 +300,10 @@ impl Tree {
             let force = options.dependency_engines.is_some_and(|p| p.force) && !optional;
             if let Err(err) = check_platform(&node.package, force, environment) {
                 if !optional {
-                    return Err(Error::new(err.code, format!("{}: {location}", err.message)));
+                    return Err(Error::new(
+                        err.code,
+                        err.platform_message(&node.pkgid(), environment),
+                    ));
                 }
                 inert.extend(self.optional_set(location, &inert).unwrap());
             }
@@ -754,7 +757,7 @@ impl Arborist {
             {
                 return Err(Error::new("EINVALIDGIT", location));
             }
-            if flags[location].extraneous {
+            if flags[location].extraneous && !tree.shadowed_local(location, None) {
                 return Err(Error::new(
                     "EUSAGE",
                     format!("Extraneous lock entry: {location}"),
@@ -920,7 +923,7 @@ impl Arborist {
                 self.hydrate_linked_bundles(&mut tree, options, |node, path| {
                     extract(node, path, false)
                 })?;
-                tree.inflate_legacy(&[], &mut fetch);
+                tree.inflate_legacy(&[], &mut fetch, self.legacy_warnings);
                 tree
             }
         };
@@ -950,6 +953,7 @@ impl Arborist {
 
     pub fn validate_ideal(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
         let lock = Shrinkwrap {
+            ancient: false,
             header: Default::default(),
             extra: Default::default(),
             version: 3,
@@ -1464,6 +1468,7 @@ impl Arborist {
             let selected = active.intersection(&declared).cloned().collect();
             workspace::preserve_unmanaged(&self.path, &stage.0, &selected, incremental)?;
         }
+        let mut failed_scripts = IndexSet::new();
         // Linked lifecycle scripts run against the proposed root and workspace
         // directories. On failure, restore every previous directory together.
         if !workspaces.is_empty() {
@@ -1482,16 +1487,29 @@ impl Arborist {
             let mut unreviewed = Vec::new();
             workspace::publish(&self.path, &stage.0, &active, || {
                 unreviewed = tree
-                    .build_queues(self, staged, options, &project["allowScripts"])?
+                    .build_install_queues(
+                        self,
+                        staged,
+                        options,
+                        &project["allowScripts"],
+                        Some((&mut failed_scripts, &mut hidden)),
+                    )?
                     .unreviewed_scripts;
                 let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
                 Tree::write_hidden(&hidden, &self.path.join("node_modules"), &reference)?;
                 finish()
             })?;
+            tree.drop_failed_scripts(failed_scripts);
             tree.unreviewed_scripts = unreviewed;
             return Ok((tree, false));
         }
-        let report = tree.build_queues(self, staged, options, &project["allowScripts"])?;
+        let report = tree.build_install_queues(
+            self,
+            staged,
+            options,
+            &project["allowScripts"],
+            Some((&mut failed_scripts, &mut hidden)),
+        )?;
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 if ancestor_link(location, target) {
@@ -1531,6 +1549,7 @@ impl Arborist {
             Tree::write_hidden(&hidden, &modules, &reference)?;
         }
         workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
+        tree.drop_failed_scripts(failed_scripts);
         tree.unreviewed_scripts = report.unreviewed_scripts;
         Ok((tree, false))
     }
@@ -1547,5 +1566,16 @@ impl Arborist {
             self.root_script(tree, event, options)?;
         }
         Ok(())
+    }
+}
+
+impl Tree {
+    fn drop_failed_scripts(&mut self, failed: IndexSet<String>) {
+        if !failed.is_empty() {
+            for location in failed {
+                self.inventory.delete(&location);
+            }
+            self.resolve_edges();
+        }
     }
 }

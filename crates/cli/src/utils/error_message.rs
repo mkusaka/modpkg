@@ -48,11 +48,62 @@ pub fn redact(input: &str) -> Cow<'_, str> {
 
 pub fn describe(message: &str) -> (&str, String) {
     let (code, summary) = message.split_once(": ").unwrap_or(("", message));
+    if code == "EOTP" || (code == "E401" && summary.contains("one-time pass")) {
+        return (
+            "This operation requires a one-time password from your authenticator.",
+            "You can provide a one-time password by passing --otp=<code> to the command you ran.\nIf you already provided a one-time password then it is likely that you either typoed it, or it timed out. Please try again.".into()
+        );
+    }
     match code {
+        "EBADPLATFORM" => summary.split_once('\n').map_or((summary, String::new()),|(top,detail)|(top,detail.to_owned())),
+        "E404" => not_found(summary),
+        "E401" | "ENOAUDIT" => (summary, String::new()),
+        "ENEEDAUTH" => (summary, "You need to authorize this machine using `mod login`".into()),
+        "EPUBLISHCONFLICT" => ("Cannot publish over existing version.", "Update the 'version' field in package.json and try again.\n\nTo automatically increment version numbers, see:\n  mod help version".into()),
+        "ENOGIT" => (summary, "\nFailed using git.\nPlease check if you have git installed and in your PATH.".into()),
+        "ETARGET" => (summary,"In most cases you or one of your dependencies are requesting a package version that doesn't exist.".into()),
+        "E403" => (summary, "In most cases, you or one of your dependencies are requesting a package version that is forbidden by your security policy, or on a server you do not have access to.".into()),
+        "ECONNRESET" | "ENOTFOUND" | "ETIMEDOUT" | "ERR_SOCKET_TIMEOUT" | "EAI_FAIL" => (summary,"This is a problem related to network connectivity.\nIn most cases you are behind a proxy or have bad network settings.\n\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'mod help config'".into()),
+        "ECONNREFUSED" => (summary, "\nIf you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'mod help config'".into()),
+        "EROFS" => (summary,"Often virtualized file systems, or other file systems that don't support symlinks, give this error.".into()),
+        "ENOSPC" => (summary,"There appears to be insufficient space on your system to finish.\nClear up some disk space and try again.".into()),
         "ENOLOCK"=>("This command requires an existing lockfile.",format!("Try creating one first with: mod i --package-lock-only\nOriginal error: {summary}")),
         "ENOENT"=>(summary,"This is related to mod not being able to find a file.\n".into()),
         "EJSONPARSE" if summary.starts_with("Merge conflict detected in your package.json.")=>("",summary.into()),
         "EJSONPARSE"=>(summary,"Failed to parse JSON data.\nNote: package.json must be actual JSON, not just JavaScript.".into()),
         _=>(message,String::new())
     }
+}
+
+fn not_found(text: &str) -> (&str, String) {
+    // Commands such as view carry the package id separately from the
+    // registry failure, using the format "E404: <id>: <summary>".
+    let (id, summary) = text.split_once(": ").unwrap_or(("", text));
+    let summary = match summary.strip_prefix("404") {
+        Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start(),
+        _ => summary,
+    };
+    if matches!(id, "" | "-") {
+        return (summary, String::new());
+    }
+    let name = id
+        .char_indices()
+        .skip(1)
+        .find_map(|(i, c)| (c == '@').then_some(&id[..i]))
+        .unwrap_or(id);
+    let mut detail = format!(
+        "\nThe requested resource '{}' could not be found or you do not have permission to access it.",
+        redact(id)
+    );
+    let result = modpkg_validate_npm_package_name::validate(name);
+    if !result.valid_for_new_packages {
+        detail.push_str("\nThis package name is not valid, because");
+        for (index, item) in result.errors.into_iter().chain(result.warnings).enumerate() {
+            detail.push_str(&format!("\n {}. {item}", index + 1));
+        }
+    }
+    detail.push_str(
+        "\n\nNote that you can also install from a\ntarball, folder, http url, or git url.",
+    );
+    (summary, detail)
 }

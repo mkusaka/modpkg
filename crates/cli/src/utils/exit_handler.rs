@@ -1,5 +1,7 @@
 //! Terminal error reporting following npm/cli lib/cli/exit-handler.js.
 use super::error_message;
+#[path = "exit_handler/diagnostics.rs"]
+mod diagnostics;
 use serde_json::{Value, json};
 
 pub fn merge_error(
@@ -39,13 +41,41 @@ pub struct ExitHandler {
     pub json: bool,
     pub silent: bool,
     pub written: bool,
+    diagnostics: diagnostics::Diagnostics,
+    pub status: i32,
+    shellout: bool,
 }
 
 impl ExitHandler {
+    pub fn configure(&mut self, args: &mut Vec<String>, end: usize) -> Result<(), String> {
+        self.shellout = args
+            .first()
+            .is_some_and(|s| matches!(s.as_str(), "exec" | "x" | "explore"));
+        self.diagnostics.configure(args, end)
+    }
+    pub fn finish(&self, result: Result<(), String>) -> i32 {
+        let error = result.err();
+        let code = if let Some(message) = &error {
+            self.report(message);
+            1
+        } else {
+            if self.shellout && self.status != 0 && self.json && !self.written {
+                let report = json!({"error":{"code":self.status,"summary":"","detail":""}});
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            }
+            self.status
+        };
+        self.diagnostics.finish(code, error.as_deref(), self.silent);
+        code
+    }
     pub fn options(&mut self, args: &[String]) {
         let mut iter = args.iter().map(String::as_str).take_while(|a| *a != "--");
         while let Some(arg) = iter.next() {
             match arg {
+                "--call" | "-c" | "--workspace" | "-w" | "--package" | "--prefix"
+                | "--registry" | "--script-shell" | "--cache" | "--logs-dir" | "--logs-max" => {
+                    iter.next();
+                }
                 "--json" | "--json=true" => self.json = true,
                 "--json=false" | "--no-json" => self.json = false,
                 "--silent" | "-s" => self.silent = true,

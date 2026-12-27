@@ -83,7 +83,7 @@ fs.writeFileSync('npm-exec-test-success',JSON.stringify([ran,...process.argv.sli
         json!({"name":name,"dist-tags":{"latest":"1.0.0","next":"1.0.0"},"versions":{"1.0.0":pkg}});
     cache(
         root,
-        &format!("https://registry.invalid/{name}"),
+        &format!("https://registry.invalid/{}", name.replace('/', "%2f")),
         packument.to_string().as_bytes(),
     );
     tmp
@@ -389,4 +389,141 @@ fn recursive_exec_never_waits_for_parent_lease() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("ELOCKED"));
     assert!(!root.join("npm-exec-test-success").exists());
     assert!(!root.join("cache/_npx").exists());
+}
+
+#[test]
+fn linked_workspace_dependency_bin_runs_in_selected_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for (dir, pkg) in [
+        (
+            "",
+            json!({"name":"@npmcli/npx-workspace-root-test","workspaces":["workspace-a","tool"]}),
+        ),
+        (
+            "workspace-a",
+            json!({"name":"workspace-a","dependencies":{"tool":"*"}}),
+        ),
+        (
+            "tool",
+            json!({"name":"tool","version":"1.0.0","bin":{"npx-test":"index.js"}}),
+        ),
+    ] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("package.json"), pkg.to_string()).unwrap();
+    }
+    fs::write(
+        root.join("tool/index.js"),
+        "#!/usr/bin/env node\nrequire('fs').writeFileSync('npm-exec-test-success', '')\n",
+    )
+    .unwrap();
+    run(root, &["install", "--install-strategy=linked"], true);
+    run(
+        root,
+        &["exec", "--workspace=workspace-a", "--", "npx-test"],
+        true,
+    );
+    assert!(root.join("workspace-a/npm-exec-test-success").is_file());
+    assert!(!root.join("npm-exec-test-success").exists());
+}
+
+#[test]
+fn isolated_cache_saves_and_reuses_scoped_package() {
+    let t = fixture("@npmcli/create-index");
+    let root = t.path();
+    let project = fs::read(root.join("package.json")).unwrap();
+    let install = root.join("cache/_npx/e7ce50d8d2d8ec11");
+    let executable = install.join("node_modules/@npmcli/create-index/index.js");
+    #[cfg(unix)]
+    let mut original = None;
+    let output = root.join("npm-exec-test-success");
+    for flag in ["--no-save", "--package-lock-only"] {
+        assert!(!output.exists());
+        run(root, &["exec", "--yes", flag, "@npmcli/create-index"], true);
+        assert_eq!(fs::read_to_string(&output).unwrap(), "[false]");
+        fs::remove_file(&output).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(install.join("package.json")).unwrap()).unwrap();
+        assert_eq!(saved["_npx"]["packages"], json!(["@npmcli/create-index"]));
+        assert_eq!(fs::read(root.join("package.json")).unwrap(), project);
+        assert!(!root.join("node_modules").exists());
+        assert!(executable.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let file = fs::File::open(&executable).unwrap();
+            if let Some(first) = original.replace(file) {
+                assert_eq!(
+                    first.metadata().unwrap().ino(),
+                    fs::metadata(&executable).unwrap().ino()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn local_latest_requires_matching_registry_source() {
+    let t = fixture("@npmcli/create-index");
+    let root = t.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"host","dependencies":{"@npmcli/create-index":"1.0.0"}}"#,
+    )
+    .unwrap();
+    run(
+        root,
+        &["install", "--offline", "--ignore-scripts", "--no-audit"],
+        true,
+    );
+    let installed = root.join("node_modules/@npmcli/create-index/index.js");
+    fs::write(&installed,"#!/usr/bin/env node\nrequire('fs').writeFileSync('local-result',JSON.stringify(process.argv.slice(2)))\n").unwrap();
+    let args = [
+        "exec",
+        "--offline",
+        "--no-install",
+        "--package=@npmcli/create-index@latest",
+        "--call",
+        "npx-test resfile",
+    ];
+    run(root, &args, true);
+    let result = root.join("local-result");
+    assert_eq!(fs::read_to_string(&result).unwrap(), r#"["resfile"]"#);
+    fs::remove_file(&result).unwrap();
+    let hidden = root.join("node_modules/.package-lock.json");
+    let mut lock: serde_json::Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+    lock["packages"]["node_modules/@npmcli/create-index"]["resolved"] =
+        json!("https://registry.invalid/different.tgz");
+    fs::write(hidden, lock.to_string()).unwrap();
+    let out = run(root, &args, false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("npx canceled"),
+        "{out:?}"
+    );
+    assert!(!result.exists());
+    assert!(!root.join("cache/_npx").exists());
+}
+
+#[test]
+fn registry_exec_defaults_to_invocation_directory() {
+    let t = fixture("@npmcli/create-index");
+    let root = t.path();
+    let work = root.join("work");
+    fs::create_dir(&work).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&work)
+        .args(["exec", "--yes", "@npmcli/create-index"])
+        .env("npm_config_offline", "true")
+        .env("npm_config_registry", "https://registry.invalid/")
+        .env("npm_config_cache", root.join("cache"))
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(work.join("npm-exec-test-success")).unwrap(),
+        "[false]"
+    );
+    assert!(!root.join("npm-exec-test-success").exists());
 }

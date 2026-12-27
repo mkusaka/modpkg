@@ -1,50 +1,10 @@
 //! Staged package subcommands from npm/cli lib/commands/stage.
 use modpkg_npm_registry_fetch::get_with_config;
 use serde_json::{Value, json};
-use std::{io::Write, path::Path};
-
-fn print_item(item: &Value) {
-    let mut rest = item.clone();
-    let Some(fields) = rest.as_object_mut() else {
-        return;
-    };
-    let kind = fields.shift_remove("actorType");
-    for (key, label) in [
-        ("id", "id"),
-        ("packageName", "package name"),
-        ("version", "version"),
-        ("status", "status"),
-        ("tag", "tag"),
-        ("createdAt", "date staged"),
-        ("actor", "staged by"),
-        ("shasum", "shasum"),
-    ] {
-        if let Some(v) = fields.shift_remove(key).filter(|v| !v.is_null()) {
-            let mut val = v
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| v.to_string());
-            if key == "actor"
-                && let Some(t) = kind.as_ref().and_then(Value::as_str)
-            {
-                val.push_str(&format!(" ({t})"));
-            }
-            println!("{label}: {}", val.replace(char::is_control, ""));
-        }
-    }
-    for (k, v) in fields {
-        if !v.is_null() {
-            println!(
-                "{}: {}",
-                k.replace(char::is_control, ""),
-                v.as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| v.to_string())
-                    .replace(char::is_control, "")
-            )
-        }
-    }
-}
+use std::{
+    io::{IsTerminal, Write},
+    path::Path,
+};
 
 pub(super) fn validate_uuid(id: &str) -> Result<(), String> {
     if id.len() != 36
@@ -80,6 +40,17 @@ pub fn stage(args: &[String], json: bool) -> Result<(), String> {
         }
         crate::base_cmd::flags::positionals(&args[1..], Some(1), &mut cfg.diagnostics())?;
     }
+    let color = match cfg.get("color") {
+        Some("always") => true,
+        Some("true") => std::io::stdout().is_terminal(),
+        _ => false,
+    };
+    let print_item = |item: &Value| {
+        let output = crate::utils::key_values::stage_item(item, json, color);
+        if !output.is_empty() {
+            println!("{output}");
+        }
+    };
     let registry = cfg.get("registry").ok_or("Invalid registry")?;
     let get = |u: &url::Url| get_with_config(u.as_str(), &cfg).map_err(|e| e.to_string());
     let read = |u: &url::Url| -> Result<Value, String> {
@@ -174,11 +145,7 @@ pub fn stage(args: &[String], json: bool) -> Result<(), String> {
             validate_uuid(id)?;
             if cmd == "view" {
                 let item = read(&super::ping::endpoint(registry, &format!("-/stage/{id}"))?)?;
-                if json {
-                    println!("{item:#}")
-                } else {
-                    print_item(&item)
-                }
+                print_item(&item)
             } else {
                 let data = get(&super::ping::endpoint(
                     registry,

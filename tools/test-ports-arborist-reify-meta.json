@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 1696, "do not excessively duplicate bundled metadeps", "../cli/tests/reify_metadeps.rs::bundled_cycle_not_duplicated"],
+  ["arborist", "test/arborist/reify.js", 1707, "do not reify root when root matches duplicated metadep", "../cli/tests/reify_metadeps.rs::root_matches_duplicated_metadep"]
+]

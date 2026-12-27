@@ -3,6 +3,8 @@
 mod approve_scripts;
 #[path = "deny_scripts.rs"]
 mod deny_scripts;
+#[cfg(test)]
+mod prune_tests;
 mod writer;
 
 use modpkg_arborist::{Arborist, install_scripts::InstallScripts};
@@ -35,7 +37,13 @@ fn project() -> Result<PathBuf, String> {
 
 fn prune(policy: &mut Value, nodes: &[InstallScripts]) -> Vec<Value> {
     let mut removed = Vec::new();
-    policy.as_object_mut().unwrap().retain(|key, value| {
+    if policy.is_null() {
+        *policy = json!({});
+    }
+    let Some(entries) = policy.as_object_mut() else {
+        return removed;
+    };
+    entries.retain(|key, value| {
         let Ok(spec) = npa(key, Path::new(".")) else {
             return true;
         };

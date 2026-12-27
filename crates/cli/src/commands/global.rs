@@ -112,6 +112,7 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
     fs::write(dir.join("package.json"), root.to_string()).map_err(io_error)?;
     use crate::utils::resolve_allow_scripts::{Mode, policy};
     let arb = Arborist::new(dir)
+        .with_global_scripts()
         .with_script_policy(policy(cfg, dir, Mode::Global)?)
         .with_install_strategy(InstallStrategy::Shallow)
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));

@@ -1,0 +1,11 @@
+[
+  ["cli", "test/lib/utils/log-file.js", 116, "max files per process", "tests/log_file.rs::rotation"],
+  ["cli", "test/lib/utils/log-file.js", 137, "stream error", "tests/log_file.rs::stream_failure"],
+  ["cli", "test/lib/utils/log-file.js", 165, "initial stream error", "tests/log_file.rs::stream_failure"],
+  ["cli", "test/lib/utils/log-file.js", 198, "cleans logs", "tests/log_file.rs::retention"],
+  ["cli", "test/lib/utils/log-file.js", 209, "cleans logs even when find folder inside logs folder", "tests/log_file.rs::retention"],
+  ["cli", "test/lib/utils/log-file.js", 225, "doesnt clean current log by default", "tests/log_file.rs::cleanup_errors"],
+  ["cli", "test/lib/utils/log-file.js", 238, "negative logs max", "tests/log_file.rs::retention"],
+  ["cli", "test/lib/utils/log-file.js", 251, "doesnt need to clean", "tests/log_file.rs::retention"],
+  ["cli", "test/lib/utils/log-file.js", 275, "rimraf error", "tests/log_file.rs::cleanup_errors"]
+]

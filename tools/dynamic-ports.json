@@ -538,5 +538,187 @@
         "rust": "tests/reify_fixtures.rs::omit_optional_nested_flags"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 2157,
+    "expression": "`${strategy} strategy, package.json kept stale`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "hoisted strategy, package.json kept stale",
+        "rust": "../cli/tests/reify_edits.rs::removed_hoisted_stale"
+      },
+      {
+        "name": "linked strategy, package.json kept stale",
+        "rust": "../cli/tests/reify_edits.rs::removed_linked_stale"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 2167,
+    "expression": "`${strategy} strategy, package.json updated`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "hoisted strategy, package.json updated",
+        "rust": "../cli/tests/reify_edits.rs::removed_hoisted_updated"
+      },
+      {
+        "name": "linked strategy, package.json updated",
+        "rust": "../cli/tests/reify_edits.rs::removed_linked_updated"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 627,
+    "expression": "`${c} save=false`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "optional-dep-tgz-missing save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_tgz_missing"
+      },
+      {
+        "name": "optional-dep-preinstall-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_preinstall_fail"
+      },
+      {
+        "name": "optional-dep-install-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_install_fail"
+      },
+      {
+        "name": "optional-dep-postinstall-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_postinstall_fail"
+      },
+      {
+        "name": "optional-dep-allinstall-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_allinstall_fail"
+      },
+      {
+        "name": "optional-metadep-tgz-missing save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_tgz_missing"
+      },
+      {
+        "name": "optional-metadep-preinstall-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_preinstall_fail"
+      },
+      {
+        "name": "optional-metadep-install-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_install_fail"
+      },
+      {
+        "name": "optional-metadep-postinstall-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_postinstall_fail"
+      },
+      {
+        "name": "optional-metadep-allinstall-fail save=false",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_allinstall_fail"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 633,
+    "expression": "`${c} save=true`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "optional-dep-tgz-missing save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_tgz_missing_save"
+      },
+      {
+        "name": "optional-dep-preinstall-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_preinstall_fail_save"
+      },
+      {
+        "name": "optional-dep-install-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_install_fail_save"
+      },
+      {
+        "name": "optional-dep-postinstall-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_postinstall_fail_save"
+      },
+      {
+        "name": "optional-dep-allinstall-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_dep_allinstall_fail_save"
+      },
+      {
+        "name": "optional-metadep-tgz-missing save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_tgz_missing_save"
+      },
+      {
+        "name": "optional-metadep-preinstall-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_preinstall_fail_save"
+      },
+      {
+        "name": "optional-metadep-install-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_install_fail_save"
+      },
+      {
+        "name": "optional-metadep-postinstall-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_postinstall_fail_save"
+      },
+      {
+        "name": "optional-metadep-allinstall-fail save=true",
+        "rust": "../cli/tests/reify_failures.rs::optional_metadep_allinstall_fail_save"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 750,
+    "expression": "c",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "prod-dep-preinstall-fail",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_preinstall_fail"
+      },
+      {
+        "name": "prod-dep-install-fail",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_install_fail"
+      },
+      {
+        "name": "prod-dep-postinstall-fail",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_postinstall_fail"
+      },
+      {
+        "name": "prod-dep-allinstall-fail",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_allinstall_fail"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 754,
+    "expression": "`${c} --ignore-scripts`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "prod-dep-preinstall-fail --ignore-scripts",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_preinstall_fail_ignore"
+      },
+      {
+        "name": "prod-dep-install-fail --ignore-scripts",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_install_fail_ignore"
+      },
+      {
+        "name": "prod-dep-postinstall-fail --ignore-scripts",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_postinstall_fail_ignore"
+      },
+      {
+        "name": "prod-dep-allinstall-fail --ignore-scripts",
+        "rust": "../cli/tests/reify_failures.rs::prod_dep_allinstall_fail_ignore"
+      }
+    ]
   }
 ]

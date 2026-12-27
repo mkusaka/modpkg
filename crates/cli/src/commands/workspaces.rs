@@ -170,7 +170,16 @@ pub(super) fn select_at(
                 .build()
                 .ok()
                 .map(|g| g.compile_matcher());
-            let target = cwd.join(filter);
+            // node:path.resolve collapses parent segments before matching.
+            // Avoid canonicalization since selection uses the declared paths.
+            let mut target = PathBuf::new();
+            for part in cwd.join(filter).components() {
+                if part == std::path::Component::ParentDir {
+                    target.pop();
+                } else {
+                    target.push(part);
+                }
+            }
             for (name, path) in &members {
                 let relative = path.strip_prefix(&root).unwrap_or(path);
                 if name == filter
@@ -380,3 +389,6 @@ mod arborist_cmd {
         }
     }
 }
+
+#[cfg(test)]
+mod upstream;

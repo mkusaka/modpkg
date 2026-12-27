@@ -65,7 +65,12 @@ impl Arborist {
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
         // npm uses the project folder name only in the outer lock header.
-        if root_node.name.is_empty() && lock.is_none_or(|tree| tree.original.is_none()) {
+        // A caller replaying an in-memory lock without a local project
+        // should not acquire the process working directory as its name.
+        if root_node.name.is_empty()
+            && (lock.is_none_or(|tree| tree.original.is_none())
+                || self.path.join("package.json").is_file())
+        {
             if let Ok(path) = self.path.canonicalize() {
                 root_node.name = path
                     .file_name()
@@ -161,7 +166,7 @@ impl Arborist {
         tree.resolve_edges();
         tree.apply_overrides()?;
         tree.prune_for_install(true);
-        tree.inflate_legacy(update_names, &mut fetch);
+        tree.inflate_legacy(update_names, &mut fetch, self.legacy_warnings);
 
         let mut mutated = !update_names.is_empty();
         // A stale nested dependency can shadow a valid hoisted copy. Remove
@@ -202,7 +207,8 @@ impl Arborist {
         }
         let mut peers = super::load_peer_set::PeerSet::default();
         let mut requests = crate::place_dep::Requests::default();
-        let mut pending = VecDeque::from([String::new()]);
+        let mut pending = super::deps_queue::DepsQueue::default();
+        pending.push(String::new());
         // Place each new peer group before processing unrelated branches.
         // Otherwise two competing consumers can both be hoisted while their
         // incompatible providers are still waiting on the ordinary queue.
@@ -214,7 +220,7 @@ impl Arborist {
         while let Some((from, peer_only)) = peer_queue
             .pop_front()
             .map(|loc| (loc, true))
-            .or_else(|| pending.pop_front().map(|loc| (loc, false)))
+            .or_else(|| pending.pop().map(|loc| (loc, false)))
         {
             let Some(source) = tree.inventory.get(&from) else {
                 continue;
@@ -283,6 +289,7 @@ impl Arborist {
                 let explicit = !directory
                     && update_names.contains(&name)
                     && (selected
+                        || self.named_update && !edge.peer()
                         || (peer_only
                             && self.overlays.is_empty()
                             && edge.kind == crate::EdgeType::PeerOptional
@@ -291,7 +298,7 @@ impl Arborist {
                 if !explicit && (edge.to.is_some() || edge.peer()) && tree.edge_installable(&edge) {
                     if let Some(to) = edge.to {
                         let next = tree.inventory.nodes[&to].target.clone().unwrap_or(to);
-                        pending.push_back(next);
+                        pending.push(next);
                     }
                     continue;
                 }
@@ -415,7 +422,9 @@ impl Arborist {
                     &edge,
                     &dep,
                     crate::CanPlaceDep {
-                        explicit_request: explicit,
+                        // A named update still fetches a newer candidate, but
+                        // keeps the old one if another consumer needs its range.
+                        explicit_request: explicit && !self.named_update,
                         force_peer_deps: self.force_peer_deps,
                         prefer_dedupe: self.prefer_dedupe,
                     },
@@ -474,10 +483,10 @@ impl Arborist {
                         ))
                         && visited.remove(&(consumer.clone(), dependent.version.clone(), false))
                     {
-                        pending.push_back(consumer.clone());
+                        pending.push(consumer.clone());
                     }
                 }
-                pending.push_back(placed);
+                pending.push(placed);
             }
             // Providers kept alive only by a removed request must not force
             // the updated package's new peer group below the root.
@@ -676,7 +685,7 @@ impl Tree {
         let stale: Vec<_> = self
             .flags_for_install(Flags::default(), keep_optional_peers)
             .into_iter()
-            .filter(|(_, flags)| flags.extraneous)
+            .filter(|(loc, flags)| flags.extraneous && !self.shadowed_local(loc, None))
             .map(|(loc, _)| loc.to_owned())
             .collect();
         if !stale.is_empty() {

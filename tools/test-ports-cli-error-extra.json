@@ -1,0 +1,14 @@
+[
+  ["cli", "test/lib/utils/error-message.js", 255, "401, no auth headers", "tests/error_message.rs::authentication"],
+  ["cli", "test/lib/utils/error-message.js", 262, "401, no message", "tests/error_message.rs::authentication"],
+  ["cli", "test/lib/utils/error-message.js", 269, "one-time pass challenge code", "tests/error_message.rs::authentication"],
+  ["cli", "test/lib/utils/error-message.js", 276, "one-time pass challenge message", "tests/error_message.rs::authentication"],
+  ["cli", "test/lib/utils/error-message.js", 321, "no package id", "tests/error_message.rs::missing_package"],
+  ["cli", "test/lib/utils/error-message.js", 326, "you should publish it", "tests/error_message.rs::missing_package"],
+  ["cli", "test/lib/utils/error-message.js", 334, "name with warning", "tests/error_message.rs::missing_package"],
+  ["cli", "test/lib/utils/error-message.js", 342, "name with error", "tests/error_message.rs::missing_package"],
+  ["cli", "test/lib/utils/error-message.js", 350, "cleans sensitive info from package id", "tests/error_message.rs::missing_package"],
+  ["cli", "test/lib/utils/error-message.js", 363, "string os/arch", "tests/error_message.rs::bad_platform"],
+  ["cli", "test/lib/utils/error-message.js", 379, "array os/arch", "tests/error_message.rs::bad_platform"],
+  ["cli", "test/lib/utils/error-message.js", 395, "omits keys with no required value", "tests/error_message.rs::bad_platform"]
+]

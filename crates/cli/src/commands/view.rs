@@ -382,7 +382,7 @@ fn render(
             continue;
         }
         if let Some(obj) = row.as_object() {
-            for (k, val) in obj {
+            for k in obj.keys() {
                 let version = if rows.len() > 1 {
                     format!("{name}@{v} ")
                 } else {
@@ -393,10 +393,9 @@ fn render(
                 } else {
                     String::new()
                 };
-                let val = val
-                    .as_array()
-                    .filter(|a| a.len() == 1)
-                    .map_or(val, |a| &a[0]);
+                let Some(val) = queryable::get(row, k) else {
+                    continue;
+                };
                 let value = if let Some(s) = val.as_str()
                     && version.is_empty()
                     && field.is_empty()

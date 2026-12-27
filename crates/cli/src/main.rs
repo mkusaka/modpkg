@@ -59,6 +59,7 @@ mod utils {
     pub mod cmd_list;
     pub mod error_message;
     pub mod exit_handler;
+    pub mod key_values;
     pub mod open_url;
     pub mod queryable;
     pub mod reify_output;
@@ -69,18 +70,19 @@ mod utils {
 fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let normalized = utils::cmd_list::normalize(&mut args);
-    let options = match args.split_first() {
+    let end = match args.split_first() {
         Some((cmd, tail)) if matches!(cmd.as_str(), "exec" | "x") => {
-            &tail[..utils::cmd_list::exec_options_end(tail)]
+            1 + utils::cmd_list::exec_options_end(tail)
         }
-        _ => args.as_slice(),
+        _ => args.iter().position(|s| s == "--").unwrap_or(args.len()),
     };
-    exit.options(options);
+    exit.options(&args[..end]);
     // Doctor chooses its own one-line failure guidance for silent checks.
     if args.first().is_some_and(|command| command == "doctor") {
         exit.silent = false;
     }
     normalized?;
+    exit.configure(&mut args, end)?;
     match args.as_slice() {
         [] => return commands::help::help(&[]),
         [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
@@ -117,9 +119,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
                 tail,
                 !matches!(cmd.as_str(), "it" | "install-test"),
             )?;
-            if code != 0 {
-                std::process::exit(code)
-            }
+            exit.status = code;
             return Ok(());
         }
         if cmd == "completion" {
@@ -130,9 +130,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         }
         if cmd == "explore" {
             let code = commands::explore::explore(tail)?;
-            if code != 0 {
-                std::process::exit(code)
-            }
+            exit.status = code;
             return Ok(());
         }
         if cmd == "init" {
@@ -140,9 +138,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         }
         if matches!(cmd.as_str(), "exec" | "x") {
             let code = commands::exec::exec(tail)?;
-            if code != 0 {
-                std::process::exit(code)
-            }
+            exit.status = code;
             return Ok(());
         }
         let run_args = match cmd.as_str() {
@@ -152,9 +148,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         };
         if let Some(run_args) = run_args {
             let code = commands::run_script::run(run_args, cmd)?;
-            if code != 0 {
-                std::process::exit(code)
-            }
+            exit.status = code;
             return Ok(());
         }
     }
@@ -208,9 +202,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         }
         [a, rest @ ..] if a == "audit" => {
             let code = commands::audit::audit(rest, json)?;
-            if code != 0 {
-                std::process::exit(code)
-            }
+            exit.status = code;
         }
         [a, rest @ ..] if matches!(a.as_str(), "pack") => commands::pack::pack(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "search") => commands::search::search(rest, json)?,
@@ -221,9 +213,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
         [a, rest @ ..] if a == "query" => {
             let code = commands::query::query(rest, json)?;
-            if code != 0 {
-                std::process::exit(code)
-            }
+            exit.status = code;
         }
         [a, rest @ ..] if matches!(a.as_str(), "prefix" | "root") => {
             commands::prefix::display(rest, a == "root")?
@@ -255,8 +245,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
 
 fn main() {
     let mut exit = utils::exit_handler::ExitHandler::default();
-    if let Err(err) = run(&mut exit) {
-        exit.report(&err);
-        std::process::exit(1)
+    let result = run(&mut exit);
+    let code = exit.finish(result);
+    if code != 0 {
+        std::process::exit(code);
     }
 }

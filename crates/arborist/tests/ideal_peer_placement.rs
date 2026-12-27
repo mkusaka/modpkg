@@ -224,3 +224,92 @@ fn force_does_not_allow_a_conflicting_source() {
         .unwrap_err();
     assert_eq!(error.code, "ERESOLVE");
 }
+
+// npm/cli #2000, "allow updating when peer outside of explicit update set".
+// Only single-a and single-b are requested. Their provider a and its four
+// peers must stay at the versions that were already pinned in the v2 lock.
+fn update_two_consumers(major: &str, force: bool) -> Result<modpkg_arborist::Tree, Error> {
+    let dir = tempfile::tempdir().unwrap();
+    let a = name("a");
+    let first = name("single-a");
+    let second = name("single-b");
+    let mut root = json!({"name":"x","version":"1.0.0","dependencies":{
+        (&a):major,(&first):"^1.0.1",(&second):"^1.0.1"
+    }});
+    let mut lock = json!({"name":"x","lockfileVersion":2,"requires":true,"packages":{"":{"dependencies":root["dependencies"]}}});
+    for (key, peer) in [("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("e", "a")] {
+        let location = format!("node_modules/{}", name(key));
+        let mut pkg =
+            json!({"version":format!("{major}.0.0"),"peerDependencies":{(name(peer)):major}});
+        if key != "a" {
+            pkg["peer"] = json!(true);
+        }
+        lock["packages"][location] = pkg;
+    }
+    for dep in [&first, &second] {
+        let mut pkg = json!({"version":"1.0.1","peerDependencies":{(&a):"1"}});
+        if dep == &second {
+            pkg["peerDependencies"][&first] = json!("1");
+        }
+        lock["packages"][format!("node_modules/{dep}")] = pkg;
+    }
+    let prior = Arborist::load_from_shrinkwrap(
+        modpkg_arborist::Shrinkwrap::from_json(lock)?,
+        Some(root.clone()),
+    )?;
+    root["dependencies"][&first] = json!("2");
+    root["dependencies"][&second] = json!("2");
+    let updates = [first.clone(), second.clone()];
+    Arborist::new(dir.path())
+        .with_force_peer_deps(force)
+        .build_ideal_tree_at(root, Some(&prior), &updates, |edge| {
+            assert!(updates.contains(&edge.name), "unexpected request {edge:?}");
+            assert_eq!(edge.spec, "2");
+            let mut doc = json!({"name":edge.name,"version":"2.0.1","peerDependencies":{(&a):"1"}});
+            if edge.name == second {
+                doc["peerDependencies"][&first] = json!("2");
+            }
+            Ok(doc)
+        })
+}
+
+fn assert_two_upgrades(tree: &modpkg_arborist::Tree, major: &str) {
+    assert_eq!(tree.inventory.iter().len(), 8);
+    for key in ["a", "b", "c", "d", "e", "single-a", "single-b"] {
+        let dep = name(key);
+        let loc = format!("node_modules/{dep}");
+        let node = tree.inventory.get(&loc).unwrap();
+        if key.starts_with("single-") {
+            assert_eq!(node.version.as_deref(), Some("2.0.1"));
+            assert_eq!(tree.root().unwrap().edges_out[&dep].spec, "2");
+        } else {
+            assert_eq!(node.package["version"], format!("{major}.0.0"));
+        }
+        for edge in node.edges_out.values() {
+            let conflict = major == "2" && key.starts_with("single-") && edge.name == name("a");
+            assert_eq!(tree.edge_valid(edge), !conflict, "{edge:?}");
+            assert_eq!(
+                edge.to.as_ref().unwrap(),
+                &format!("node_modules/{}", edge.name)
+            );
+        }
+    }
+}
+
+#[test]
+fn update_with_compatible_provider_outside_the_request() {
+    let tree = update_two_consumers("1", false).unwrap();
+    assert_two_upgrades(&tree, "1");
+    assert_eq!(tree.peer_overrides().count(), 0);
+}
+
+#[test]
+fn update_with_incompatible_provider_outside_the_request() {
+    let tree = update_two_consumers("2", true).unwrap();
+    assert_two_upgrades(&tree, "2");
+    assert_eq!(tree.peer_overrides().count(), 2);
+    assert_eq!(
+        update_two_consumers("2", false).unwrap_err().code,
+        "ERESOLVE"
+    );
+}

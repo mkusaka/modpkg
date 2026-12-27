@@ -20,6 +20,102 @@ pub(crate) fn workspace_root_spec(from: &str, spec: &str) -> bool {
             .eq(from.split('/').map(|_| ".."))
 }
 
+/// A self-reference in dependencies may point to the project only by its
+/// actual name. Neither aliases, overrides nor a lockfile link authorize it.
+pub(crate) fn explicit_self_link(root: &Node, edge: &crate::Edge) -> bool {
+    edge.from.is_empty()
+        && edge.kind == EdgeType::Prod
+        && edge.spec == "file:."
+        && edge.raw_spec == edge.spec
+        && edge.name == root.package_name()
+        && root.package["dependencies"][&edge.name] == "file:."
+}
+
+// npm/cli #9433. A local package can repeat a root file: request with
+// identical text but a different physical base. The root link wins and
+// npm keeps the nested leaf as an extraneous fsChild in both lockfiles.
+fn same_root_request(root: &Node, edge: &crate::Edge, link: &Node) -> bool {
+    !edge.from.is_empty()
+        && edge.spec.starts_with("file:")
+        && edge.spec == edge.raw_spec
+        && root.edges_out.get(&edge.name).is_some_and(|request| {
+            request.kind == EdgeType::Prod
+                && request.raw_spec == edge.spec
+                && request.spec == edge.spec
+                && directory_request("", &request.spec)
+                    .is_some_and(|target| link.target.as_deref() == Some(target.as_str()))
+        })
+}
+
+impl Tree {
+    /// A detached local leaf is not a provider or an extraction target.
+    /// Retain it only while both declarations and the canonical root link
+    /// remain in the graph. Normal validation still checks its path on disk.
+    pub(crate) fn shadowed_local(&self, location: &str, request: Option<&crate::Edge>) -> bool {
+        let Some(leaf) = self.inventory.get(location) else {
+            return false;
+        };
+        if !leaf.is_top() || leaf.package["extraneous"] != true || !leaf.edges_out.is_empty() {
+            return false;
+        }
+        let Some(root) = self.root() else {
+            return false;
+        };
+        let name = leaf.package_name();
+        let Some(link) = self.inventory.get(&format!("node_modules/{name}")) else {
+            return false;
+        };
+        let Some(target) = link
+            .target
+            .as_deref()
+            .and_then(|target| self.inventory.get(target))
+        else {
+            return false;
+        };
+        target.package_name() == name
+            && leaf.version.is_some()
+            && target.version == leaf.version
+            && location.match_indices('/').any(|(end, _)| {
+                let parent = &location[..end];
+                self.inventory
+                    .get(parent)
+                    .and_then(|node| node.edges_out.get(name))
+                    .is_some_and(|edge| {
+                        request.is_none_or(|req| req == edge)
+                            && edge.to.as_deref() == Some(link.location.as_str())
+                            && same_root_request(root, edge, link)
+                            && directory_request(parent, &edge.spec).as_deref() == Some(location)
+                    })
+            })
+    }
+
+    /// npm update --save narrows dependency ranges after building the ideal
+    /// tree. Keep the reify preview in sync without changing the original
+    /// manifest used to detect concurrent edits.
+    pub fn refresh_workspace_ranges(&mut self, location: &str) {
+        let Some((_, edited)) = self.overlays.get_mut(location) else {
+            return;
+        };
+        let Some(node) = self.inventory.get(location) else {
+            return;
+        };
+        for field in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ] {
+            if let Some(entries) = edited[field].as_object_mut() {
+                for (name, spec) in entries {
+                    if let Some(value) = node.package[field][name.as_str()].as_str() {
+                        *spec = Value::from(value);
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Arborist {
     /// With allow-directory=none npm still reuses matching links already
     /// resolved in the lock. New directory targets must not be loaded.
@@ -55,7 +151,9 @@ impl Arborist {
         {
             return false;
         }
-        let target = if edge.kind == EdgeType::Workspace && edge.spec == "file:" {
+        let target = if edge.kind == EdgeType::Workspace && edge.spec == "file:"
+            || explicit_self_link(root, edge)
+        {
             String::new()
         } else if let Some(target) = directory_request(&edge.from, &edge.spec) {
             target
@@ -254,6 +352,10 @@ impl Arborist {
                 }
                 return Err(self.directory_error());
             }
+            if explicit_self_link(root, edge) {
+                root_link = true;
+                continue;
+            }
             let (target, mut pkg) = self.local_package(&edge.spec)?;
             if let Some((original, edited)) = overlays.get(&target) {
                 if &pkg != original {
@@ -284,11 +386,10 @@ impl Arborist {
         }
         if root_link {
             let location = format!("node_modules/{}", root.package_name());
-            if root
-                .edges_out
-                .get(root.package_name())
-                .is_some_and(|edge| edge.kind != EdgeType::Workspace || edge.spec != "file:")
-            {
+            if root.edges_out.get(root.package_name()).is_some_and(|edge| {
+                (edge.kind != EdgeType::Workspace || edge.spec != "file:")
+                    && !explicit_self_link(root, edge)
+            }) {
                 return Err(Error::new(
                     "ERESOLVE",
                     format!("Conflicting root link: {location}"),
@@ -345,6 +446,23 @@ impl Arborist {
                 if let Some(existing) = locals.get(&loc) {
                     if existing.target.as_deref() == Some(&target) {
                         continue;
+                    }
+                    if same_root_request(root, &edge, existing)
+                        && !self.directory_blocked(&edge, root)
+                        && locals.get(&target).is_none()
+                    {
+                        let (_, pkg) = self.local_package(&target)?;
+                        let mut leaf = Node::new(&target, pkg)?;
+                        if leaf.package_name() == edge.name
+                            && existing.package_name() == edge.name
+                            && leaf.version.is_some()
+                            && leaf.version == existing.version
+                            && leaf.edges_out.is_empty()
+                        {
+                            leaf.package["extraneous"] = true.into();
+                            locals.add(leaf);
+                            continue;
+                        }
                     }
                     return Err(Error::new(
                         "ERESOLVE",

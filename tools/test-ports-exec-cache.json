@@ -1,0 +1,6 @@
+[
+  ["libnpmexec", "test/registry.js", 132, "avoid install when exec from registry an available pkg", "cli:tests/exec_upstream.rs::isolated_cache_saves_and_reuses_scoped_package"],
+  ["libnpmexec", "test/registry.js", 414, "override save to true when installing to npx cache", "cli:tests/exec_upstream.rs::isolated_cache_saves_and_reuses_scoped_package"],
+  ["libnpmexec", "test/local.js", 184, "locally available pkg - by latest tag", "cli:tests/exec_upstream.rs::local_latest_requires_matching_registry_source"],
+  ["libnpmexec", "test/prompt.js", 193, "defaults", "cli:tests/exec_upstream.rs::registry_exec_defaults_to_invocation_directory"]
+]

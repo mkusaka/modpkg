@@ -2,6 +2,7 @@
 use crate::{
     script_allowed::is_script_allowed, Arborist, Error, Flags, ReifyOptions, Shrinkwrap, Tree,
 };
+use indexmap::IndexSet;
 use modpkg_npm_package_arg::{resolve, Kind};
 use modpkg_run_script::{run_script_pkg, script_command, RunOptions};
 use serde_json::Value;
@@ -48,6 +49,40 @@ pub(super) struct Task {
 }
 
 impl Task {
+    // Check the parent chain from the staging root before removing any
+    // package or bin. Lifecycle hooks may have replaced it with a link.
+    fn remove_optional(&self, no_bin_links: bool) -> Result<(), Error> {
+        for path in self
+            .path
+            .ancestors()
+            .take(self.location.split('/').count())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            match path.symlink_metadata() {
+                Ok(meta) if !meta.is_dir() => {
+                    return Err(Error::new("EINVALIDLOCATION", &self.location))
+                }
+                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(io_error(err)),
+                _ => {}
+            }
+        }
+        if !no_bin_links && !self.manifest["bin"].is_null() {
+            for bin in
+                modpkg_bin_links::owned_local_paths(&self.path, &self.manifest).map_err(io_error)?
+            {
+                std::fs::remove_file(bin).map_err(io_error)?;
+            }
+        }
+        if let Err(err) = std::fs::remove_dir_all(&self.path) {
+            if err.kind() != io::ErrorKind::NotFound {
+                return Err(io_error(err));
+            }
+        }
+        Ok(())
+    }
+
     fn has_script(&self, event: &str) -> bool {
         script_command(&RunOptions::new(&self.path, event), &self.manifest).is_some()
     }
@@ -132,6 +167,44 @@ impl Task {
     }
 }
 
+fn strict_error(arb: &Arborist, entries: &[String], names: &[String]) -> Error {
+    let hint = if arb.global_scripts {
+        let config = if names.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "persist them with `mod config set allow-scripts={} --location=user`, ",
+                names.join(",")
+            )
+        };
+        format!("Allow them with `--allow-scripts`, {config}or bypass this check with `--dangerously-allow-all-scripts`.")
+    } else {
+        "Approve them with `mod install-scripts approve`, deny them with `mod install-scripts deny`, or bypass this check with `--dangerously-allow-all-scripts`.".to_owned()
+    };
+    let count = entries.len();
+    let lines = entries.join("\n");
+    Error::new(
+        "ESTRICTALLOWSCRIPTS",
+        format!("--strict-allow-scripts: {count} package(s) have install scripts not covered by allowScripts:\n{lines}\n{hint}"),
+    )
+}
+
+// Only a registry identity established by the dependency source may appear in
+// a suggested shell command. Never interpolate a package's own display name.
+fn add_suggestion(names: &mut Vec<String>, source: &crate::script_allowed::PolicySource<'_>) {
+    if let Some((name, _)) = source.trusted_identity() {
+        if !name.is_empty()
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"@/._-".contains(&b))
+            && !names.iter().any(|n| n == name)
+        {
+            names.push(name.to_owned());
+        }
+    }
+}
+
 impl Tree {
     fn script_decision(&self, task: &Task, policy: &Value) -> Option<bool> {
         if task.metadata["inBundle"] == true || task.flags.extraneous {
@@ -204,10 +277,24 @@ impl Tree {
     pub(super) fn build_queues(
         &self,
         arb: &Arborist,
-        mut tasks: Vec<Task>,
+        tasks: Vec<Task>,
         options: ReifyOptions,
         policy: &Value,
     ) -> Result<RebuildReport, Error> {
+        self.build_install_queues(arb, tasks, options, policy, None)
+    }
+
+    // npm only handles optional failures while installing. A direct rebuild
+    // has no staged transaction and must never delete installed packages.
+    pub(super) fn build_install_queues(
+        &self,
+        arb: &Arborist,
+        mut tasks: Vec<Task>,
+        options: ReifyOptions,
+        policy: &Value,
+        cleanup: Option<(&mut IndexSet<String>, &mut Value)>,
+    ) -> Result<RebuildReport, Error> {
+        let mut failed = IndexSet::new();
         let policy = arb.script_policy.as_ref().unwrap_or(policy);
         let mut report = RebuildReport::default();
         let mut bins = modpkg_bin_links::BinLinks::default();
@@ -248,6 +335,7 @@ impl Tree {
         }
         if options.strict_allow_scripts && !report.unreviewed.is_empty() {
             let mut keys = Vec::new();
+            let mut names = Vec::new();
             let mut entries = Vec::new();
             for (task, _) in &reviewed {
                 if !report.unreviewed.contains(&task.location) {
@@ -263,16 +351,28 @@ impl Tree {
                         keys.push(entry)
                     }
                 }
-                let install = RunOptions::new(&task.path, "install");
-                let detail = if script_command(&install, &task.manifest) == Some("node-gyp rebuild")
-                {
-                    "install: node-gyp rebuild"
+                add_suggestion(&mut names, &source);
+                let details = task.script_details(self);
+                let scripts = details["scripts"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(key, body)| format!("{key}: {}", body.as_str().unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let label = if version.is_empty() {
+                    name.to_owned()
                 } else {
-                    &task.location
+                    format!("{name}@{version}")
                 };
-                entries.push(format!("{name}@{version} ({detail})"));
+                let location = if task.link {
+                    format!(" [{}]", task.location)
+                } else {
+                    String::new()
+                };
+                entries.push(format!("  {label} ({scripts}){location}"));
             }
-            let mut message = format!("Unreviewed scripts: {}", entries.join(", "));
+            let mut message = strict_error(arb, &entries, &names).message;
             if !keys.is_empty() {
                 message.push_str("\nMatching source policy keys:\n");
                 message.push_str(&keys.join("\n"));
@@ -285,7 +385,7 @@ impl Tree {
                     continue;
                 }
                 for (task, run) in &reviewed {
-                    if task.link != link {
+                    if task.link != link || failed.contains(&task.location) {
                         continue;
                     }
                     if event == "bin" {
@@ -298,13 +398,57 @@ impl Tree {
                             );
                         }
                     } else if *run && task.has_script(event) {
-                        task.run(arb, event, options)?;
+                        if let Err(err) = task.run(arb, event, options) {
+                            if cleanup.is_none()
+                                || task.link
+                                || !task.flags.optional
+                                || err.code != "ELIFECYCLE"
+                            {
+                                return Err(err);
+                            }
+                            let Some(branch) = self.optional_set(&task.location, &failed) else {
+                                return Err(err);
+                            };
+                            // Do not retire links, shared required packages, or
+                            // anything outside the staged installation.
+                            if !branch.iter().all(|loc| {
+                                reviewed.iter().any(|(candidate, _)| {
+                                    candidate.location == *loc
+                                        && !candidate.link
+                                        && candidate.flags.optional
+                                })
+                            }) {
+                                return Err(err);
+                            }
+                            failed.extend(branch);
+                            continue;
+                        }
                         report
                             .scripts_run
                             .push((task.location.clone(), event.to_owned()));
                     }
                 }
             }
+        }
+        if let Some((removed, hidden)) = cleanup.filter(|_| !failed.is_empty()) {
+            // Retire children before parents, including only owned bin links.
+            // A script may have modified or replaced its path while running.
+            for (task, _) in reviewed
+                .iter()
+                .rev()
+                .filter(|(t, _)| failed.contains(&t.location))
+            {
+                task.remove_optional(options.no_bin_links)?;
+                if let Some(packages) = hidden["packages"].as_object_mut() {
+                    packages.shift_remove(&task.location);
+                }
+            }
+            report.unreviewed_scripts.retain(|details| {
+                !details["path"]
+                    .as_str()
+                    .is_some_and(|path| failed.contains(path))
+            });
+            removed.extend(failed);
         }
         Ok(report)
     }
@@ -427,25 +571,81 @@ impl Tree {
         arb: &Arborist,
         options: ReifyOptions,
     ) -> Result<(), Error> {
-        let policy = &self
-            .root()
-            .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?
-            .package["allowScripts"];
-        let policy = arb.script_policy.as_ref().unwrap_or(policy);
-        let flags = self.calc_dep_flags(Flags::default());
-        let inert = self.inert(options)?;
+        if !options.strict_allow_scripts || options.ignore_scripts || arb.allow_all_scripts {
+            return Ok(());
+        }
         let mut unreviewed = Vec::new();
-        for (loc, node) in self.inventory.iter() {
-            if arb.outside_selection(loc)
-                || node.is_top()
+        let mut names = Vec::new();
+        for (node, scripts) in arb.collect_unreviewed_scripts(Some(self), options, false, true)? {
+            let scripts = scripts
+                .into_iter()
+                .map(|(event, cmd)| format!("{event}: {}", cmd.as_str().unwrap_or_default()))
+                .collect::<Vec<_>>();
+            add_suggestion(
+                &mut names,
+                &crate::script_allowed::PolicySource::from_node(&node.package),
+            );
+            let label = node.version.as_ref().filter(|v| !v.is_empty()).map_or_else(
+                || node.package_name().to_owned(),
+                |v| format!("{}@{v}", node.package_name()),
+            );
+            unreviewed.push(format!("  {label} ({})", scripts.join("; ")));
+        }
+        if !unreviewed.is_empty() {
+            return Err(strict_error(arb, &unreviewed, &names));
+        }
+        Ok(())
+    }
+}
+
+type ScriptEntry<'a> = (&'a crate::Node, serde_json::Map<String, Value>);
+
+impl Arborist {
+    // npm/cli lib/utils/check-allow-scripts.js. Return the original graph
+    // node so policy keys never come from a second read of a package file.
+    fn collect_unreviewed_scripts<'a>(
+        &self,
+        tree: Option<&'a Tree>,
+        options: ReifyOptions,
+        include_when_ignored: bool,
+        skip_extraneous: bool,
+    ) -> Result<Vec<ScriptEntry<'a>>, Error> {
+        let Some(tree) = tree else {
+            return Ok(Vec::new());
+        };
+        if self.allow_all_scripts || options.ignore_scripts && !include_when_ignored {
+            return Ok(Vec::new());
+        }
+        let project = tree
+            .root()
+            .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?;
+        let policy = &project.package["allowScripts"];
+        let policy = self.script_policy.as_ref().unwrap_or(policy);
+        let flags = tree.calc_dep_flags(Flags::default());
+        let inert = tree.inert_with_flags(options, &flags)?;
+        let mut unreviewed = Vec::new();
+        let targets: std::collections::HashSet<_> = tree
+            .inventory
+            .iter()
+            .filter_map(|(_, node)| node.target.as_deref())
+            .collect();
+        let workspaces = super::workspace_modules::workspace_paths(project);
+        for (loc, node) in tree.inventory.iter() {
+            // An incoming link keeps a detached non-workspace target relevant.
+            // Workspace targets and the links themselves are owner-managed.
+            let linked_target =
+                !loc.is_empty() && targets.contains(loc) && !workspaces.contains(loc);
+            if self.outside_selection(loc)
+                || loc.is_empty()
+                || workspaces.contains(loc)
+                || (skip_extraneous && flags[loc].extraneous && !linked_target)
                 || node.target.is_some()
-                || flags[loc].extraneous
                 || inert.contains(loc)
-                || self.is_archive_member(node)
+                || tree.is_archive_member(node)
             {
                 continue;
             }
-            let path = arb.path.join(loc);
+            let path = self.path.join(loc);
             let task = Task {
                 location: loc.into(),
                 path: path.clone(),
@@ -454,17 +654,17 @@ impl Tree {
                 flags: flags[loc],
                 link: false,
             };
-            if self.script_decision(&task, policy).is_some() {
+            if tree.script_decision(&task, policy).is_some() {
                 continue;
             }
             let safe = super::reify::validate_parents(loc, |_| true).is_ok()
                 && path
                     .ancestors()
-                    .take_while(|p| *p != arb.path)
+                    .take_while(|p| *p != self.path)
                     .all(|p| !p.is_symlink());
             let registry = (!node.edges_in.is_empty()).then(|| {
                 node.edges_in.iter().all(|(from, name)| {
-                    let edge = &self.inventory.nodes[from].edges_out[name];
+                    let edge = &tree.inventory.nodes[from].edges_out[name];
                     resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(|spec| {
                         let target = spec.sub_spec.as_deref().unwrap_or(&spec);
                         matches!(target.kind, Kind::Tag | Kind::Version | Kind::Range)
@@ -477,28 +677,14 @@ impl Tree {
                 registry,
                 node.package["hasInstallScript"] == true,
                 safe.then_some(path.as_path()),
-            )
-            .into_iter()
-            .map(|(event, cmd)| format!("{event}: {}", cmd.as_str().unwrap_or_default()))
-            .collect::<Vec<_>>();
+            );
             if !scripts.is_empty() {
-                let label = node.version.as_ref().map_or_else(
-                    || node.package_name().to_owned(),
-                    |v| format!("{}@{v}", node.package_name()),
-                );
-                unreviewed.push(format!("  {label} ({})", scripts.join("; ")));
+                unreviewed.push((node, scripts));
             }
         }
-        if !unreviewed.is_empty() {
-            return Err(Error::new(
-                "ESTRICTALLOWSCRIPTS",
-                format!(
-                    "--strict-allow-scripts: {} package(s) have install scripts not covered by allowScripts:\n{}\nApprove or deny them with mod install-scripts.",
-                    unreviewed.len(),
-                    unreviewed.join("\n")
-                ),
-            ));
-        }
-        Ok(())
+        Ok(unreviewed)
     }
 }
+
+#[cfg(test)]
+mod preflight;

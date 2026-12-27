@@ -1,0 +1,13 @@
+[
+  ["cli", "test/lib/utils/get-workspaces.js", 79, "filter by package name", "src/commands/workspaces/upstream.rs::names"],
+  ["cli", "test/lib/utils/get-workspaces.js", 91, "include workspace root", "src/commands/workspaces/upstream.rs::names"],
+  ["cli", "test/lib/utils/get-workspaces.js", 105, "filter by package directory", "src/commands/workspaces/upstream.rs::directories"],
+  ["cli", "test/lib/utils/get-workspaces.js", 116, "filter by rel package directory", "src/commands/workspaces/upstream.rs::directories"],
+  ["cli", "test/lib/utils/get-workspaces.js", 127, "filter by absolute package directory", "src/commands/workspaces/upstream.rs::directories"],
+  ["cli", "test/lib/utils/get-workspaces.js", 138, "filter by parent directory name", "src/commands/workspaces/upstream.rs::parents"],
+  ["cli", "test/lib/utils/get-workspaces.js", 154, "filter by parent directory path", "src/commands/workspaces/upstream.rs::parents"],
+  ["cli", "test/lib/utils/get-workspaces.js", 170, "filter by absolute parent directory path", "src/commands/workspaces/upstream.rs::parents"],
+  ["cli", "test/lib/utils/get-workspaces.js", 186, "no filter set", "src/commands/workspaces/upstream.rs::parents"],
+  ["cli", "test/lib/utils/get-workspaces.js", 202, "missing workspace", "src/commands/workspaces/upstream.rs::missing"],
+  ["cli", "test/lib/utils/get-workspaces.js", 210, "no workspaces configured", "src/commands/workspaces/upstream.rs::missing"]
+]

@@ -263,6 +263,9 @@ impl Tree {
             return false;
         }
         if target.target.as_deref() == Some("") {
+            if crate::arborist::local::explicit_self_link(source, edge) {
+                return true;
+            }
             if edge.kind == crate::EdgeType::Workspace {
                 return edge.from.is_empty()
                     && edge.spec == "file:"
@@ -286,8 +289,12 @@ impl Tree {
                 || edge.spec.starts_with("../"))
         {
             return source.is_top()
-                && crate::arborist::local::directory_request(&edge.from, &edge.spec)
-                    .is_some_and(|requested| target.target.as_deref() == Some(&requested));
+                && crate::arborist::local::directory_request(&edge.from, &edge.spec).is_some_and(
+                    |requested| {
+                        target.target.as_deref() == Some(&requested)
+                            || self.shadowed_local(&requested, Some(edge))
+                    },
+                );
         }
         if edge.kind == crate::EdgeType::Workspace {
             return target.target.as_deref() == edge.spec.strip_prefix("file:");

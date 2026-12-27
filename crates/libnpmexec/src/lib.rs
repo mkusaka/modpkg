@@ -7,6 +7,7 @@ mod run_script;
 pub use run_script::interactive;
 pub mod strict_allow_scripts_preflight;
 mod with_lock;
+pub use local::installed_tag;
 use modpkg_bin_links::bins;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;

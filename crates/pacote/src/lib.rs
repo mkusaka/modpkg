@@ -123,6 +123,16 @@ fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
 }
 
 fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<HashSet<PathBuf>> {
+    visit_archive(reader, dest, false)
+}
+
+// Comparison uses the same name normalization, entry policy and decode limits
+// as extraction. Never create, remove or repair files while comparing.
+fn visit_archive(
+    reader: impl io::Read,
+    dest: &Path,
+    compare: bool,
+) -> io::Result<HashSet<PathBuf>> {
     let mut archive = tar::Archive::new(reader);
     let mut remaining = 1024_u64 * 1024 * 1024;
     let mut dirs = HashSet::new();
@@ -162,6 +172,13 @@ fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<HashSet<PathBuf>> {
             if ignores.contains(&rel) {
                 continue;
             }
+        }
+        if compare {
+            extracted::compare_file(dest, &rel, &mut entry)?;
+            if !files.insert(rel) {
+                return Err(Error::other("duplicate archive entry"));
+            }
+            continue;
         }
         ensure_dirs(dest, rel.parent().unwrap(), &mut dirs)?;
         let path = dest.join(&rel);

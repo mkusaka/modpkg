@@ -3,6 +3,25 @@
 use crate::{Edge, Error, Node, Tree};
 use serde_json::Value;
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Warnings {
+    destination: Option<u64>,
+    warn: fn(&str, &str, Option<&str>),
+}
+
+impl crate::Arborist {
+    /// Report old lockfile migration and failed supplemental requests.
+    /// The callback receives the heading, message and optional error code.
+    pub fn with_legacy_warnings(
+        mut self,
+        destination: Option<u64>,
+        warn: fn(&str, &str, Option<&str>),
+    ) -> Self {
+        self.legacy_warnings = Some(Warnings { destination, warn });
+        self
+    }
+}
+
 impl Tree {
     fn legacy_request(&self, node: &Node) -> Option<Edge> {
         if node.is_top() || node.target.is_some() || node.package["inBundle"] == true {
@@ -42,9 +61,25 @@ impl Tree {
         &mut self,
         updates: &[String],
         fetch: &mut impl FnMut(&Edge) -> Result<Value, Error>,
+        warnings: Option<Warnings>,
     ) {
-        if !self.original.as_ref().is_some_and(|sw| sw.version == 1) {
+        let Some(original) = self.original.as_ref().filter(|sw| sw.version == 1) else {
             return;
+        };
+        let heading = if original.ancient {
+            "ancient lockfile"
+        } else {
+            "old lockfile"
+        };
+        if let Some(report) =
+            warnings.filter(|w| original.ancient || w.destination.is_none_or(|v| v >= 3))
+        {
+            let message = concat!(
+                "\nThe package-lock.json file was created with an old version of npm,\n",
+                "so supplemental metadata must be fetched from the registry.\n\n",
+                "This is a one-time fix-up, please be patient...\n",
+            );
+            (report.warn)(heading, message, None);
         }
         let mut supplemental = Vec::new();
         for (loc, node) in self.inventory.iter() {
@@ -56,7 +91,24 @@ impl Tree {
             };
             // npm preserves usable locked packages if supplemental metadata
             // is unavailable, e.g. an offline cache containing only tarballs.
-            let Ok(pkg) = fetch(&request) else { continue };
+            let pkg = match fetch(&request) {
+                Ok(pkg) => pkg,
+                Err(err) => {
+                    // Do not log URLs, local paths or transport error text.
+                    if let Some(report) = warnings {
+                        let name = node.package_name();
+                        let version = node.version.as_deref().unwrap_or_default();
+                        if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
+                            || modpkg_node_semver::SemVer::parse(version).is_err()
+                        {
+                            continue;
+                        }
+                        let detail = format!("Could not fetch metadata for {name}@{version}");
+                        (report.warn)(heading, &detail, Some(err.code));
+                    }
+                    continue;
+                }
+            };
             if pkg["name"] != node.package_name()
                 || pkg["version"] != node.package["version"]
                 || !crate::diff::same_source(&pkg, &node.package)

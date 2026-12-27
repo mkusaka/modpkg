@@ -6,6 +6,7 @@ mod workspace_modules;
 pub use rebuild::RebuildReport;
 mod build_ideal_tree;
 mod dedupe;
+mod deps_queue;
 mod ideal_requests;
 mod inflate;
 mod load_actual;
@@ -54,6 +55,7 @@ pub struct Arborist {
     clean_before_scripts: bool,
     retained_links: Vec<Node>,
     allow_all_scripts: bool,
+    global_scripts: bool,
     script_policy: Option<serde_json::Value>,
     allow_root_directories: bool,
     locked_directories: Option<std::collections::HashMap<String, String>>,
@@ -69,6 +71,8 @@ pub struct Arborist {
     legacy_peer_deps: bool,
     strict_peer_deps: bool,
     force_peer_deps: bool,
+    named_update: bool,
+    legacy_warnings: Option<inflate::Warnings>,
     frozen_locations: Option<std::collections::HashSet<String>>,
     overlays: Overlays,
 }
@@ -85,6 +89,12 @@ impl Arborist {
     /// the library default transactional for callers managing their own tree.
     pub fn with_clean_before_scripts(mut self) -> Self {
         self.clean_before_scripts = true;
+        self
+    }
+
+    /// Use global remediation when no project manifest owns the policy.
+    pub fn with_global_scripts(mut self) -> Self {
+        self.global_scripts = true;
         self
     }
 
@@ -135,6 +145,13 @@ impl Arborist {
         options.script_shell.clone_from(&self.script_shell);
         options.inherit = self.foreground_scripts;
         options
+    }
+
+    /// npm update refreshes all requests for the named packages but does
+    /// not force their replacement as an explicit npm install would.
+    pub fn with_named_update(mut self, enabled: bool) -> Self {
+        self.named_update = enabled;
+        self
     }
 
     pub fn with_prefer_dedupe(mut self, enabled: bool) -> Self {
@@ -188,6 +205,7 @@ impl Arborist {
             clean_before_scripts: false,
             retained_links: Vec::new(),
             allow_all_scripts: false,
+            global_scripts: false,
             script_policy: None,
             allow_root_directories: false,
             locked_directories: None,
@@ -203,6 +221,8 @@ impl Arborist {
             legacy_peer_deps: false,
             strict_peer_deps: false,
             force_peer_deps: false,
+            named_update: false,
+            legacy_warnings: None,
             overlays: Overlays::new(),
         }
     }

@@ -4,6 +4,7 @@
   ["cli", "test/lib/commands/exec.js", 91, "--prefix", "tests/exec_upstream.rs::registry_dry_run_prefix_workspace"],
   ["cli", "test/lib/commands/exec.js", 128, "runs in workspace path", "tests/exec_upstream.rs::registry_dry_run_prefix_workspace"],
   ["cli", "test/lib/commands/exec.js", 202, "finds workspace dep first", "tests/exec_upstream.rs::workspace_bin_shadows_root_and_dependency"],
+  ["cli", "test/lib/commands/exec.js", 259, "finds workspace dep bin under linked install strategy", "tests/exec_upstream.rs::linked_workspace_dependency_bin_runs_in_selected_workspace"],
   ["cli", "test/lib/commands/exec.js", 294, "npx --no-install @npmcli/npx-test", "tests/exec_upstream.rs::invalid_call_and_missing_package"],
   ["cli", "test/lib/commands/exec.js", 329, "packs from git spec", "tests/exec_upstream.rs::pinned_git_exec_requires_permission"],
   ["cli", "test/lib/commands/exec.js", 354, "can run packages with keywords", "tests/exec_upstream.rs::shell_keyword_bin"],

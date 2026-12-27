@@ -1,4 +1,6 @@
 //! Human-readable install output, following npm/cli lib/utils/reify-output.js.
+#[path = "reify_output/workspace.rs"]
+pub mod workspace;
 use serde_json::Value;
 
 pub fn summary(

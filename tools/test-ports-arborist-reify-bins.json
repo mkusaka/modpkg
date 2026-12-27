@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/reify.js", 1377, "bin links adding and removing", "../cli/tests/reify_bins.rs::add_remove_bin"],
+  ["arborist", "test/arborist/reify.js", 1389, "global style", "../cli/tests/reify_bins.rs::shallow_bins"],
+  ["arborist", "test/arborist/reify.js", 1412, "add rimraf", "../cli/tests/reify_bins.rs::global_sequence"],
+  ["arborist", "test/arborist/reify.js", 1419, "add semver", "../cli/tests/reify_bins.rs::global_sequence"],
+  ["arborist", "test/arborist/reify.js", 1427, "remove semver", "../cli/tests/reify_bins.rs::global_sequence"],
+  ["arborist", "test/arborist/reify.js", 1435, "remove rimraf", "../cli/tests/reify_bins.rs::global_sequence"],
+  ["arborist", "test/arborist/reify.js", 1443, "add without bin links", "../cli/tests/reify_bins.rs::global_sequence"]
+]

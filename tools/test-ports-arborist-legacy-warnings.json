@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1403, "inflating a link node in an old lockfile skips registry", "tests/legacy_warnings.rs::linked_node_skips_registry"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1444, "no old lockfile warning if we write back v1", "tests/legacy_warnings.rs::write_back_v1_skips_old_notice"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1481, "complete build for project with old lockfile", "tests/legacy_warnings.rs::complete_link_with_different_name"]
+]

@@ -103,7 +103,31 @@ impl RegistryCache<'_> {
         &self,
         packages: &[String],
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
-        mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
+        ask: impl FnOnce(&str, &str) -> Result<String, String>,
+        warn: impl FnOnce(&str, &str),
+        consume: impl FnOnce(&Path, &[String]) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_verified_install(
+            packages,
+            fetch,
+            (extract, |_: &Node, _: &Path| false),
+            ask,
+            warn,
+            consume,
+        )
+    }
+
+    /// Reuse requires a content check under the execution lease, in addition
+    /// to the script preflight and Arborist's normal layout validation.
+    pub fn with_verified_install<T>(
+        &self,
+        packages: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        (mut extract, verify): (
+            impl FnMut(&Node, &Path) -> Result<(), Error>,
+            impl Fn(&Node, &Path) -> bool,
+        ),
         ask: impl FnOnce(&str, &str) -> Result<String, String>,
         warn: impl FnOnce(&str, &str),
         consume: impl FnOnce(&Path, &[String]) -> Result<T, String>,
@@ -200,12 +224,31 @@ impl RegistryCache<'_> {
                 return Err(io::Error::other("ECOMPROMISED"));
             }
             manifest.save()?;
-            arb.reify_tree(tree, opts, |node, path| {
+            let modules = install.join("node_modules");
+            let reuse = opts.ignore_scripts
+                && modules.symlink_metadata().is_ok_and(|m| m.is_dir())
+                && tree
+                    .inventory
+                    .iter()
+                    .filter(|(loc, _)| !loc.is_empty())
+                    .all(|(loc, node)| {
+                        let path = install.join(loc);
+                        path.ancestors()
+                            .take_while(|p| *p != install)
+                            .all(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+                            && verify(node, &path)
+                    });
+            let materialize = |node: &Node, path: &Path| {
                 if lost.load(Ordering::Acquire) {
                     return Err(Error::new("ECOMPROMISED", "Lock compromised"));
                 }
                 extract(node, path)
-            })
+            };
+            if reuse {
+                arb.reify_incremental(tree, opts, materialize).map(|_| ())
+            } else {
+                arb.reify_tree(tree, opts, materialize).map(|_| ())
+            }
             .map_err(io::Error::other)?;
             if lost.load(Ordering::Acquire) {
                 return Err(io::Error::other("ECOMPROMISED"));

@@ -22,10 +22,23 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         rest = tail;
         match arg.as_str() {
             "--" => break,
+            "--json" | "--json=true" | "--json=false" | "--no-json" => (),
             "--no" | "--no-install" | "--yes=false" => yes = Some(false),
             "--yes" | "-y" | "--yes=true" => yes = Some(true),
-            // npm exec always materializes the execution tree, even with dry-run.
-            "--dry-run" | "--dry-run=true" | "--dry-run=false" | "--no-dry-run" => (),
+            // Execution needs a materialized tree and a saved cache manifest.
+            // These options affect the project, never the isolated npx cache.
+            "--no-save"
+            | "--save"
+            | "--save=false"
+            | "--save=true"
+            | "--package-lock-only"
+            | "--no-package-lock-only"
+            | "--package-lock-only=true"
+            | "--package-lock-only=false"
+            | "--dry-run"
+            | "--dry-run=true"
+            | "--dry-run=false"
+            | "--no-dry-run" => (),
             "--ignore-scripts" | "--prefer-offline" | "--strict-allow-scripts" => {
                 cli.insert(arg[2..].into(), "true".into());
             }
@@ -102,7 +115,35 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             .get("script-shell")
             .filter(|s| !s.is_empty())
             .map(Into::into);
-        let missing = yes.is_some() && modpkg_libnpmexec::needs_install(&path, &packages, rest);
+        let mut local_specs = if packages.is_empty() {
+            rest.to_vec()
+        } else {
+            packages.clone()
+        };
+        let count = if packages.is_empty() {
+            1
+        } else {
+            packages.len()
+        };
+        if yes.is_some() || cfg.offline() {
+            for raw in local_specs.iter_mut().take(count) {
+                if let Some(pin) = modpkg_libnpmexec::installed_tag(&path, raw, |name, tag| {
+                    modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(name))
+                        .map_err(|e| e.to_string())?;
+                    modpkg_pacote::registry::manifest(&cfg, name, tag)
+                })? {
+                    *raw = pin;
+                }
+            }
+        }
+        // Keep the original request for remote cache identity and diagnostics.
+        let (local_packages, local_args) = if packages.is_empty() {
+            (&packages[..], &local_specs[..])
+        } else {
+            (&local_specs[..], rest)
+        };
+        let missing =
+            yes.is_some() && modpkg_libnpmexec::needs_install(&path, local_packages, local_args);
         if missing && yes == Some(false) {
             let wanted = if packages.is_empty() {
                 &rest[..1]
@@ -149,7 +190,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 )?
             }
         } else {
-            modpkg_libnpmexec::exec_with_options(&path, opts, &packages, call, rest)?
+            modpkg_libnpmexec::exec_with_options(&path, opts, local_packages, call, local_args)?
         };
         if code != 0 {
             return Ok(code);
@@ -190,7 +231,7 @@ fn cached(
         },
         reify,
     };
-    cache.with_install(
+    cache.with_verified_install(
         specs,
         |edge| {
             modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(&edge.name))
@@ -198,15 +239,34 @@ fn cached(
             modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
                 .map_err(|e| Error::new("EFETCH", e))
         },
-        |node, dest| {
-            let url = node.package["resolved"]
-                .as_str()
-                .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
-            modpkg_npm_registry_fetch::validate_remote_url(url)
-                .map_err(|e| Error::new("ERESOLVED", e.to_string()))?;
-            // No direct git, file or remote declarations in this registry-only tree.
-            super::ci::extract_node(cfg, &serde_json::Value::Null, node, dest)
-        },
+        (
+            |node, dest| {
+                let url = node.package["resolved"]
+                    .as_str()
+                    .ok_or_else(|| Error::new("ERESOLVED", &node.name))?;
+                modpkg_npm_registry_fetch::validate_remote_url(url)
+                    .map_err(|e| Error::new("ERESOLVED", e.to_string()))?;
+                // No direct git, file or remote declarations in this registry-only tree.
+                super::ci::extract_node(cfg, &serde_json::Value::Null, node, dest)
+            },
+            |node, path| {
+                let Some(url) = node.package["resolved"].as_str() else {
+                    return false;
+                };
+                if modpkg_npm_registry_fetch::validate_remote_url(url).is_err() {
+                    return false;
+                }
+                let Some(pin) = node.package["integrity"]
+                    .as_str()
+                    .and_then(|raw| modpkg_ssri::Integrity::parse(raw).ok())
+                else {
+                    return false;
+                };
+                modpkg_cacache::read_verified(&cfg.cache(), &pin)
+                    .and_then(|content| modpkg_pacote::extracted::matches_verified(content, path))
+                    .unwrap_or(false)
+            },
+        ),
         |_, _| Err("EUSAGE: explicit --yes required".into()),
         |_, _| {},
         run,

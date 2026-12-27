@@ -142,10 +142,121 @@ pub fn extract_verified(
     Ok(())
 }
 
+/// Require all regular files in the package to match the verified archive.
+/// Nested dependencies, generated files and links force a clean installation.
+pub fn matches_verified(content: modpkg_cacache::VerifiedContent, dest: &Path) -> io::Result<bool> {
+    use io::{BufRead, BufReader};
+    if !dest.symlink_metadata()?.is_dir() {
+        return Ok(false);
+    }
+    let mut reader = BufReader::new(content);
+    let prefix = reader.fill_buf()?;
+    let mut files = if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar")
+    {
+        super::visit_archive(reader, dest, true)?
+    } else {
+        super::visit_archive(flate2::bufread::GzDecoder::new(reader), dest, true)?
+    };
+    let mut dirs = HashSet::new();
+    for file in &files {
+        dirs.extend(
+            file.ancestors()
+                .skip(1)
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_owned),
+        );
+    }
+    let mut pending = vec![PathBuf::new()];
+    while let Some(path) = pending.pop() {
+        for item in dest.join(&path).read_dir()? {
+            let item = item?;
+            let rel = path.join(item.file_name());
+            let kind = item.file_type()?;
+            if kind.is_dir() && dirs.remove(&rel) {
+                pending.push(rel);
+            } else if !kind.is_file() || !files.remove(&rel) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(files.is_empty() && dirs.is_empty())
+}
+
+pub(super) fn compare_file<R: io::Read>(
+    dest: &Path,
+    rel: &Path,
+    entry: &mut tar::Entry<'_, R>,
+) -> io::Result<()> {
+    use io::Read;
+    let path = dest.join(rel);
+    for parent in rel.ancestors().skip(1) {
+        if !dest.join(parent).symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("unexpected directory link"));
+        }
+    }
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || entry.size() != meta.len() {
+        return Err(io::Error::other("file metadata changed"));
+    }
+    let mut file = File::open(path)?;
+    let mut actual = [0; 16384];
+    let mut expected = [0; 16384];
+    let mut left = entry.size();
+    while left > 0 {
+        let n = left.min(actual.len() as u64) as usize;
+        entry.read_exact(&mut expected[..n])?;
+        file.read_exact(&mut actual[..n])?;
+        if actual[..n] != expected[..n] {
+            return Err(io::Error::other("file contents changed"));
+        }
+        left -= n as u64;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn verified_comparison_rejects_drift_without_repairing_it() {
+        let data = include_bytes!("../tests/fixtures/abbrev-1.1.1.tgz");
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        super::super::extract(data, dir).unwrap();
+        let raw = modpkg_ssri::from_data(data, "sha512").unwrap();
+        let pin = modpkg_ssri::Integrity::parse(&raw.to_string()).unwrap();
+        let current = || {
+            let content =
+                modpkg_cacache::VerifiedContent::from_reader(&data[..], &pin, None).unwrap();
+            matches_verified(content, dir).unwrap_or(false)
+        };
+        assert!(current());
+        fs::create_dir(dir.join("extra")).unwrap();
+        assert!(!current());
+        fs::remove_dir(dir.join("extra")).unwrap();
+        fs::write(dir.join("extra"), "x").unwrap();
+        assert!(!current());
+        fs::remove_file(dir.join("extra")).unwrap();
+        let file = dir.join("abbrev.js");
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[1] ^= 1;
+        fs::write(&file, &bytes).unwrap();
+        assert!(!current());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        fs::remove_file(&file).unwrap();
+        assert!(!current());
+        #[cfg(unix)]
+        {
+            bytes[1] ^= 1;
+            let tmp = tempfile::tempdir().unwrap();
+            let target = tmp.path().join("same");
+            fs::write(&target, bytes).unwrap();
+            std::os::unix::fs::symlink(target, file).unwrap();
+            assert!(!current());
+        }
+    }
 
     #[test]
     fn aliases_share_one_unpacked_source_but_never_mutations() {
