@@ -1,6 +1,10 @@
 //! Programmatic command loading and path selection from npm/cli lib/npm.js.
 //! A session owns its mutable CLI config, invocation arguments and timers.
 //! Command dispatch is supplied by the host. No process globals are changed.
+#[path = "runtime.rs"]
+mod runtime;
+pub use runtime::Runtime;
+
 use crate::timers::Timers;
 use modpkg_config::ConfigLoader;
 use serde_json::{Map, Value};
@@ -57,6 +61,7 @@ pub struct Npm {
     pub command: Option<String>,
     pub version: &'static str,
     timers: Timers,
+    title: String,
 }
 
 impl Npm {
@@ -72,6 +77,7 @@ impl Npm {
             command: None,
             version: env!("CARGO_PKG_VERSION"),
             timers: Timers::default(),
+            title: "npm".into(),
         }
     }
 

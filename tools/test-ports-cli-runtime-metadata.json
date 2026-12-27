@@ -1,0 +1,7 @@
+[
+  ["cli", "test/lib/cli/entry.js", 72, "logged argv is sanitized", "tests/runtime_metadata.rs::sanitized_argv"],
+  ["cli", "test/lib/cli/entry.js", 93, "logged argv is sanitized with equals", "tests/runtime_metadata.rs::sanitized_equals"],
+  ["cli", "test/lib/npm.js", 216, "basic title setting", "tests/runtime_metadata.rs::basic_title"],
+  ["cli", "test/lib/npm.js", 228, "do not expose token being revoked", "tests/runtime_metadata.rs::revoke_token"],
+  ["cli", "test/lib/npm.js", 240, "do show *** unless a token is actually being revoked", "tests/runtime_metadata.rs::revoke_label"]
+]

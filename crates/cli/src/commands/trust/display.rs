@@ -89,7 +89,10 @@ fn vcs_origin_url(origin: Option<&str>) -> Option<String> {
 #[test]
 fn circleci_origin_url() {
     for origin in ["github.com/npm/cli", "bitbucket.org/owner/repo"] {
-        assert_eq!(vcs_origin_url(Some(origin)), Some(format!("https://{origin}")));
+        assert_eq!(
+            vcs_origin_url(Some(origin)),
+            Some(format!("https://{origin}"))
+        );
     }
     assert_eq!(vcs_origin_url(None), None);
 }

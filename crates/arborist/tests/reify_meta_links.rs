@@ -161,19 +161,13 @@ fn reject_archive_leaf_symlinks_and_parent_traversal() {
     let dir = temp.path();
     let arb = Arborist::new(dir);
     let err = arb
-        .build_ideal_tree_with_bundles(
-            project(false),
-            None,
-            &[],
-            manifest,
-            |_, dest| {
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(dir, dest.join("target")).unwrap();
-                #[cfg(windows)]
-                std::os::windows::fs::symlink_dir(dir, dest.join("target")).unwrap();
-                Ok(())
-            },
-        )
+        .build_ideal_tree_with_bundles(project(false), None, &[], manifest, |_, dest| {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(dir, dest.join("target")).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(dir, dest.join("target")).unwrap();
+            Ok(())
+        })
         .unwrap_err();
     assert_eq!(err.code, "EINVALIDLOCATION");
     for spec in ["file:../target", "file:node_modules", "file:/target"] {

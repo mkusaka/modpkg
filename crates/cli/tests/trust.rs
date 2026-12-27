@@ -278,7 +278,12 @@ fn list_relationships() {
     });
     let (out, _) = capture(root, &["trust", "list", PKG], LIST, json!([github, gitlab]));
     let text = String::from_utf8(out.stdout).unwrap();
-    for field in ["id: test-id-1", "id: test-id-2", "type: github", "type: gitlab"] {
+    for field in [
+        "id: test-id-1",
+        "id: test-id-2",
+        "type: github",
+        "type: gitlab",
+    ] {
         assert!(text.contains(field), "{text}");
     }
     fs::write(root.join("package.json"), json!({"name":PKG}).to_string()).unwrap();
@@ -351,8 +356,9 @@ fn missing_package_or_id() {
     }
     let out = command(root, &["trust", "revoke", PKG]).output().unwrap();
     assert!(!out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("ID of the trusted relationship to revoke must be specified with the --id option"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(
+        "ID of the trusted relationship to revoke must be specified with the --id option"
+    ));
 }
 
 #[test]
@@ -367,7 +373,11 @@ fn revoke_relationships() {
         ("@scope/package", "@scope%2fpackage", "test-id-scoped"),
         ("test-package", "test-package", "test-id-unscoped"),
         (PKG, "@npmcli%2ftest-package", long.as_str()),
-        (PKG, "@npmcli%2ftest-package", "550e8400-e29b-41d4-a716-446655440000"),
+        (
+            PKG,
+            "@npmcli%2ftest-package",
+            "550e8400-e29b-41d4-a716-446655440000",
+        ),
     ] {
         let mut args = vec!["trust", "revoke"];
         if !name.is_empty() {
@@ -401,7 +411,10 @@ fn revoke_registry_errors() {
             .output()
             .unwrap();
         assert!(!out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains(&status[..3]), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(&status[..3]),
+            "{out:?}"
+        );
         assert_eq!(
             worker.join().unwrap()[0].0,
             format!("DELETE /-/package/@npmcli%2ftest-package/trust/{ID}")
@@ -412,7 +425,10 @@ fn revoke_registry_errors() {
 const CIRCLE: [(&str, &str); 4] = [
     ("--org-id", "550e8400-e29b-41d4-a716-446655440000"),
     ("--project-id", "7c9e6679-7425-40de-944b-e07fc1f90ae7"),
-    ("--pipeline-definition-id", "6ba7b810-9dad-11d1-80b4-00c04fd430c8"),
+    (
+        "--pipeline-definition-id",
+        "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+    ),
     ("--vcs-origin", "github.com/owner/repo"),
 ];
 
@@ -467,7 +483,10 @@ fn circleci_required_options() {
     let reject = |args: &[&str], expected: &str| {
         let out = command(root, args).output().unwrap();
         assert!(!out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains(expected), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
     };
     for (missing, _) in CIRCLE {
         let mut args = vec!["trust", "circleci", PKG, "--yes", "--allow-publish"];
@@ -482,11 +501,22 @@ fn circleci_required_options() {
     for (flag, value) in CIRCLE {
         args.extend([flag, value]);
     }
-    reject(&args, "Package name must be specified either as an argument or in package.json file");
+    reject(
+        &args,
+        "Package name must be specified either as an argument or in package.json file",
+    );
     for (key, bad, message) in [
         ("--org-id", "bad", "org-id must be a valid UUID"),
-        ("--vcs-origin", "missing", "vcs-origin must be in format 'provider/owner/repo'"),
-        ("--vcs-origin", "https://github.com/owner/repo", "vcs-origin must not include a scheme"),
+        (
+            "--vcs-origin",
+            "missing",
+            "vcs-origin must be in format 'provider/owner/repo'",
+        ),
+        (
+            "--vcs-origin",
+            "https://github.com/owner/repo",
+            "vcs-origin must not include a scheme",
+        ),
     ] {
         let mut args = vec!["trust", "circleci", PKG, "--yes", "--allow-publish"];
         for (flag, value) in CIRCLE {

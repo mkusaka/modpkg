@@ -138,3 +138,47 @@ fn repaired_session_and_interpolation() {
     let (_dir, cfg) = fixture("_authToken=${PRIVATE_FIXTURE}", "");
     assert!(cfg.repair_auth(REGISTRY).is_err());
 }
+
+// npm/cli workspaces/config/test/index.js:1169 supplies only a registry
+// definition. Even _auth is unknown with that restricted definition set.
+#[test]
+fn legacy_auth_matrix() {
+    use modpkg_config::Origin;
+    for ini in [
+        "_auth=YWRtaW46YWRtaW4=",
+        "_auth=YWRtaW46YWRtaW4=\nemail=i@izs.me",
+        "_authToken=deadbeefblahblah",
+        "_authToken=deadbeefblahblah\nemail=i@izs.me",
+        "username=admin\n_password=YWRtaW4=",
+        "username=admin\n_password=YWRtaW4=\nemail=i@izs.me",
+        "username=admin",
+        "_password=YWRtaW4=",
+        "_authtoken=deadbeefblahblah",
+        "-authtoken=deadbeefblahblah",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let file = path.join(".npmrc");
+        fs::write(&file, ini).unwrap();
+        fs::write(path.join("package.json"), "{}").unwrap();
+        let cli = BTreeMap::from([
+            ("prefix".into(), path.display().to_string()),
+            ("userconfig".into(), file.display().to_string()),
+            (
+                "globalconfig".into(),
+                path.join("etc/npmrc").display().to_string(),
+            ),
+        ]);
+        let cfg = Config::load_from(path, &BTreeMap::new(), &cli, None).unwrap();
+        let report = cfg.diagnostics_with(|key| key == "registry");
+        let user = Origin::Config(Source::User);
+        let first = ini.split_once('=').unwrap().0;
+        assert!(report.unknown(Some(user)).any(|u| u.key == first));
+        let reason = cfg.validate_auth().unwrap_err().to_string();
+        assert!(reason.starts_with("ERR_INVALID_AUTH"));
+        for line in ini.lines() {
+            assert!(!reason.contains(line.split_once('=').unwrap().1));
+        }
+        assert!(fs::read_to_string(&file).unwrap() == ini);
+    }
+}

@@ -63,9 +63,21 @@ fn ci_variants() {
         ),
         (
             "GitHub Actions",
+            "https://github.com",
+            "self-hosted",
+            "github-actions/dotcom-selfhosted",
+        ),
+        (
+            "GitHub Actions",
             " https://GitHub.com ",
             " self-hosted ",
             "github-actions/dotcom-selfhosted",
+        ),
+        (
+            "GitHub Actions",
+            "https://github.com",
+            "<absent>",
+            "github-actions/dotcom",
         ),
         (
             "GitHub Actions",
@@ -104,6 +116,7 @@ fn ci_variants() {
             "github-actions/ghes",
         ),
         ("GitHub Actions", "", "", "github-actions"),
+        ("GitHub Actions", "<absent>", "<absent>", "github-actions"),
         ("GitHub Actions", "   ", "github-hosted", "github-actions"),
         (
             "Travis CI",
@@ -112,10 +125,13 @@ fn ci_variants() {
             "travis-ci",
         ),
     ] {
-        let mut env = BTreeMap::from([
-            ("GITHUB_SERVER_URL".into(), server.into()),
-            ("RUNNER_ENVIRONMENT".into(), runner.into()),
-        ]);
+        let mut env = BTreeMap::new();
+        if server != "<absent>" {
+            env.insert("GITHUB_SERVER_URL".into(), server.into());
+        }
+        if runner != "<absent>" {
+            env.insert("RUNNER_ENVIRONMENT".into(), runner.into());
+        }
         let flat = cfg.flat_with_runtime(
             0,
             Runtime {

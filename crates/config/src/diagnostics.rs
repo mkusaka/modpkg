@@ -25,6 +25,12 @@ pub struct Diagnostics {
 
 impl Config {
     pub fn diagnostics(&self) -> Diagnostics {
+        self.diagnostics_with(valid_option)
+    }
+
+    /// Inspect unknowns against an embedder's supported option names.
+    /// This is advisory and does not change parsing or authentication checks.
+    pub fn diagnostics_with(&self, defined: impl Fn(&str) -> bool) -> Diagnostics {
         let mut out = Diagnostics::default();
         for (&source, layer) in &self.layers {
             if source == Source::Default {
@@ -49,7 +55,7 @@ impl Config {
                         .push(format!("invalid config {key}: must be a numeric value"));
                 }
                 if !self.interpolated(key) {
-                    out.check_unknown(Origin::Config(source), key);
+                    out.check_unknown_with(Origin::Config(source), key, &defined);
                 }
             }
         }
@@ -67,12 +73,16 @@ impl Config {
 
 impl Diagnostics {
     pub fn check_unknown(&mut self, origin: Origin, key: &str) {
-        if valid_option(key) || matches!(key, "npm-version" | "global-prefix" | "local-prefix") {
+        self.check_unknown_with(origin, key, valid_option);
+    }
+
+    fn check_unknown_with(&mut self, origin: Origin, key: &str, defined: impl Fn(&str) -> bool) {
+        if defined(key) || matches!(key, "npm-version" | "global-prefix" | "local-prefix") {
             return;
         }
         let base = key.rsplit_once(':').map(|(_, name)| name);
         if let Some(field) = base
-            && (valid_option(field)
+            && (defined(field)
                 || matches!(
                     field,
                     "_authToken" | "_password" | "certfile" | "email" | "keyfile" | "username"

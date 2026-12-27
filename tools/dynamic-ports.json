@@ -5687,5 +5687,198 @@
         "rust": "src/revs.rs::namespaced_retry_options"
       }
     ]
+  },
+  {
+    "crate": "config",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "file": "test/nerf-dart.js",
+    "line": 36,
+    "expression": "dart",
+    "cases": [
+      {
+        "name": "//registry.npmjs.org/",
+        "rust": "tests/nerf_dart.rs::registry_identifier"
+      },
+      {
+        "name": "//my-couch:5984/registry/_design/app/rewrite/",
+        "rust": "tests/nerf_dart.rs::registry_identifier"
+      }
+    ]
+  },
+  {
+    "crate": "config",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "file": "test/definitions/definitions.js",
+    "line": 922,
+    "expression": "name",
+    "cases": [
+      {
+        "name": "dotcom + github-hosted runner",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "dotcom + self-hosted runner",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "dotcom + missing runner environment",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "dotcom + whitespace runner environment",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "ghe.com tenant",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "bare ghe.com host",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "ghe.com only in path is treated as ghes",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "ghes (non-empty, non github.com, non ghe.com)",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "missing server url stays generic",
+        "rust": "tests/user_agent.rs::ci_variants"
+      },
+      {
+        "name": "whitespace server url stays generic",
+        "rust": "tests/user_agent.rs::ci_variants"
+      }
+    ]
+  },
+  {
+    "crate": "config",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "file": "test/index.js",
+    "line": 1169,
+    "expression": "name",
+    "cases": [
+      {
+        "name": "_auth only, no email",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "_auth with email",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "_authToken alone",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "_authToken and email",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "username and _password",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "username, password, email",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "username, no _password",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "_password, no username",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "_authtoken instead of _authToken",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      },
+      {
+        "name": "-authtoken instead of _authToken",
+        "rust": "tests/auth_repair.rs::legacy_auth_matrix"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "file": "test/lib/commands/init.js",
+    "line": 39,
+    "expression": "`include root: ${includeRoot}`",
+    "cases": [
+      {
+        "name": "include root: false",
+        "rust": "tests/init_upstream.rs::reject_policy_before_template"
+      },
+      {
+        "name": "include root: true",
+        "rust": "tests/init_upstream.rs::reject_policy_before_template"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "file": "test/lib/commands/view.js",
+    "line": 638,
+    "expression": "name",
+    "cases": [
+      {
+        "name": "nested scalar field",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "nested object field",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "nested empty array field",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "nested single-item array field",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "nested multi-item array field",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "array field with bracket notation",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "indexed array element",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "expanded array subfield",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "expanded array-valued subfield",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "multiple requested fields",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "multiple requested fields with one missing",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "array field from multiple matching versions",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      },
+      {
+        "name": "array field present in one of multiple matching versions",
+        "rust": "tests/view_upstream.rs::view_638_package_field_access_shapes"
+      }
+    ]
   }
 ]

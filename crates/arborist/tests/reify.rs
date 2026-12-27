@@ -1788,3 +1788,39 @@ fn frozen_root_edit_rejects_unsatisfied_parent_range_before_extraction() {
         lock.to_string()
     );
 }
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:1333. Check the exact
+// source seen by the extraction callback, then the persisted hidden lock.
+#[test]
+fn scoped_registries() {
+    let root = tempfile::tempdir().unwrap();
+    let name = "@ruyadorno/theoretically-private-pkg";
+    let location = format!("node_modules/{name}");
+    let resolved = format!("https://npm.pkg.github.com/{name}/-/theoretically-private-pkg-1.2.3.tgz");
+    let host = json!({"dependencies":{(name):"1.2.3"}});
+    let package = json!({"name":name,"version":"1.2.3"});
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":host,(location.clone()):{
+            "version":"1.2.3","resolved":resolved,"integrity":"sha512-fixture"
+        }
+    }});
+    fs::write(root.path().join("package.json"), host.to_string()).unwrap();
+    let public = root.path().join("package-lock.json");
+    fs::write(&public, lock.to_string()).unwrap();
+    let mut calls = 0;
+    let tree = Arborist::new(root.path())
+        .reify(|node, dest| {
+            calls += 1;
+            assert_eq!(node.name, name);
+            assert_eq!(node.package["resolved"], resolved);
+            fs::write(dest.join("package.json"), package.to_string()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(calls, 1);
+    let hidden = tree.hidden_lockfile().unwrap();
+    assert_eq!(hidden["packages"][&location]["resolved"], resolved);
+    let data = fs::read(root.path().join("node_modules/.package-lock.json")).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&data).unwrap(), hidden);
+    assert_eq!(fs::read_to_string(public).unwrap(), lock.to_string());
+}
