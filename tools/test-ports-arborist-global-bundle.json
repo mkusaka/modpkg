@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 1685, "do not delete root-bundled deps in global update", "cli:tests/reify_global_bundle.rs::keep_root_bundled_dependencies_in_global_update"]
+]

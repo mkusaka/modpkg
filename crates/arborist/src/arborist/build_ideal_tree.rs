@@ -96,6 +96,8 @@ impl Arborist {
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
     ) -> Result<IdealPreview, Error> {
         type Extract = fn(&Node, &std::path::Path) -> Result<(), Error>;
+        let mut root = root;
+        let links = self.defer_preview_links(&mut root)?;
         let legacy = !self.legacy_peer_deps
             && lock
                 .and_then(|tree| tree.original.as_ref())
@@ -111,7 +113,9 @@ impl Arborist {
         let mut tree =
             self.plan_ideal_tree(root, lock, update_names, gather, None::<Extract>, &mut None)?;
         peers.apply(&mut tree)?;
-        IdealPreview::with_metadata_links(tree)
+        let mut preview = IdealPreview::with_metadata_links(tree)?;
+        self.attach_preview_links(&mut preview, links, lock)?;
+        Ok(preview)
     }
 
     fn conflicting_peer(&self, tree: &Tree, edge: &Edge, dep: &Node) -> Option<Value> {
@@ -169,6 +173,9 @@ impl Arborist {
             };
             rules.candidate(value)
         };
+        let global_archive = self.global_install
+            && self.install_strategy == crate::InstallStrategy::Shallow
+            && lock.is_none();
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
         // npm uses the project folder name only in the outer lock header.
@@ -360,7 +367,7 @@ impl Arborist {
                     && (tree.incomplete_bundle(source, true)?
                         || self.linked && tree.implicit_bundle(source)?)
                 {
-                    tree.load_bundle(&from, extract)?;
+                    tree.load_bundle(&from, extract, false)?;
                     requests = crate::place_dep::Requests::default();
                     mutated = true;
                 }
@@ -656,7 +663,7 @@ impl Arborist {
                 mutated = true;
                 if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
                     if let Some(extract) = &mut extract {
-                        tree.load_bundle(&placed, extract)?;
+                        tree.load_bundle(&placed, extract, global_archive)?;
                         requests = crate::place_dep::Requests::default();
                     }
                 }
@@ -771,7 +778,7 @@ impl Arborist {
                 .package["inBundle"] = true.into();
         }
         if extract.is_some() {
-            tree.validate_bundles()?;
+            tree.validate_bundle_layout(false, global_archive)?;
         }
         Ok(tree)
     }

@@ -314,8 +314,8 @@ remain open.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,513 of 4,730, leaving 217 unmapped.
-280 dynamic sites have 2,971 reviewed cases tracked separately. The
+literal count is 4,528 of 4,730, leaving 202 unmapped.
+283 dynamic sites have 2,992 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
@@ -324,6 +324,7 @@ The overlapping peer matrix currently covers 25 of 25 inputs. The selector matri
 provider and remain pending. The new-patch rollback is covered. Replacing
 an existing unregistered patch still fails with EEXIST before reification.
 Registered patches are tested for byte-exact rollback, including non-UTF-8 data.
+The config matrix covers six legacy-key diagnostics out of 15 fixtures.
 Direct TAP skip and todo sites are also reported separately without subtracting
 them from either denominator. Of the 32 files, 28 exercise direct assertions
 and 4 are helpers in `tools/top-level-ports.json`. A mapping is a reviewed correspondence, not a
@@ -401,16 +402,19 @@ on Windows. Relative search paths and script shims are outside this subset.
 The generic Git runner takes trusted application arguments only.
 
 FilteredDiff exposes package actions across actual and ideal selections.
-The nested diff hierarchy and reify integration are still pending.
+FilteredDiff::branches exposes nested actions, promoted children, unchanged
+locations, removals and leaf actions. Reify observes patch removal for its
+dependencies lifecycle. Full diff-driven staging is still pending.
 Git dependencies installed from pinned checkouts use the native packlist
 even when scripts are disabled. CLI Git preparation remains separate.
 
 Peer group placement is checked against 50 upstream decisions, including
 conflicting children. This reporting API operates on preloaded trees.
-Directory exec caches the single implicit local spec. Explicit --package
-and --call invocations still use temporary directories.
+Directory exec reuses verified local links for implicit and directory-only
+--package and --call requests. Shell wrappers stay private to each invocation.
+Mixed registry and directory requests still use temporary directories.
 
-The load-actual fixture matrix covers 21 of 28 ordinary cases and one of
+The load-actual fixture matrix covers 23 of 28 ordinary cases and one of
 two alternate-root cases. External links remain outside the fixture set.
 The legacy install-types comparison projects 34 package locations and
 checks versions, registry identities, resolved URLs and link targets.

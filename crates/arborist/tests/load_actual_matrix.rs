@@ -93,6 +93,39 @@ fn actual_fixture_matrix() {
     }
 }
 
+// The direct and double symlinks in fixtures/index.js both resolve
+// to fixtures/root. Its projected target graph must be identical.
+#[test]
+fn linked_project_roots() {
+    let fixtures: Value = serde_json::from_str(include_str!("fixtures/load-actual.json")).unwrap();
+    let fixture = &fixtures["root"];
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let root = base.join("root");
+    for (loc, pkg) in fixture["manifests"].as_object().unwrap() {
+        write_package(&root, loc, pkg);
+    }
+    fs::create_dir(base.join("deep")).unwrap();
+    for (path, target) in [
+        ("linkedroot", "root"),
+        ("deep/root", "../root"),
+        ("deeproot", "deep"),
+    ] {
+        #[cfg(unix)]
+        link(base, path, target);
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, base.join(path)).unwrap();
+    }
+    for path in ["linkedroot", "deeproot/root"] {
+        let alias = base.join(path);
+        assert!(alias.is_symlink());
+        assert_eq!(alias.canonicalize().unwrap(), root.canonicalize().unwrap());
+        let tree = Arborist::new(&alias).load_actual().unwrap();
+        check_graph(&tree, path, &fixture["expected"]);
+        assert_eq!(tree.root().unwrap().package_name(), "root");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn linked_extensions() {

@@ -319,10 +319,13 @@ impl Shrinkwrap {
         } else if let Some(applied) = pkg.get("packageExtensionsApplied") {
             meta.insert("packageExtensionsApplied".into(), applied.clone());
         }
-        if !node.package_name().is_empty()
-            && (node.location.is_empty() || node.package_name() != node.name)
+        // The root directory is a fallback for the lock header only.
+        // packages[""] reflects the manifest's own package name.
+        if let Some(name) = pkg["name"]
+            .as_str()
+            .filter(|name| !name.is_empty() && (node.location.is_empty() || *name != node.name))
         {
-            meta.insert("name".to_owned(), node.package_name().into());
+            meta.insert("name".to_owned(), name.into());
         }
         for &key in PACKAGE_FIELDS {
             let value = if key == "license" && pkg[key]["type"].is_string() {

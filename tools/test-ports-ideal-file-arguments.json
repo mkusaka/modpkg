@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1326, "resolve file deps from cwd", "tests/ideal_file_arguments.rs::resolve_file_deps_from_cwd"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2404, "properly assign fsParent when paths have .. in them", "tests/ideal_file_arguments.rs::fs_parent_with_dot_segments"]
+]

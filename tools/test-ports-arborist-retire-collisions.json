@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/reify.js", 822, "fail retiring nodes because rm fails after eexist", "src/arborist/workspace_modules/rollback.rs::fail_retiring_nodes_after_eexist"],
+  ["arborist", "test/arborist/reify.js", 860, "fail retiring node, but then rm fixes it", "src/arborist/workspace_modules/rollback.rs::transient_eexist_retries_retirement"],
+  ["arborist", "test/arborist/reify.js", 888, "fail retiring nodes because rm fails after enotempty", "src/arborist/workspace_modules/rollback.rs::fail_retiring_nodes_after_enotempty"],
+  ["arborist", "test/arborist/reify.js", 926, "fail retiring node with enotempty, but then rm fixes it", "src/arborist/workspace_modules/rollback.rs::transient_enotempty_retries_retirement"]
+]

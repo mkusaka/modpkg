@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1230, "adding tarball to global prefix that is a symlink at a different path depth", "tests/ideal_link_arguments.rs::archive_under_a_linked_global_prefix"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1253, "add symlink that points to a symlink", "tests/ideal_link_arguments.rs::explicit_link_argument_resolves_to_its_target"]
+]

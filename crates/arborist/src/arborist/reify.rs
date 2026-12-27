@@ -253,13 +253,6 @@ fn check_supported(pkg: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-struct Stage(PathBuf);
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 impl Tree {
     /// Predict the set skipped by reify before extraction. A failed fetch can
     /// make additional optional dependencies inert during the actual install.
@@ -723,6 +716,17 @@ impl Arborist {
             if let Some(spec) = local_tarball {
                 self.validate_tarball(spec)?;
             }
+            let global_bundle = self.global_install
+                && self.install_strategy == crate::InstallStrategy::Shallow
+                && !frozen
+                && meta.get("version").is_none()
+                && !super::bundles::names(meta)?.is_empty()
+                && local_tarball.is_some_and(|spec| {
+                    location
+                        .strip_prefix("node_modules/")
+                        .and_then(|name| root.edges_out.get(name))
+                        .is_some_and(|edge| edge.raw_spec == spec && edge.spec == spec)
+                });
             if local_tarball.is_none()
                 && !meta["resolved"]
                     .as_str()
@@ -732,7 +736,7 @@ impl Arborist {
                     // As in a preview, allow an absent digest only there.
                     || (preview || !frozen && self.outside_selection(location))
                         && local_tarball.is_none() && meta.get("integrity").is_none())
-                || meta["version"].as_str().is_none()
+                || (meta["version"].as_str().is_none() && !global_bundle)
             {
                 if meta["inBundle"] == true {
                     return Err(Error::new("EINVALIDBUNDLE", location));
@@ -751,7 +755,11 @@ impl Arborist {
     }
 
     fn validate_graph(&self, tree: &Tree, frozen: bool) -> Result<(), Error> {
-        let deferred = tree.validate_bundle_layout(self.linked && frozen)?;
+        let global_archive = self.global_install
+            && self.install_strategy == crate::InstallStrategy::Shallow
+            && !frozen
+            && tree.original.is_none();
+        let deferred = tree.validate_bundle_layout(self.linked && frozen, global_archive)?;
         // A file URL in the lock alone is not an authorization. Trace only
         // matching archive edges from the project, excluding disconnected
         // cycles and file requests originating in registry packages.
@@ -907,7 +915,7 @@ impl Arborist {
             if inert.contains(&loc) || self.outside_selection(&loc) {
                 continue;
             }
-            tree.load_bundle(&loc, &mut extract)?;
+            tree.load_bundle(&loc, &mut extract, false)?;
         }
         self.validate_graph(tree, true)?;
         if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
@@ -1259,14 +1267,10 @@ impl Arborist {
         let mut payload_peers = Vec::new();
         let old_version = tree.original.as_ref().map(|lock| lock.version);
 
-        let path = self
-            .path
-            .join(format!(".modpkg-stage-{}", std::process::id()));
-        fs::create_dir(&path).map_err(io_error)?;
-        let stage = Stage(path);
-        self.interrupted(ReifyStep::Stage)?;
+        let stage = workspace::sparse_tree(&self.path, workspace::Filesystem, || {
+            self.interrupted(ReifyStep::Stage)
+        })?;
         let modules = stage.0.join("node_modules");
-        fs::create_dir(&modules).map_err(io_error)?;
         let current = self.path.join("node_modules");
         let has_modules =
             incremental && !self.linked && current.symlink_metadata().is_ok_and(|m| m.is_dir());

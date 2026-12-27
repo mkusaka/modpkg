@@ -58,7 +58,9 @@ fn usage_flags_select_topics_before_dispatch() {
     ] {
         let expected = run(root, &["help", command]);
         assert_eq!(run(root, &[alias, "--offline", "-H"]), expected);
-        assert_eq!(run(root, &["--usage", alias]), expected);
+        let reference = run(root, &[command, "--usage"]);
+        assert_eq!(run(root, &["--usage", alias]), reference);
+        assert_eq!(run(root, &[alias, "--usage=true"]), reference);
         assert_eq!(run(root, &[alias, "-?"]), expected);
     }
     assert_eq!(root.read_dir().unwrap().count(), 0);

@@ -71,21 +71,45 @@ pub(crate) fn manifest_from_bytes(
     bytes: &[u8],
     resolved: &str,
 ) -> Result<Value, String> {
+    local_manifest(root, bytes, resolved, false)
+}
+
+/// Global installs have no project lockfile. npm permits an explicitly
+/// selected archive containing an unversioned bundled package there.
+pub fn global_manifest(root: &Path, raw: &str) -> Result<Value, String> {
+    let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    local_manifest(root, &bytes, &resolved, true)
+}
+
+fn local_manifest(
+    root: &Path,
+    bytes: &[u8],
+    resolved: &str,
+    global: bool,
+) -> Result<Value, String> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     super::extract(bytes, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
     let mut manifest = modpkg_package_json::PackageJson::load(temp.path())?;
     manifest.normalize()?;
     let mut pkg = manifest.content;
     let name = pkg["name"].as_str().ok_or("missing tarball package name")?;
-    let version = pkg["version"]
-        .as_str()
-        .ok_or("missing tarball package version")?;
-    if resolve(Some(name), version, root)
-        .map_err(|e| e.to_string())?
-        .kind
-        != Kind::Version
-    {
-        return Err("EINVALIDVERSION: invalid tarball package version".into());
+    let versionless = global
+        && pkg.get("version").is_none()
+        && pkg["bundleDependencies"]
+            .as_array()
+            .is_some_and(|deps| !deps.is_empty());
+    if !versionless {
+        let version = pkg["version"]
+            .as_str()
+            .ok_or("missing tarball package version")?;
+        if resolve(Some(name), version, root)
+            .map_err(|e| e.to_string())?
+            .kind
+            != Kind::Version
+        {
+            return Err("EINVALIDVERSION: invalid tarball package version".into());
+        }
     }
     let map = pkg.as_object_mut().ok_or("invalid package manifest")?;
     for key in [

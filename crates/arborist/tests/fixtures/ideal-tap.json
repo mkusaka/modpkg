@@ -1,0 +1,973 @@
+{
+  "collision": {
+    "root": {
+      "name": "tap-14.7-react-15-peerdep-collision",
+      "version": "1.2.3",
+      "dependencies": {
+        "react": "15"
+      },
+      "devDependencies": {
+        "tap": "unbundled"
+      }
+    },
+    "metadata": {
+      "tap": {
+        "tags": {
+          "latest": "14.10.8",
+          "next": "13.0.0-rc.30",
+          "legacy": "12.7.0",
+          "unbundled": "14.10.2-unbundled",
+          "totally-bundled": "14.10.2-totally-bundled.1"
+        },
+        "versions": {
+          "14.10.2-unbundled": {
+            "name": "tap",
+            "version": "14.10.2-unbundled",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.2-unbundled.tgz",
+            "integrity": "sha512-31xCnBkxXT/2AN/Gp+aVZHLulrOY6+DMhYm+3Cj70i7T9dY9YZ2mp5rDWtaXEDcyz7kfHO2Q36d4cDOdvd76Uw==",
+            "dependencies": {
+              "ink": "^2.5.0",
+              "react": "^16.12.0",
+              "treport": "^1.0.0"
+            }
+          },
+          "14.10.5": {
+            "name": "tap",
+            "version": "14.10.5",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
+            "integrity": "sha512-8I8zMFEVu7e7RVcjK1GUNf1vW+6B9TRCZWGgif5siMBfvwTE9/EPN/7aH6W2r+WR2H2YHXcrCJ3XhRitYEVKfQ==",
+            "dependencies": {
+              "ink": "^2.5.0",
+              "react": "^16.12.0",
+              "treport": "^1.0.1"
+            }
+          },
+          "14.10.8": {
+            "name": "tap",
+            "version": "14.10.8",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.8.tgz",
+            "integrity": "sha512-aamkWefJ0G8GGf9t5LWFtrNF5tfVd8ut/tDUianLF6N4621ERITIl0qkocWCVEnsM6hZnaMKa+SggSAaBlC2tA==",
+            "dependencies": {
+              "ink": "^2.6.0",
+              "react": "^16.12.0",
+              "treport": "^1.0.2"
+            }
+          }
+        }
+      },
+      "react": {
+        "tags": {
+          "latest": "17.0.1",
+          "next": "0.0.0-8e5adfbd7",
+          "experimental": "0.0.0-experimental-4ead6b530",
+          "untagged": "16.14.0"
+        },
+        "versions": {
+          "15.7.0": {
+            "name": "react",
+            "version": "15.7.0",
+            "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
+            "integrity": "sha512-5/MMRYmpmM0sMTHGLossnJCrmXQIiJilD6y3YN3TzAwGFj6zdnMtFv6xmi65PHKRV+pehIHpT7oy67Sr6s9AHA=="
+          },
+          "16.12.0": {
+            "name": "react",
+            "version": "16.12.0",
+            "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
+            "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA=="
+          },
+          "16.14.0": {
+            "name": "react",
+            "version": "16.14.0",
+            "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
+            "integrity": "sha512-0X2CImDkJGApiAlcf0ODKIneSwBPhqJawOa5wCtKbu7ZECrmS26NvtSILynQ66cgkT/RJ4LidJOc3bUESwmU8g=="
+          }
+        }
+      },
+      "ink": {
+        "tags": {
+          "latest": "3.0.8",
+          "next": "3.0.0-7"
+        },
+        "versions": {
+          "2.6.0": {
+            "name": "ink",
+            "version": "2.6.0",
+            "resolved": "https://registry.npmjs.org/ink/-/ink-2.6.0.tgz",
+            "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
+            "dependencies": {
+              "react-reconciler": "^0.24.0"
+            },
+            "peerDependencies": {
+              "react": ">=16.8.0"
+            }
+          },
+          "2.7.1": {
+            "name": "ink",
+            "version": "2.7.1",
+            "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
+            "integrity": "sha512-s7lJuQDJEdjqtaIWhp3KYHl6WV3J04U9zoQ6wVc+Xoa06XM27SXUY57qC5DO46xkF0CfgXMKkKNcgvSu/SAEpA==",
+            "dependencies": {
+              "react-reconciler": "^0.24.0"
+            },
+            "peerDependencies": {
+              "react": ">=16.8.0"
+            }
+          }
+        }
+      },
+      "react-reconciler": {
+        "tags": {
+          "next": "0.0.0-8e5adfbd7",
+          "latest": "0.26.1",
+          "experimental": "0.0.0-experimental-4ead6b530"
+        },
+        "versions": {
+          "0.24.0": {
+            "name": "react-reconciler",
+            "version": "0.24.0",
+            "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+            "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw==",
+            "peerDependencies": {
+              "react": "^16.0.0"
+            }
+          }
+        }
+      },
+      "treport": {
+        "tags": {
+          "latest": "1.0.2"
+        },
+        "versions": {
+          "1.0.2": {
+            "name": "treport",
+            "version": "1.0.2",
+            "resolved": "https://registry.npmjs.org/treport/-/treport-1.0.2.tgz",
+            "integrity": "sha512-QCAbFtzIjQN+9k+alo8e6oo8j0eSLsttdahAgNLoC3U36rls8XRy/R11QOhHmPz7CDcB2ar29eLe4OFJoPnsPA==",
+            "dependencies": {
+              "ink": "^2.6.0"
+            },
+            "peerDependencies": {
+              "react": "^16.8.6"
+            }
+          }
+        }
+      }
+    },
+    "snapshots": [
+      {
+        "children": {
+          "react": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "react",
+                "spec": "15",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/react",
+            "name": "react",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/react",
+            "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
+            "version": "15.7.0"
+          },
+          "tap": {
+            "children": {
+              "ink": {
+                "dev": true,
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap",
+                    "name": "ink",
+                    "spec": "^2.5.0",
+                    "type": "prod"
+                  },
+                  {
+                    "from": "node_modules/tap/node_modules/treport",
+                    "name": "ink",
+                    "spec": "^2.6.0",
+                    "type": "prod"
+                  }
+                ],
+                "edgesOut": {
+                  "react": {
+                    "name": "react",
+                    "spec": ">=16.8.0",
+                    "to": "node_modules/tap/node_modules/react",
+                    "type": "peer"
+                  },
+                  "react-reconciler": {
+                    "name": "react-reconciler",
+                    "spec": "^0.24.0",
+                    "to": "node_modules/tap/node_modules/react-reconciler",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/ink",
+                "name": "ink",
+                "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/tap/node_modules/ink",
+                "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
+                "version": "2.7.1"
+              },
+              "react": {
+                "dev": true,
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap",
+                    "name": "react",
+                    "spec": "^16.12.0",
+                    "type": "prod"
+                  },
+                  {
+                    "from": "node_modules/tap/node_modules/ink",
+                    "name": "react",
+                    "spec": ">=16.8.0",
+                    "type": "peer"
+                  },
+                  {
+                    "from": "node_modules/tap/node_modules/react-reconciler",
+                    "name": "react",
+                    "spec": "^16.0.0",
+                    "type": "peer"
+                  },
+                  {
+                    "from": "node_modules/tap/node_modules/treport",
+                    "name": "react",
+                    "spec": "^16.8.6",
+                    "type": "peer"
+                  }
+                ],
+                "location": "node_modules/tap/node_modules/react",
+                "name": "react",
+                "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/tap/node_modules/react",
+                "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
+                "version": "16.14.0"
+              },
+              "react-reconciler": {
+                "dev": true,
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/ink",
+                    "name": "react-reconciler",
+                    "spec": "^0.24.0",
+                    "type": "prod"
+                  }
+                ],
+                "edgesOut": {
+                  "react": {
+                    "name": "react",
+                    "spec": "^16.0.0",
+                    "to": "node_modules/tap/node_modules/react",
+                    "type": "peer"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/react-reconciler",
+                "name": "react-reconciler",
+                "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/tap/node_modules/react-reconciler",
+                "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+                "version": "0.24.0"
+              },
+              "treport": {
+                "dev": true,
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap",
+                    "name": "treport",
+                    "spec": "^1.0.0",
+                    "type": "prod"
+                  }
+                ],
+                "edgesOut": {
+                  "ink": {
+                    "name": "ink",
+                    "spec": "^2.6.0",
+                    "to": "node_modules/tap/node_modules/ink",
+                    "type": "prod"
+                  },
+                  "react": {
+                    "name": "react",
+                    "spec": "^16.8.6",
+                    "to": "node_modules/tap/node_modules/react",
+                    "type": "peer"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/treport",
+                "name": "treport",
+                "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/tap/node_modules/treport",
+                "resolved": "https://registry.npmjs.org/treport/-/treport-1.0.2.tgz",
+                "version": "1.0.2"
+              }
+            },
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "tap",
+                "spec": "unbundled",
+                "type": "dev"
+              }
+            ],
+            "edgesOut": {
+              "ink": {
+                "name": "ink",
+                "spec": "^2.5.0",
+                "to": "node_modules/tap/node_modules/ink",
+                "type": "prod"
+              },
+              "react": {
+                "name": "react",
+                "spec": "^16.12.0",
+                "to": "node_modules/tap/node_modules/react",
+                "type": "prod"
+              },
+              "treport": {
+                "name": "treport",
+                "spec": "^1.0.0",
+                "to": "node_modules/tap/node_modules/treport",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/tap",
+            "name": "tap",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/tap",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.2-unbundled.tgz",
+            "version": "14.10.2-unbundled"
+          }
+        },
+        "edgesOut": {
+          "react": {
+            "name": "react",
+            "spec": "15",
+            "to": "node_modules/react",
+            "type": "prod"
+          },
+          "tap": {
+            "name": "tap",
+            "spec": "unbundled",
+            "to": "node_modules/tap",
+            "type": "dev"
+          }
+        },
+        "isProjectRoot": true,
+        "location": "",
+        "name": "tap-react15-collision",
+        "packageName": "tap-14.7-react-15-peerdep-collision",
+        "path": "{CWD}/test/fixtures/tap-react15-collision",
+        "version": "1.2.3"
+      }
+    ]
+  },
+  "flow": {
+    "root": {
+      "name": "tap-and-flow",
+      "version": "1.0.0",
+      "dependencies": {
+        "flow-parser": "0.x",
+        "flow-remove-types": "^2.112.0",
+        "ink": "^2.6.0",
+        "tap": "14"
+      }
+    },
+    "metadata": {
+      "tap": {
+        "tags": {
+          "latest": "14.10.8",
+          "next": "13.0.0-rc.30",
+          "legacy": "12.7.0",
+          "unbundled": "14.10.2-unbundled",
+          "totally-bundled": "14.10.2-totally-bundled.1"
+        },
+        "versions": {
+          "14.10.2-unbundled": {
+            "name": "tap",
+            "version": "14.10.2-unbundled",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.2-unbundled.tgz",
+            "integrity": "sha512-31xCnBkxXT/2AN/Gp+aVZHLulrOY6+DMhYm+3Cj70i7T9dY9YZ2mp5rDWtaXEDcyz7kfHO2Q36d4cDOdvd76Uw==",
+            "dependencies": {
+              "flow-remove-types": "^2.112.0",
+              "react": "^16.12.0"
+            }
+          },
+          "14.10.5": {
+            "name": "tap",
+            "version": "14.10.5",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
+            "integrity": "sha512-8I8zMFEVu7e7RVcjK1GUNf1vW+6B9TRCZWGgif5siMBfvwTE9/EPN/7aH6W2r+WR2H2YHXcrCJ3XhRitYEVKfQ==",
+            "dependencies": {
+              "flow-remove-types": "^2.112.0",
+              "react": "^16.12.0"
+            }
+          },
+          "14.10.8": {
+            "name": "tap",
+            "version": "14.10.8",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.8.tgz",
+            "integrity": "sha512-aamkWefJ0G8GGf9t5LWFtrNF5tfVd8ut/tDUianLF6N4621ERITIl0qkocWCVEnsM6hZnaMKa+SggSAaBlC2tA==",
+            "dependencies": {
+              "flow-remove-types": "^2.112.0",
+              "react": "^16.12.0"
+            }
+          }
+        }
+      },
+      "react": {
+        "tags": {
+          "latest": "17.0.1",
+          "next": "0.0.0-8e5adfbd7",
+          "experimental": "0.0.0-experimental-4ead6b530",
+          "untagged": "16.14.0"
+        },
+        "versions": {
+          "15.7.0": {
+            "name": "react",
+            "version": "15.7.0",
+            "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
+            "integrity": "sha512-5/MMRYmpmM0sMTHGLossnJCrmXQIiJilD6y3YN3TzAwGFj6zdnMtFv6xmi65PHKRV+pehIHpT7oy67Sr6s9AHA=="
+          },
+          "16.12.0": {
+            "name": "react",
+            "version": "16.12.0",
+            "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
+            "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA=="
+          },
+          "16.14.0": {
+            "name": "react",
+            "version": "16.14.0",
+            "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
+            "integrity": "sha512-0X2CImDkJGApiAlcf0ODKIneSwBPhqJawOa5wCtKbu7ZECrmS26NvtSILynQ66cgkT/RJ4LidJOc3bUESwmU8g=="
+          }
+        }
+      },
+      "ink": {
+        "tags": {
+          "latest": "3.0.8",
+          "next": "3.0.0-7"
+        },
+        "versions": {
+          "2.6.0": {
+            "name": "ink",
+            "version": "2.6.0",
+            "resolved": "https://registry.npmjs.org/ink/-/ink-2.6.0.tgz",
+            "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
+            "dependencies": {
+              "react-reconciler": "^0.24.0"
+            },
+            "peerDependencies": {
+              "react": ">=16.8.0"
+            }
+          },
+          "2.7.1": {
+            "name": "ink",
+            "version": "2.7.1",
+            "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
+            "integrity": "sha512-s7lJuQDJEdjqtaIWhp3KYHl6WV3J04U9zoQ6wVc+Xoa06XM27SXUY57qC5DO46xkF0CfgXMKkKNcgvSu/SAEpA==",
+            "dependencies": {
+              "react-reconciler": "^0.24.0"
+            },
+            "peerDependencies": {
+              "react": ">=16.8.0"
+            }
+          }
+        }
+      },
+      "react-reconciler": {
+        "tags": {
+          "next": "0.0.0-8e5adfbd7",
+          "latest": "0.26.1",
+          "experimental": "0.0.0-experimental-4ead6b530"
+        },
+        "versions": {
+          "0.24.0": {
+            "name": "react-reconciler",
+            "version": "0.24.0",
+            "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+            "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw==",
+            "peerDependencies": {
+              "react": "^16.0.0"
+            }
+          }
+        }
+      },
+      "flow-remove-types": {
+        "tags": {
+          "latest": "2.136.0"
+        },
+        "versions": {
+          "2.114.0": {
+            "name": "flow-remove-types",
+            "version": "2.114.0",
+            "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.114.0.tgz",
+            "integrity": "sha512-ckon8RO7tFcVGW3Ll0jAWgULVrNa/cEN0JXp2I7XmzWT/GCQghSb+0312NjtAb+y3W9iXpPxkVMI86+SDU0E0Q==",
+            "dependencies": {
+              "flow-parser": "^0.114.0"
+            }
+          },
+          "2.136.0": {
+            "name": "flow-remove-types",
+            "version": "2.136.0",
+            "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.136.0.tgz",
+            "integrity": "sha512-VLmnyCbIx2thjuyidNeAMltxzpFxpFtx+6b0pYlpDz4O338HZPziRSDd2ytpk0/xRFbGrys38pscbmW3UbZtJw==",
+            "dependencies": {
+              "flow-parser": "^0.136.0"
+            }
+          }
+        }
+      },
+      "flow-parser": {
+        "tags": {
+          "latest": "0.136.0"
+        },
+        "versions": {
+          "0.114.0": {
+            "name": "flow-parser",
+            "version": "0.114.0",
+            "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.114.0.tgz",
+            "integrity": "sha512-Qt9HT3v507bCerJfp4FX4N5E7ysinBzxjpK1rL7bJ/Bw12puF6lva2MAIXYS1d83bV7BT/F7EDk+faJQY5MpRA=="
+          },
+          "0.136.0": {
+            "name": "flow-parser",
+            "version": "0.136.0",
+            "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.136.0.tgz",
+            "integrity": "sha512-PB2vYAqmz+dRikpx8TpNgRtBsyemP+7oQa0BcPZWnGABlJlB2WgJc/Lx0HeEPOUxDO/TxBbPaIHsffEIL9M6BQ=="
+          }
+        }
+      }
+    },
+    "snapshots": [
+      {
+        "children": {
+          "flow-parser": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "flow-parser",
+                "spec": "0.x",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "flow-parser",
+                "spec": "^0.136.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/flow-parser",
+            "name": "flow-parser",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/flow-parser",
+            "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.136.0.tgz",
+            "version": "0.136.0"
+          },
+          "flow-remove-types": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "flow-parser": {
+                "name": "flow-parser",
+                "spec": "^0.136.0",
+                "to": "node_modules/flow-parser",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/flow-remove-types",
+            "name": "flow-remove-types",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/flow-remove-types",
+            "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.136.0.tgz",
+            "version": "2.136.0"
+          },
+          "ink": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "ink",
+                "spec": "^2.6.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "react": {
+                "name": "react",
+                "spec": ">=16.8.0",
+                "to": "node_modules/react",
+                "type": "peer"
+              },
+              "react-reconciler": {
+                "name": "react-reconciler",
+                "spec": "^0.24.0",
+                "to": "node_modules/react-reconciler",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/ink",
+            "name": "ink",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/ink",
+            "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
+            "version": "2.7.1"
+          },
+          "react": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "react",
+                "spec": ">=16.8.0",
+                "type": "peer"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "react",
+                "spec": "^16.0.0",
+                "type": "peer"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "react",
+                "spec": "^16.12.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/react",
+            "name": "react",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react",
+            "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
+            "version": "16.14.0"
+          },
+          "react-reconciler": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "react-reconciler",
+                "spec": "^0.24.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "react": {
+                "name": "react",
+                "spec": "^16.0.0",
+                "to": "node_modules/react",
+                "type": "peer"
+              }
+            },
+            "location": "node_modules/react-reconciler",
+            "name": "react-reconciler",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react-reconciler",
+            "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+            "version": "0.24.0"
+          },
+          "tap": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "tap",
+                "spec": "14",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "flow-remove-types": {
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "to": "node_modules/flow-remove-types",
+                "type": "prod"
+              },
+              "react": {
+                "name": "react",
+                "spec": "^16.12.0",
+                "to": "node_modules/react",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/tap",
+            "name": "tap",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.8.tgz",
+            "version": "14.10.8"
+          }
+        },
+        "edgesOut": {
+          "flow-parser": {
+            "name": "flow-parser",
+            "spec": "0.x",
+            "to": "node_modules/flow-parser",
+            "type": "prod"
+          },
+          "flow-remove-types": {
+            "name": "flow-remove-types",
+            "spec": "^2.112.0",
+            "to": "node_modules/flow-remove-types",
+            "type": "prod"
+          },
+          "ink": {
+            "name": "ink",
+            "spec": "^2.6.0",
+            "to": "node_modules/ink",
+            "type": "prod"
+          },
+          "tap": {
+            "name": "tap",
+            "spec": "14",
+            "to": "node_modules/tap",
+            "type": "prod"
+          }
+        },
+        "isProjectRoot": true,
+        "location": "",
+        "name": "tap-and-flow",
+        "path": "{CWD}/test/fixtures/tap-and-flow",
+        "version": "1.0.0"
+      },
+      {
+        "children": {
+          "flow-parser": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "flow-parser",
+                "spec": "0.x",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/flow-remove-types",
+                "name": "flow-parser",
+                "spec": "^0.114.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/flow-parser",
+            "name": "flow-parser",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/flow-parser",
+            "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.114.0.tgz",
+            "version": "0.114.0"
+          },
+          "flow-remove-types": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "flow-parser": {
+                "name": "flow-parser",
+                "spec": "^0.114.0",
+                "to": "node_modules/flow-parser",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/flow-remove-types",
+            "name": "flow-remove-types",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/flow-remove-types",
+            "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.114.0.tgz",
+            "version": "2.114.0"
+          },
+          "ink": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "ink",
+                "spec": "^2.6.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "react": {
+                "name": "react",
+                "spec": ">=16.8.0",
+                "to": "node_modules/react",
+                "type": "peer"
+              },
+              "react-reconciler": {
+                "name": "react-reconciler",
+                "spec": "^0.24.0",
+                "to": "node_modules/react-reconciler",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/ink",
+            "name": "ink",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/ink",
+            "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
+            "version": "2.7.1"
+          },
+          "react": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "react",
+                "spec": ">=16.8.0",
+                "type": "peer"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "react",
+                "spec": "^16.0.0",
+                "type": "peer"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "react",
+                "spec": "^16.12.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/react",
+            "name": "react",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react",
+            "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
+            "version": "16.12.0"
+          },
+          "react-reconciler": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "react-reconciler",
+                "spec": "^0.24.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "react": {
+                "name": "react",
+                "spec": "^16.0.0",
+                "to": "node_modules/react",
+                "type": "peer"
+              }
+            },
+            "location": "node_modules/react-reconciler",
+            "name": "react-reconciler",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react-reconciler",
+            "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+            "version": "0.24.0"
+          },
+          "tap": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "tap",
+                "spec": "14",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "flow-remove-types": {
+                "name": "flow-remove-types",
+                "spec": "^2.112.0",
+                "to": "node_modules/flow-remove-types",
+                "type": "prod"
+              },
+              "react": {
+                "name": "react",
+                "spec": "^16.12.0",
+                "to": "node_modules/react",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/tap",
+            "name": "tap",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap",
+            "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
+            "version": "14.10.5"
+          }
+        },
+        "edgesOut": {
+          "flow-parser": {
+            "name": "flow-parser",
+            "spec": "0.x",
+            "to": "node_modules/flow-parser",
+            "type": "prod"
+          },
+          "flow-remove-types": {
+            "name": "flow-remove-types",
+            "spec": "^2.112.0",
+            "to": "node_modules/flow-remove-types",
+            "type": "prod"
+          },
+          "ink": {
+            "name": "ink",
+            "spec": "^2.6.0",
+            "to": "node_modules/ink",
+            "type": "prod"
+          },
+          "tap": {
+            "name": "tap",
+            "spec": "14",
+            "to": "node_modules/tap",
+            "type": "prod"
+          }
+        },
+        "isProjectRoot": true,
+        "location": "",
+        "name": "tap-and-flow",
+        "path": "{CWD}/test/fixtures/tap-and-flow",
+        "version": "1.0.0"
+      }
+    ],
+    "lock": {
+      "name": "tap-and-flow",
+      "version": "1.0.0",
+      "lockfileVersion": 1,
+      "requires": true,
+      "dependencies": {
+        "flow-parser": {
+          "version": "0.114.0",
+          "resolved": "https://registry.npmjs.org/flow-parser/-/flow-parser-0.114.0.tgz",
+          "integrity": "sha512-Qt9HT3v507bCerJfp4FX4N5E7ysinBzxjpK1rL7bJ/Bw12puF6lva2MAIXYS1d83bV7BT/F7EDk+faJQY5MpRA=="
+        },
+        "flow-remove-types": {
+          "version": "2.114.0",
+          "resolved": "https://registry.npmjs.org/flow-remove-types/-/flow-remove-types-2.114.0.tgz",
+          "integrity": "sha512-ckon8RO7tFcVGW3Ll0jAWgULVrNa/cEN0JXp2I7XmzWT/GCQghSb+0312NjtAb+y3W9iXpPxkVMI86+SDU0E0Q==",
+          "requires": {
+            "flow-parser": "^0.114.0"
+          }
+        },
+        "ink": {
+          "version": "2.6.0",
+          "resolved": "https://registry.npmjs.org/ink/-/ink-2.6.0.tgz",
+          "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
+          "requires": {
+            "react-reconciler": "^0.24.0"
+          }
+        },
+        "react": {
+          "version": "16.12.0",
+          "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
+          "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA=="
+        },
+        "react-reconciler": {
+          "version": "0.24.0",
+          "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+          "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw=="
+        },
+        "tap": {
+          "version": "14.10.5",
+          "resolved": "https://registry.npmjs.org/tap/-/tap-14.10.5.tgz",
+          "integrity": "sha512-8I8zMFEVu7e7RVcjK1GUNf1vW+6B9TRCZWGgif5siMBfvwTE9/EPN/7aH6W2r+WR2H2YHXcrCJ3XhRitYEVKfQ==",
+          "requires": {
+            "flow-remove-types": "^2.112.0",
+            "react": "^16.12.0"
+          }
+        }
+      }
+    }
+  }
+}

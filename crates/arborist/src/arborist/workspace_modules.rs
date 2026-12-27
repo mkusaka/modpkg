@@ -237,6 +237,11 @@ fn vacant(path: &Path) -> Result<(), Error> {
     }
 }
 
+struct RestoreFailure {
+    message: String,
+    move_error: Option<Error>,
+}
+
 struct Swap {
     source: PathBuf,
     current: PathBuf,
@@ -281,7 +286,22 @@ impl Swap {
         }
         if directory(&self.current)? {
             vacant(&self.backup)?;
-            ops.rename(&self.current, &self.backup).map_err(io_error)?;
+            if let Err(error) = ops.rename(&self.current, &self.backup) {
+                if !matches!(
+                    error.kind(),
+                    io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty
+                ) {
+                    return Err(io_error(error));
+                }
+                // npm's renamePath clears the collision and retries once.
+                // We never own an occupied destination until rename succeeds.
+                self.validate()?;
+                if !directory(&self.current)? {
+                    return Err(io_error(error));
+                }
+                ops.clear_retired(&self.backup)?;
+                ops.rename(&self.current, &self.backup).map_err(io_error)?;
+            }
             self.moved_old = true;
         }
         if install {
@@ -299,25 +319,26 @@ impl Swap {
         Ok(())
     }
 
-    fn retire_current(&self) -> Result<(), Error> {
+    fn retire_current(&self, ops: &mut impl Publication) -> Result<(), Error> {
         self.validate()?;
         if directory(&self.current)? {
             // Hooks can replace the staging parent or repopulate the old
             // staging location. Never move files into a changed destination.
             self.validate_stage_parent()?;
             vacant(&self.source)?;
-            fs::rename(&self.current, &self.source).map_err(io_error)?;
+            ops.rename(&self.current, &self.source).map_err(io_error)?;
         }
         Ok(())
     }
 
-    fn rollback(&self) -> Result<(), String> {
-        let restore = |error: Error| {
-            format!(
+    fn rollback(&self, ops: &mut impl Publication) -> Result<(), RestoreFailure> {
+        let restore = |error: Error| RestoreFailure {
+            message: format!(
                 "Failed to restore {} from {}: {error}",
                 self.current.display(),
                 self.backup.display()
-            )
+            ),
+            move_error: None,
         };
         // Keep the installed tree accessible if its predecessor vanished
         // or was replaced by a link during a lifecycle hook.
@@ -325,12 +346,20 @@ impl Swap {
             self.validate_backup().map_err(restore)?;
         }
         if self.moved_new {
-            self.retire_current()
-                .map_err(|error| format!("Failed to remove {}: {error}", self.current.display()))?;
+            self.retire_current(ops).map_err(|error| RestoreFailure {
+                message: format!("Failed to remove {}: {error}", self.current.display()),
+                move_error: None,
+            })?;
         }
         if self.moved_old {
             vacant(&self.current).map_err(restore)?;
-            fs::rename(&self.backup, &self.current).map_err(|e| restore(io_error(e)))?;
+            ops.rename(&self.backup, &self.current).map_err(|e| {
+                let error = io_error(e);
+                RestoreFailure {
+                    move_error: Some(error.clone()),
+                    ..restore(error)
+                }
+            })?;
         }
         Ok(())
     }
@@ -347,9 +376,44 @@ pub(super) fn publish(
     publish_with(root, stage, workspaces, finish, &mut Filesystem)
 }
 
-trait Publication {
+// A process may populate a previously vacant path after validation. Use
+// atomic exclusion for both forward moves and rollback where supported.
+// Fail closed if the backing filesystem rejects the no-replace flag.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "redox",
+    target_vendor = "apple"
+))]
+fn rename_directory(source: &Path, target: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "redox",
+    target_vendor = "apple"
+)))]
+fn rename_directory(source: &Path, target: &Path) -> io::Result<()> {
+    // Windows directory moves already reject an existing directory.
+    fs::rename(source, target)
+}
+
+pub(super) trait Publication {
+    fn mkdir(&mut self, path: &Path) -> io::Result<()> {
+        fs::create_dir(path)
+    }
+
     fn rename(&mut self, source: &Path, target: &Path) -> io::Result<()> {
-        fs::rename(source, target)
+        rename_directory(source, target)
+    }
+
+    // The equivalent of rm(force) when the collision was transient.
+    // Preserve all existing entries, even empty directories and links.
+    fn clear_retired(&mut self, path: &Path) -> Result<(), Error> {
+        vacant(path)
     }
 
     fn remove(&mut self, path: &Path) -> io::Result<()> {
@@ -364,8 +428,37 @@ trait Publication {
     }
 }
 
-struct Filesystem;
+pub(super) struct Filesystem;
 impl Publication for Filesystem {}
+
+// Create and own the staging root before preparing the sparse package
+// directories. A failed mkdir must never retire any installed package.
+// Cleanup failure is a warning and cannot replace the original error.
+pub(super) struct Stage<P: Publication>(pub(super) PathBuf, P);
+
+impl<P: Publication> Drop for Stage<P> {
+    fn drop(&mut self) {
+        if let Err(error) = self.1.remove(&self.0) {
+            if error.kind() != io::ErrorKind::NotFound {
+                self.1.warn(&self.0, error);
+            }
+        }
+    }
+}
+
+pub(super) fn sparse_tree<P: Publication>(
+    root: &Path,
+    mut ops: P,
+    checkpoint: impl FnOnce() -> Result<(), Error>,
+) -> Result<Stage<P>, Error> {
+    let path = root.join(format!(".modpkg-stage-{}", std::process::id()));
+    ops.mkdir(&path).map_err(io_error)?;
+    let mut stage = Stage(path, ops);
+    checkpoint()?;
+    let modules = stage.0.join("node_modules");
+    stage.1.mkdir(&modules).map_err(io_error)?;
+    Ok(stage)
+}
 
 fn publish_with(
     root: &Path,
@@ -388,23 +481,29 @@ fn publish_with(
         .map(|location| Swap::prepare(&stage, &base, location))
         .collect::<Result<Vec<_>, _>>()?;
     swaps.push(Swap::prepare(&stage, &base, "")?);
-    if let Err(cause) = swaps
-        .iter_mut()
-        .try_for_each(|item| item.apply(ops))
-        .and_then(|()| finish())
-    {
+    let applied = swaps.iter_mut().try_for_each(|item| item.apply(ops));
+    let building = applied.is_ok();
+    if let Err(cause) = applied.and_then(|()| finish()) {
         let mut failures = Vec::new();
         for item in swaps.iter().rev().filter(|s| s.moved_old || s.moved_new) {
-            if let Err(e) = item.rollback() {
+            if let Err(e) = item.rollback(ops) {
                 failures.push(e);
             }
         }
         if !failures.is_empty() {
+            // npm reports the underlying move error for ordinary build
+            // failures. Always attempt every restore first. Strict rejections
+            // and path validation failures retain the full recovery report.
+            let ordinary = building && cause.code != "ESTRICTALLOWSCRIPTS";
+            if ordinary && failures.iter().all(|f| f.move_error.is_some()) {
+                return Err(failures[0].move_error.take().unwrap());
+            }
+            let messages: Vec<_> = failures.into_iter().map(|f| f.message).collect();
             return Err(Error::new(
                 "EREIFYROLLBACK",
                 format!(
                     "Failed to restore the previous installation:\n  {}\nCause ({}): {}",
-                    failures.join("\n  "),
+                    messages.join("\n  "),
                     cause.code,
                     cause.message
                 ),

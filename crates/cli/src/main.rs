@@ -122,7 +122,10 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = 1;
             return commands::help::help(&[]);
         }
-        [cmd, ..] if usage => {
+        [cmd, ..] if matches!(usage, Some(utils::cmd_list::Usage::Reference)) => {
+            return commands::help::command_usage(cmd);
+        }
+        [cmd, ..] if usage.is_some() => {
             return commands::help::help(std::slice::from_ref(cmd));
         }
         [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {

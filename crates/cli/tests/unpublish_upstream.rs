@@ -12,6 +12,18 @@ fn write(dir: &Path, manifest: Value) {
 fn single(name: &str, version: &str) -> Value {
     json!({"name":name,"_rev":"1-old","versions":{(version):{"name":name,"version":version}},"dist-tags":{"latest":version}})
 }
+fn isolated_command(dir: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    cmd.current_dir(dir).env_clear();
+    // Keep Winsock's platform directories available in the isolated child.
+    #[cfg(windows)]
+    for key in ["SystemRoot", "WINDIR", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    cmd
+}
 fn invoke(
     dir: &Path,
     args: &[&str],
@@ -30,15 +42,7 @@ fn invoke(
         })
         .collect();
     let server = registry::serve(listener, replies);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
-    cmd.current_dir(dir).env_clear();
-    // Keep Winsock's platform directories available in the isolated child.
-    #[cfg(windows)]
-    for key in ["SystemRoot", "WINDIR", "TEMP", "TMP"] {
-        if let Some(value) = std::env::var_os(key) {
-            cmd.env(key, value);
-        }
-    }
+    let mut cmd = isolated_command(dir);
     let out = cmd
         .env("npm_config_userconfig", dir.join("user.npmrc"))
         .env("npm_config_globalconfig", dir.join("global.npmrc"))
@@ -335,4 +339,64 @@ fn preview_registry_selection() {
         );
         assert!(!log.contains("private-fixture-value"));
     }
+}
+
+// test/lib/commands/unpublish.js:459 covers CLI precedence without a package
+// argument. The native preview selects the CLI registry. For real changes,
+// authorization still requires agreement with a declared publish destination.
+#[test]
+fn conflicting_publish_registry_is_preview_only() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    let cli = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let target = format!("http://{}/cli/", cli.local_addr().unwrap());
+    let fallback = format!("http://{}/manifest/", other.local_addr().unwrap());
+    write(
+        dir,
+        json!({"name":PKG,"version":"1.0.0","publishConfig":{"registry":fallback}}),
+    );
+    let original = fs::read(dir.join("package.json")).unwrap();
+    let run = |args: &[&str]| {
+        isolated_command(dir)
+            .env("HOME", dir)
+            .env("USERPROFILE", dir)
+            .env("NO_PROXY", "*")
+            .args(["unpublish", "--force", "--registry", &target])
+            .args(["--fetch-retries=0", "--fetch-timeout=2000"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (args, code) in [
+        (vec!["--offline", "--dry-run"], "ENOTCACHED"),
+        (vec!["--offline"], "EREGISTRY"),
+    ] {
+        let out = run(&args);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(code), "{out:?}");
+    }
+    for socket in [&cli, &other] {
+        socket.set_nonblocking(true).unwrap();
+        assert_eq!(
+            socket.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    let replies = vec![("200 OK", single(PKG, "1.0.0"))];
+    let worker = registry::serve(cli.try_clone().unwrap(), replies);
+    let out = run(&["--dry-run"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "- test-package\n");
+    let requests = worker.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, "GET /cli/test-package?write=true");
+    for socket in [&cli, &other] {
+        assert_eq!(
+            socket.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+    assert_eq!(fs::read(dir.join("package.json")).unwrap(), original);
 }

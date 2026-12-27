@@ -149,3 +149,99 @@ impl FilteredDiff {
         Ok(result)
     }
 }
+
+/// A branch of npm's Diff. Indices refer to the arena returned by
+/// FilteredDiff::branches. The project root is always at index zero.
+#[derive(Debug)]
+pub struct DiffBranch<'a> {
+    pub location: &'a str,
+    pub action: Option<DiffAction>,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    pub leaves: Vec<usize>,
+    pub unchanged: Vec<&'a str>,
+    pub removed: Vec<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffAction {
+    Add,
+    Change,
+    Remove,
+}
+
+impl FilteredDiff {
+    /// Promote changes past unchanged parents. File-system containers
+    /// need no action of their own. A removal belongs to its parent, not
+    /// to the removed branch's own list. No recursive walk is required.
+    pub fn branches(&self) -> Vec<DiffBranch<'_>> {
+        let mut index = std::collections::BTreeMap::new();
+        for (action, locations) in [
+            (DiffAction::Add, &self.added),
+            (DiffAction::Change, &self.changed),
+            (DiffAction::Remove, &self.removed),
+        ] {
+            for path in locations {
+                index.insert(path.as_str(), Some(action));
+            }
+        }
+        for path in &self.unchanged {
+            index.entry(path.as_str()).or_insert(None);
+        }
+        let mut nodes = vec![DiffBranch {
+            location: "",
+            action: None,
+            parent: None,
+            children: Vec::new(),
+            leaves: Vec::new(),
+            removed: Vec::new(),
+            unchanged: Vec::new(),
+        }];
+        let mut changed = std::collections::HashMap::new();
+        for (location, action) in index {
+            let mut parent = 0;
+            let mut path = location;
+            while let Some((ancestor, _)) = path.rsplit_once('/') {
+                if let Some(&id) = changed.get(ancestor) {
+                    parent = id;
+                    break;
+                }
+                path = ancestor;
+            }
+            let Some(action) = action else {
+                nodes[parent].unchanged.push(location);
+                continue;
+            };
+            if action == DiffAction::Remove {
+                nodes[parent].removed.push(location);
+            }
+            let id = nodes.len();
+            changed.insert(location, id);
+            nodes[parent].children.push(id);
+            nodes.push(DiffBranch {
+                location,
+                action: Some(action),
+                parent: Some(parent),
+                children: Vec::new(),
+                leaves: Vec::new(),
+                removed: Vec::new(),
+                unchanged: Vec::new(),
+            });
+        }
+        // All descendants follow their parent in lexical path order.
+        for id in (0..nodes.len()).rev() {
+            let (head, tail) = nodes.split_at_mut(id + 1);
+            let node = &mut head[id];
+            if node.children.is_empty() {
+                node.leaves.push(id);
+            }
+            for child in &node.children {
+                let child = &tail[*child - id - 1];
+                node.leaves.extend_from_slice(&child.leaves);
+                node.unchanged.extend_from_slice(&child.unchanged);
+                node.removed.extend_from_slice(&child.removed);
+            }
+        }
+        nodes
+    }
+}

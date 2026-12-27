@@ -74,9 +74,13 @@ impl Arborist {
             }
             let prefix = format!("{location}/");
             let referenced = |pkg: &Value| {
-                ["devDependencies", "optionalDependencies", "peerDependencies"]
-                    .iter()
-                    .any(|key| pkg[*key].get(name).is_some())
+                [
+                    "devDependencies",
+                    "optionalDependencies",
+                    "peerDependencies",
+                ]
+                .iter()
+                .any(|key| pkg[*key].get(name).is_some())
             };
             if referenced(manifest)
                 || lock.packages.iter().any(|(key, pkg)| {

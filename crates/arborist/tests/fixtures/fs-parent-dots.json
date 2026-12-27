@@ -1,0 +1,135 @@
+{
+  "children": {
+    "a": {
+      "edgesIn": [
+        {
+          "from": "",
+          "name": "a",
+          "spec": "file:../../a",
+          "type": "prod"
+        }
+      ],
+      "location": "node_modules/a",
+      "name": "a",
+      "path": "{CWD}/test/fixtures/fs-parent-dots/x/y/z/node_modules/a",
+      "realpath": "{CWD}/test/fixtures/fs-parent-dots/x/a",
+      "resolved": "file:../../../a",
+      "target": {
+        "location": "../../a",
+        "name": "a",
+        "path": "{CWD}/test/fixtures/fs-parent-dots/x/a",
+        "version": "1.2.3"
+      },
+      "version": "1.2.3"
+    },
+    "b": {
+      "edgesIn": [
+        {
+          "from": "",
+          "name": "b",
+          "spec": "file:../b",
+          "type": "prod"
+        }
+      ],
+      "location": "node_modules/b",
+      "name": "b",
+      "path": "{CWD}/test/fixtures/fs-parent-dots/x/y/z/node_modules/b",
+      "realpath": "{CWD}/test/fixtures/fs-parent-dots/x/y/b",
+      "resolved": "file:../../b",
+      "target": {
+        "location": "../b",
+        "name": "b",
+        "path": "{CWD}/test/fixtures/fs-parent-dots/x/y/b",
+        "version": "1.2.3"
+      },
+      "version": "1.2.3"
+    },
+    "x": {
+      "edgesIn": [
+        {
+          "from": "",
+          "name": "x",
+          "spec": "file:../..",
+          "type": "prod"
+        }
+      ],
+      "location": "node_modules/x",
+      "name": "x",
+      "path": "{CWD}/test/fixtures/fs-parent-dots/x/y/z/node_modules/x",
+      "realpath": "{CWD}/test/fixtures/fs-parent-dots/x",
+      "resolved": "file:../../..",
+      "target": {
+        "fsChildren": [
+          {
+            "location": "../../a"
+          },
+          {
+            "fsChildren": [
+              {
+                "location": "../b"
+              }
+            ],
+            "location": "..",
+            "name": "y",
+            "path": "{CWD}/test/fixtures/fs-parent-dots/x/y",
+            "version": "1.2.3"
+          }
+        ],
+        "location": "../..",
+        "name": "x",
+        "path": "{CWD}/test/fixtures/fs-parent-dots/x",
+        "version": "1.2.3"
+      },
+      "version": "1.2.3"
+    },
+    "y": {
+      "edgesIn": [
+        {
+          "from": "",
+          "name": "y",
+          "spec": "file:..",
+          "type": "prod"
+        }
+      ],
+      "location": "node_modules/y",
+      "name": "y",
+      "path": "{CWD}/test/fixtures/fs-parent-dots/x/y/z/node_modules/y",
+      "realpath": "{CWD}/test/fixtures/fs-parent-dots/x/y",
+      "resolved": "file:../..",
+      "target": {
+        "location": ".."
+      },
+      "version": "1.2.3"
+    }
+  },
+  "edgesOut": {
+    "a": {
+      "name": "a",
+      "spec": "file:../../a",
+      "to": "node_modules/a",
+      "type": "prod"
+    },
+    "b": {
+      "name": "b",
+      "spec": "file:../b",
+      "to": "node_modules/b",
+      "type": "prod"
+    },
+    "x": {
+      "name": "x",
+      "spec": "file:../..",
+      "to": "node_modules/x",
+      "type": "prod"
+    },
+    "y": {
+      "name": "y",
+      "spec": "file:..",
+      "to": "node_modules/y",
+      "type": "prod"
+    }
+  },
+  "isProjectRoot": true,
+  "location": "",
+  "name": "z",
+  "path": "{CWD}/test/fixtures/fs-parent-dots/x/y/z"
+}

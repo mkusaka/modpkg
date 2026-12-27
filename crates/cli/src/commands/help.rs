@@ -320,6 +320,21 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// --usage always renders the pinned command definition in the terminal.
+/// The shorter native help and installed manuals remain available via help.
+pub fn command_usage(name: &str) -> Result<(), String> {
+    let text = reference::render(name, None, true)?
+        .ok_or_else(|| format!("Missing command reference for {name}"))?;
+    println!("{text}");
+    println!("\nnpm reference options are shown above. Native support is partial.");
+    if let Some((_, syntax, description)) = COMMANDS.iter().find(|row| row.0 == name) {
+        let mut command = modpkg_cli::base_cmd::Command::new(name, description);
+        command.syntax = syntax;
+        println!("\n{description}\nUsage: {}", command.synopsis("mod"));
+    }
+    Ok(())
+}
+
 pub fn help(args: &[String]) -> Result<(), String> {
     let mut viewer = std::env::var("npm_config_viewer").ok();
     let mut long = std::env::var("npm_config_long").is_ok_and(|s| s == "true");

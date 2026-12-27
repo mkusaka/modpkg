@@ -1,0 +1,38 @@
+{
+  "children": {
+    "a": {
+      "edgesIn": [
+        {
+          "from": "",
+          "name": "a",
+          "spec": "file:../linked-pkg",
+          "type": "prod"
+        }
+      ],
+      "location": "node_modules/a",
+      "name": "a",
+      "path": "{CWD}/test/arborist/case/my-project/node_modules/a",
+      "realpath": "{CWD}/test/arborist/case/linked-pkg",
+      "resolved": "file:../../linked-pkg",
+      "target": {
+        "location": "../linked-pkg",
+        "name": "a",
+        "path": "{CWD}/test/arborist/case/linked-pkg",
+        "version": "1.0.0"
+      },
+      "version": "1.0.0"
+    }
+  },
+  "edgesOut": {
+    "a": {
+      "name": "a",
+      "spec": "file:../linked-pkg",
+      "to": "node_modules/a",
+      "type": "prod"
+    }
+  },
+  "isProjectRoot": true,
+  "location": "",
+  "name": "my-project",
+  "path": "{CWD}/test/arborist/case/my-project"
+}

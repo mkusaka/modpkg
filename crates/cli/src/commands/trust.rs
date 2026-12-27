@@ -89,8 +89,7 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
     let action = args.first().map(String::as_str).unwrap_or_default();
     if action.is_empty() {
         if help {
-            println!("{USAGE}");
-            return Ok(());
+            return super::help::command_usage("trust");
         }
         return Err(format!("EUSAGE: {USAGE}"));
     };

@@ -1,0 +1,130 @@
+//! npm/cli workspaces/libnpmexec/lib/index.js directory-spec caching.
+//! Only local scripts written by these tests can be selected.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    time::{Duration, SystemTime},
+};
+
+fn local(root: &Path, folder: &str, name: &str, bin: &str, file: &str, label: &str) {
+    let path = root.join(folder);
+    fs::create_dir_all(&path).unwrap();
+    let pkg = json!({
+        "name": name, "version":"1.0.0", "bin":{(bin):file},
+        "scripts":{"prepare":"exit 91","install":"exit 92"}
+    });
+    fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+    let script = format!("console.log('{label}',process.argv[2])");
+    fs::write(path.join(file), script).unwrap();
+}
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("npm_config_registry", "http://127.0.0.1:1/")
+        .args(["exec", "--offline", "--cache=cache"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn check(root: &Path, args: &[&str], expected: &str) {
+    let out = run(root, args);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), expected);
+}
+
+fn entry(root: &Path) -> PathBuf {
+    let mut entries = fs::read_dir(root.join("cache/_npx")).unwrap();
+    let dir = entries.next().unwrap().unwrap().path();
+    assert!(entries.next().is_none());
+    let manifest = fs::read(dir.join("package.json")).unwrap();
+    let pkg: Value = serde_json::from_slice(&manifest).unwrap();
+    let packages: Vec<String> = serde_json::from_value(pkg["_npx"]["packages"].clone()).unwrap();
+    let key = modpkg_libnpmexec::cache::cache_key(&packages);
+    assert_eq!(dir, root.join("cache/_npx").join(key));
+    dir
+}
+
+#[test]
+fn package_and_call_share_a_live_scoped_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = r#"{"name":"project"}"#;
+    fs::write(root.join("package.json"), project).unwrap();
+    local(root, "source", "@test/tool", "say", "one.js", "first");
+    let direct = ["--package=file:./source", "--", "say", "hello"];
+    let call = ["--package", "./source", "--call", "say world"];
+    check(root, &direct, "first hello");
+    let install = entry(root);
+    let package = fs::read(install.join("package.json")).unwrap();
+    let pkg: Value = serde_json::from_slice(&package).unwrap();
+    assert_eq!(pkg["dependencies"]["@test/tool"], "file:../../../source");
+    let modules = install.join("node_modules");
+    assert_eq!(
+        modules.join("@test/tool").canonicalize().unwrap(),
+        root.join("source").canonicalize().unwrap()
+    );
+    let file = if cfg!(windows) { "say.cmd" } else { "say" };
+    let shim = modules.join(".bin").join(file);
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&shim)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    check(root, &call, "first world");
+    assert_eq!(shim.metadata().unwrap().modified().unwrap(), stamp);
+
+    let original = fs::read(&shim).unwrap();
+    fs::write(&shim, "exit 93\n").unwrap();
+    check(root, &call, "first world");
+    assert_eq!(fs::read(&shim).unwrap(), original);
+    local(root, "source", "@test/tool", "say", "two.js", "updated");
+    check(root, &call, "updated world");
+    assert!(fs::read_to_string(&shim).unwrap().contains("two.js"));
+    check(root, &direct, "updated hello");
+    assert_eq!(entry(root).join("node_modules"), modules);
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        project
+    );
+    for path in ["node_modules", "source/node_modules", "package-lock.json"] {
+        assert!(!root.join(path).exists());
+    }
+}
+
+#[test]
+fn package_sets_are_order_independent_and_policy_is_rechecked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    local(root, "left", "alpha", "sayleft", "index.js", "left");
+    local(root, "right", "beta", "sayright", "index.js", "right");
+    let left = "--package=./left";
+    let right = "--package=./right";
+    check(root, &[left, right, "--", "sayright", "1"], "right 1");
+    let dir = entry(root);
+    check(root, &[right, left, "--call", "sayleft 2"], "left 2");
+    assert_eq!(dir, entry(root));
+    for (name, path) in [("alpha", "left"), ("beta", "right")] {
+        assert_eq!(
+            dir.join("node_modules").join(name).canonicalize().unwrap(),
+            root.join(path).canonicalize().unwrap()
+        );
+    }
+    let denied = run(root, &["--allow-directory=none", left, right, "-c", "sayleft"]);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("EALLOWDIRECTORY"));
+    assert!(denied.stdout.is_empty());
+
+    fs::write(dir.join("package.json"), r#"{"_npx":{"packages":[]}}"#).unwrap();
+    let wrong = run(root, &[left, right, "--call", "sayright 3"]);
+    assert!(!wrong.status.success());
+    assert!(wrong.stdout.is_empty());
+}

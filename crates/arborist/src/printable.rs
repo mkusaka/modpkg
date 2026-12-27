@@ -19,6 +19,18 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+// Resolve leading parent components for graph locations without consulting
+// the host filesystem. The display base may itself be a virtual path.
+fn display_location(base: &Path, location: &str) -> String {
+    let mut resolved = base.to_owned();
+    for part in location.split('/').filter(|part| !part.is_empty()) {
+        if part != ".." || !resolved.pop() {
+            resolved.push(part);
+        }
+    }
+    display(&resolved)
+}
+
 fn diagnostic(code: &str, path: Option<&str>) -> Value {
     let mut error = json!({"code":code});
     if let Some(path) = path.filter(|p| !p.is_empty()) {
@@ -37,6 +49,7 @@ struct Children<'a> {
 /// printing the tree, never to package.json or the lockfile.
 pub struct Printable<'a> {
     tree: &'a Tree,
+    preview: Option<&'a crate::arborist::IdealPreview>,
     base: &'a Path,
     children: HashMap<&'a str, Children<'a>>,
     flags: HashMap<&'a str, Flags>,
@@ -48,6 +61,14 @@ pub struct Printable<'a> {
 impl Tree {
     pub fn printable(&self, base: &Path) -> Value {
         Printable::new(self, base).render("")
+    }
+}
+
+impl crate::arborist::IdealPreview {
+    pub fn printable(&self, base: &Path) -> Value {
+        let mut view = Printable::new(self, base);
+        view.preview = Some(self);
+        view.render("")
     }
 }
 
@@ -67,12 +88,22 @@ impl<'a> Printable<'a> {
         }
         for group in children.values_mut() {
             let by_name = |a: &&Node, b: &&Node| ENGLISH.compare(&a.name, &b.name);
-            let by_path = |a: &&Node, b: &&Node| ENGLISH.compare(&a.location, &b.location);
+            let by_path = |a: &&Node, b: &&Node| {
+                if a.location.starts_with("..") || b.location.starts_with("..") {
+                    ENGLISH.compare(
+                        &display_location(base, &a.location),
+                        &display_location(base, &b.location),
+                    )
+                } else {
+                    ENGLISH.compare(&a.location, &b.location)
+                }
+            };
             group.packages.sort_by(by_name);
             group.folders.sort_by(by_path);
         }
         Self {
             tree,
+            preview: None,
             base,
             children,
             flags: tree.calc_dep_flags(Flags::default()).into_iter().collect(),
@@ -146,6 +177,26 @@ impl<'a> Printable<'a> {
             let raw = edge.raw_spec.as_str();
             let path = raw.strip_prefix("file:").unwrap_or(raw);
             format!("file:{}", display(&self.base.join(path)))
+        } else if let Some(archive) = edge
+            .raw_spec
+            .strip_prefix("file:")
+            .map(|file| {
+                // Preserve the verbatim drive prefix of canonical Windows
+                // paths when converting a portable file URL back to a path.
+                #[cfg(windows)]
+                let file = file.replace('/', r"\");
+                std::path::PathBuf::from(file)
+            })
+            .filter(|p| {
+                edge.from.is_empty()
+                    && self.base.is_absolute()
+                    && p.is_absolute()
+                    && crate::arborist::local::is_tarball(&edge.raw_spec)
+            })
+        {
+            // The installed node retains an absolute file URL. npm displays
+            // the requesting edge relative to the physical prefix.
+            format!("file:{}", crate::relpath::relpath(self.base, &archive))
         } else if edge.raw_spec.is_empty() {
             "*".to_owned()
         } else {
@@ -154,7 +205,12 @@ impl<'a> Printable<'a> {
         let kind = edge.kind.as_str();
         let name = &edge.name;
         let changed = edge.raw_spec != edge.spec;
-        let error = self.tree.edge_error(edge);
+        let error = self
+            .tree
+            .edge_error(edge)
+            .filter(|code| {
+                *code != "INVALID" || !self.preview.is_some_and(|p| p.edge_valid(edge))
+            });
         let conflict = self
             .conflicts
             .get(&edge.from)
@@ -291,19 +347,9 @@ impl<'a> Printable<'a> {
             out["version"] = package.version().into();
         }
         out["location"] = loc.into();
-        let path = if loc.is_empty() {
-            display(self.base)
-        } else {
-            display(&self.base.join(loc))
-        };
-        out["path"] = path.into();
+        out["path"] = display_location(self.base, loc).into();
         if let Some(path) = target {
-            let real = if path.is_empty() {
-                self.base.to_owned()
-            } else {
-                self.base.join(path)
-            };
-            out["realpath"] = display(&real).into();
+            out["realpath"] = display_location(self.base, path).into();
             let parent = Path::new(loc).parent().unwrap_or(Path::new(""));
             let rel = modpkg_npm_package_arg::relative(parent, Path::new(path));
             out["resolved"] = format!("file:{}", display(&rel)).into();

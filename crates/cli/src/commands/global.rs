@@ -15,11 +15,70 @@ fn io_error(e: io::Error) -> String {
     e.to_string()
 }
 
+// npm checks global executable conflicts before extraction and rebuild.
+// Check again at publication in case the archive or prefix changed.
+fn check_global_bins(
+    target: &Path,
+    manifest: &serde_json::Value,
+    previous: Option<&serde_json::Value>,
+) -> Result<(), String> {
+    use modpkg_bin_links::{LinkRequest, Platform, owned_paths};
+
+    if bin_target(target, true).map_err(io_error)?.is_symlink() {
+        return Err("EINVALIDLOCATION: global bin symlink".into());
+    }
+    let owned = previous
+        .map(|old| owned_paths(target, old))
+        .transpose()
+        .map_err(io_error)?
+        .unwrap_or_default();
+    let request = LinkRequest::new(target, manifest, true, true, false).unwrap();
+    for plan in request.link_bins(Platform::native()).map_err(io_error)? {
+        for file in plan.files {
+            if owned.contains(&file) {
+                continue;
+            }
+            match file.symlink_metadata() {
+                Ok(_) => return Err(format!("EEXIST: {}", file.display())),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io_error(e)),
+            }
+        }
+    }
+    Ok(())
+}
+
+// A versionless directory cannot be identified by a version number.
+// Accept an exact replay without retiring the existing directory. Never
+// follow links or overwrite unrelated files in a user-managed prefix.
+fn identical_payload(source: &Path, installed: &Path) -> io::Result<bool> {
+    let original = source.symlink_metadata()?;
+    let current = installed.symlink_metadata()?;
+    if original.is_file() && current.is_file() {
+        return Ok(original.len() == current.len() && fs::read(source)? == fs::read(installed)?);
+    }
+    if !original.is_dir() || !current.is_dir() {
+        return Ok(false);
+    }
+    let mut existing = fs::read_dir(installed)?;
+    for item in fs::read_dir(source)? {
+        let item = item?;
+        if existing.next().transpose()?.is_none() {
+            return Ok(false);
+        }
+        if !identical_payload(&item.path(), &installed.join(item.file_name()))? {
+            return Ok(false);
+        }
+    }
+    Ok(existing.next().is_none())
+}
+
 fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(String, bool), String> {
     if spec.is_empty() {
         return Err("EUSAGE: Usage: mod install -g <package>".into());
     }
     let arg = npa(spec, Path::new(".")).map_err(|e| e.to_string())?;
+    let mut versionless = false;
     let (name, request, file) = match arg.kind {
         Kind::Directory => {
             if cfg.get("allow-directory") == Some("none") {
@@ -41,18 +100,10 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
             if cfg.get("allow-file") == Some("none") {
                 return Err("EALLOWFILE".into());
             }
-            let pkg = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
-            let bytes = modpkg_pacote::file::tarball(
-                Path::new("."),
-                pkg["resolved"].as_str().ok_or("Missing archive")?,
-                pkg["integrity"].as_str().ok_or("Missing integrity")?,
-            )
-            .map_err(io_error)?;
-            let name = pkg["name"]
-                .as_str()
-                .ok_or("Missing package name")?
-                .to_owned();
-            (name, "file:source.tgz".to_string(), Some(bytes))
+            let (source, bytes) = Arborist::resolve_global_archive(Path::new("."), &arg.raw_spec)
+                .map_err(|e| e.to_string())?;
+            versionless = source.version.is_none();
+            (source.name, "file:source.tgz".to_string(), Some(bytes))
         }
         Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => {
             let name = arg.name.ok_or("Missing package name")?;
@@ -83,11 +134,14 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
                     .is_ok_and(|m| m.is_file()) =>
         {
             let old = PackageJson::load(&target)?.content;
-            if old["name"] != name
-                || !old["version"]
+            let recognized = if versionless {
+                old.get("version").is_none()
+            } else {
+                old["version"]
                     .as_str()
                     .is_some_and(|v| modpkg_node_semver::SemVer::parse(v).is_ok())
-            {
+            };
+            if old["name"] != name || !recognized {
                 return Err(format!("EEXIST: {}", target.display()));
             }
             Some(old)
@@ -141,7 +195,7 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
             &[],
             |edge| {
                 if edge.from.is_empty() && edge.spec == "file:source.tgz" {
-                    modpkg_pacote::file::manifest(dir, &edge.spec)
+                    modpkg_pacote::file::global_manifest(dir, &edge.spec)
                 } else {
                     modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
                 }
@@ -158,6 +212,11 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
         arb.validate_ideal(&ideal, options)
             .map_err(|e| e.to_string())?;
         return Ok((name, previous.is_some()));
+    }
+    if !options.no_bin_links
+        && let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}"))
+    {
+        check_global_bins(&target, &pkg.package, previous.as_ref())?;
     }
     let (tree, _) = arb
         .reify_parallel(
@@ -176,6 +235,12 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(Stri
     let source = dir.join("node_modules").join(&name);
     let manifest = PackageJson::load(&source)?.content;
     if let Some(old) = previous {
+        if versionless {
+            if identical_payload(&source, &target).unwrap_or(false) {
+                return Ok((name, false));
+            }
+            return Err(format!("EEXIST: {}", target.display()));
+        }
         if manifest["name"] != name {
             return Err("EMANIFESTMISMATCH".into());
         }
@@ -300,6 +365,9 @@ fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
     }
     if cfg.get("dry-run") == Some("true") {
         return Ok(true);
+    }
+    if cfg.get("bin-links") != Some("false") {
+        check_global_bins(&target, &next, Some(&old))?;
     }
     // Build a new prefix before removing any of the existing files.
     let stage = tempfile::tempdir_in(base).map_err(io_error)?;

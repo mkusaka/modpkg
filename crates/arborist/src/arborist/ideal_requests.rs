@@ -187,10 +187,12 @@ impl Arborist {
                 "Cannot operate on workspaces in global mode",
             ));
         }
-        Ok(Self::new(path)
+        let mut arb = Self::new(path)
             .with_install_strategy(crate::InstallStrategy::Shallow)
             .with_yarn_hints(false)
-            .with_global_scripts())
+            .with_global_scripts();
+        arb.global_install = true;
+        Ok(arb)
     }
 
     /// Plan registry updates from the actual global tree without writing to
@@ -290,17 +292,52 @@ impl IdealProject {
     pub fn tree(&self) -> &Tree {
         &self.tree
     }
+
+    pub(super) fn from_tree(
+        path: std::path::PathBuf,
+        realpath: std::path::PathBuf,
+        tree: Tree,
+    ) -> Result<Self, Error> {
+        let link = if path == realpath {
+            None
+        } else {
+            let location = crate::relpath::relpath(&realpath, &path);
+            let root = tree.root().ok_or_else(|| Error::new("ENOENT", "No root"))?;
+            let mut node = crate::Node::new(&location, root.package.clone())?;
+            node.target = Some(String::new());
+            node.edges_out.clear();
+            let parent = path.parent().expect("link has a parent");
+            let target = crate::relpath::relpath(parent, &realpath);
+            node.package["resolved"] = format!("file:{target}").into();
+            Some(node)
+        };
+        Ok(Self {
+            path,
+            realpath,
+            link,
+            tree,
+        })
+    }
+
+    pub fn printable(&self) -> Value {
+        let target = self.tree.printable(&self.realpath);
+        let Some(link) = self.root_link() else {
+            return target;
+        };
+        json!({
+            "name":link.name,
+            "location":link.location,
+            "isProjectRoot":true,
+            "path":self.path.to_string_lossy().replace('\\', "/"),
+            "realpath":self.realpath.to_string_lossy().replace('\\', "/"),
+            "resolved":link.package["resolved"],
+            "target":target
+        })
+    }
 }
 
 impl Arborist {
-    /// Reuse an ideal tree for the same project during one operation.
-    /// As with load_virtual_cached the caller invalidates the slot after
-    /// manifest or configuration changes.
-    pub fn build_ideal_tree_cached<'a>(
-        &self,
-        slot: &'a mut Option<IdealProject>,
-        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
-    ) -> Result<&'a IdealProject, Error> {
+    pub(super) fn project_paths(&self) -> Result<(std::path::PathBuf, std::path::PathBuf), Error> {
         let io_error = |e: io::Error| Error::new("EIO", e.to_string());
         let absolute = std::path::absolute(&self.path).map_err(io_error)?;
         let realpath = absolute.canonicalize().map_err(io_error)?;
@@ -312,30 +349,24 @@ impl Arborist {
         } else {
             realpath.clone()
         };
+        Ok((path, realpath))
+    }
+
+    /// Reuse an ideal tree for the same project during one operation.
+    /// As with load_virtual_cached the caller invalidates the slot after
+    /// manifest or configuration changes.
+    pub fn build_ideal_tree_cached<'a>(
+        &self,
+        slot: &'a mut Option<IdealProject>,
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<&'a IdealProject, Error> {
+        let (path, realpath) = self.project_paths()?;
         if slot
             .as_ref()
             .is_none_or(|old| old.path != path || old.realpath != realpath)
         {
             let tree = self.build_ideal_tree_from_disk(&[], fetch)?;
-            let link = if path == realpath {
-                None
-            } else {
-                let location = crate::relpath::relpath(&realpath, &path);
-                let root = tree.root().ok_or_else(|| Error::new("ENOENT", "No root"))?;
-                let mut node = crate::Node::new(&location, root.package.clone())?;
-                node.target = Some(String::new());
-                node.edges_out.clear();
-                let parent = path.parent().expect("link has a parent");
-                let target = crate::relpath::relpath(parent, &realpath);
-                node.package["resolved"] = format!("file:{target}").into();
-                Some(node)
-            };
-            *slot = Some(IdealProject {
-                path,
-                realpath,
-                link,
-                tree,
-            });
+            *slot = Some(IdealProject::from_tree(path, realpath, tree)?);
         }
         Ok(slot.as_ref().expect("initialized ideal tree"))
     }

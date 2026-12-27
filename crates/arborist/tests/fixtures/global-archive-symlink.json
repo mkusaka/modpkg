@@ -1,0 +1,39 @@
+{
+  "isProjectRoot": true,
+  "location": "../another-path/global-root",
+  "name": "global-root",
+  "path": "{CWD}/test/arborist/case/another-path/global-root",
+  "realpath": "{CWD}/test/arborist/case/real-root",
+  "resolved": "file:../real-root",
+  "target": {
+    "children": {
+      "mkdirp": {
+        "edgesIn": [
+          {
+            "from": "",
+            "name": "mkdirp",
+            "spec": "file:../../../fixtures/registry-mocks/content/mkdirp/-/mkdirp-1.0.2.tgz",
+            "type": "prod"
+          }
+        ],
+        "location": "node_modules/mkdirp",
+        "name": "mkdirp",
+        "path": "{CWD}/test/arborist/case/real-root/node_modules/mkdirp",
+        "resolved": "file:{CWD}/test/fixtures/registry-mocks/content/mkdirp/-/mkdirp-1.0.2.tgz",
+        "version": "1.0.2"
+      }
+    },
+    "edgesOut": {
+      "mkdirp": {
+        "name": "mkdirp",
+        "spec": "file:../../../fixtures/registry-mocks/content/mkdirp/-/mkdirp-1.0.2.tgz",
+        "to": "node_modules/mkdirp",
+        "type": "prod"
+      }
+    },
+    "isProjectRoot": true,
+    "location": "",
+    "name": "real-root",
+    "path": "{CWD}/test/arborist/case/real-root"
+  }
+}

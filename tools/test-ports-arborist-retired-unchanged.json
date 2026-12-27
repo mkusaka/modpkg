@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 1068, "fail moving back retired unchanged", "src/arborist/workspace_modules/rollback.rs::fail_moving_back_retired_unchanged"]
+]

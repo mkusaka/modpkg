@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 794, "link dep within node_modules and outside root", "tests/ideal_external_links.rs::links_inside_modules_and_outside_project"]
+]

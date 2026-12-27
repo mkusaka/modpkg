@@ -90,19 +90,53 @@ fn invalid_moves_leave_inventory_and_edges_intact() {
 fn moving_across_a_nested_provider_rebinds_both_sides() {
     let mut tree = fixture();
     let local = "link-target/node_modules/link2";
-    tree.inventory.add(
-        modpkg_arborist::Node::new(local, json!({"name":"link2","version":"2.0.0"})).unwrap(),
-    );
+    tree.inventory
+        .add(modpkg_arborist::Node::new(local, json!({"name":"link2","version":"2.0.0"})).unwrap());
     tree.reload_edges().unwrap();
     let get = |tree: &Tree, path: &str| {
-        tree.inventory.get(path).unwrap().edges_out["link2"].to.clone()
+        tree.inventory.get(path).unwrap().edges_out["link2"]
+            .to
+            .clone()
     };
-    assert_eq!(get(&tree, "packages/link3").as_deref(), Some("node_modules/link2"));
+    assert_eq!(
+        get(&tree, "packages/link3").as_deref(),
+        Some("node_modules/link2")
+    );
     tree.move_node("packages", "link-target", false).unwrap();
     let path = "link-target/packages/link3";
     assert_eq!(get(&tree, path).as_deref(), Some(local));
-    assert!(tree.inventory.get(local).unwrap().edges_in.contains(&(path.into(), "link2".into())));
+    assert!(tree
+        .inventory
+        .get(local)
+        .unwrap()
+        .edges_in
+        .contains(&(path.into(), "link2".into())));
     tree.move_node("link-target/packages", "", false).unwrap();
     assert!(tree.inventory.get(local).unwrap().edges_in.is_empty());
-    assert_eq!(get(&tree, "packages/link3").as_deref(), Some("node_modules/link2"));
+    assert_eq!(
+        get(&tree, "packages/link3").as_deref(),
+        Some("node_modules/link2")
+    );
+}
+
+#[test]
+fn external_target_cannot_resolve_down_into_project() {
+    use modpkg_arborist::Node;
+
+    let mut tree = fixture();
+    let external = "../sibling";
+    let pkg = json!({"name":"sibling","dependencies":{"a":"1"}});
+    tree.inventory.add(Node::new(external, pkg).unwrap());
+    tree.reload_edges().unwrap();
+    let outside = tree.inventory.get(external).unwrap();
+    assert!(outside.edges_out["a"].missing());
+    assert!(tree.fs_parent_of(external).is_none());
+
+    tree.inventory.add(Node::new("..", json!({"name":"parent"})).unwrap());
+    let local = "../node_modules/a";
+    tree.inventory.add(Node::new(local, json!({"version":"1.0.0"})).unwrap());
+    tree.reload_edges().unwrap();
+    let outside = tree.inventory.get(external).unwrap();
+    assert_eq!(outside.edges_out["a"].to.as_deref(), Some(local));
+    check_edges(&tree, "link-target");
 }

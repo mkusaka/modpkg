@@ -1,7 +1,7 @@
 //! npm/cli workspaces/arborist/test/arborist/reify.js, damaged lock data.
 //! Expected bytes from tap-snapshots/test/arborist/reify.js.test.cjs.
 use modpkg_arborist::{Arborist, ReifyOptions};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -143,9 +143,10 @@ fn preserve_pins_and_refuse_ambiguous_repairs() {
     broken["packages"]["node_modules/abbrev"]["integrity"] = "invalid".into();
     broken["dependencies"]["abbrev"]["integrity"] = "invalid".into();
     for changed in [legacy, source, transitive, broken] {
-        assert!(arb
-            .recover_install_snapshot(changed.to_string().as_bytes(), &pkg)
-            .is_none());
+        assert!(
+            arb.recover_install_snapshot(changed.to_string().as_bytes(), &pkg)
+                .is_none()
+        );
     }
     fs::create_dir_all(root.join("node_modules/abbrev")).unwrap();
     assert!(arb.recover_install_snapshot(raw.as_bytes(), &pkg).is_none());

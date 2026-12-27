@@ -44,6 +44,18 @@ impl Tree {
         std::iter::successors(self.inventory.get(location), |node| {
             let mut at = node.location.as_str();
             while !at.is_empty() {
+                // Stripping a trailing ".." would walk *down* toward the
+                // project. Find the closest known directory farther up.
+                if (at == ".." || at.ends_with("/..")) && at.split('/').all(|p| p == "..") {
+                    return self
+                        .inventory
+                        .iter()
+                        .filter(|(path, _)| {
+                            path.len() > at.len() && path.split('/').all(|p| p == "..")
+                        })
+                        .min_by_key(|(path, _)| path.len())
+                        .map(|(_, parent)| parent);
+                }
                 at = at.rsplit_once('/').map_or("", |(prefix, _)| prefix);
                 if let Some(parent) = self.inventory.get(at) {
                     return Some(parent);

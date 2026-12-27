@@ -1,7 +1,7 @@
 //! Local link targets for a single project. Never extract archives through a link.
 mod directories;
-pub(crate) use directories::Directories;
 use crate::{Arborist, EdgeType, Error, Inventory, Node, Tree};
+pub(crate) use directories::Directories;
 use serde_json::Value;
 use std::{
     fs,
@@ -453,6 +453,13 @@ impl Arborist {
             link.edges_out.clear();
             let unnamed = pkg["name"].as_str().is_none_or(str::is_empty);
             let mut member = Node::new(&target, pkg)?;
+            if let Some(folder) = self.external_name(&target) {
+                member.name = member.package["name"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(folder)
+                    .to_owned();
+            }
             member.unnamed_local = unnamed;
             if unnamed && !edge.workspace() && !super::bundles::names(&member.package)?.is_empty() {
                 member.name.clone_from(&edge.name);
@@ -506,12 +513,7 @@ impl Arborist {
         Ok(locals)
     }
 
-    fn directory_copy(
-        &self,
-        location: &str,
-        target: &str,
-        mut pkg: Value,
-    ) -> Result<Node, Error> {
+    fn directory_copy(&self, location: &str, target: &str, mut pkg: Value) -> Result<Node, Error> {
         super::reify::validate_parents(location, |key| key == location)?;
         if !super::bundles::names(&pkg)?.is_empty() {
             return Err(Error::new("ENOTSUP", "Bundled local directory copy"));

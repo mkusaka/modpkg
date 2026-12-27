@@ -1,6 +1,6 @@
 //! Filtered package actions and the no-change branch of lib/diff.js.
 mod filtered;
-pub use filtered::FilteredDiff;
+pub use filtered::{DiffAction, DiffBranch, FilteredDiff};
 
 use crate::{Arborist, Flags, ReifyOptions, Tree};
 use indexmap::{IndexMap, IndexSet};
@@ -76,8 +76,9 @@ impl Arborist {
                 .as_ref()
                 .and_then(|tree| tree.original.as_ref())
                 .and_then(|lock| lock.packages.get(loc));
-            if cached.unwrap_or(&old.package)["patched"]["integrity"]
-                != node.package["patched"]["integrity"]
+            if node.package["patchRemoved"] == true
+                || cached.unwrap_or(&old.package)["patched"]["integrity"]
+                    != node.package["patched"]["integrity"]
             {
                 return Ok(true);
             }

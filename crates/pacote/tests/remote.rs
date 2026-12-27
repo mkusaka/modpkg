@@ -345,7 +345,12 @@ fn pinned_packument_is_reused_across_remote_fetchers() {
     // Unlike pacote/test/remote.js:53 a URL alone cannot identify a
     // previously downloaded archive when a different fetcher is created.
     let mut unpinned = RemoteFetcher::new(&offline, &named);
-    assert!(unpinned.packument("latest").unwrap_err().contains("ENOTCACHED"));
+    assert!(
+        unpinned
+            .packument("latest")
+            .unwrap_err()
+            .contains("ENOTCACHED")
+    );
     let mut second = unpinned.with_integrity(pin);
     assert_eq!(second.packument("latest").unwrap(), pack);
 

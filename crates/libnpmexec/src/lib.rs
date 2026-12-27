@@ -155,6 +155,16 @@ pub fn exec_with_directory_cache(
             installed(root, package)?;
         }
     }
+    // As in npm, a directory request is keyed by its resolved source, not
+    // by the command or --call text. Never treat an installed registry
+    // dependency as a live link when handling a mixed request.
+    if let Some(dir) = cache
+        && !directories.is_empty()
+        && directories.len() == packages.len()
+    {
+        directory_cache::prepare(dir, &directories, shims.as_ref().map(|tmp| tmp.path()))
+            .map_err(|e| e.to_string())?;
+    }
     opts.cmd = Some(match (call, args) {
         (Some(command), _) if !command.is_empty() => {
             run_script::call_script(command, args, &mut opts)
@@ -173,13 +183,13 @@ pub fn exec_with_directory_cache(
                 let path = local
                     .command(&bin)?
                     .ok_or("could not determine executable to run")?;
-                let path = match cache {
-                    Some(dir) => {
-                        let result = directory_cache::command(dir, &local, &bin, &path);
-                        result.map_err(|e| e.to_string())?
+                if let Some(dir) = cache {
+                    directory_cache::prepare(dir, std::slice::from_ref(&local), None)
+                        .map_err(|e| e.to_string())?;
+                    if local.command(&bin)?.as_ref() != Some(&path) {
+                        return Err("ECOMPROMISED".into());
                     }
-                    None => path,
-                };
+                }
                 run_script::command(&path, true, &mut opts)?
             } else if let Some(cmd) = directories
                 .iter()

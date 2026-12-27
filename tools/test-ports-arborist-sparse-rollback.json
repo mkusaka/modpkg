@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 954, "fail creating sparse tree", "src/arborist/workspace_modules/rollback.rs::fail_creating_sparse_tree"],
+  ["arborist", "test/arborist/reify.js", 979, "fail rolling back from creating sparse tree", "src/arborist/workspace_modules/rollback.rs::fail_rolling_back_from_creating_sparse_tree"]
+]

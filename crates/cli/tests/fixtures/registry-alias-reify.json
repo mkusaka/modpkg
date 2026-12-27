@@ -1,0 +1,165 @@
+[
+  {
+    "title": "scoped URL is not replaced again",
+    "name": "@scope/pkg",
+    "spec": "1.0.0",
+    "resolved": "https://scope.example.com:8443/pkg-1.0.0.tgz",
+    "strategy": "hoisted"
+  },
+  {
+    "title": "private alias under hoisted",
+    "name": "alias",
+    "packageName": "@private/pkg",
+    "spec": "npm:@private/pkg@1",
+    "resolved": "https://private.example.com/pkg-1.0.0.tgz",
+    "strategy": "hoisted"
+  },
+  {
+    "title": "different transitive alias targets under hoisted",
+    "strategy": "hoisted",
+    "name": "alias",
+    "packageName": "first",
+    "resolved": "https://default.example.com/first-1.0.0.tgz",
+    "dependencies": {
+      "a": "1",
+      "b": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:first@1"
+      },
+      "b": {
+        "alias": "npm:second@1"
+      }
+    }
+  },
+  {
+    "title": "different root and transitive alias targets under hoisted",
+    "strategy": "hoisted",
+    "name": "alias",
+    "packageName": "first",
+    "resolved": "https://default.example.com/first-1.0.0.tgz",
+    "dependencies": {
+      "alias": "npm:first@1",
+      "a": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:second@1"
+      }
+    }
+  },
+  {
+    "title": "transitive shared alias under hoisted",
+    "strategy": "hoisted",
+    "name": "alias",
+    "packageName": "target",
+    "resolved": "https://default.example.com/target-1.0.0.tgz",
+    "dependencies": {
+      "a": "1",
+      "b": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:target@1"
+      },
+      "b": {
+        "alias": "*"
+      }
+    }
+  },
+  {
+    "title": "root ordinary declaration with transitive alias under hoisted",
+    "strategy": "hoisted",
+    "name": "alias",
+    "packageName": "target",
+    "resolved": "https://default.example.com/target-1.0.0.tgz",
+    "dependencies": {
+      "alias": "*",
+      "a": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:target@1"
+      }
+    }
+  },
+  {
+    "title": "private alias under linked",
+    "name": "alias",
+    "packageName": "@private/pkg",
+    "spec": "npm:@private/pkg@1",
+    "resolved": "https://private.example.com/pkg-1.0.0.tgz",
+    "strategy": "linked"
+  },
+  {
+    "title": "different transitive alias targets under linked",
+    "strategy": "linked",
+    "name": "alias",
+    "packageName": "first",
+    "resolved": "https://default.example.com/first-1.0.0.tgz",
+    "dependencies": {
+      "a": "1",
+      "b": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:first@1"
+      },
+      "b": {
+        "alias": "npm:second@1"
+      }
+    }
+  },
+  {
+    "title": "different root and transitive alias targets under linked",
+    "strategy": "linked",
+    "name": "alias",
+    "packageName": "first",
+    "resolved": "https://default.example.com/first-1.0.0.tgz",
+    "dependencies": {
+      "alias": "npm:first@1",
+      "a": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:second@1"
+      }
+    }
+  },
+  {
+    "title": "transitive shared alias under linked",
+    "strategy": "linked",
+    "name": "alias",
+    "packageName": "target",
+    "resolved": "https://default.example.com/target-1.0.0.tgz",
+    "dependencies": {
+      "a": "1",
+      "b": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:target@1"
+      },
+      "b": {
+        "alias": "*"
+      }
+    }
+  },
+  {
+    "title": "root ordinary declaration with transitive alias under linked",
+    "strategy": "linked",
+    "name": "alias",
+    "packageName": "target",
+    "resolved": "https://default.example.com/target-1.0.0.tgz",
+    "dependencies": {
+      "alias": "*",
+      "a": "1"
+    },
+    "consumers": {
+      "a": {
+        "alias": "npm:target@1"
+      }
+    }
+  }
+]

@@ -293,7 +293,7 @@ impl Tree {
             // children, including speculative placements not yet indexed.
             parent = match self.inventory.get(parent) {
                 Some(node) if node.in_node_modules().is_none() => {
-                    self.fs_parent_of(parent).map_or("", |n| n.location.as_str())
+                    self.fs_parent_of(parent)?.location.as_str()
                 }
                 _ => parent
                     .rsplit_once("/node_modules/")

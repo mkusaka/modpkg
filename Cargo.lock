@@ -602,6 +602,7 @@ dependencies = [
  "modpkg-run-script",
  "modpkg-ssri",
  "modpkg-validate-npm-package-name",
+ "rustix",
  "serde_json",
  "sha3",
  "tempfile",

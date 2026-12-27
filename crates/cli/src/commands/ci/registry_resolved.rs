@@ -261,3 +261,84 @@ fn invalid_store_identity() {
         }
     }
 }
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:4423.
+// Substitute only the extractor. Use the real policy, registry selection,
+// graph validation, store layout and publication paths.
+#[test]
+fn preserves_checked_registry_urls_and_aliases() {
+    use modpkg_arborist::{ReifyOptions, registry_resolved::registry_resolved};
+    use serde_json::Value;
+    use std::{collections::BTreeMap, fs};
+
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/registry-alias-reify.json"
+    ))
+    .unwrap();
+    assert_eq!(cases.len(), 11);
+    for case in cases {
+        let title = case["title"].as_str().unwrap();
+        let name = case["name"].as_str().unwrap();
+        let actual = case["packageName"].as_str().unwrap_or(name);
+        let url = case["resolved"].as_str().unwrap();
+        let strategy = case["strategy"].as_str().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let replace = if name == "@scope/pkg" {
+            "scope.example.com:8443"
+        } else {
+            "never"
+        };
+        let settings = [
+            ("registry".into(), DEFAULT.into()),
+            ("@scope:registry".into(), "https://scope.example.com:8443/".into()),
+            ("@private:registry".into(), PRIVATE.into()),
+            ("replace-registry-host".into(), replace.into()),
+            ("allow-remote".into(), "none".into()),
+        ];
+        let cfg = Config::load_from(root, &Default::default(), &settings.into(), None).unwrap();
+        let deps = case.get("dependencies").cloned().unwrap_or_else(|| {
+            json!({(name):case["spec"]})
+        });
+        let manifest = json!({"name":"root","version":"1.0.0","dependencies":deps});
+        fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        let mut packages = json!({"":manifest});
+        let mut expected = BTreeMap::new();
+        let mut add = |key: &str, mut pkg: Value, resolved: &str| {
+            let bytes = pkg.to_string();
+            let pin = modpkg_ssri::from_data(bytes.as_bytes(), "sha512").unwrap();
+            pkg["resolved"] = resolved.into();
+            pkg["integrity"] = pin.to_string().into();
+            packages[format!("node_modules/{key}")] = pkg;
+            assert!(expected.insert(resolved.to_owned(), bytes).is_none());
+        };
+        add(name, json!({"name":actual,"version":"1.0.0"}), url);
+        if let Some(consumers) = case["consumers"].as_object() {
+            for (key, deps) in consumers {
+                let pkg = json!({"name":key,"version":"1.0.0","dependencies":deps});
+                add(key, pkg, &format!("{DEFAULT}{key}-1.0.0.tgz"));
+            }
+        }
+        let lock = json!({"name":"root","version":"1.0.0","lockfileVersion":3,
+            "requires":true,"packages":packages});
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        let arb = Arborist::new(root).with_install_strategy(strategy.parse().unwrap());
+        let options = ReifyOptions {
+            ignore_scripts: true,
+            ..Default::default()
+        };
+        arb.reify_with_options(options, |node, dir| {
+            let raw = node.package["resolved"].as_str().unwrap();
+            let registry = super::shared_registry(&cfg, &node.registry_names).unwrap();
+            assert!(registry_tarball(&cfg, &node.registry_names, raw), "{title}");
+            let effective = registry_resolved(raw, registry, replace).unwrap();
+            assert_eq!(effective, raw, "{title}");
+            let bytes = expected.remove(raw).unwrap_or_else(|| panic!("{title}: {raw}"));
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("package.json"), bytes).unwrap();
+            Ok(())
+        })
+        .unwrap_or_else(|err| panic!("{title}: {err}"));
+        assert!(expected.is_empty(), "{title}: {expected:?}");
+    }
+}

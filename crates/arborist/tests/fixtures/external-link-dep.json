@@ -1,0 +1,665 @@
+{
+  "fixtures": {
+    "external-link-dep": {
+      "dependencies": {
+        "aaaaaa": "file:./node_modules/abbrev",
+        "abbrev": "*",
+        "monorepo": "../cli-750",
+        "zzzzzz": "file:./node_modules/abbrev"
+      }
+    },
+    "cli-750": {
+      "name": "monorepo",
+      "dependencies": {
+        "app": "file:./app"
+      }
+    },
+    "cli-750/app": {
+      "name": "app",
+      "dependencies": {
+        "lib": "file:../lib"
+      }
+    },
+    "cli-750/lib": {
+      "name": "lib"
+    }
+  },
+  "lock": {
+    "name": "external-link-dep",
+    "lockfileVersion": 2,
+    "requires": true,
+    "packages": {
+      "": {
+        "dependencies": {
+          "aaaaaa": "file:./node_modules/abbrev",
+          "abbrev": "*",
+          "monorepo": "../cli-750",
+          "zzzzzz": "file:./node_modules/abbrev"
+        }
+      },
+      "../cli-750": {
+        "name": "monorepo",
+        "dependencies": {
+          "app": "file:./app"
+        }
+      },
+      "node_modules/aaaaaa": {
+        "resolved": "node_modules/abbrev",
+        "link": true
+      },
+      "node_modules/abbrev": {
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+      },
+      "node_modules/monorepo": {
+        "resolved": "../cli-750",
+        "link": true
+      },
+      "node_modules/zzzzzz": {
+        "resolved": "node_modules/abbrev",
+        "link": true
+      }
+    },
+    "dependencies": {
+      "aaaaaa": {
+        "version": "file:node_modules/abbrev"
+      },
+      "abbrev": {
+        "version": "1.1.1",
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+        "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        "extraneous": true
+      },
+      "monorepo": {
+        "version": "file:../cli-750"
+      },
+      "zzzzzz": {
+        "version": "file:node_modules/abbrev"
+      }
+    }
+  },
+  "snapshots": {
+    "linky deps followed": {
+      "children": {
+        "aaaaaa": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "aaaaaa",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/aaaaaa",
+          "name": "aaaaaa",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/aaaaaa",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "abbrev",
+                "spec": "*",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/abbrev",
+            "name": "abbrev",
+            "path": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+            "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz"
+          }
+        },
+        "abbrev": {
+          "location": "node_modules/abbrev"
+        },
+        "monorepo": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "monorepo",
+              "spec": "../cli-750",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/monorepo",
+          "name": "monorepo",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/monorepo",
+          "realpath": "{CWD}/test/fixtures/cli-750",
+          "resolved": "file:../../cli-750",
+          "target": {
+            "children": {
+              "app": {
+                "edgesIn": [
+                  {
+                    "from": "../cli-750",
+                    "name": "app",
+                    "spec": "file:./app",
+                    "type": "prod"
+                  }
+                ],
+                "location": "../cli-750/node_modules/app",
+                "name": "app",
+                "path": "{CWD}/test/fixtures/cli-750/node_modules/app",
+                "realpath": "{CWD}/test/fixtures/cli-750/app",
+                "resolved": "file:../app",
+                "target": {
+                  "location": "../cli-750/app"
+                }
+              },
+              "lib": {
+                "edgesIn": [
+                  {
+                    "from": "../cli-750/app",
+                    "name": "lib",
+                    "spec": "file:../lib",
+                    "type": "prod"
+                  }
+                ],
+                "location": "../cli-750/node_modules/lib",
+                "name": "lib",
+                "path": "{CWD}/test/fixtures/cli-750/node_modules/lib",
+                "realpath": "{CWD}/test/fixtures/cli-750/lib",
+                "resolved": "file:../lib",
+                "target": {
+                  "location": "../cli-750/lib"
+                }
+              }
+            },
+            "edgesOut": {
+              "app": {
+                "name": "app",
+                "spec": "file:./app",
+                "to": "../cli-750/node_modules/app",
+                "type": "prod"
+              }
+            },
+            "fsChildren": [
+              {
+                "edgesOut": {
+                  "lib": {
+                    "name": "lib",
+                    "spec": "file:../lib",
+                    "to": "../cli-750/node_modules/lib",
+                    "type": "prod"
+                  }
+                },
+                "location": "../cli-750/app",
+                "name": "app",
+                "path": "{CWD}/test/fixtures/cli-750/app"
+              },
+              {
+                "location": "../cli-750/lib",
+                "name": "lib",
+                "path": "{CWD}/test/fixtures/cli-750/lib"
+              }
+            ],
+            "location": "../cli-750",
+            "name": "cli-750",
+            "packageName": "monorepo",
+            "path": "{CWD}/test/fixtures/cli-750"
+          }
+        },
+        "zzzzzz": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "zzzzzz",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/zzzzzz",
+          "name": "zzzzzz",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/zzzzzz",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "location": "node_modules/abbrev"
+          }
+        }
+      },
+      "edgesOut": {
+        "aaaaaa": {
+          "name": "aaaaaa",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/aaaaaa",
+          "type": "prod"
+        },
+        "abbrev": {
+          "name": "abbrev",
+          "spec": "*",
+          "to": "node_modules/abbrev",
+          "type": "prod"
+        },
+        "monorepo": {
+          "name": "monorepo",
+          "spec": "../cli-750",
+          "to": "node_modules/monorepo",
+          "type": "prod"
+        },
+        "zzzzzz": {
+          "name": "zzzzzz",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/zzzzzz",
+          "type": "prod"
+        }
+      },
+      "isProjectRoot": true,
+      "location": "",
+      "name": "external-link-dep",
+      "path": "{CWD}/test/fixtures/external-link-dep"
+    },
+    "linky deps followed without lockfile": {
+      "children": {
+        "aaaaaa": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "aaaaaa",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/aaaaaa",
+          "name": "aaaaaa",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/aaaaaa",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "abbrev",
+                "spec": "*",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/abbrev",
+            "name": "abbrev",
+            "path": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+            "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+            "version": "1.1.1"
+          },
+          "version": "1.1.1"
+        },
+        "abbrev": {
+          "location": "node_modules/abbrev"
+        },
+        "monorepo": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "monorepo",
+              "spec": "../cli-750",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/monorepo",
+          "name": "monorepo",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/monorepo",
+          "realpath": "{CWD}/test/fixtures/cli-750",
+          "resolved": "file:../../cli-750",
+          "target": {
+            "children": {
+              "app": {
+                "edgesIn": [
+                  {
+                    "from": "../cli-750",
+                    "name": "app",
+                    "spec": "file:./app",
+                    "type": "prod"
+                  }
+                ],
+                "location": "../cli-750/node_modules/app",
+                "name": "app",
+                "path": "{CWD}/test/fixtures/cli-750/node_modules/app",
+                "realpath": "{CWD}/test/fixtures/cli-750/app",
+                "resolved": "file:../app",
+                "target": {
+                  "location": "../cli-750/app"
+                }
+              },
+              "lib": {
+                "edgesIn": [
+                  {
+                    "from": "../cli-750/app",
+                    "name": "lib",
+                    "spec": "file:../lib",
+                    "type": "prod"
+                  }
+                ],
+                "location": "../cli-750/node_modules/lib",
+                "name": "lib",
+                "path": "{CWD}/test/fixtures/cli-750/node_modules/lib",
+                "realpath": "{CWD}/test/fixtures/cli-750/lib",
+                "resolved": "file:../lib",
+                "target": {
+                  "location": "../cli-750/lib"
+                }
+              }
+            },
+            "edgesOut": {
+              "app": {
+                "name": "app",
+                "spec": "file:./app",
+                "to": "../cli-750/node_modules/app",
+                "type": "prod"
+              }
+            },
+            "fsChildren": [
+              {
+                "edgesOut": {
+                  "lib": {
+                    "name": "lib",
+                    "spec": "file:../lib",
+                    "to": "../cli-750/node_modules/lib",
+                    "type": "prod"
+                  }
+                },
+                "location": "../cli-750/app",
+                "name": "app",
+                "path": "{CWD}/test/fixtures/cli-750/app"
+              },
+              {
+                "location": "../cli-750/lib",
+                "name": "lib",
+                "path": "{CWD}/test/fixtures/cli-750/lib"
+              }
+            ],
+            "location": "../cli-750",
+            "name": "monorepo",
+            "path": "{CWD}/test/fixtures/cli-750"
+          }
+        },
+        "zzzzzz": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "zzzzzz",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/zzzzzz",
+          "name": "zzzzzz",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/zzzzzz",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "location": "node_modules/abbrev"
+          },
+          "version": "1.1.1"
+        }
+      },
+      "edgesOut": {
+        "aaaaaa": {
+          "name": "aaaaaa",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/aaaaaa",
+          "type": "prod"
+        },
+        "abbrev": {
+          "name": "abbrev",
+          "spec": "*",
+          "to": "node_modules/abbrev",
+          "type": "prod"
+        },
+        "monorepo": {
+          "name": "monorepo",
+          "spec": "../cli-750",
+          "to": "node_modules/monorepo",
+          "type": "prod"
+        },
+        "zzzzzz": {
+          "name": "zzzzzz",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/zzzzzz",
+          "type": "prod"
+        }
+      },
+      "isProjectRoot": true,
+      "location": "",
+      "name": "external-link-dep",
+      "path": "{CWD}/test/fixtures/external-link-dep"
+    },
+    "linky deps with lockfile": {
+      "children": {
+        "aaaaaa": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "aaaaaa",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/aaaaaa",
+          "name": "aaaaaa",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/aaaaaa",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "abbrev",
+                "spec": "*",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/abbrev",
+            "name": "abbrev",
+            "path": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+            "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz"
+          }
+        },
+        "abbrev": {
+          "location": "node_modules/abbrev"
+        },
+        "monorepo": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "monorepo",
+              "spec": "../cli-750",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/monorepo",
+          "name": "monorepo",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/monorepo",
+          "realpath": "{CWD}/test/fixtures/cli-750",
+          "resolved": "file:../../cli-750",
+          "target": {
+            "edgesOut": {
+              "app": {
+                "error": "MISSING",
+                "name": "app",
+                "spec": "file:./app",
+                "to": null,
+                "type": "prod"
+              }
+            },
+            "location": "../cli-750",
+            "name": "cli-750",
+            "packageName": "monorepo",
+            "path": "{CWD}/test/fixtures/cli-750"
+          }
+        },
+        "zzzzzz": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "zzzzzz",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/zzzzzz",
+          "name": "zzzzzz",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/zzzzzz",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "location": "node_modules/abbrev"
+          }
+        }
+      },
+      "edgesOut": {
+        "aaaaaa": {
+          "name": "aaaaaa",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/aaaaaa",
+          "type": "prod"
+        },
+        "abbrev": {
+          "name": "abbrev",
+          "spec": "*",
+          "to": "node_modules/abbrev",
+          "type": "prod"
+        },
+        "monorepo": {
+          "name": "monorepo",
+          "spec": "../cli-750",
+          "to": "node_modules/monorepo",
+          "type": "prod"
+        },
+        "zzzzzz": {
+          "name": "zzzzzz",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/zzzzzz",
+          "type": "prod"
+        }
+      },
+      "isProjectRoot": true,
+      "location": "",
+      "name": "external-link-dep",
+      "path": "{CWD}/test/fixtures/external-link-dep"
+    },
+    "linky deps without lockfile": {
+      "children": {
+        "aaaaaa": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "aaaaaa",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/aaaaaa",
+          "name": "aaaaaa",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/aaaaaa",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "edgesIn": [
+              {
+                "from": "",
+                "name": "abbrev",
+                "spec": "*",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/abbrev",
+            "name": "abbrev",
+            "path": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+            "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+            "version": "1.1.1"
+          },
+          "version": "1.1.1"
+        },
+        "abbrev": {
+          "location": "node_modules/abbrev"
+        },
+        "monorepo": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "monorepo",
+              "spec": "../cli-750",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/monorepo",
+          "name": "monorepo",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/monorepo",
+          "realpath": "{CWD}/test/fixtures/cli-750",
+          "resolved": "file:../../cli-750",
+          "target": {
+            "edgesOut": {
+              "app": {
+                "error": "MISSING",
+                "name": "app",
+                "spec": "file:./app",
+                "to": null,
+                "type": "prod"
+              }
+            },
+            "location": "../cli-750",
+            "name": "monorepo",
+            "path": "{CWD}/test/fixtures/cli-750"
+          }
+        },
+        "zzzzzz": {
+          "edgesIn": [
+            {
+              "from": "",
+              "name": "zzzzzz",
+              "spec": "file:./node_modules/abbrev",
+              "type": "prod"
+            }
+          ],
+          "location": "node_modules/zzzzzz",
+          "name": "zzzzzz",
+          "packageName": "abbrev",
+          "path": "{CWD}/test/fixtures/external-link-dep/node_modules/zzzzzz",
+          "realpath": "{CWD}/test/fixtures/external-link-dep/node_modules/abbrev",
+          "resolved": "file:abbrev",
+          "target": {
+            "location": "node_modules/abbrev"
+          },
+          "version": "1.1.1"
+        }
+      },
+      "edgesOut": {
+        "aaaaaa": {
+          "name": "aaaaaa",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/aaaaaa",
+          "type": "prod"
+        },
+        "abbrev": {
+          "name": "abbrev",
+          "spec": "*",
+          "to": "node_modules/abbrev",
+          "type": "prod"
+        },
+        "monorepo": {
+          "name": "monorepo",
+          "spec": "../cli-750",
+          "to": "node_modules/monorepo",
+          "type": "prod"
+        },
+        "zzzzzz": {
+          "name": "zzzzzz",
+          "spec": "file:./node_modules/abbrev",
+          "to": "node_modules/zzzzzz",
+          "type": "prod"
+        }
+      },
+      "isProjectRoot": true,
+      "location": "",
+      "name": "external-link-dep",
+      "path": "{CWD}/test/fixtures/external-link-dep"
+    }
+  }
+}

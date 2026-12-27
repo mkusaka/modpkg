@@ -1,8 +1,9 @@
 //! Registry manifests can refer to subdirectories of their own tarball.
 //! npm represents these as links before extraction. Never resolve such
 //! requests against local files or use them to authorize an install.
+mod directories;
 use super::IdealPreview;
-use crate::{Edge, Error, Node, Tree};
+use crate::{Arborist, Edge, Error, Node, Tree};
 use serde_json::json;
 
 impl Tree {
@@ -69,7 +70,7 @@ impl IdealPreview {
     /// Metadata links only exist in the preview, before the package has
     /// been extracted. The installable tree's directory checks still apply.
     pub fn edge_valid(&self, edge: &Edge) -> bool {
-        if self.0.edge_valid(edge) {
+        if self.0.edge_valid(edge) || self.directory_link_matches(edge) {
             return true;
         }
         let Some(target) = self.0.metadata_link_target(edge) else {
@@ -80,5 +81,105 @@ impl IdealPreview {
             .and_then(|to| self.inventory.get(to))
             .filter(|node| node.name == edge.name)
             .is_some_and(|node| node.target.as_ref() == Some(&target))
+    }
+}
+
+impl Arborist {
+    /// Resolve a global tarball from the invocation directory, independently
+    /// of the installation prefix. Return the same verified bytes for staging.
+    pub fn resolve_global_archive(
+        cwd: &std::path::Path,
+        raw: &str,
+    ) -> Result<(Node, Vec<u8>), Error> {
+        let mut pkg = modpkg_pacote::file::global_manifest(cwd, raw)
+            .map_err(|e| Error::new("EFETCH", e))?;
+        let request = pkg["resolved"]
+            .as_str()
+            .ok_or_else(|| Error::new("EINVALIDFILE", raw))?;
+        let bytes = modpkg_pacote::file::tarball(
+            cwd,
+            request,
+            pkg["integrity"]
+                .as_str()
+                .ok_or_else(|| Error::new("EINTEGRITY", raw))?,
+        )
+        .map_err(|e| Error::new("EFETCH", e.to_string()))?;
+        let arg = modpkg_npm_package_arg::resolve(None, request, cwd)
+            .map_err(|e| Error::new(e.code, e.message))?;
+        let absolute = arg
+            .fetch_spec
+            .ok_or_else(|| Error::new("EINVALIDFILE", raw))?;
+        let name = pkg["name"]
+            .as_str()
+            .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", raw))?;
+        let location = format!("node_modules/{name}");
+        crate::arborist::reify::validate_parents(&location, |key| key == location)?;
+        pkg["resolved"] = format!("file:{}", absolute.replace('\\', "/")).into();
+        Ok((Node::new(&location, pkg)?, bytes))
+    }
+
+    /// Keep the lexical prefix as a link while resolving package locations
+    /// under its real directory, independently of the archive's source.
+    pub fn preview_global_project(
+        &self,
+        cwd: &std::path::Path,
+        raw: &str,
+        fetch: impl FnMut(&Edge) -> Result<serde_json::Value, Error>,
+    ) -> Result<crate::arborist::IdealProject, Error> {
+        let (path, realpath) = self.project_paths()?;
+        let mut preview = self.preview_global_archive(cwd, raw, fetch)?;
+        preview.0.inventory.nodes[""].name = realpath
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        crate::arborist::IdealProject::from_tree(path, realpath, preview.0)
+    }
+
+    /// Plan a global file argument against the caller's filesystem. The
+    /// global installer stages these bytes under a private name before reify.
+    pub fn preview_global_archive(
+        &self,
+        cwd: &std::path::Path,
+        raw: &str,
+        mut fetch: impl FnMut(&Edge) -> Result<serde_json::Value, Error>,
+    ) -> Result<IdealPreview, Error> {
+        let (source, _) = Self::resolve_global_archive(cwd, raw)?;
+        let name = source.name;
+        let absolute = source.package["resolved"]
+            .as_str()
+            .ok_or_else(|| Error::new("EINVALIDFILE", raw))?;
+        let request = modpkg_npm_package_arg::resolve(None, raw, cwd)
+            .map_err(|e| Error::new(e.code, e.message))?
+            .save_spec
+            .ok_or_else(|| Error::new("EINVALIDFILE", raw))?;
+        let mut relative = source.package.clone();
+        relative["resolved"] = request.clone().into();
+        let root = json!({"private":true,"dependencies":{&name:request}});
+        let mut preview = Self::new_global(cwd, &[])?
+            .with_legacy_peer_deps(self.legacy_peer_deps)
+            .with_strict_peer_deps(self.strict_peer_deps)
+            .preview_ideal_tree(root, None, &[], |edge| {
+                if edge.from.is_empty() && edge.name == name && edge.spec == request {
+                    Ok(relative.clone())
+                } else {
+                    fetch(edge)
+                }
+            })?;
+        let nodes = &mut preview.0.inventory.nodes;
+        let child = nodes
+            .get_mut(&source.location)
+            .ok_or_else(|| Error::new("ERESOLVE", &name))?;
+        child.package["resolved"] = absolute.into();
+        let root = &mut nodes[""];
+        root.package["dependencies"][&name] = absolute.into();
+        let edge = root
+            .edges_out
+            .get_mut(&name)
+            .ok_or_else(|| Error::new("ERESOLVE", &name))?;
+        edge.spec = absolute.to_owned();
+        edge.raw_spec = absolute.to_owned();
+        preview.0.explicit_requests.insert(name);
+        Ok(preview)
     }
 }

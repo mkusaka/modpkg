@@ -197,7 +197,7 @@ impl super::Publication for Failure {
         if self.calls == self.fail_on {
             return Err(std::io::Error::other("rename fail"));
         }
-        fs::rename(source, target)
+        super::rename_directory(source, target)
     }
 
     fn remove(&mut self, _: &Path) -> std::io::Result<()> {
@@ -257,4 +257,387 @@ fn failed_cleanup_preserves_successful_installation() {
     assert_eq!(ops.warnings, [(backup(&root), "rm fail".to_owned())]);
     assert!(root.join("node_modules/new").is_file());
     assert!(backup(&root).join("old").is_file());
+}
+
+// npm/cli reify.js:1099. Each workspace transaction covers a complete
+// directory, so fail the two member restores while allowing root recovery.
+#[derive(Default)]
+struct FailMemberRestores(usize);
+
+impl super::Publication for FailMemberRestores {
+    fn rename(&mut self, source: &Path, target: &Path) -> std::io::Result<()> {
+        let owner = target.parent().unwrap();
+        if source == backup(owner) && (owner.ends_with("a") || owner.ends_with("b")) {
+            self.0 += 1;
+            return Err(std::io::Error::other("cannot restore child"));
+        }
+        super::rename_directory(source, target)
+    }
+}
+
+fn fail_restoring_children(strict: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let stage = root.join("stage");
+    let members = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+    for name in ["", "a", "b"] {
+        populate(&root.join(name), "old");
+        populate(&stage.join(name), "new");
+    }
+    let code = if strict {
+        "ESTRICTALLOWSCRIPTS"
+    } else {
+        "EBUILD"
+    };
+    let fail = || Err(Error::new(code, "build failed"));
+    let mut ops = FailMemberRestores::default();
+    let err = super::publish_with(&root, &stage, &members, fail, &mut ops).unwrap_err();
+    assert_eq!(ops.0, 2);
+    assert!(root.join("node_modules/old").is_file());
+    for name in ["a", "b"] {
+        let member = root.join(name);
+        assert!(backup(&member).join("old").is_file());
+        if strict {
+            let modules = member.join("node_modules");
+            let prefix = format!("Failed to restore {} from ", modules.display());
+            assert!(err.message.contains(&prefix), "{err}");
+        }
+    }
+    if strict {
+        assert_eq!(err.code, "EREIFYROLLBACK");
+        assert_eq!(err.message.matches("cannot restore child").count(), 2);
+        let cause = "Cause (ESTRICTALLOWSCRIPTS): build failed";
+        assert!(err.message.contains(cause), "{err}");
+    } else {
+        assert_eq!(err.code, "EIO");
+        assert_eq!(err.message, "cannot restore child");
+    }
+}
+
+#[test]
+fn strict_rejection() {
+    fail_restoring_children(true);
+}
+
+#[test]
+fn other_build_failure() {
+    fail_restoring_children(false);
+}
+
+// npm/cli reify.js:954,979. The Rust sparse tree is created beside the
+// installed tree before publication. No old lockfile inflation is needed.
+struct SparseFailure<'a> {
+    fail_remove: bool,
+    warnings: &'a mut Vec<(std::path::PathBuf, String)>,
+}
+
+impl super::Publication for SparseFailure<'_> {
+    fn mkdir(&mut self, path: &Path) -> std::io::Result<()> {
+        if path.ends_with("node_modules") {
+            return Err(std::io::Error::other("poop"));
+        }
+        fs::create_dir(path)
+    }
+
+    fn remove(&mut self, path: &Path) -> std::io::Result<()> {
+        if self.fail_remove {
+            return Err(std::io::Error::other("rm fail"));
+        }
+        fs::remove_dir_all(path)
+    }
+
+    fn warn(&mut self, path: &Path, error: std::io::Error) {
+        self.warnings.push((path.to_owned(), error.to_string()));
+    }
+}
+
+fn sparse_rollback(fail_remove: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    populate(root, "old");
+    let stage = root.join(format!(".modpkg-stage-{}", std::process::id()));
+    let mut warnings = Vec::new();
+    let ops = SparseFailure {
+        fail_remove,
+        warnings: &mut warnings,
+    };
+    let err = super::sparse_tree(root, ops, || Ok(())).err().unwrap();
+    assert_eq!(err.code, "EIO");
+    assert_eq!(err.message, "poop");
+    assert!(root.join("node_modules/old").is_file());
+    assert!(!backup(root).exists());
+    if fail_remove {
+        assert!(stage.is_dir());
+        assert_eq!(warnings, [(stage, "rm fail".to_owned())]);
+    } else {
+        assert!(!stage.exists());
+        assert!(warnings.is_empty());
+    }
+}
+
+#[test]
+fn fail_creating_sparse_tree() {
+    sparse_rollback(false);
+}
+
+#[test]
+fn fail_rolling_back_from_creating_sparse_tree() {
+    sparse_rollback(true);
+}
+
+#[test]
+fn preexisting_stage_is_never_cleaned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let stage = root.join(format!(".modpkg-stage-{}", std::process::id()));
+    populate(&stage, "unrelated");
+    let result = super::sparse_tree(root, super::Filesystem, || panic!("unowned stage"));
+    assert!(result.is_err());
+    assert!(stage.join("node_modules/unrelated").is_file());
+}
+
+// npm/cli reify.js:822,860,888,926. Inject the rename error before it
+// creates the destination, as in fspMock. Fail the root after a member
+// swap so a cleanup failure exercises an actual rollback.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Collision {
+    Transient,
+    CleanupFailed,
+    Persistent,
+    EmptyDirectory,
+    OccupiedDirectory,
+    Link,
+}
+
+struct RetireCollision {
+    root: std::path::PathBuf,
+    kind: std::io::ErrorKind,
+    mode: Collision,
+    attempts: usize,
+    cleanup: usize,
+}
+
+impl super::Publication for RetireCollision {
+    fn rename(&mut self, source: &Path, target: &Path) -> std::io::Result<()> {
+        if target != backup(&self.root) {
+            return super::rename_directory(source, target);
+        }
+        self.attempts += 1;
+        if self.attempts == 1 {
+            match self.mode {
+                Collision::EmptyDirectory => fs::create_dir(target)?,
+                Collision::OccupiedDirectory => {
+                    fs::create_dir(target)?;
+                    fs::write(target.join("keep"), "keep")?;
+                }
+                Collision::Link => symlink(&self.root.join("unrelated"), target),
+                _ => {}
+            }
+        }
+        if self.attempts == 1 || self.mode == Collision::Persistent {
+            return Err(std::io::Error::new(self.kind, "rename fail"));
+        }
+        super::rename_directory(source, target)
+    }
+
+    fn clear_retired(&mut self, path: &Path) -> Result<(), Error> {
+        self.cleanup += 1;
+        if self.mode == Collision::CleanupFailed {
+            return Err(Error::new("EIO", "rm fail"));
+        }
+        super::Publication::clear_retired(&mut super::Filesystem, path)
+    }
+}
+
+fn retire_collision(kind: std::io::ErrorKind, mode: Collision) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let stage = root.join("stage");
+    let members = BTreeSet::from(["a".to_owned()]);
+    for name in ["a", ""] {
+        populate(&root.join(name), "old");
+        populate(&stage.join(name), "new");
+    }
+    let unrelated = root.join("unrelated");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("keep"), "keep").unwrap();
+    let mut ops = RetireCollision {
+        root: root.clone(),
+        kind,
+        mode,
+        attempts: 0,
+        cleanup: 0,
+    };
+    let mut built = false;
+    let build = || {
+        built = true;
+        Ok(())
+    };
+    let result = super::publish_with(&root, &stage, &members, build, &mut ops);
+    let success = mode == Collision::Transient;
+    assert_eq!(built, success);
+    assert_eq!(ops.cleanup, 1);
+    let retried = success || mode == Collision::Persistent;
+    assert_eq!(ops.attempts, if retried { 2 } else { 1 });
+    for name in ["a", ""] {
+        let modules = root.join(name).join("node_modules");
+        assert_eq!(modules.join("new").is_file(), success);
+        assert_eq!(modules.join("old").is_file(), !success);
+    }
+    assert!(!backup(&root.join("a")).exists());
+    let target = backup(&root);
+    if success {
+        result.unwrap();
+        assert!(!target.exists());
+        return;
+    }
+    let err = result.unwrap_err();
+    match mode {
+        Collision::CleanupFailed => assert_eq!(err.message, "rm fail"),
+        Collision::Persistent => assert_eq!(err.message, "rename fail"),
+        Collision::EmptyDirectory => {
+            assert_eq!(err.code, "EEXIST");
+            assert_eq!(fs::read_dir(target).unwrap().count(), 0);
+        }
+        Collision::OccupiedDirectory | Collision::Link => {
+            assert_eq!(err.code, "EEXIST");
+            assert_eq!(target.is_symlink(), mode == Collision::Link);
+            assert_eq!(fs::read_to_string(target.join("keep")).unwrap(), "keep");
+        }
+        Collision::Transient => unreachable!(),
+    }
+}
+
+#[test]
+fn fail_retiring_nodes_after_eexist() {
+    retire_collision(std::io::ErrorKind::AlreadyExists, Collision::CleanupFailed);
+}
+
+#[test]
+fn transient_eexist_retries_retirement() {
+    retire_collision(std::io::ErrorKind::AlreadyExists, Collision::Transient);
+}
+
+#[test]
+fn fail_retiring_nodes_after_enotempty() {
+    let kind = std::io::ErrorKind::DirectoryNotEmpty;
+    retire_collision(kind, Collision::CleanupFailed);
+}
+
+#[test]
+fn transient_enotempty_retries_retirement() {
+    retire_collision(std::io::ErrorKind::DirectoryNotEmpty, Collision::Transient);
+}
+
+#[test]
+fn never_replace_an_unowned_backup_or_retry_twice() {
+    for mode in [
+        Collision::Persistent,
+        Collision::EmptyDirectory,
+        Collision::OccupiedDirectory,
+        Collision::Link,
+    ] {
+        retire_collision(std::io::ErrorKind::AlreadyExists, mode);
+    }
+}
+
+// npm/cli reify.js:1068. The Rust transaction moves the directory
+// containing the staged unchanged children in one operation.
+struct FailUnchangedMove;
+
+impl super::Publication for FailUnchangedMove {
+    fn rename(&mut self, source: &Path, target: &Path) -> std::io::Result<()> {
+        if source.ends_with("stage/node_modules") {
+            assert!(source.join("parent/node_modules/child/index.js").is_file());
+            assert!(!target.exists());
+            return Err(std::io::Error::other("poop"));
+        }
+        super::rename_directory(source, target)
+    }
+}
+
+#[test]
+fn fail_moving_back_retired_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let stage = root.join("stage");
+    populate(&root, "old");
+    populate(&stage, "new");
+    let child = "node_modules/parent/node_modules/child";
+    let original = root.join(child);
+    let staged = stage.join(child);
+    fs::create_dir_all(&original).unwrap();
+    fs::write(original.join("index.js"), "unchanged").unwrap();
+    fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    super::copy_unselected(&original, &staged, &root).unwrap();
+    let err = super::publish_with(
+        &root,
+        &stage,
+        &BTreeSet::new(),
+        || panic!("build"),
+        &mut FailUnchangedMove,
+    )
+    .unwrap_err();
+    assert_eq!(err.message, "poop");
+    let contents = fs::read_to_string(original.join("index.js")).unwrap();
+    assert_eq!(contents, "unchanged");
+    assert!(root.join("node_modules/old").is_file());
+    assert!(!root.join("node_modules/new").exists());
+    assert!(!backup(&root).exists());
+}
+
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_os = "redox",
+    target_vendor = "apple"
+))]
+#[test]
+fn late_empty_directory_cannot_be_replaced() {
+    // Populate a previously vacant path *after* the application's last
+    // metadata check. Plain POSIX rename would replace the empty directory.
+    struct Occupy(usize);
+    impl super::Publication for Occupy {
+        fn rename(&mut self, source: &Path, target: &Path) -> std::io::Result<()> {
+            self.0 -= 1;
+            if self.0 == 0 {
+                fs::create_dir(target)?;
+            }
+            super::rename_directory(source, target)
+        }
+    }
+
+    for step in 1..=4 {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let stage = root.join("stage");
+        populate(&root, "old");
+        populate(&stage, "new");
+        let result = super::publish_with(
+            &root,
+            &stage,
+            &BTreeSet::new(),
+            rejected,
+            &mut Occupy(step),
+        );
+        let err = result.unwrap_err();
+        let current = root.join("node_modules");
+        let staged = stage.join("node_modules");
+        let retired = backup(&root);
+        let occupied = match step {
+            1 => &retired,
+            2 | 4 => &current,
+            3 => &staged,
+            _ => unreachable!(),
+        };
+        assert_eq!(fs::read_dir(occupied).unwrap().count(), 0, "step {step}");
+        let old = if step == 1 { &current } else { &retired };
+        let new = if step == 3 { &current } else { &staged };
+        assert!(old.join("old").is_file(), "step {step}");
+        assert!(new.join("new").is_file(), "step {step}");
+        if step > 1 {
+            assert_eq!(err.code, "EREIFYROLLBACK", "step {step}");
+        }
+    }
 }

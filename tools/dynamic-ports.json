@@ -4760,8 +4760,17 @@
       {
         "name": "noname",
         "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "linkedroot",
+        "rust": "tests/load_actual_matrix.rs::linked_project_roots"
+      },
+      {
+        "name": "deeproot/root",
+        "rust": "tests/load_actual_matrix.rs::linked_project_roots"
       }
-    ]
+    ],
+    "expectedCases": 28
   },
   {
     "crate": "arborist",
@@ -4774,7 +4783,8 @@
         "name": "external-dep/root",
         "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
       }
-    ]
+    ],
+    "expectedCases": 2
   },
   {
     "crate": "cli",
@@ -8530,5 +8540,109 @@
         "rust": "tests/ci.rs::strict_native_linked_approved"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 1099,
+    "expression": "strict ? 'strict rejection' : 'other build failure'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "strict rejection",
+        "rust": "src/arborist/workspace_modules/rollback.rs::strict_rejection"
+      },
+      {
+        "name": "other build failure",
+        "rust": "src/arborist/workspace_modules/rollback.rs::other_build_failure"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 4423,
+    "expression": "entry.title",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "scoped URL is not replaced again",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "private alias under hoisted",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "different transitive alias targets under hoisted",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "different root and transitive alias targets under hoisted",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "transitive shared alias under hoisted",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "root ordinary declaration with transitive alias under hoisted",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "private alias under linked",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "different transitive alias targets under linked",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "different root and transitive alias targets under linked",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "transitive shared alias under linked",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      },
+      {
+        "name": "root ordinary declaration with transitive alias under linked",
+        "rust": "cli:src/commands/ci/registry_resolved.rs::preserves_checked_registry_urls_and_aliases"
+      }
+    ]
+  },
+  {
+    "crate": "config",
+    "file": "test/index.js",
+    "line": 842,
+    "expression": "testCase",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "def_userpass",
+        "rust": "tests/scoped_credentials.rs::legacy_user_keys_are_collected"
+      },
+      {
+        "name": "def_userNoPass",
+        "rust": "tests/scoped_credentials.rs::legacy_user_keys_are_collected"
+      },
+      {
+        "name": "def_passNoUser",
+        "rust": "tests/scoped_credentials.rs::legacy_user_keys_are_collected"
+      },
+      {
+        "name": "def_auth",
+        "rust": "tests/scoped_credentials.rs::legacy_user_keys_are_collected"
+      },
+      {
+        "name": "none_authToken",
+        "rust": "tests/scoped_credentials.rs::legacy_user_keys_are_collected"
+      },
+      {
+        "name": "none_lcAuthToken",
+        "rust": "tests/scoped_credentials.rs::legacy_user_keys_are_collected"
+      }
+    ],
+    "expectedCases": 15
   }
 ]

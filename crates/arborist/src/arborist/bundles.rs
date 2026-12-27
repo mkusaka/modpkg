@@ -182,6 +182,7 @@ impl Tree {
         &mut self,
         location: &str,
         extract: &mut impl FnMut(&Node, &Path) -> Result<(), Error>,
+        global_archive: bool,
     ) -> Result<(), Error> {
         let node = &self.inventory.nodes[location];
         if names(&node.package)?.is_empty() {
@@ -210,10 +211,12 @@ impl Tree {
                     fields.shift_remove(field);
                 }
                 fields.insert("inBundle".into(), true.into());
-                let child_node = Node::new(&loc, pkg)?;
-                if child_node.version.is_none() {
+                if !pkg["version"].is_string()
+                    && (pkg.get("version").is_some() || pkg["name"] != name)
+                {
                     return Err(invalid(loc));
                 }
+                let child_node = Node::new(&loc, pkg)?;
                 self.inventory.add(child_node);
                 extracted.push(loc.clone());
                 pending.push((loc, child));
@@ -223,7 +226,7 @@ impl Tree {
         // Validate the extracted archive before walking its dependencies.
         // Other partial archives may still be waiting for their own turn.
         let mut reached = HashSet::new();
-        self.validate_archive(&self.inventory.nodes[location], &mut reached)?;
+        self.validate_archive(&self.inventory.nodes[location], &mut reached, global_archive)?;
         if let Some(extra) = extracted.into_iter().find(|loc| !reached.contains(loc)) {
             return Err(invalid(extra));
         }
@@ -395,7 +398,32 @@ impl Tree {
         }
     }
 
-    fn validate_archive(&self, node: &Node, reached: &mut HashSet<String>) -> Result<(), Error> {
+    // A versionless child must be a direct payload of an unversioned
+    // global file install. Its containing archive supplies the integrity pin.
+    fn unversioned_child(&self, owner: &Node, child: &Node) -> bool {
+        owner.name == owner.package_name()
+            && owner.package.get("version").is_none()
+            && child.package.get("version").is_none()
+            && child.name == child.package_name()
+            && child.location == format!("{}/node_modules/{}", owner.location, child.name)
+            && owner.bundles(&child.name)
+            && owner.edges_out.get(&child.name).is_some_and(|edge| {
+                edge.kind == crate::EdgeType::Prod
+                    && matches!(edge.raw_spec.as_str(), "" | "*")
+                    && edge.raw_spec == edge.spec
+                    && edge.to.as_deref() == Some(child.location.as_str())
+            })
+            && owner.package["resolved"].as_str().is_some_and(|source| {
+                source.starts_with("file:") && self.direct_bundle_source(owner, source)
+            })
+    }
+
+    fn validate_archive(
+        &self,
+        node: &Node,
+        reached: &mut HashSet<String>,
+        global_archive: bool,
+    ) -> Result<(), Error> {
         let loc = &node.location;
         let bundled = names(&node.package)?;
         if bundled.is_empty() {
@@ -425,7 +453,8 @@ impl Tree {
             let child = self.inventory.get(&key).ok_or_else(|| invalid(&key))?;
             if child.package["inBundle"] != true
                 || child.target.is_some()
-                || child.version.is_none()
+                || (child.version.is_none()
+                    && !(global_archive && self.unversioned_child(node, child)))
                 || !child.package["patched"].is_null()
                 || ((!child.package["integrity"].is_null() || !child.package["resolved"].is_null())
                     && !self.legacy_registry_pin(child))
@@ -445,11 +474,11 @@ impl Tree {
 
     // A lockfile cannot make an arbitrary package a bundle member by setting
     // inBundle. It must be reachable from one of the archive's selected roots.
-    pub(super) fn validate_bundles(&self) -> Result<(), Error> {
-        self.validate_bundle_layout(false).map(|_| ())
-    }
-
-    pub(super) fn validate_bundle_layout(&self, linked: bool) -> Result<HashSet<String>, Error> {
+    pub(super) fn validate_bundle_layout(
+        &self,
+        linked: bool,
+        global_archive: bool,
+    ) -> Result<HashSet<String>, Error> {
         let mut deferred = HashSet::new();
         let mut reached = HashSet::new();
         for (_, node) in self.inventory.iter() {
@@ -460,7 +489,7 @@ impl Tree {
                 deferred.insert(node.location.clone());
                 continue;
             }
-            self.validate_archive(node, &mut reached)?;
+            self.validate_archive(node, &mut reached, global_archive)?;
         }
         reached.extend(self.project_bundle_members()?);
         for (loc, node) in self.inventory.iter() {

@@ -28,6 +28,9 @@ modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = "2"
 
+[target.'cfg(any(target_os = "linux", target_os = "android", target_os = "redox", target_vendor = "apple"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [package.metadata.upstream]
 name = "@npmcli/arborist"
 repository = "https://github.com/npm/cli"

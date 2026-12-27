@@ -248,29 +248,30 @@ fn takes_value(arg: &str) -> bool {
         )
 }
 
+pub enum Usage {
+    Help,
+    Reference,
+}
+
 // The caller supplies the option portion only, stopping before -- and
 // before an executable in exec. Trust owns its subcommand-specific usage.
-pub fn usage_requested(args: &[String]) -> bool {
-    let Some((cmd, options)) = args.split_first() else {
-        return false;
-    };
-    if options.is_empty() {
-        return false;
-    }
-    let mut requested = false;
+pub fn usage_requested(args: &[String]) -> Option<Usage> {
+    let (cmd, options) = args.split_first()?;
+    let mut requested = None;
     let mut it = options.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "-?" | "-H" => requested = true,
-            "-h" | "--help" | "--usage" | "--usage=true" if cmd != "trust" => requested = true,
-            "--no-usage" | "--usage=false" => requested = false,
+            "-?" | "-H" => requested = Some(Usage::Help),
+            "-h" | "--help" if cmd != "trust" => requested = Some(Usage::Help),
+            "--usage" | "--usage=true" if cmd != "trust" => requested = Some(Usage::Reference),
+            "--no-usage" | "--usage=false" => requested = None,
             flag if flag == "--prefix" || takes_value(flag) => {
                 it.next();
             }
             _ => {}
         }
     }
-    requested && deref(cmd).is_some()
+    requested.filter(|_| deref(cmd).is_some())
 }
 
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
@@ -554,7 +555,7 @@ mod tests {
             } else {
                 args.iter().position(|s| s == "--").unwrap_or(args.len())
             };
-            usage_requested(&args[..end])
+            usage_requested(&args[..end]).is_some()
         };
         assert!(scan(&["--usage", "installTest"]));
         assert!(scan(&["install-cl", "--offline", "-H"]));
