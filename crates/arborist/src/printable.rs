@@ -208,9 +208,7 @@ impl<'a> Printable<'a> {
         let error = self
             .tree
             .edge_error(edge)
-            .filter(|code| {
-                *code != "INVALID" || !self.preview.is_some_and(|p| p.edge_valid(edge))
-            });
+            .filter(|code| *code != "INVALID" || !self.preview.is_some_and(|p| p.edge_valid(edge)));
         let conflict = self
             .conflicts
             .get(&edge.from)

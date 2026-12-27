@@ -374,7 +374,10 @@ fn conflicting_publish_registry_is_preview_only() {
     ] {
         let out = run(&args);
         assert!(!out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains(code), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(code),
+            "{out:?}"
+        );
     }
     for socket in [&cli, &other] {
         socket.set_nonblocking(true).unwrap();

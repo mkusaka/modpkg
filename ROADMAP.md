@@ -314,8 +314,8 @@ remain open.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,528 of 4,730, leaving 202 unmapped.
-283 dynamic sites have 2,992 reviewed cases tracked separately. The
+literal count is 4,533 of 4,730, leaving 197 unmapped.
+283 dynamic sites have 2,998 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 32 files without recognized registrations
 require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
@@ -414,8 +414,8 @@ Directory exec reuses verified local links for implicit and directory-only
 --package and --call requests. Shell wrappers stay private to each invocation.
 Mixed registry and directory requests still use temporary directories.
 
-The load-actual fixture matrix covers 23 of 28 ordinary cases and one of
-two alternate-root cases. External links remain outside the fixture set.
+The load-actual fixture matrix covers 28 of 28 ordinary cases and both
+alternate-root cases. External inspection requires explicit package paths.
 The legacy install-types comparison projects 34 package locations and
 checks versions, registry identities, resolved URLs and link targets.
 The CLI does not install legacy links pointing inside node_modules.

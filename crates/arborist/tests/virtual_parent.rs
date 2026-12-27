@@ -132,9 +132,11 @@ fn external_target_cannot_resolve_down_into_project() {
     assert!(outside.edges_out["a"].missing());
     assert!(tree.fs_parent_of(external).is_none());
 
-    tree.inventory.add(Node::new("..", json!({"name":"parent"})).unwrap());
+    tree.inventory
+        .add(Node::new("..", json!({"name":"parent"})).unwrap());
     let local = "../node_modules/a";
-    tree.inventory.add(Node::new(local, json!({"version":"1.0.0"})).unwrap());
+    tree.inventory
+        .add(Node::new(local, json!({"version":"1.0.0"})).unwrap());
     tree.reload_edges().unwrap();
     let outside = tree.inventory.get(external).unwrap();
     assert_eq!(outside.edges_out["a"].to.as_deref(), Some(local));

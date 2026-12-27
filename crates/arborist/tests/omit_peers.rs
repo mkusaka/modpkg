@@ -29,6 +29,10 @@ fn omit_nested_and_direct_peers() {
             },
             ..Default::default()
         };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let guard = modpkg_arborist::timing::listen(move |phase, _| {
+            tx.send(phase.to_owned()).unwrap();
+        });
         let installed = arb
             .reify_tree(tree, options, |node, dir| {
                 let mut pkg = json!({"name":node.name,"version":node.version});
@@ -42,6 +46,12 @@ fn omit_nested_and_direct_peers() {
                 Ok(())
             })
             .unwrap();
+        drop(guard);
+        let phases: Vec<_> = rx.try_iter().collect();
+        assert_eq!(
+            phases,
+            ["reify:createSparse", "reify:unpack", "reify:build", "reify"]
+        );
         let hidden = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
         let hidden: Value = serde_json::from_slice(&hidden).unwrap();
         let present = hidden["packages"].as_object().unwrap();

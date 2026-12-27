@@ -92,7 +92,9 @@ impl Node {
 
     fn load_deps(&mut self) -> Result<(), Error> {
         use EdgeType::*;
-        // A later dependency declaration replaces the earlier edge.
+        // As in npm's CIMap the last spelling wins. Keep the source
+        // manifest unchanged and leave exact-name replacement in place.
+        let mut names = crate::case_insensitive_map::Spellings::default();
         for (field, kind) in [
             ("peerDependencies", Peer),
             ("dependencies", Prod),
@@ -116,6 +118,7 @@ impl Node {
                 let spec = spec
                     .as_str()
                     .ok_or_else(|| Error::new("EINVALIDSPEC", format!("invalid {field}.{name}")))?;
+                names.replace_variant(&mut self.edges_out, name);
                 self.edges_out.insert(
                     name.clone(),
                     Edge {

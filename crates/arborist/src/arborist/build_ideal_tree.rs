@@ -147,6 +147,8 @@ impl Arborist {
         mut extract: Option<impl FnMut(&Node, &std::path::Path) -> Result<(), Error>>,
         current: &mut Option<Value>,
     ) -> Result<Tree, Error> {
+        let _ideal = crate::timing::start("idealTree");
+        let init = crate::timing::start("idealTree:init");
         let rules =
             crate::package_extensions::PackageExtensions::new(root.get("packageExtensions"))?;
         let previous = lock
@@ -345,6 +347,8 @@ impl Arborist {
         let mut repaired = HashSet::new();
         let mut visited = HashSet::new();
         let mut updated = Vec::new();
+        drop(init);
+        let deps = crate::timing::start("idealTree:buildDeps");
         while let Some((from, peer_only)) = peer_queue
             .pop_front()
             .or_else(|| deferred_peers.pop_front())
@@ -724,6 +728,7 @@ impl Arborist {
                 requests = crate::place_dep::Requests::default();
             }
         }
+        drop(deps);
         // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous
         // nodes after mutating a tree loaded from disk. A fresh tree or an
         // unchanged lock may still contain a nested optional peer provider.

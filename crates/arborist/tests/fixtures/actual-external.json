@@ -1,0 +1,307 @@
+{
+  "external-link": {
+    "manifests": {
+      "root": {
+        "name": "root",
+        "version": "1.0.0",
+        "dependencies": {
+          "x": "",
+          "j": "file:../i/j",
+          "o": "file:../m/node_modules/n/o",
+          "o2": "file:../m/node_modules/n/o2"
+        }
+      },
+      "root/node_modules/x": {
+        "name": "x",
+        "version": "1.0.0",
+        "dependencies": {
+          "b": "file:../../../a/node_modules/b"
+        }
+      },
+      "a/node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "c": ""
+        }
+      },
+      "a/node_modules/c": {
+        "name": "c",
+        "version": "1.0.0"
+      },
+      "i/j": {
+        "name": "j",
+        "version": "1.0.0",
+        "dependencies": {
+          "k": ""
+        }
+      },
+      "i/node_modules/k": {
+        "name": "k",
+        "version": "1.0.0"
+      },
+      "m/node_modules/n/o": {
+        "name": "o",
+        "version": "1.0.0",
+        "dependencies": {
+          "p": ""
+        }
+      },
+      "m/node_modules/n/o2": {
+        "name": "o2",
+        "version": "1.0.0",
+        "dependencies": {
+          "p": ""
+        }
+      },
+      "m/node_modules/p": {
+        "name": "p",
+        "version": "1.0.0"
+      }
+    },
+    "links": {
+      "root/node_modules/o": "../../m/node_modules/n/o",
+      "root/node_modules/o2": "../../m/node_modules/n/o2",
+      "root/node_modules/j": "../../i/j",
+      "root/node_modules/x/node_modules/b": "../../../../a/node_modules/b"
+    },
+    "expected": {
+      "": {
+        "version": "1.0.0",
+        "edges": {
+          "j": [
+            "prod",
+            "file:../i/j",
+            "node_modules/j"
+          ],
+          "o": [
+            "prod",
+            "file:../m/node_modules/n/o",
+            "node_modules/o"
+          ],
+          "o2": [
+            "prod",
+            "file:../m/node_modules/n/o2",
+            "node_modules/o2"
+          ],
+          "x": [
+            "prod",
+            "*",
+            "node_modules/x"
+          ]
+        },
+        "incoming": []
+      },
+      "node_modules/j": {
+        "version": "1.0.0",
+        "target": "../i/j",
+        "edges": {},
+        "incoming": [
+          [
+            "",
+            "j"
+          ]
+        ]
+      },
+      "../i/j": {
+        "version": "1.0.0",
+        "edges": {
+          "k": [
+            "prod",
+            "*",
+            "../i/node_modules/k"
+          ]
+        },
+        "incoming": []
+      },
+      "node_modules/o": {
+        "version": "1.0.0",
+        "target": "../m/node_modules/n/o",
+        "edges": {},
+        "incoming": [
+          [
+            "",
+            "o"
+          ]
+        ]
+      },
+      "../m/node_modules/n/o": {
+        "version": "1.0.0",
+        "edges": {
+          "p": [
+            "prod",
+            "*",
+            "../m/node_modules/p"
+          ]
+        },
+        "incoming": []
+      },
+      "node_modules/o2": {
+        "version": "1.0.0",
+        "target": "../m/node_modules/n/o2",
+        "edges": {},
+        "incoming": [
+          [
+            "",
+            "o2"
+          ]
+        ]
+      },
+      "../m/node_modules/n/o2": {
+        "version": "1.0.0",
+        "edges": {
+          "p": [
+            "prod",
+            "*",
+            "../m/node_modules/p"
+          ]
+        },
+        "incoming": []
+      },
+      "node_modules/x": {
+        "version": "1.0.0",
+        "edges": {
+          "b": [
+            "prod",
+            "file:../../../a/node_modules/b",
+            "node_modules/x/node_modules/b"
+          ]
+        },
+        "incoming": [
+          [
+            "",
+            "x"
+          ]
+        ]
+      },
+      "node_modules/x/node_modules/b": {
+        "version": "1.0.0",
+        "target": "../a/node_modules/b",
+        "edges": {},
+        "incoming": [
+          [
+            "node_modules/x",
+            "b"
+          ]
+        ]
+      },
+      "../a/node_modules/b": {
+        "version": "1.0.0",
+        "edges": {
+          "c": [
+            "prod",
+            "*",
+            "../a/node_modules/c"
+          ]
+        },
+        "incoming": []
+      }
+    }
+  },
+  "external-link-cached-dummy-dep": {
+    "manifests": {
+      "root": {
+        "name": "root",
+        "dependencies": {
+          "x": "",
+          "z": ""
+        }
+      },
+      "a/node_modules/b": {
+        "name": "b",
+        "version": "1.0.0",
+        "dependencies": {
+          "x": ""
+        }
+      },
+      "a/node_modules/b/node_modules/x": {
+        "name": "x",
+        "version": "1.0.0",
+        "dependencies": {
+          "y": ""
+        }
+      },
+      "a/node_modules/b/node_modules/y": {
+        "name": "y",
+        "version": "1.0.0"
+      },
+      "a/t/u/v/w/x/y/z": {
+        "name": "z",
+        "version": "1.0.0",
+        "dependencies": {
+          "b": ""
+        }
+      }
+    },
+    "links": {
+      "root/node_modules/z": "../../a/t/u/v/w/x/y/z",
+      "root/node_modules/x": "../../a/node_modules/b/node_modules/x"
+    },
+    "expected": {
+      "": {
+        "edges": {
+          "x": [
+            "prod",
+            "*",
+            "node_modules/x"
+          ],
+          "z": [
+            "prod",
+            "*",
+            "node_modules/z"
+          ]
+        },
+        "incoming": []
+      },
+      "node_modules/x": {
+        "version": "1.0.0",
+        "target": "../a/node_modules/b/node_modules/x",
+        "edges": {},
+        "incoming": [
+          [
+            "",
+            "x"
+          ]
+        ]
+      },
+      "../a/node_modules/b/node_modules/x": {
+        "version": "1.0.0",
+        "edges": {
+          "y": [
+            "prod",
+            "*",
+            "../a/node_modules/b/node_modules/y"
+          ]
+        },
+        "incoming": [
+          [
+            "../a/node_modules/b",
+            "x"
+          ]
+        ]
+      },
+      "node_modules/z": {
+        "version": "1.0.0",
+        "target": "../a/t/u/v/w/x/y/z",
+        "edges": {},
+        "incoming": [
+          [
+            "",
+            "z"
+          ]
+        ]
+      },
+      "../a/t/u/v/w/x/y/z": {
+        "version": "1.0.0",
+        "edges": {
+          "b": [
+            "prod",
+            "*",
+            "../a/node_modules/b"
+          ]
+        },
+        "incoming": []
+      }
+    }
+  }
+}

@@ -614,13 +614,8 @@ fn late_empty_directory_cannot_be_replaced() {
         let stage = root.join("stage");
         populate(&root, "old");
         populate(&stage, "new");
-        let result = super::publish_with(
-            &root,
-            &stage,
-            &BTreeSet::new(),
-            rejected,
-            &mut Occupy(step),
-        );
+        let result =
+            super::publish_with(&root, &stage, &BTreeSet::new(), rejected, &mut Occupy(step));
         let err = result.unwrap_err();
         let current = root.join("node_modules");
         let staged = stage.join("node_modules");

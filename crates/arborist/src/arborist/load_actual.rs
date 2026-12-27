@@ -1,4 +1,6 @@
 //! Filesystem traversal for lib/arborist/load-actual.js.
+mod external;
+use external::LinkPolicy;
 use crate::consistent_resolve::consistent_resolve;
 use crate::package_extensions::PackageExtensions;
 use crate::{shrinkwrap::InstallReference, Arborist, Error, Inventory, Node, Tree};
@@ -282,7 +284,7 @@ impl Arborist {
         files: bool,
         bin_dirs: Option<&mut HashSet<PathBuf>>,
     ) -> Result<Tree, Error> {
-        self.scan_with_bundles(root, files, bin_dirs, &HashMap::new(), None, None)
+        self.scan_with_bundles(root, files, bin_dirs, LinkPolicy::Local, None, None)
     }
 
     /// PackWalker may include an explicitly bundled sibling via its logical
@@ -292,14 +294,14 @@ impl Arborist {
             return self.load_actual();
         }
         let root = self.path.canonicalize().map_err(io_error)?;
-        self.scan_with_bundles(&root, false, None, links, None, None)
+        self.scan_with_bundles(&root, false, None, LinkPolicy::Pack(links), None, None)
     }
 
     /// A global prefix is a container, not a project. Read neither its
     /// manifest nor its locks. Filter only direct children before descent.
     pub fn load_global_actual(&self, include: impl Fn(&str) -> bool) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
-        self.scan_with_bundles(&root, false, None, &HashMap::new(), Some(&include), None)
+        self.scan_with_bundles(&root, false, None, LinkPolicy::Local, Some(&include), None)
     }
 
     /// Recompute transform provenance from the installed manifests without
@@ -310,7 +312,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         extension.check_root(&root)?;
-        self.scan_with_bundles(&root, false, None, &HashMap::new(), None, Some(extension))
+        self.scan_with_bundles(&root, false, None, LinkPolicy::Local, None, Some(extension))
     }
 
     fn scan_with_bundles(
@@ -318,7 +320,7 @@ impl Arborist {
         root: &Path,
         files: bool,
         mut bin_dirs: Option<&mut HashSet<PathBuf>>,
-        links: &HashMap<String, PathBuf>,
+        links: LinkPolicy<'_>,
         global: Option<&dyn Fn(&str) -> bool>,
         mut extension: Option<&mut crate::npm_extension::NpmExtension>,
     ) -> Result<Tree, Error> {
@@ -341,14 +343,9 @@ impl Arborist {
                 }
             };
             if !actual.starts_with(root)
-                && links.get(&location) == Some(&actual)
-                && actual.parent() == root.parent()
-                && path.is_symlink()
+                && (path.is_symlink() || matches!(&links, LinkPolicy::Inspect(_)))
             {
-                let node = load_fs_node(&location, &actual, false)?;
-                if !node.errors.is_empty() || node.package["name"] != node.name {
-                    return Err(Error::new("EINVALIDLOCATION", location));
-                }
+                let node = links.external_link(root, &location, &actual)?;
                 inventory.add(node);
                 continue;
             }
@@ -377,6 +374,14 @@ impl Arborist {
                 }
             }
             let mut node = load_fs_node(&target, &actual, false)?;
+            if target.is_empty()
+                && matches!(&links, LinkPolicy::Inspect(_))
+                && node.errors.iter().any(|e| e.code == "ENOENT")
+            {
+                if let Some(name) = root.file_name().and_then(|s| s.to_str()) {
+                    node.name = name.to_owned();
+                }
+            }
             if let Some(worker) = extension.as_deref_mut() {
                 if let Some(fields) = node.package.as_object_mut() {
                     fields.shift_remove("npmExtensionApplied");
@@ -453,7 +458,27 @@ impl Arborist {
                     Err(e) => return Err(io_error(e)),
                 }
             }
-            let packages = module_children(root, &modules, files)?;
+            // Inspection can enumerate a shared node_modules only when the
+            // caller approved its exact directory. Keep logical paths so each
+            // external child still goes through the separate package check.
+            let shared = match &links {
+                LinkPolicy::Inspect(approved) if actual == root && modules.is_symlink() => {
+                    let dir = modules.canonicalize().map_err(io_error)?;
+                    if dir.starts_with(root) {
+                        None
+                    } else if approved.contains_key(&dir) {
+                        Some(dir)
+                    } else {
+                        return Err(Error::new(
+                            "EINVALIDLOCATION",
+                            modules.display().to_string(),
+                        ));
+                    }
+                }
+                _ => None,
+            };
+            let boundary = shared.as_deref().unwrap_or(root);
+            let packages = module_children(boundary, &modules, files)?;
             queue.extend(packages.into_iter().rev());
         }
         if extension.is_some() {

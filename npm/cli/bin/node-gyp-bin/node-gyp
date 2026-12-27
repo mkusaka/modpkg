@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+# Compatibility entry point for Yarn 1 and lifecycle scripts.
+case "$npm_config_node_gyp" in
+  '') exec node -- "$(dirname "$0")/../../node_modules/node-gyp/bin/node-gyp.js" "$@" ;;
+  *.js|*.cjs|*.mjs) exec node -- "$npm_config_node_gyp" "$@" ;;
+  */*) exec "$npm_config_node_gyp" "$@" ;;
+  *) exec "./$npm_config_node_gyp" "$@" ;;
+esac

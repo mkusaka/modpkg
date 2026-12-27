@@ -8,14 +8,33 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::mpsc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+// Scoped to one invocation on the dispatch thread. The listener forwards
+// completed measurements only. All output still follows CLI log policy.
+struct ArboristTimings {
+    listener: modpkg_arborist::timing::Guard,
+    events: mpsc::Receiver<(String, Duration)>,
+}
+
+impl ArboristTimings {
+    fn listen() -> Self {
+        let (send, events) = mpsc::channel();
+        let listener = modpkg_arborist::timing::listen(move |name: &str, elapsed: Duration| {
+            let _ = send.send((name.to_owned(), elapsed));
+        });
+        Self { listener, events }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Diagnostics {
     command: Option<String>,
     directory: Option<PathBuf>,
     timing: bool,
+    arborist: Option<ArboristTimings>,
     retention: Option<usize>,
     info: bool,
     silly: bool,
@@ -27,6 +46,8 @@ impl Diagnostics {
         end: usize,
         timers: &mut Timers,
     ) -> Result<(), String> {
+        self.arborist = None;
+        self.timing = false;
         let mut directory = None;
         let mut cache = None;
         let mut dirs = Vec::new();
@@ -113,6 +134,7 @@ impl Diagnostics {
                 .filter(|s| s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))
                 .cloned();
             if self.timing {
+                self.arborist = Some(ArboristTimings::listen());
                 timers.start_from_origin("npm:load");
                 timers.end("npm:load", |_, _| {});
                 if let Some(command) = &self.command {
@@ -123,12 +145,24 @@ impl Diagnostics {
         Ok(())
     }
 
-    pub(super) fn finish(&self, code: i32, error: Option<&str>, silent: bool, mut timers: Timers) {
+    pub(super) fn finish(
+        &mut self,
+        code: i32,
+        error: Option<&str>,
+        silent: bool,
+        mut timers: Timers,
+    ) {
         let log = |level: &str, text: &str| {
             if !silent && (level != "info" || self.info) && (level != "silly" || self.silly) {
                 eprintln!("mod {level} {}", error_message::terminal(text));
             }
         };
+        if let Some(ArboristTimings { listener, events }) = self.arborist.take() {
+            drop(listener);
+            for (name, elapsed) in events.try_iter() {
+                timers.record(&name, elapsed.as_millis() as u64, log);
+            }
+        }
         if error.is_some() && self.retention == Some(0) {
             log(
                 "error",

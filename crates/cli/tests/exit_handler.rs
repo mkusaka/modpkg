@@ -584,3 +584,74 @@ fn shellout_error_with_zero_status() {
         Some(0),
     );
 }
+
+#[test]
+fn install_reports_arborist_phases_only_when_timed() {
+    for (timing, level) in [
+        ("--timing", "notice"),
+        ("--timing=true", "silent"),
+        ("--no-timing", "notice"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("local")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"private-fixture","dependencies":{"local":"file:./local"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("local/package.json"),
+            r#"{"name":"local","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let out = cli(
+            root,
+            &[
+                "install",
+                "--offline",
+                "--ignore-scripts",
+                "--no-fund",
+                "--no-audit",
+                "--loglevel",
+                level,
+                timing,
+            ],
+        );
+        assert!(out.status.success(), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let logs = root.join("cache/_logs");
+        if timing == "--no-timing" {
+            assert!(!logs.exists());
+            assert!(!stderr.contains("mod timing "));
+            continue;
+        }
+        let text = file(&logs, "-timing.json");
+        let data: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(data["metadata"]["command"], json!(["install"]));
+        assert_eq!(data["unfinishedTimers"], json!({}));
+        assert!(!text.contains("private-fixture"));
+        for name in ["reify", "command:install", "npm"] {
+            let elapsed = data["timers"][name].as_u64().unwrap();
+            let message = format!("mod timing {name} Completed in {elapsed}ms");
+            assert_eq!(stderr.contains(&message), level != "silent", "{stderr}");
+        }
+    }
+}
+
+#[test]
+fn external_timer_completion_replaces_the_previous_duration() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut handler = timed_handler(dir.path(), true);
+    let mut lines = Vec::new();
+    for elapsed in [41, 2] {
+        handler.timers.record("phase", elapsed, |level, line| {
+            assert_eq!(level, "timing");
+            lines.push(line.to_owned());
+        });
+    }
+    assert_eq!(lines, ["phase Completed in 41ms", "phase Completed in 2ms"]);
+    assert_eq!(handler.finish(Ok(())), 0);
+    let data: Value = serde_json::from_str(&file(dir.path(), "-timing.json")).unwrap();
+    assert_eq!(data["timers"]["phase"], 2);
+}

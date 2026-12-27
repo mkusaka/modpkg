@@ -118,7 +118,10 @@ fn package_sets_are_order_independent_and_policy_is_rechecked() {
             root.join(path).canonicalize().unwrap()
         );
     }
-    let denied = run(root, &["--allow-directory=none", left, right, "-c", "sayleft"]);
+    let denied = run(
+        root,
+        &["--allow-directory=none", left, right, "-c", "sayleft"],
+    );
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("EALLOWDIRECTORY"));
     assert!(denied.stdout.is_empty());

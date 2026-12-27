@@ -2702,3 +2702,63 @@ fn strict_native_linked_approved() {
 fn explicit_registry_native_opt_out() {
     native_approval("hoisted", true, true);
 }
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:2741.
+#[test]
+fn collide_case_variant_dep_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"dependencies":{"ABBREV":"file:target","abbrev":"1"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let original = json!({"name":"ABBREV","version":"1.0.0"});
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("package.json"), original.to_string()).unwrap();
+    let sentinel = "do not delete me please";
+    fs::write(target.join("file"), sentinel).unwrap();
+    let meta = cached_package(root, "abbrev", json!({"version":"1.1.1"}));
+    seed_peer_packument(root, "abbrev", &[meta]);
+    let modules = root.join("node_modules");
+    fs::create_dir_all(&modules).unwrap();
+    let link = modules.join("ABBREV");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../target", &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&target, &link).unwrap();
+    let arb = modpkg_arborist::Arborist::new(root);
+    for (args, spec) in [
+        (&["install"][..], "1"),
+        (&["install", "abbrev@latest"][..], "^1.1.1"),
+    ] {
+        invoke(root, args);
+        let path = modules.join("abbrev");
+        assert!(path.symlink_metadata().unwrap().is_dir());
+        assert!(!link.is_symlink());
+        let names: Vec<_> = fs::read_dir(&modules)
+            .unwrap()
+            .map(|item| item.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().eq_ignore_ascii_case("abbrev"))
+            .collect();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].to_str(), Some("abbrev"));
+        assert_eq!(fs::read_to_string(target.join("file")).unwrap(), sentinel);
+        assert_eq!(read(root, "target/package.json"), original);
+        let installed = read(root, "node_modules/abbrev/package.json");
+        assert_eq!(installed["name"], "abbrev");
+        assert_eq!(installed["version"], "1.1.1");
+        let tree = arb.load_actual().unwrap();
+        let owner = tree.root().unwrap();
+        assert_eq!(owner.edges_out.len(), 1);
+        let edge = &owner.edges_out["abbrev"];
+        assert_eq!(edge.spec, spec);
+        assert_eq!(edge.to.as_deref(), Some("node_modules/abbrev"));
+        assert!(tree.edge_valid(edge));
+        let dep = tree.inventory.get("node_modules/abbrev").unwrap();
+        assert_eq!(dep.edges_in.len(), 1);
+        assert_eq!(dep.version(), "1.1.1");
+        assert_eq!(
+            dep.package["resolved"],
+            "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz"
+        );
+    }
+}

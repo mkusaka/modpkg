@@ -91,8 +91,8 @@ impl Arborist {
         cwd: &std::path::Path,
         raw: &str,
     ) -> Result<(Node, Vec<u8>), Error> {
-        let mut pkg = modpkg_pacote::file::global_manifest(cwd, raw)
-            .map_err(|e| Error::new("EFETCH", e))?;
+        let mut pkg =
+            modpkg_pacote::file::global_manifest(cwd, raw).map_err(|e| Error::new("EFETCH", e))?;
         let request = pkg["resolved"]
             .as_str()
             .ok_or_else(|| Error::new("EINVALIDFILE", raw))?;

@@ -226,7 +226,11 @@ impl Tree {
         // Validate the extracted archive before walking its dependencies.
         // Other partial archives may still be waiting for their own turn.
         let mut reached = HashSet::new();
-        self.validate_archive(&self.inventory.nodes[location], &mut reached, global_archive)?;
+        self.validate_archive(
+            &self.inventory.nodes[location],
+            &mut reached,
+            global_archive,
+        )?;
         if let Some(extra) = extracted.into_iter().find(|loc| !reached.contains(loc)) {
             return Err(invalid(extra));
         }

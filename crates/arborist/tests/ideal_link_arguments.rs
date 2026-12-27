@@ -17,7 +17,10 @@ fn snapshot(cwd: &Path, actual: Value, fixture: &str) {
     let base = cwd.to_string_lossy().replace('\\', "/");
     let normalized = actual.to_string().replace(&base, "{CWD}");
     let expected: Value = serde_json::from_str(fixture).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&normalized).unwrap(), expected);
+    assert_eq!(
+        serde_json::from_str::<Value>(&normalized).unwrap(),
+        expected
+    );
 }
 
 #[test]

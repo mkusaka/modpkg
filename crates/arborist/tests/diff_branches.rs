@@ -41,7 +41,12 @@ fn promote_unchanged_parents_and_collect_leaf_actions() {
     assert_eq!(root.parent, None);
     assert_eq!(
         paths(&root.children),
-        ["node_modules/b", "node_modules/i", "node_modules/p", "node_modules/x/node_modules/y"]
+        [
+            "node_modules/b",
+            "node_modules/i",
+            "node_modules/p",
+            "node_modules/x/node_modules/y"
+        ]
     );
     assert_eq!(paths(&root.leaves).len(), 5);
     let b = root.children[0];
@@ -50,7 +55,10 @@ fn promote_unchanged_parents_and_collect_leaf_actions() {
     assert_eq!(nodes[b].leaves, nodes[b].children);
     assert_eq!(
         paths(&nodes[b].children),
-        ["node_modules/b/node_modules/c", "node_modules/b/node_modules/d/node_modules/e"]
+        [
+            "node_modules/b/node_modules/c",
+            "node_modules/b/node_modules/d/node_modules/e"
+        ]
     );
     assert_eq!(nodes[b].unchanged.len(), 2);
     assert_eq!(root.unchanged.len(), 4);
@@ -58,7 +66,10 @@ fn promote_unchanged_parents_and_collect_leaf_actions() {
     let p = &nodes[root.children[2]];
     assert_eq!(p.action, Some(DiffAction::Remove));
     assert_eq!(p.removed, ["node_modules/p/node_modules/q"]);
-    assert_eq!(root.removed, ["node_modules/p", "node_modules/p/node_modules/q"]);
+    assert_eq!(
+        root.removed,
+        ["node_modules/p", "node_modules/p/node_modules/q"]
+    );
 }
 
 #[test]
@@ -68,5 +79,8 @@ fn unchanged_root_is_its_own_leaf() {
     let branches = diff.branches();
     assert_eq!(branches.len(), 1);
     assert_eq!(branches[0].leaves, [0]);
-    assert_eq!(branches[0].unchanged.len(), graph.inventory.iter().len() - 1);
+    assert_eq!(
+        branches[0].unchanged.len(),
+        graph.inventory.iter().len() - 1
+    );
 }

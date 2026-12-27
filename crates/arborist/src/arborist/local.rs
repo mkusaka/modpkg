@@ -298,11 +298,23 @@ impl Arborist {
     /// directory links. Do not trust metadata read from a lockfile, import
     /// undeclared dependencies or promote a link to a workspace.
     pub fn with_retained_links(mut self, actual: &Tree) -> Self {
+        use crate::case_insensitive_map::normalize;
+        // An old symlink that differs only in spelling is not an unrelated
+        // local package. Its replacement owns this logical child slot.
+        let requested: std::collections::HashMap<_, _> = actual
+            .root()
+            .into_iter()
+            .flat_map(|root| root.edges_out.keys())
+            .map(|key| (normalize(key), key.as_str()))
+            .collect();
         for (loc, node) in actual.inventory.iter() {
             let Some(target) = node.target.as_deref() else {
                 continue;
             };
             if loc != format!("node_modules/{}", node.name)
+                || requested
+                    .get(&normalize(&node.name))
+                    .is_some_and(|name| *name != node.name)
                 || super::reify::validate_parents(loc, |_| true).is_err()
                 || !self.path.join(loc).is_symlink()
                 || !node.errors.is_empty()

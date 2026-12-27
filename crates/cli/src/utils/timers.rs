@@ -50,11 +50,19 @@ impl Timers {
         }
         if let Some(start) = self.running.remove(name) {
             let ms = self.elapsed().saturating_sub(start);
-            self.completed.insert(name.into(), ms);
-            log("timing", &format!("{name} Completed in {ms}ms"));
+            self.record(name, ms, log);
         } else {
             let message = format!("timing Tried to end timer that doesn't exist: {name}");
             log("silly", &message);
+        }
+    }
+
+    /// Completed phases reported by an external monotonic clock use the
+    /// same log and last-value semantics as timers started by the CLI.
+    pub fn record(&mut self, name: &str, ms: u64, mut log: impl FnMut(&str, &str)) {
+        if self.listening {
+            self.completed.insert(name.into(), ms);
+            log("timing", &format!("{name} Completed in {ms}ms"));
         }
     }
 

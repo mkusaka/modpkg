@@ -1126,6 +1126,7 @@ impl Arborist {
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
         use crate::signal_handling::ReifyStep;
+        let _reify = crate::timing::start("reify");
         self.interrupted(ReifyStep::Prepare)?;
         let incremental = mode == InstallMode::Incremental;
         if mode != InstallMode::Frozen {
@@ -1267,9 +1268,11 @@ impl Arborist {
         let mut payload_peers = Vec::new();
         let old_version = tree.original.as_ref().map(|lock| lock.version);
 
+        let sparse = crate::timing::start("reify:createSparse");
         let stage = workspace::sparse_tree(&self.path, workspace::Filesystem, || {
             self.interrupted(ReifyStep::Stage)
         })?;
+        drop(sparse);
         let modules = stage.0.join("node_modules");
         let current = self.path.join("node_modules");
         let has_modules =
@@ -1281,6 +1284,7 @@ impl Arborist {
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
         let mut skipped_patches = Vec::new();
         let mut attempted_extraction = false;
+        let unpack = crate::timing::start("reify:unpack");
         let mut nodes: Vec<_> = tree
             .inventory
             .iter()
@@ -1494,6 +1498,7 @@ impl Arborist {
             }
         }
         self.interrupted(ReifyStep::Extract)?;
+        drop(unpack);
         staged.retain(|task| {
             !inert.contains(&task.location)
                 && (self.rebuild_bundle
@@ -1694,6 +1699,7 @@ impl Arborist {
             }
             let mut unreviewed = Vec::new();
             workspace::publish(&self.path, &stage.0, &active, || {
+                let build = crate::timing::start("reify:build");
                 unreviewed = tree
                     .build_install_queues(
                         self,
@@ -1703,6 +1709,7 @@ impl Arborist {
                         Some((&mut failed_scripts, &mut hidden)),
                     )?
                     .unreviewed_scripts;
+                drop(build);
                 let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
                 Tree::write_hidden(&hidden, &self.path.join("node_modules"), &reference)?;
                 finish()
@@ -1712,6 +1719,7 @@ impl Arborist {
             self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));
         }
+        let build = crate::timing::start("reify:build");
         let report = tree.build_install_queues(
             self,
             staged,
@@ -1719,6 +1727,7 @@ impl Arborist {
             &project["allowScripts"],
             Some((&mut failed_scripts, &mut hidden)),
         )?;
+        drop(build);
         for (location, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 if ancestor_link(location, target)

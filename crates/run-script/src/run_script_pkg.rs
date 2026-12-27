@@ -1,6 +1,40 @@
-use super::{RunOptions, ScriptResult, make_spawn_args};
+use super::{RunOptions, ScriptResult, make_spawn_args::prepare};
 use serde_json::Value;
-use std::io;
+use std::{fs, io, path::PathBuf};
+
+// Only expose a configured tool which resolves to a real file. The shim's
+// package-relative fallback stays inside this private, disposable directory.
+fn node_gyp_shims(opts: &RunOptions) -> io::Result<Option<tempfile::TempDir>> {
+    let configured = opts
+        .node_gyp
+        .clone()
+        .or_else(|| opts.env.get("npm_config_node_gyp").map(PathBuf::from))
+        .or_else(|| std::env::var_os("npm_config_node_gyp").map(PathBuf::from));
+    let Some(tool) = configured else {
+        return Ok(None);
+    };
+    if !opts.path.join(tool).is_file() {
+        return Ok(None);
+    }
+    let root = tempfile::tempdir()?;
+    let bin = root.path().join("bin/node-gyp-bin");
+    fs::create_dir_all(&bin)?;
+    fs::write(
+        bin.join("node-gyp"),
+        include_bytes!("../../../npm/cli/bin/node-gyp-bin/node-gyp"),
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin.join("node-gyp"), fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(windows)]
+    fs::write(
+        bin.join("node-gyp.cmd"),
+        include_bytes!("../../../npm/cli/bin/node-gyp-bin/node-gyp.cmd"),
+    )?;
+    Ok(Some(root))
+}
 
 pub fn script_command<'a>(opts: &'a RunOptions, pkg: &'a Value) -> Option<&'a str> {
     let scripts = &pkg["scripts"];
@@ -28,7 +62,9 @@ pub fn run_script_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptResult
     let Some(cmd) = script_command(opts, pkg) else {
         return Ok(ScriptResult::default());
     };
-    let mut command = make_spawn_args(opts, pkg, cmd)?;
+    let shims = node_gyp_shims(opts)?;
+    let bin = shims.as_ref().map(|dir| dir.path().join("bin/node-gyp-bin"));
+    let mut command = prepare(opts, pkg, cmd, bin.as_deref())?;
     let (status, stdout, stderr) = if opts.inherit {
         #[cfg(unix)]
         let status = super::signal_manager::status(&mut command)?;

@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 2741, "collide case-variant dep names", "cli:tests/ci.rs::collide_case_variant_dep_names"]
+]

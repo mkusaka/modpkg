@@ -1,0 +1,139 @@
+{
+  "manifests": {
+    "root": {
+      "name": "root",
+      "version": "1.2.3",
+      "dependencies": {
+        "bork": "file:.."
+      }
+    },
+    "": {
+      "name": "nested-thingies",
+      "version": "1.2.3",
+      "dependencies": {
+        "foo": "file:once",
+        "once": "file:once"
+      }
+    },
+    "once": {
+      "name": "once",
+      "version": "1.4.0",
+      "dependencies": {
+        "wrappy": "1"
+      },
+      "devDependencies": {
+        "tap": "^7.0.1"
+      }
+    },
+    "once/node_modules/wrappy": {
+      "name": "wrappy",
+      "version": "1.0.2",
+      "dependencies": {},
+      "devDependencies": {
+        "tap": "^2.3.1"
+      }
+    }
+  },
+  "expected": {
+    "": {
+      "name": "root",
+      "packageName": "root",
+      "version": "1.2.3",
+      "edges": {
+        "bork": [
+          "prod",
+          "file:..",
+          "node_modules/bork"
+        ]
+      },
+      "incoming": []
+    },
+    "node_modules/bork": {
+      "name": "bork",
+      "packageName": "nested-thingies",
+      "version": "1.2.3",
+      "target": "..",
+      "edges": {},
+      "incoming": [
+        [
+          "",
+          "bork"
+        ]
+      ]
+    },
+    "..": {
+      "name": "link-dep-nested",
+      "packageName": "nested-thingies",
+      "version": "1.2.3",
+      "edges": {
+        "foo": [
+          "prod",
+          "file:once",
+          "../node_modules/foo"
+        ],
+        "once": [
+          "prod",
+          "file:once",
+          "../node_modules/once"
+        ]
+      },
+      "incoming": []
+    },
+    "../node_modules/foo": {
+      "name": "foo",
+      "packageName": "once",
+      "version": "1.4.0",
+      "target": "../once",
+      "edges": {},
+      "incoming": [
+        [
+          "..",
+          "foo"
+        ]
+      ]
+    },
+    "../node_modules/once": {
+      "name": "once",
+      "packageName": "once",
+      "version": "1.4.0",
+      "target": "../once",
+      "edges": {},
+      "incoming": [
+        [
+          "..",
+          "once"
+        ]
+      ]
+    },
+    "../once": {
+      "name": "once",
+      "packageName": "once",
+      "version": "1.4.0",
+      "edges": {
+        "tap": [
+          "dev",
+          "^7.0.1",
+          null
+        ],
+        "wrappy": [
+          "prod",
+          "1",
+          "../once/node_modules/wrappy"
+        ]
+      },
+      "incoming": []
+    },
+    "../once/node_modules/wrappy": {
+      "name": "wrappy",
+      "packageName": "wrappy",
+      "version": "1.0.2",
+      "edges": {},
+      "incoming": [
+        [
+          "../once",
+          "wrappy"
+        ]
+      ]
+    }
+  }
+}

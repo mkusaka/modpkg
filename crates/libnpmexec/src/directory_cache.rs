@@ -3,11 +3,7 @@
 use crate::{cache::cache_key, local::Directory, with_lock};
 use modpkg_npm_package_arg::{npa, relative};
 use serde_json::json;
-use std::{
-    fs, io,
-    path::Path,
-    sync::atomic::Ordering,
-};
+use std::{fs, io, path::Path, sync::atomic::Ordering};
 
 fn directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;

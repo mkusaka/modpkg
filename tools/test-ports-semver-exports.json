@@ -1,0 +1,3 @@
+[
+  ["node-semver", "test/internal/re.js", 7, "Semver itself has a list of src, re, and tokens", "tests/regexp.rs::exported_ecmascript_patterns"]
+]

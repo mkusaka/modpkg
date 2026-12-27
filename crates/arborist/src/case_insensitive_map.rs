@@ -18,7 +18,7 @@ thread_local! {
     };
 }
 
-fn normalize(name: &str) -> Cow<'_, str> {
+pub(crate) fn normalize(name: &str) -> Cow<'_, str> {
     if name
         .bytes()
         .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
@@ -29,6 +29,27 @@ fn normalize(name: &str) -> Cow<'_, str> {
     #[cfg(test)]
     NORMALIZED.with_borrow_mut(|calls| calls.push((name.to_owned(), text.to_string())));
     Cow::Owned(text.to_lowercase())
+}
+
+/// Track a noncanonical spelling only after seeing one. Most nodes use
+/// lowercase ASCII names and require no additional index or allocation.
+#[derive(Default)]
+pub(crate) struct Spellings(Option<std::collections::HashMap<String, String>>);
+
+impl Spellings {
+    pub(crate) fn replace_variant<V>(&mut self, map: &mut IndexMap<String, V>, name: &str) {
+        let key = normalize(name);
+        if self.0.is_none() && matches!(key, Cow::Borrowed(_)) {
+            return;
+        }
+        let names = self
+            .0
+            .get_or_insert_with(|| map.keys().map(|k| (k.clone(), k.clone())).collect());
+        let previous = names.insert(key.into_owned(), name.to_owned());
+        if let Some(old) = previous.filter(|old| old != name) {
+            map.shift_remove(&old);
+        }
+    }
 }
 
 impl<K: Eq> indexmap::Equivalent<Key<String, K>> for Key<Cow<'_, str>, &K> {

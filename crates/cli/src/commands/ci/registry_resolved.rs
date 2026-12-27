@@ -291,15 +291,19 @@ fn preserves_checked_registry_urls_and_aliases() {
         };
         let settings = [
             ("registry".into(), DEFAULT.into()),
-            ("@scope:registry".into(), "https://scope.example.com:8443/".into()),
+            (
+                "@scope:registry".into(),
+                "https://scope.example.com:8443/".into(),
+            ),
             ("@private:registry".into(), PRIVATE.into()),
             ("replace-registry-host".into(), replace.into()),
             ("allow-remote".into(), "none".into()),
         ];
         let cfg = Config::load_from(root, &Default::default(), &settings.into(), None).unwrap();
-        let deps = case.get("dependencies").cloned().unwrap_or_else(|| {
-            json!({(name):case["spec"]})
-        });
+        let deps = case
+            .get("dependencies")
+            .cloned()
+            .unwrap_or_else(|| json!({(name):case["spec"]}));
         let manifest = json!({"name":"root","version":"1.0.0","dependencies":deps});
         fs::write(root.join("package.json"), manifest.to_string()).unwrap();
         let mut packages = json!({"":manifest});
@@ -333,7 +337,9 @@ fn preserves_checked_registry_urls_and_aliases() {
             assert!(registry_tarball(&cfg, &node.registry_names, raw), "{title}");
             let effective = registry_resolved(raw, registry, replace).unwrap();
             assert_eq!(effective, raw, "{title}");
-            let bytes = expected.remove(raw).unwrap_or_else(|| panic!("{title}: {raw}"));
+            let bytes = expected
+                .remove(raw)
+                .unwrap_or_else(|| panic!("{title}: {raw}"));
             fs::create_dir_all(dir).unwrap();
             fs::write(dir.join("package.json"), bytes).unwrap();
             Ok(())

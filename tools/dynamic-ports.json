@@ -4768,6 +4768,26 @@
       {
         "name": "deeproot/root",
         "rust": "tests/load_actual_matrix.rs::linked_project_roots"
+      },
+      {
+        "name": "external-link/root",
+        "rust": "tests/actual_external.rs::actual_external_link_graphs"
+      },
+      {
+        "name": "external-link-cached-dummy-dep/root",
+        "rust": "tests/actual_external.rs::actual_external_link_graphs"
+      },
+      {
+        "name": "link-dep-nested/root",
+        "rust": "tests/actual_nested_link.rs::nested_parent_link_reuses_the_physical_target"
+      },
+      {
+        "name": "symlinked-node-modules/example",
+        "rust": "tests/load_actual_sibling_modules.rs::symlinked_node_modules_example"
+      },
+      {
+        "name": "other",
+        "rust": "tests/load_actual_sibling_modules.rs::other"
       }
     ],
     "expectedCases": 28
@@ -4782,6 +4802,10 @@
       {
         "name": "external-dep/root",
         "rust": "tests/load_actual_matrix.rs::actual_fixture_matrix"
+      },
+      {
+        "name": "external-link/root",
+        "rust": "tests/actual_external.rs::actual_external_link_graphs"
       }
     ],
     "expectedCases": 2

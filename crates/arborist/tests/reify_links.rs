@@ -210,3 +210,25 @@ fn adding_an_unresolvable_optional_dep_is_ok() {
         .unwrap();
     assert_eq!(tree.inventory.iter().count(), 1);
 }
+
+#[test]
+fn case_variant_edges_keep_last_spelling_and_exact_key_order() {
+    let pkg = json!({
+        "peerDependencies":{"a":"^1","b":"^1","Mix":"^1"},
+        "dependencies":{"a":"1","other":"*","mix":"2"},
+        "optionalDependencies":{"MIX":"3"},
+        "devDependencies":{"b":"1"}
+    });
+    let node = Node::new("", pkg.clone()).unwrap();
+    assert_eq!(node.package, pkg);
+    let keys: Vec<_> = node.edges_out.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["a", "b", "other", "MIX"]);
+    assert_eq!(node.edges_out["a"].kind, modpkg_arborist::EdgeType::Prod);
+    assert_eq!(node.edges_out["b"].kind, modpkg_arborist::EdgeType::Dev);
+    assert_eq!(node.edges_out["MIX"].spec, "3");
+
+    let reversed = json!({"dependencies":{"x":"1","X":"2"}});
+    let node = Node::new("", reversed).unwrap();
+    assert_eq!(node.edges_out.len(), 1);
+    assert_eq!(node.edges_out["X"].spec, "2");
+}

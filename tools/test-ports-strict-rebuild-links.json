@@ -1,0 +1,4 @@
+[
+  ["arborist","test/arborist/rebuild.js",624,"strict mode checks linked scripts before running approved dependency scripts","tests/rebuild_strict_sibling.rs::strict_rebuild_checks_sibling_before_approved_registry_scripts"],
+  ["arborist","test/arborist/rebuild.js",677,"strict reify reports errors inspecting an existing link","src/arborist/rebuild/strict_links.rs::strict_reify_reports_link_inspection_errors"]
+]

@@ -1,8 +1,8 @@
 use super::RunOptions;
 use std::{env, ffi::OsString, io, path::Path};
 
-pub fn set_path(opts: &RunOptions, cwd: &Path) -> io::Result<OsString> {
-    set_path_with(opts, cwd, |warning| {
+pub fn set_path(opts: &RunOptions, cwd: &Path, shim: Option<&Path>) -> io::Result<OsString> {
+    set_path_with(opts, cwd, shim, |warning| {
         eprintln!("mod warn run-script {warning}")
     })
 }
@@ -10,6 +10,7 @@ pub fn set_path(opts: &RunOptions, cwd: &Path) -> io::Result<OsString> {
 fn set_path_with(
     opts: &RunOptions,
     cwd: &Path,
+    shim: Option<&Path>,
     mut warn: impl FnMut(&str),
 ) -> io::Result<OsString> {
     let delimiter = if cfg!(windows) { ';' } else { ':' };
@@ -37,6 +38,10 @@ fn set_path_with(
     let mut paths = Vec::new();
     for dir in cwd.ancestors() {
         paths.push(dir.join("node_modules").join(".bin"));
+    }
+    // npm gives every project .bin priority over the node-gyp shim.
+    if let Some(shim) = shim {
+        paths.push(shim.to_owned());
     }
     let mut inherited = Vec::new();
     for (_, value) in opts
@@ -80,7 +85,7 @@ mod tests {
             let mut opts = RunOptions::new(dir.path(), event);
             opts.bin_paths.push(bin.into());
             let mut warnings = Vec::new();
-            let path = set_path_with(&opts, dir.path(), |warning| {
+            let path = set_path_with(&opts, dir.path(), None, |warning| {
                 warnings.push(warning.to_owned())
             })
             .unwrap();
@@ -103,7 +108,7 @@ mod tests {
                 .into_string()
                 .unwrap(),
         );
-        let path = set_path(&opts, dir.path()).unwrap();
+        let path = set_path(&opts, dir.path(), None).unwrap();
         let paths = env::split_paths(&path).collect::<Vec<_>>();
         assert_eq!(
             &paths[paths.len() - 2..],

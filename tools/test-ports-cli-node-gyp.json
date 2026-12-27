@@ -1,0 +1,3 @@
+[
+  ["cli", "test/bin/windows-shims.js", 65, "node-gyp", "tests/node_gyp_shims.rs::node_gyp_shim_contents"]
+]

@@ -151,7 +151,10 @@ impl Arborist {
         let invalid = || Error::new("EINVALIDLOCATION", spec);
         let root = self.path.canonicalize().map_err(|_| invalid())?;
         let boundary = boundary.canonicalize().map_err(|_| invalid())?;
-        let relative = spec.strip_prefix("file:").unwrap_or(spec).trim_end_matches('/');
+        let relative = spec
+            .strip_prefix("file:")
+            .unwrap_or(spec)
+            .trim_end_matches('/');
         let external = relative == ".." || relative.starts_with("../");
         if !root.starts_with(&boundary) || !external || self.install_links {
             return Err(invalid());

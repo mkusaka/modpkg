@@ -47,6 +47,15 @@ fn shell_command(shell: PathBuf, cmd: &str, args: &[String]) -> io::Result<Comma
 }
 
 pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<Command> {
+    prepare(opts, pkg, cmd, None)
+}
+
+pub(super) fn prepare(
+    opts: &RunOptions,
+    pkg: &Value,
+    cmd: &str,
+    shim: Option<&std::path::Path>,
+) -> io::Result<Command> {
     let shell = opts
         .script_shell
         .clone()
@@ -59,7 +68,7 @@ pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<
         command.arg("-c").arg(sh_command(cmd, &opts.args));
         command
     };
-    configure(command, opts, pkg, cmd)
+    configure(command, opts, pkg, cmd, shim)
 }
 
 /// Invoke a JavaScript bin without interpreting its arguments as shell text.
@@ -70,7 +79,7 @@ pub fn node_bin(opts: &RunOptions, pkg: &Value, path: &std::path::Path) -> io::R
     let mut command = Command::new("node.exe");
     command.arg("--").arg(path).args(&opts.args);
     let script = format!("node \"{}\"", path.display());
-    let status = configure(command, opts, pkg, &script)?.status()?;
+    let status = configure(command, opts, pkg, &script, None)?.status()?;
     Ok(status.code().unwrap_or(1))
 }
 
@@ -79,6 +88,7 @@ fn configure(
     opts: &RunOptions,
     pkg: &Value,
     cmd: &str,
+    shim: Option<&std::path::Path>,
 ) -> io::Result<Command> {
     let cwd = absolute(&opts.path)?;
     // The launching directory can differ from the package directory.
@@ -94,7 +104,7 @@ fn configure(
     }) {
         command.env("NODE", &path).env("npm_node_execpath", path);
     }
-    let path = set_path(opts, &cwd)?;
+    let path = set_path(opts, &cwd, shim)?;
     command
         .current_dir(&cwd)
         .envs(&opts.env)

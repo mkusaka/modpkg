@@ -105,7 +105,9 @@ fn parent_directory_link_has_no_project_fs_parent() {
     .unwrap();
     let mut arb = Arborist::new(&project);
     assert!(arb.local_package("file:../").is_err());
-    let target = arb.authorize_directory_within(tmp.path(), "file:../").unwrap();
+    let target = arb
+        .authorize_directory_within(tmp.path(), "file:../")
+        .unwrap();
     assert_eq!(target, "..");
     let tree = arb
         .build_ideal_tree_from_disk(&[], |_| panic!("unexpected registry request"))

@@ -2,6 +2,7 @@
 mod global_bins;
 mod global_owner;
 mod sibling;
+mod strict_links;
 use crate::{
     script_allowed::is_script_allowed, Arborist, Error, Flags, ReifyOptions, Shrinkwrap, Tree,
 };
@@ -927,7 +928,7 @@ impl Arborist {
                     && global.is_none()
                     && selection.workspaces.is_none()
                     && !selection.handle_optional
-                    && (self.allow_all_scripts || options.ignore_scripts) =>
+                    && (self.allow_all_scripts || options.ignore_scripts || options.strict_allow_scripts) =>
             {
                 sibling::scan(self, &root).ok_or(error)?
             }
@@ -1056,8 +1057,8 @@ impl Arborist {
                     continue;
                 }
                 // External links cannot inherit identity or script approval
-                // from a public or hidden lock. Only the explicit bypass or
-                // ignore-scripts path above permits this task.
+                // from a public or hidden lock. In strict mode the linked
+                // scripts must participate in review before any task runs.
                 tasks.push(Task {
                     location: location.into(),
                     path: sibling.clone(),
@@ -1132,9 +1133,19 @@ impl Tree {
     // and project supply identities. Disk state can provide script text,
     // never an approval or a replacement identity.
     pub fn preflight_scripts(&self, arb: &Arborist, options: ReifyOptions) -> Result<(), Error> {
+        self.preflight_scripts_with_lstat(arb, options, |path| path.symlink_metadata())
+    }
+
+    fn preflight_scripts_with_lstat(
+        &self,
+        arb: &Arborist,
+        options: ReifyOptions,
+        lstat: impl FnMut(&Path) -> io::Result<std::fs::Metadata>,
+    ) -> Result<(), Error> {
         if !options.strict_allow_scripts || options.ignore_scripts || arb.allow_all_scripts {
             return Ok(());
         }
+        strict_links::inspect(self, arb, options, lstat)?;
         let mut unreviewed = Vec::new();
         let mut names = Vec::new();
         for (node, scripts) in arb.collect_unreviewed_scripts(Some(self), options, false, true)? {
