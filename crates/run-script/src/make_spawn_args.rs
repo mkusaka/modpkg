@@ -46,38 +46,6 @@ fn shell_command(shell: PathBuf, cmd: &str, args: &[String]) -> io::Result<Comma
     Ok(command)
 }
 
-/// Find node-gyp without invoking npm. Prefer npm's bundled dependency
-/// next to the configured Node installation, then a standalone install.
-fn node_gyp(path: &std::ffi::OsStr) -> Option<PathBuf> {
-    let relative = "node-gyp/bin/node-gyp.js";
-    let node = if cfg!(windows) { "node.exe" } else { "node" };
-    if let Some(bin) =
-        std::env::split_paths(path).find(|dir| dir.is_absolute() && dir.join(node).is_file())
-    {
-        let modules = if cfg!(windows) {
-            bin.join("node_modules")
-        } else {
-            bin.parent().unwrap_or(&bin).join("lib/node_modules")
-        };
-        for candidate in [
-            modules.join("npm/node_modules").join(relative),
-            modules.join(relative),
-        ] {
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        #[cfg(unix)]
-        if let Ok(target) = bin.join("node-gyp").canonicalize()
-            && target.ends_with("node-gyp.js")
-            && target.is_file()
-        {
-            return Some(target);
-        }
-    }
-    None
-}
-
 pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<Command> {
     let cwd = absolute(&opts.path)?;
     let shell = opts
@@ -126,7 +94,7 @@ pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<
             .get("PATH")
             .map(std::ffi::OsString::from)
             .or_else(|| std::env::var_os("PATH"))
-        && let Some(gyp) = node_gyp(&search)
+        && let Some(gyp) = modpkg_config::node_gyp(&search)
     {
         command.env("npm_config_node_gyp", gyp);
     }

@@ -151,6 +151,48 @@ impl crate::Config {
         patterns
     }
 
+    /// Resolve the CA bundle explicitly for a consumer that accepts custom
+    /// trust settings. Ordinary flattening and config display perform no
+    /// certificate I/O. Do not pass this snapshot to a log or child process.
+    pub fn flat_with_ca_at(&self, now_millis: i64) -> std::io::Result<Options> {
+        use crate::Source;
+        use std::io::{Error, ErrorKind};
+        let mut flat = self.flat_at(now_millis);
+        flat.remove("cafile");
+        let ca = self.source("ca");
+        let file = self.source("cafile");
+        let use_inline = ca.is_some() && ca >= file;
+        if ca == Some(Source::Project)
+            || self.interpolated("ca")
+            || (!use_inline && (file == Some(Source::Project) || self.interpolated("cafile")))
+        {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "custom CA requires a trusted configuration source",
+            ));
+        }
+        if use_inline {
+            flat.insert("ca".into(), json!(self.get_all("ca")));
+        } else if let Some(path) = self.get("cafile").filter(|s| !s.is_empty()) {
+            let raw = match std::fs::read_to_string(path) {
+                Ok(raw) => raw,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(flat),
+                Err(error) => return Err(error),
+            };
+            if !raw.is_empty() {
+                const END: &str = "-----END CERTIFICATE-----";
+                let certs = raw
+                    .replace("\r\n", "\n")
+                    .split(END)
+                    .filter(|section| !section.trim().is_empty())
+                    .map(|section| format!("{}{END}", section.trim_start()))
+                    .collect::<Vec<_>>();
+                flat.insert("ca".into(), json!(certs));
+            }
+        }
+        Ok(flat)
+    }
+
     /// Flatten a snapshot from defaults through CLI options. Relative release
     /// ages become Unix timestamps in milliseconds. Explicit dates remain
     /// strings. The result can include registry credentials and is not for display.
@@ -317,6 +359,11 @@ fn flatten_with(
                 ("scope", scope)
             }
             "strict-ssl" => ("strictSSL", val.clone()),
+            // npm explicitly sets undefined on reset. The JSON-backed
+            // options map uses a present null value to distinguish omission.
+            "script-shell" if val.as_str().is_none_or(str::is_empty) => {
+                ("scriptShell", Value::Null)
+            }
             "tag" => ("defaultTag", val.clone()),
             "workspaces" => ("workspacesEnabled", json!(val != false)),
             "expect-results"
@@ -418,5 +465,35 @@ mod tests {
             );
             assert_eq!(flat["progress"], expected);
         }
+    }
+
+    #[test]
+    fn script_shell() {
+        let mut flat = Options::new();
+        for (input, expected) in [
+            (Value::Null, Value::Null),
+            (json!("asdf"), json!("asdf")),
+            (json!(""), Value::Null),
+        ] {
+            let mut options = Options::from_iter([("script-shell".into(), input)]);
+            flatten(&mut options, &mut flat);
+            assert_eq!(flat, Options::from_iter([("scriptShell".into(), expected)]));
+        }
+    }
+
+    #[test]
+    fn delete_cli_override() {
+        use crate::{Config, Layer, Source};
+        let mut cfg = Config::default();
+        for (source, tag) in [(Source::User, "fallback"), (Source::Cli, "temporary")] {
+            cfg.insert_layer(source, Layer::from([("tag".to_string(), vec![tag.into()])]))
+                .unwrap();
+        }
+        let before = cfg.flat_at(0);
+        assert_eq!(before["defaultTag"], "temporary");
+        cfg.layers.get_mut(&Source::Cli).unwrap().remove("tag");
+        let after = cfg.flat_at(0);
+        assert_eq!(after["defaultTag"], "fallback");
+        assert_ne!(after, before);
     }
 }

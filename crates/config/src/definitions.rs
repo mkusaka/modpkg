@@ -147,6 +147,9 @@ impl Config {
         let mut defaults: BTreeMap<String, Value> =
             serde_json::from_str(include_str!("defaults.json"))
                 .expect("checked-in npm definitions");
+        if let Some(path) = self.node_bin.as_deref().and_then(crate::node_gyp_from_bin) {
+            defaults.insert("node-gyp".into(), json!(path.to_string_lossy()));
+        }
         defaults.extend(dynamic_defaults(
             &self.display_env,
             cfg!(windows),

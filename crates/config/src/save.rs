@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const DEFINITIONS: &[(&str, bool)] = &include!("definitions.in");
+pub(crate) const DEFINITIONS: &[(&str, bool)] = &include!("definitions.in");
 fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key == key.trim()
@@ -141,4 +141,13 @@ fn update(path: &Path, changes: &BTreeMap<String, String>) -> io::Result<()> {
     tmp.as_file().sync_all()?;
     tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
+}
+
+#[test]
+fn sorted_definitions() {
+    assert!(DEFINITIONS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    for &(key, _) in DEFINITIONS {
+        assert!(!key.is_empty());
+        assert!(valid_option(key), "{key}");
+    }
 }

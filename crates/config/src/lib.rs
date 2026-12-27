@@ -2,7 +2,7 @@
 mod auth_repair;
 mod definitions;
 mod diagnostics;
-pub use diagnostics::{Diagnostics, Origin, Unknown};
+pub use diagnostics::{Diagnostics, Origin, Unknown, normalize_cli_flag};
 mod flatten;
 pub use flatten::flatten;
 mod env_replace;
@@ -44,6 +44,7 @@ pub enum Source {
 pub struct Config {
     session: std::sync::Arc<()>,
     display_env: Env,
+    node_bin: Option<PathBuf>,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
     invalid_project_prefix: bool,
@@ -88,20 +89,42 @@ fn load_env(env: &Env) -> Env {
     }
     map
 }
-fn global_prefix(env: &Env) -> PathBuf {
-    if let Some(prefix) = env.get("PREFIX") {
-        return prefix.into();
-    }
-    let node = env
-        .get("PATH")
-        .into_iter()
-        .flat_map(env::split_paths)
-        .find(|p| {
-            p.join(if cfg!(windows) { "node.exe" } else { "node" })
-                .is_file()
-        });
-    prefix_from_node(node, env, cfg!(windows))
+fn node_bin(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let node = if cfg!(windows) { "node.exe" } else { "node" };
+    env::split_paths(path).find(|dir| dir.is_absolute() && dir.join(node).is_file())
 }
+
+/// Find node-gyp without invoking npm. Prefer npm's bundled dependency
+/// next to the configured Node installation, then a standalone install.
+pub fn node_gyp(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    node_gyp_from_bin(&node_bin(path)?)
+}
+
+fn node_gyp_from_bin(bin: &Path) -> Option<PathBuf> {
+    let relative = "node-gyp/bin/node-gyp.js";
+    let modules = if cfg!(windows) {
+        bin.join("node_modules")
+    } else {
+        bin.parent().unwrap_or(bin).join("lib/node_modules")
+    };
+    for candidate in [
+        modules.join("npm/node_modules").join(relative),
+        modules.join(relative),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(target) = bin.join("node-gyp").canonicalize()
+        && target.ends_with("node-gyp.js")
+        && target.is_file()
+    {
+        return Some(target);
+    }
+    None
+}
+
 fn prefix_from_node(node: Option<PathBuf>, env: &Env, windows: bool) -> PathBuf {
     let prefix = node
         .map(|mut p| {
@@ -148,9 +171,17 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| cwd.clone());
         let cache = definitions::cache_path(env, &home, cfg!(windows));
-        let prefix = global_prefix(env);
+        let node_bin = env
+            .get("PATH")
+            .or_else(|| cfg!(windows).then(|| env.get("Path")).flatten())
+            .and_then(|path| node_bin(path.as_ref()));
+        let prefix = env
+            .get("PREFIX")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| prefix_from_node(node_bin.clone(), env, cfg!(windows)));
         let mut config = Self {
             display_env: definitions::display_env(env, cfg!(windows)),
+            node_bin,
             ..Self::default()
         };
         let defaults = Layer::from([

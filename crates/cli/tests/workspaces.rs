@@ -269,7 +269,7 @@ fn pkg_options_before_command_and_subcommand() {
         "b lib,bin\n"
     );
     assert_eq!(
-        text(root, &["-ws", "pkg", "get", "name"]),
+        text(root, &["--ws", "pkg", "get", "name"]),
         "tool tool\n@test/a @test/a\nb b\n"
     );
     let before = fs::read(root.join("tools/tool/package.json")).unwrap();
@@ -342,5 +342,50 @@ fn implicit_workspace_selection_and_overrides() {
             &["pkg", "get", "name", "--json"]
         ),
         json!({"name":"excluded"})
+    );
+}
+
+#[test]
+fn cli_rejects_abbreviations_and_accepts_workspace_aliases() {
+    let dir = fixture();
+    let root = dir.path();
+    for (flag, suggestion) in [
+        ("-ws", "--ws"),
+        ("-iwr", "--iwr"),
+        ("--bef=secret", "--before"),
+    ] {
+        for args in [[flag, "pkg", "get", "name"], ["pkg", "get", "name", flag]] {
+            let out = run(root, &args);
+            assert!(!out.status.success());
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                stderr.contains("EUNKNOWNCONFIG") && stderr.contains(suggestion),
+                "{stderr}"
+            );
+            assert!(!stderr.contains("secret"));
+        }
+    }
+    assert_eq!(
+        text(root, &["--ws", "pkg", "get", "name", "--iwr"]),
+        text(
+            root,
+            &[
+                "pkg",
+                "get",
+                "name",
+                "--workspaces",
+                "--include-workspace-root"
+            ]
+        )
+    );
+    assert_eq!(
+        text(root, &["run", "test", "--", "--bef", "--ws"])
+            .lines()
+            .last(),
+        Some(if cfg!(windows) {
+            r#"root "--bef" "--ws""#
+        } else {
+            "root --bef --ws"
+        })
     );
 }

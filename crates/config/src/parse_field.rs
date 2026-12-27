@@ -12,6 +12,7 @@ pub(crate) fn parse_field(
 ) -> String {
     let value = env_replace(value.trim(), env);
     match key {
+        "cafile" if value.is_empty() => value,
         "userconfig" | "globalconfig" | "prefix" | "cache" | "cafile" | "logs-dir"
         | "init-module" | "init.module" | "global-ignore-file" | "extension-file"
         | "provenance-file" => {

@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 2967, "runs dependencies script if tree changes", "tests/dependency_hooks.rs::runs_dependencies_script_if_tree_changes"]
+]

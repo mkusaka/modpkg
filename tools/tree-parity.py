@@ -159,7 +159,8 @@ def main():
             result = compare(args, line)
         except Exception as error:
             result = {"error": str(error)}
-        print(json.dumps({"project": line, **result}), flush=True)
+        print(json.dumps({"project": line, "command": "install" if args.install else "ci",
+                          "omit": ["dev"] if args.production else [], **result}), flush=True)
         return "error" in result
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:

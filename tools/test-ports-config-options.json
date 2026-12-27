@@ -1,0 +1,5 @@
+[
+  ["config", "test/definitions/definitions.js", 15, "all exported definitions seem like definitions and are sorted", "src/save.rs::sorted_definitions"],
+  ["config", "test/definitions/definitions.js", 620, "scriptShell", "src/flatten.rs::script_shell"],
+  ["config", "test/index.js", 152, "deleting config invalidates flattened options", "src/flatten.rs::delete_cli_override"]
+]

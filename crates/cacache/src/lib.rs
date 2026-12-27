@@ -4,8 +4,12 @@ mod content {
     pub mod write;
 }
 pub mod entry_index;
+pub mod memoization;
+mod put;
+pub use put::{PutOptions, put, put_stream, write_data};
+pub mod util;
 mod verify;
-pub use content::read::{copy, has_content, read, read_with_size};
+pub use content::read::{copy, has_content, read, read_with_size, remove_content};
 pub use content::write::write_stream;
 use modpkg_ssri::{Hash, Integrity};
 use std::{
@@ -28,14 +32,19 @@ fn content_path(cache: &Path, hash: &Hash) -> PathBuf {
     path
 }
 pub fn write(cache: &Path, sri: &Integrity, data: &[u8]) -> Result<()> {
-    let path = content_path(cache, sri.check_data(data)?);
+    publish(cache, sri.check_data(data)?, data)
+}
+
+fn publish(cache: &Path, hash: &Hash, data: &[u8]) -> Result<()> {
+    let path = content_path(cache, hash);
+    util::mkdir(cache)?;
     let parent = path.parent().unwrap();
-    fs::create_dir_all(parent)?;
+    crate::util::check_parent(cache, &path, true)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(data)?;
     match tmp.persist(&path) {
         Ok(_) => Ok(()),
-        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => read(cache, sri).map(|_| ()),
+        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => hash.check_data(&fs::read(path)?),
         Err(e) => Err(e.error),
     }
 }

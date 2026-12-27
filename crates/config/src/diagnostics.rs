@@ -132,3 +132,86 @@ impl Diagnostics {
         self.remove_warning(&format!("unknown:{value}"));
     }
 }
+
+// @npmcli/config loadCLI and nopt's resolveShort. Leave unknown names for
+// command-specific validation. Never include the value in diagnostics.
+const LONG_SHORTHANDS: &[&str] = &[
+    "enjoy-by",
+    "dd",
+    "ddd",
+    "quiet",
+    "silent",
+    "verbose",
+    "desc",
+    "help",
+    "local",
+    "no",
+    "porcelain",
+    "readonly",
+    "reg",
+    "iwr",
+    "ws",
+];
+
+pub fn normalize_cli_flag(arg: &mut String) -> Result<(), String> {
+    if !arg.starts_with('-') || arg == "--" {
+        return Ok(());
+    }
+    if let Some(short) = arg.strip_prefix('-')
+        && LONG_SHORTHANDS.contains(&short)
+    {
+        return Err(format!(
+            "EUNKNOWNCONFIG: -{short} is not a valid single-hyphen cli flag. Did you mean --{short}?"
+        ));
+    }
+    let option = arg.split('=').next().unwrap_or_default();
+    let key = option.trim_start_matches('-');
+    if key.is_empty()
+        || crate::save::DEFINITIONS
+            .iter()
+            .any(|&(name, _)| key == name)
+    {
+        return Ok(());
+    }
+    if LONG_SHORTHANDS.contains(&key) {
+        let expanded = match key {
+            "ws" => "--workspaces",
+            "iwr" => "--include-workspace-root",
+            "reg" => "--registry",
+            "porcelain" => "--parseable",
+            "enjoy-by" => "--before",
+            _ => return Ok(()),
+        };
+        arg.replace_range(..option.len(), expanded);
+        return Ok(());
+    }
+    // nopt accepts combinations of single-character aliases such as -glp.
+    if key
+        .chars()
+        .all(|ch| "dqsnacfgLlmpCSBDEOP?Hhvwy".contains(ch))
+    {
+        return Ok(());
+    }
+    let name = key.trim_start_matches("no-");
+    let mut options = crate::save::DEFINITIONS
+        .iter()
+        .map(|&(k, _)| k)
+        .filter(|k| k.starts_with(name));
+    let mut short = LONG_SHORTHANDS
+        .iter()
+        .copied()
+        .filter(|k| k.starts_with(key));
+    let suggestion = match (options.next(), options.next()) {
+        (Some(long), None) if long != name => Some((name, long)),
+        _ => match (short.next(), short.next()) {
+            (Some(long), None) => Some((key, long)),
+            _ => None,
+        },
+    };
+    if let Some((short, long)) = suggestion {
+        return Err(format!(
+            "EUNKNOWNCONFIG: Invalid abbreviated flag \"--{short}\". Did you mean \"--{long}\"?"
+        ));
+    }
+    Ok(())
+}

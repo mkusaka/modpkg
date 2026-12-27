@@ -11,6 +11,7 @@ repository = "https://github.com/npm/run-script"
 revision = "v11.0.0"
 
 [dependencies]
+modpkg-config = { path = "../config" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]

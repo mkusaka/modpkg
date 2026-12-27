@@ -1,0 +1,119 @@
+//! The npm-compatible append log. HTTP requests handled by mod continue
+//! using the isolated mod-index-v1 store in record().
+use super::{bucket_entries, bucket_path};
+use modpkg_ssri::from_data;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Error, ErrorKind, Result, Write},
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Default)]
+pub struct EntryOptions {
+    pub time: Option<u64>,
+    pub size: Option<u64>,
+    pub metadata: Option<Value>,
+}
+
+pub(super) fn line(item: &Value) -> Result<String> {
+    let body = item.to_string();
+    let hash = from_data(body.as_bytes(), "sha1")?.hex_digest();
+    Ok(format!("\n{hash}\t{body}"))
+}
+
+fn append(cache: &Path, key: &str, entry: &Value) -> Result<()> {
+    let path = bucket_path(cache, key)?;
+    crate::util::mkdir(cache)?;
+    crate::util::check_parent(cache, &path, true)?;
+    if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "expected a regular cache bucket",
+        ));
+    }
+    let bytes = line(entry)?;
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(bytes.as_bytes())
+}
+
+pub fn insert(
+    cache: &Path,
+    key: &str,
+    integrity: Option<&str>,
+    options: EntryOptions,
+) -> Result<Option<Value>> {
+    let time = options.time.filter(|n| *n > 0).unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64
+    });
+    let mut entry = json!({"key":key,"integrity":integrity,"time":time});
+    if let Some(size) = options.size {
+        entry["size"] = size.into();
+    }
+    if let Some(meta) = options.metadata {
+        entry["metadata"] = meta;
+    }
+    match append(cache, key, &entry) {
+        Ok(()) => Ok(integrity.map(|_| super::format_entry(cache, entry))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn delete(cache: &Path, key: &str, remove_fully: bool) -> Result<()> {
+    if !remove_fully {
+        return insert(cache, key, None, Default::default()).map(|_| ());
+    }
+    let path = bucket_path(cache, key)?;
+    if !crate::util::check_parent(cache, &path, false)? {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// Keep the newest representative of each equivalence class. On disk the
+/// entries remain oldest first, while callers receive newest first.
+pub fn compact(
+    cache: &Path,
+    key: &str,
+    same: impl Fn(&Value, &Value) -> bool,
+    validate: Option<&dyn Fn(&Value) -> bool>,
+) -> Result<Vec<Value>> {
+    let path = bucket_path(cache, key)?;
+    let mut kept = vec![];
+    for entry in bucket_entries(&path)?.into_iter().rev() {
+        if let Some(valid) = validate {
+            if !valid(&entry) {
+                continue;
+            }
+        } else if entry.get("integrity") == Some(&Value::Null) {
+            break;
+        }
+        if !kept.iter().any(|old| same(old, &entry)) {
+            kept.push(entry);
+        }
+    }
+    let mut file = tempfile::NamedTempFile::new_in(crate::util::staging(cache)?)?;
+    if kept.is_empty() {
+        file.write_all(b"\n")?;
+    }
+    for item in kept.iter().rev() {
+        file.write_all(line(item)?.as_bytes())?;
+    }
+    crate::util::check_parent(cache, &path, true)?;
+    file.persist(path)?;
+    Ok(kept
+        .into_iter()
+        .map(|entry| super::format_entry(cache, entry))
+        .collect())
+}

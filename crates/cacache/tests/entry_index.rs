@@ -145,3 +145,29 @@ fn listing_skips_garbage_and_deleted_entries() {
     assert!(listing.contains_key("whatever"));
     assert!(listing.contains_key("whatwhere"));
 }
+
+#[test]
+fn formatted_listing_preserves_colliding_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    for (key, sri, size) in [
+        ("whatever", "sha512-deadbeef", 5),
+        ("whatev", "sha512-bada55", 99234234),
+    ] {
+        append_record(
+            cache,
+            "whatever",
+            json!({"key":key,"time":12345,"integrity":sri,"metadata":null,"size":size}),
+        );
+    }
+    let raw = ls(cache).unwrap();
+    let formatted = modpkg_cacache::entry_index::listing(cache)
+        .unwrap()
+        .collect::<Vec<_>>();
+    assert_eq!(formatted.len(), 2);
+    for mut item in formatted {
+        let path = item.as_object_mut().unwrap().remove("path").unwrap();
+        assert!(Path::new(path.as_str().unwrap()).starts_with(cache.join("content-v2/sha512")));
+        assert_eq!(item, raw[item["key"].as_str().unwrap()]);
+    }
+}

@@ -184,7 +184,9 @@ Any install error or difference fails the run.
 
 The separate lifecycle comparison enables scripts only for a locally generated
 package and checks both allow and deny policies. It compares hook order,
-script output, bin links and installed files. See [upstream test ports](tools/test-ports.md)
+script output, bin links and installed files during clean and repeated
+installs. The three dependencies hooks run when the tree changes and stay
+silent on an unchanged second install. See [upstream test ports](tools/test-ports.md)
 for how to review and validate translated assertions.
 
 ## Local distribution test

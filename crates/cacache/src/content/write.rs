@@ -10,14 +10,35 @@ use std::{
 /// Hash while staging the stream. Only a fully verified file can enter content-v2.
 pub fn write_stream(
     cache: &Path,
-    mut input: impl Read,
+    input: impl Read,
     expected: Option<&Integrity>,
     size: Option<u64>,
 ) -> Result<StreamResult> {
-    let algorithm = expected.map_or("sha512", |s| &s.preferred().algorithm);
-    let mut stream = IntegrityStream::new(&[algorithm])?;
-    let temporary = cache.join("tmp");
-    fs::create_dir_all(&temporary)?;
+    let algorithm = expected.map_or("sha512", |s| s.preferred().algorithm.as_str());
+    write_stream_observed(cache, input, expected, size, &[algorithm], |_| {})
+}
+
+pub(crate) fn write_stream_observed(
+    cache: &Path,
+    mut input: impl Read,
+    expected: Option<&Integrity>,
+    size: Option<u64>,
+    algorithms: &[&str],
+    mut observe: impl FnMut(&[u8]),
+) -> Result<StreamResult> {
+    let mut requested = if algorithms.is_empty() {
+        vec!["sha512"]
+    } else {
+        algorithms.to_vec()
+    };
+    if let Some(sri) = expected {
+        let algorithm = sri.preferred().algorithm.as_str();
+        if !requested.contains(&algorithm) {
+            requested.push(algorithm);
+        }
+    }
+    let mut stream = IntegrityStream::new(&requested)?;
+    let temporary = crate::util::staging(cache)?;
     let mut staged = tempfile::NamedTempFile::new_in(&temporary)?;
     let mut buffer = [0u8; 16384];
     loop {
@@ -30,6 +51,7 @@ pub fn write_stream(
         }
         stream.write_all(&buffer[..n])?;
         staged.write_all(&buffer[..n])?;
+        observe(&buffer[..n]);
     }
     if staged.as_file().metadata()?.len() == 0 {
         return Err(Error::new(
@@ -39,7 +61,7 @@ pub fn write_stream(
     }
     let result = stream.finish(expected, size)?;
     let path = content_path(cache, result.integrity.preferred());
-    fs::create_dir_all(path.parent().unwrap())?;
+    crate::util::check_parent(cache, &path, true)?;
     match staged.persist_noclobber(&path) {
         Ok(_) => {}
         Err(err) if err.error.kind() == ErrorKind::AlreadyExists => {

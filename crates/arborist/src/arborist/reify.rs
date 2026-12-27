@@ -700,12 +700,22 @@ impl Arborist {
         let root = tree
             .root()
             .ok_or_else(|| Error::new("EINVALIDPACKAGEDATA", "Missing root"))?;
+        self.run_project_script(&root.package, event, options, true)
+    }
+
+    fn run_project_script(
+        &self,
+        package: &Value,
+        event: &str,
+        options: ReifyOptions,
+        inherit: bool,
+    ) -> Result<(), Error> {
         let mut opts = self.script_options(&self.path, event);
-        opts.inherit = true;
+        opts.inherit |= inherit;
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());
         }
-        let result = modpkg_run_script::run_script_pkg(&opts, &root.package).map_err(io_error)?;
+        let result = modpkg_run_script::run_script_pkg(&opts, package).map_err(io_error)?;
         if result.code != 0 {
             return Err(Error::new(
                 "ELIFECYCLE",
@@ -964,6 +974,24 @@ impl Arborist {
         } else {
             read_manifest(&self.path)?
         };
+        // Unlike install hooks these project scripts also run for add and
+        // remove. Only consult the project's own manifest, never lock data.
+        let events = ["predependencies", "dependencies", "postdependencies"];
+        let changed = !options.ignore_scripts
+            && events
+                .iter()
+                .any(|event| project["scripts"][event].is_string())
+            && self.dependencies_changed(&tree, incremental)?;
+        let finish = || {
+            if changed {
+                for event in events {
+                    if project["scripts"][event].is_string() {
+                        self.run_project_script(&project, event, options, false)?;
+                    }
+                }
+            }
+            self.finish_install(&tree, options)
+        };
         // Linked lifecycle scripts run against the proposed root and workspace
         // directories. On failure, restore every previous directory together.
         if !workspaces.is_empty() {
@@ -974,7 +1002,7 @@ impl Arborist {
                 tree.build_queues(self, staged, options, &project["allowScripts"])?;
                 let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
                 Tree::write_hidden(&hidden, &self.path.join("node_modules"), &reference)?;
-                self.finish_install(&tree, options)
+                finish()
             })?;
             return Ok((tree, false));
         }
@@ -1003,7 +1031,7 @@ impl Arborist {
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
-            self.finish_install(&tree, options)?;
+            finish()?;
             return Ok((tree, false));
         }
         {
@@ -1014,9 +1042,7 @@ impl Arborist {
             };
             Tree::write_hidden(&hidden, &modules, &reference)?;
         }
-        workspace::publish(&self.path, &stage.0, &workspaces, || {
-            self.finish_install(&tree, options)
-        })?;
+        workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
         Ok((tree, false))
     }
 

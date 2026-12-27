@@ -1,0 +1,6 @@
+[
+  ["config", "test/definitions/definitions.js", 795, "error other than ENOENT gets thrown", "tests/cafile.rs::read_failure"],
+  ["config", "test/index.js", 708, "cafile ignored if ca set", "tests/cafile.rs::explicit_ca_wins"],
+  ["config", "test/index.js", 735, "ignore cafile if it does not load", "tests/cafile.rs::missing_file"],
+  ["config", "test/index.js", 754, "raise error if reading ca file error other than ENOENT", "tests/cafile.rs::read_failure"]
+]

@@ -1,4 +1,4 @@
-"""Check script-enabled npm ci and mod ci against a generated local tarball (Python 3.11+)."""
+"""Compare script-enabled clean and incremental installs against a generated local tarball (Python 3.11+)."""
 import argparse
 import io
 import json
@@ -12,6 +12,7 @@ import tempfile
 
 snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 ROOT = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"]
+CHANGES = ["predependencies", "dependencies", "postdependencies"]
 DEP = ["preinstall", "install", "postinstall"]
 VERIFY = ["preverify", "verify", "postverify"]
 PROBE = r"""
@@ -47,7 +48,7 @@ def setup(root, allow):
             info.size = len(data)
             info.mode = 0o755 if name == "bin.cjs" else 0o644
             tar.addfile(info, io.BytesIO(data))
-    scripts = {event: "node probe.cjs" for event in ROOT + VERIFY}
+    scripts = {event: "node probe.cjs" for event in ROOT + CHANGES + VERIFY}
     for key in ["install", "verify"]:
         scripts[key] += " && hook-bin"
     project = {"name": "hook-app", "version": "2.0.0", "scripts": scripts,
@@ -57,7 +58,7 @@ def setup(root, allow):
     (root / "probe.cjs").write_text(PROBE)
 
 
-def check(base, npm, mod, allow):
+def check(base, npm, mod, allow, action):
     oracle, native = base / "npm", base / "mod"
     setup(oracle, allow)
     env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "ComSpec", "PATHEXT") if k in os.environ}
@@ -75,7 +76,9 @@ def check(base, npm, mod, allow):
     lock = (oracle / "package-lock.json").read_bytes()
     traces = []
     for cwd, command in [(oracle, npm), (native, [mod])]:
-        run(cwd, command, "ci", "--offline", "--no-audit", "--no-fund")
+        run(cwd, command, action, "--offline", "--no-audit", "--no-fund")
+        if action == "install":
+            run(cwd, command, action, "--offline", "--no-audit", "--no-fund")
         run(cwd, command, "run", "verify")
         if (cwd / "package-lock.json").read_bytes() != lock:
             raise ValueError(f"{cwd.name} changed package-lock.json")
@@ -83,7 +86,10 @@ def check(base, npm, mod, allow):
     expected = [("hook-app", "preinstall")]
     if allow:
         expected.extend(("hook-dep", event) for event in DEP)
-    expected.extend(("hook-app", event) for event in ROOT[1:] + VERIFY)
+    expected.extend(("hook-app", event) for event in CHANGES + ROOT[1:])
+    if action == "install":
+        expected.extend(("hook-app", event) for event in ROOT)
+    expected.extend(("hook-app", event) for event in VERIFY)
     if [(r["name"], r["event"]) for r in traces[0]] != expected:
         raise ValueError(f"Unexpected npm hook order: {traces[0]}")
     if traces[0] != traces[1]:
@@ -91,7 +97,7 @@ def check(base, npm, mod, allow):
             if pair[0] != pair[1]:
                 raise ValueError(f"Hook {i} differs: {pair}")
         raise ValueError(f"Different hook counts: {list(map(len, traces))}")
-    if (oracle / "bin.log").read_text().splitlines() != ["install", "verify"]:
+    if (oracle / "bin.log").read_text().splitlines() != (["install"] * (2 if action == "install" else 1) + ["verify"]):
         raise ValueError("Expected the dependency bin during install and run")
     for file in ("events.jsonl", "bin.log", "order.jsonl"):
         if (oracle / file).read_bytes() != (native / file).read_bytes():
@@ -100,7 +106,7 @@ def check(base, npm, mod, allow):
     differences = [key for key in sorted(left.keys() | right.keys()) if left.get(key) != right.get(key)]
     if differences:
         raise ValueError(f"Different installation entries: {differences}")
-    print(f"allowScripts={allow}: {len(expected)} hooks, {len(left)} matching installation entries")
+    print(f"{action} allowScripts={allow}: {len(expected)} hooks, {len(left)} matching installation entries")
 
 
 def check_local_archives(base, npm, mod):
@@ -138,8 +144,9 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         check_local_archives(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
     for allow in [True, False]:
-        with tempfile.TemporaryDirectory() as temp:
-            check(Path(temp), ["node", args.npm.resolve()], args.mod.resolve(), allow)
+        for action in ["ci", "install"]:
+            with tempfile.TemporaryDirectory() as temp:
+                check(Path(temp), ["node", args.npm.resolve()], args.mod.resolve(), allow, action)
 
 
 if __name__ == "__main__":

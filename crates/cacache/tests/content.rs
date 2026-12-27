@@ -152,3 +152,23 @@ fn missing_and_alternate_digests() {
     write(d, &bar, b"bar").unwrap();
     assert_eq!(read(d, &both).unwrap(), b"bar");
 }
+
+#[test]
+fn empty_content_is_present_and_multiple_missing_digests_are_absent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let key = sri(b"", "sha1");
+    write(cache, &key, b"").unwrap();
+    assert_eq!(
+        has_content(cache, &key).unwrap(),
+        Some((key.preferred().clone(), 0))
+    );
+    let a = sri(b"not here", "sha1");
+    let b = sri(b"also not here", "sha1");
+    assert!(has_content(cache, &a).unwrap().is_none());
+    assert!(
+        has_content(cache, &Integrity::parse(&format!("{a} {b}")).unwrap())
+            .unwrap()
+            .is_none()
+    );
+}

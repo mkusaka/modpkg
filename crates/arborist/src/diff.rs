@@ -14,7 +14,85 @@ pub(crate) fn same_declarations(a: &Value, b: &Value) -> bool {
     a == b || (empty(a) && empty(b))
 }
 
+fn same_source(a: &Value, b: &Value) -> bool {
+    fn integrity(pkg: &Value) -> Option<&str> {
+        pkg["integrity"]
+            .as_str()
+            .or_else(|| pkg["_integrity"].as_str())
+    }
+    match (integrity(a), integrity(b)) {
+        (None, None) => a["resolved"] == b["resolved"],
+        (Some(left), Some(right)) => {
+            left == right
+                || modpkg_ssri::Integrity::parse(left)
+                    .ok()
+                    .zip(modpkg_ssri::Integrity::parse(right).ok())
+                    .is_some_and(|(x, y)| x.matches(&y).is_some())
+        }
+        _ => false,
+    }
+}
+
 impl Arborist {
+    // npm's dependencies lifecycle is driven by Diff.children. A staged
+    // replacement alone is not a change (e.g. unchanged directory links).
+    // CI has already removed its actual tree when npm computes that diff.
+    pub(crate) fn dependencies_changed(
+        &self,
+        tree: &Tree,
+        incremental: bool,
+    ) -> Result<bool, crate::Error> {
+        let selected = |loc: &str| {
+            !self.outside_selection(loc)
+                && (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))
+        };
+        let actual = incremental
+            .then(|| self.load_actual_for_diff())
+            .transpose()?;
+        if actual.as_ref().is_some_and(|old| {
+            old.inventory
+                .iter()
+                .any(|(loc, _)| selected(loc) && tree.inventory.get(loc).is_none())
+        }) {
+            return Ok(true);
+        }
+        for (loc, node) in tree.inventory.iter() {
+            if !selected(loc) || tree.is_archive_member(node) {
+                continue;
+            }
+            let Some(old) = actual.as_ref().and_then(|old| old.inventory.get(loc)) else {
+                return Ok(true);
+            };
+            if old.version != node.version
+                || old.target != node.target
+                || old.package_name() != node.package_name()
+            {
+                return Ok(true);
+            }
+            let cached = actual
+                .as_ref()
+                .and_then(|tree| tree.original.as_ref())
+                .and_then(|lock| lock.packages.get(loc));
+            if cached.unwrap_or(&old.package)["patched"]["integrity"]
+                != node.package["patched"]["integrity"]
+            {
+                return Ok(true);
+            }
+            if !same_source(&old.package, &node.package) {
+                return Ok(true);
+            }
+            let names = bins(&node.package);
+            if !names.is_empty() {
+                let dir = bin_target(&self.path.join(loc), false)
+                    .map_err(|e| crate::Error::new("EIO", e.to_string()))?;
+                if names.iter().any(|(name, _)| !dir.join(name).exists()) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) fn unchanged(
         &self,
         ideal: &Tree,

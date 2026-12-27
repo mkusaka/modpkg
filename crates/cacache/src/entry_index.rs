@@ -1,5 +1,6 @@
 //! Reads npm/cacache lib/entry-index.js index-v5 buckets. Public records
 //! written by mod live separately because we do not emulate HTTP cache policy.
+mod write;
 use modpkg_ssri::{Integrity, from_data};
 use serde_json::{Value, json};
 use std::{
@@ -8,6 +9,7 @@ use std::{
     io::{self, Error, ErrorKind, Result, Write},
     path::{Path, PathBuf},
 };
+pub use write::{EntryOptions, compact, delete, insert};
 pub const HTTP_KEY: &str = "make-fetch-happen:request-cache:";
 
 fn bucket(cache: &Path, index: &str, key: &str) -> Result<PathBuf> {
@@ -22,12 +24,15 @@ pub fn bucket_path(cache: &Path, key: &str) -> Result<PathBuf> {
     bucket(cache, "index-v5", key)
 }
 
-fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
-    let data = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(e),
-    };
+fn existing_entries(path: &Path) -> Result<Vec<Value>> {
+    match bucket_entries(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
+        result => result,
+    }
+}
+
+pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
+    let data = fs::read(path)?;
     let mut entries = vec![];
     for line in data.split(|b| *b == b'\n') {
         let Some(index) = line.iter().position(|b| *b == b'\t') else {
@@ -49,7 +54,7 @@ fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
 pub fn find(cache: &Path, key: &str) -> Result<Option<Value>> {
     for index in ["mod-index-v1", "index-v5"] {
         let path = bucket(cache, index, key)?;
-        if let Some(item) = bucket_entries(&path)?
+        if let Some(item) = existing_entries(&path)?
             .into_iter()
             .rev()
             .find(|e| e["key"] == key)
@@ -63,6 +68,13 @@ pub fn get(cache: &Path, key: &str) -> Result<Vec<u8>> {
     let item = find(cache, key)?.ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
     read_entry(cache, &item)
 }
+pub fn copy(cache: &Path, key: &str, dest: &Path) -> Result<Value> {
+    let item = info(cache, key)?.ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
+    let sri = Integrity::parse(item["integrity"].as_str().unwrap())?;
+    crate::content::read::copy_with_size(cache, &sri, dest, item["size"].as_u64())?;
+    Ok(item)
+}
+
 pub fn read_entry(cache: &Path, item: &Value) -> Result<Vec<u8>> {
     let sri = Integrity::parse(
         item["integrity"]
@@ -87,7 +99,7 @@ fn scan(dir: &Path, depth: usize, items: &mut BTreeMap<String, Value>) -> Result
         if depth != 2 || !kind.is_file() {
             continue;
         }
-        for item in bucket_entries(&entry.path())? {
+        for item in existing_entries(&entry.path())? {
             let key = item["key"].as_str().unwrap();
             if item["integrity"].is_string() {
                 items.insert(key.to_owned(), item);
@@ -116,13 +128,60 @@ pub fn record(cache: &Path, url: &str, integrity: &Integrity, size: usize) -> Re
     let key = format!("{HTTP_KEY}{url}");
     let path = bucket(cache, "mod-index-v1", &key)?;
     let data =
-        json!({"key":key,"integrity":integrity.to_string(),"size":size,"metadata":{"url":url}})
-            .to_string();
-    let hash = from_data(data.as_bytes(), "sha1")?.hex_digest();
+        json!({"key":key,"integrity":integrity.to_string(),"size":size,"metadata":{"url":url}});
+    crate::util::mkdir(cache)?;
     let dir = path.parent().unwrap();
-    fs::create_dir_all(dir)?;
+    crate::util::check_parent(cache, &path, true)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    write!(tmp, "\n{hash}\t{data}")?;
+    tmp.write_all(write::line(&data)?.as_bytes())?;
     tmp.persist(path)?;
     Ok(())
+}
+
+/// Project a display path from npm's index metadata. Never trust this field
+/// for I/O: read_entry independently validates the SRI and derives its path.
+fn format_entry(cache: &Path, mut entry: Value) -> Value {
+    use modpkg_ssri::metadata::Entry;
+    entry.as_object_mut().unwrap().remove("path");
+    if let Some(sri) = entry["integrity"]
+        .as_str()
+        .and_then(|s| Integrity::parse(s).ok())
+    {
+        entry["path"] = crate::content_path(cache, sri.preferred())
+            .to_string_lossy()
+            .into_owned()
+            .into();
+    } else if let Some(sri) = entry["integrity"].as_str()
+        && let Some((algorithm, tail)) = sri.split_once('-')
+        && !algorithm.is_empty()
+        && algorithm.bytes().all(|b| b.is_ascii_alphanumeric())
+        && let Ok(hex) = (Entry {
+            algorithm,
+            digest: tail.split('?').next().unwrap(),
+            ..Default::default()
+        })
+        .hex_digest()
+        && hex.len() > 4
+    {
+        let path = cache
+            .join("content-v2")
+            .join(algorithm)
+            .join(&hex[..2])
+            .join(&hex[2..4])
+            .join(&hex[4..]);
+        entry["path"] = path.to_string_lossy().into_owned().into();
+    }
+    entry
+}
+
+/// npm's get.info view of a cache entry. find() retains the raw metadata
+/// used by the registry transport.
+pub fn info(cache: &Path, key: &str) -> Result<Option<Value>> {
+    Ok(find(cache, key)?.map(|item| format_entry(cache, item)))
+}
+
+pub fn listing(cache: &Path) -> Result<impl Iterator<Item = Value> + use<'_>> {
+    Ok(ls(cache)?
+        .into_values()
+        .map(|item| format_entry(cache, item)))
 }

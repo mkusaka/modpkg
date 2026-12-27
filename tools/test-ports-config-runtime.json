@@ -1,0 +1,6 @@
+[
+  ["config", "test/definitions/definitions.js", 1133, "when node-gyp is available", "tests/runtime.rs::detect_node_gyp"],
+  ["config", "test/definitions/definitions.js", 1141, "when node-gyp is not available", "tests/runtime.rs::detect_node_gyp"],
+  ["config", "test/index.js", 1903, "invalid single hyphen errors", "tests/runtime.rs::invalid_hyphen"],
+  ["config", "test/index.js", 1947, "abbreviation expansion errors", "tests/runtime.rs::abbreviation"]
+]

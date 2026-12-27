@@ -160,6 +160,7 @@ fn exec_takes_value(arg: &str) -> bool {
     matches!(
         arg,
         "--registry"
+            | "--reg"
             | "--cache"
             | "--fetch-retries"
             | "--fetch-timeout"
@@ -191,7 +192,8 @@ pub fn exec_options_end(args: &[String]) -> usize {
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut i = 0;
     let mut prefixes = Vec::new();
-    while let Some(a) = args.get(i) {
+    while let Some(a) = args.get_mut(i) {
+        modpkg_config::normalize_cli_flag(a)?;
         match a.as_str() {
             "-g"
             | "--global"
@@ -206,7 +208,6 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--force"
             | "--no-force"
             | "--no-json"
-            | "-ws"
             | "--no-workspaces"
             | "--json"
             | "--offline"
@@ -241,10 +242,16 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         let command = deref(&name).unwrap_or(&name).to_owned();
         // Arguments after the separator belong to the child process.
         let end = if command == "exec" {
-            exec_options_end(args)
+            i + exec_options_end(&args[i..])
         } else {
-            args.iter().position(|a| a == "--").unwrap_or(args.len())
+            args[i..]
+                .iter()
+                .position(|a| a == "--")
+                .map_or(args.len(), |j| i + j)
         };
+        for arg in &mut args[i..end] {
+            modpkg_config::normalize_cli_flag(arg)?;
+        }
         if matches!(
             command.as_str(),
             "install"
