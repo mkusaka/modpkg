@@ -141,6 +141,7 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
         }
     }
     packages.insert(String::new(), root);
+    let mut directory_targets = HashSet::new();
     let mut pending = vec![(String::new(), data)];
     while let Some((parent, entry)) = pending.pop() {
         let Some(deps) = entry.get("dependencies") else {
@@ -263,6 +264,7 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                         if let Some(requires) = dep.get("requires") {
                             member["requires"] = requires.clone();
                         }
+                        directory_targets.insert(target.clone());
                         packages.insert(target.clone(), member);
                         pending.push((target, dep));
                     }
@@ -326,13 +328,15 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             let dep = loop {
                 let child = child_location(parent, name);
                 if let Some(found) = packages.get(&child) {
-                    // A v1 file spec is relative to its declaring archive.
+                    // Legacy file versions are relative to the requester. A
+                    // directory link uses its target as the base, while a
+                    // tarball uses its containing directory.
                     // Record links before resolving them, since hoisted
                     // entries may precede their parents in the table.
                     if let Some(raw) = spec.as_str().filter(|s| is_tarball(s)) {
-                        if packages[&loc]["resolved"].as_str().is_some_and(is_tarball)
-                            && found["resolved"].as_str().is_some_and(is_tarball)
-                        {
+                        let local = directory_targets.contains(&loc)
+                            || packages[&loc]["resolved"].as_str().is_some_and(is_tarball);
+                        if local && found["resolved"].as_str().is_some_and(is_tarball) {
                             nested_archives.insert(child.clone());
                             archive_children
                                 .entry(loc.clone())

@@ -6,6 +6,8 @@ on:
       - '.github/workflows/platform-corpus.yml'
       - 'tools/platform-corpus.py'
       - 'tools/tree-parity.py'
+      - 'tools/tarball-parity.py'
+      - 'crates/bin-links/src/**'
   workflow_dispatch:
     inputs:
       platform:
@@ -46,10 +48,18 @@ jobs:
           python3 tools/test-tree-parity.py
           python3 tools/test-platform-corpus.py
       - run: cargo build --locked --bin mod
-      - name: Compare all entries, manifests and lock bytes
+      - name: Compare offline archive extraction and generated launchers
+        id: archive
         shell: bash
         run: |
           binary=target/debug/mod
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+          python3 tools/tarball-parity.py "$binary" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Compare all entries, manifests and lock bytes
+        if: ${{ !cancelled() && steps.archive.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          binary=target/debug/mod
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           python3 tools/platform-corpus.py "$binary" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

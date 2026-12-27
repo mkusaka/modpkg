@@ -109,6 +109,43 @@ def extract_project(repo, revision, archive, destination):
         download.replace(archive)
 
 
+def describe_changes(oracle, native, expected, actual, changes):
+    """Classify every mismatch. Never log file bodies or dereference link targets."""
+    kinds = Counter()
+    samples = {}
+    for key in changes:
+        if key not in expected:
+            kinds["extra"] += 1
+        elif key not in actual:
+            kinds["missing"] += 1
+        else:
+            before, a = expected[key]
+            after, b = actual[key]
+            if before != after:
+                kinds["mode_or_type"] += 1
+            if a == b:
+                continue
+            if "/.bin/" not in key:
+                kinds["other_content"] += 1
+                continue
+            kinds["bin_content"] += 1
+            ext = Path(key).suffix
+            group = ext if ext in (".cmd", ".ps1") else "other"
+            if group in samples:
+                continue
+            left, right = oracle / key, native / key
+            if not all(stat.S_ISREG(path.lstat().st_mode) and path.stat().st_size <= 65536
+                       for path in (left, right)):
+                continue
+            x, y = left.read_bytes(), right.read_bytes()
+            offset = next((i for i, pair in enumerate(zip(x, y)) if pair[0] != pair[1]),
+                          min(len(x), len(y)))
+            samples[group] = dict(path=key, sizes=[len(x), len(y)], offset=offset,
+                                  line=x.count(b"\n", 0, offset) + 1,
+                                  crlf_only=x.replace(b"\r\n", b"\n") == y.replace(b"\r\n", b"\n"))
+    return dict(counts=dict(kinds), bin_samples=samples)
+
+
 def compare(args, project):
     repo, revision = project.split()
     with tempfile.TemporaryDirectory() as tmp:
@@ -166,6 +203,7 @@ def compare(args, project):
                     k: [expected.get(k), actual.get(k)] for k in changes}, indent=2))
             details = {key: lock_difference(oracle, native, key)
                        for key in ("package-lock.json", HIDDEN) if key in changes}
+            details.update(describe_changes(oracle, native, expected, actual, changes))
             raise ValueError(f"{len(changes)} differences: {changes[:8]} {details}")
         return summary(expected)
 

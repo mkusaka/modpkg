@@ -417,7 +417,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 first_value.get_or_insert(i);
                 let flag = args[i - 1].as_str();
                 selectors_only &= matches!(
-                    flag.strip_prefix("--no-").or_else(|| flag.strip_prefix("--")),
+                    flag.strip_prefix("--no-")
+                        .or_else(|| flag.strip_prefix("--")),
                     Some("production" | "optional" | "dev")
                 );
                 i += 1;
@@ -473,7 +474,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
-    let install = matches!(family, Some("install" | "update" | "uninstall" | "ci"));
+    let install = matches!(
+        family,
+        Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
+    );
     let pkg = family == Some("pkg");
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
@@ -760,5 +764,44 @@ fn project_flags_respect_values_aliases_and_child_boundaries() {
     assert_eq!(
         parse(&["x", "tool", "--json", "false", "-p", "true"]),
         ["exec", "tool", "--json", "false", "-p", "true"]
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn leading_boolean_operands_stay_with_their_command_family() {
+    let parse = |tokens: &[&str]| {
+        let mut args = tokens.iter().copied().map(String::from).collect();
+        normalize(&mut args).unwrap();
+        args
+    };
+    for (alias, command) in [
+        ("it", "install-test"),
+        ("cit", "install-ci-test"),
+        ("sit", "install-ci-test"),
+        ("clean-install-test", "install-ci-test"),
+    ] {
+        let flags = ["--dry-run", "true", alias, "--package-lock-only", "false"];
+        assert_eq!(
+            parse(&flags),
+            [command, "--dry-run=true", "--package-lock-only=false"]
+        );
+    }
+    for (alias, command) in [("list", "ls"), ("la", "ll"), ("why", "explain")] {
+        assert_eq!(
+            parse(&["--no-optional", "false", alias, "dep"]),
+            [command, "--no-optional", "false", "dep"]
+        );
+        // A non-selector operand cannot be promoted past an unrelated flag.
+        let mixed = ["--dev", "true", "--dry-run", "false", alias];
+        assert!(deref(&parse(&mixed)[0]).is_none());
+    }
+    assert_eq!(
+        parse(&["--json", "false", "pkg", "get", "name"]),
+        ["pkg", "get", "--json=false", "name"]
+    );
+    assert_eq!(
+        parse(&["x", "tool", "--production", "false"]),
+        ["exec", "tool", "--production", "false"]
     );
 }

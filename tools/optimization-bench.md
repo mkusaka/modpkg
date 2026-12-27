@@ -308,3 +308,14 @@ python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.js \
 The input directory must contain the two pinned files. The cache directory
 must contain the corresponding npm _cacache. Use a fresh dedicated cache.
 These measurements exclude lifecycle scripts and build steps.
+
+[Linux x64 run 52177077646](https://github.com/mkusaka/modpkg/actions/runs/52177077646)
+on b2b495e matched every timed and warmup installation against npm 12.2.3.
+These elapsed times cover offline ci only. Each pair starts with empty
+project directories and warm tool caches. The first measured pair ran npm
+first, the second ran mod first and the third ran npm first again.
+
+| Project | Entries | npm ms (3 samples) | mod ms (3 samples) | Median npm / mod ms |
+| --- | ---: | --- | --- | --- |
+| typicode/lowdb | 819 | 510.24, 509.89, 513.03 | 177.46, 172.25, 169.45 | 510.24 / 172.25 |
+| actions/checkout | 16734 | 1984.22, 2008.01, 2016.95 | 432.63, 423.91, 488.19 | 2008.01 / 432.63 |

@@ -194,6 +194,10 @@ pub(super) fn strategy(
         .map_err(|e: Error| e.to_string())
 }
 pub fn ci(args: &[String]) -> Result<(), String> {
+    ci_with_config(args).map(drop)
+}
+
+pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, String> {
     for arg in args {
         let key = arg.split('=').next().unwrap_or_default();
         if matches!(
@@ -214,7 +218,7 @@ pub fn ci(args: &[String]) -> Result<(), String> {
     }
     let scope = selection.scope(args);
     let cfg = config(&selection.args)?;
-    reify_selected(&cfg, None, true, false, "ci", Some(scope), None).map(drop)
+    reify_selected(&cfg, None, true, false, "ci", Some(scope), None).map(|_| cfg)
 }
 /// Return the effective URL alongside the bytes for the npm cache index.
 pub(super) fn registry_download(

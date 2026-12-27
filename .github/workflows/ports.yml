@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'crates/**'
+      - 'ROADMAP.md'
       - 'tools/test-ports*'
       - 'tools/dynamic-ports.json'
       - 'tools/dynamic-matrices.json'
@@ -32,7 +33,7 @@ jobs:
         run: |
           echo '### TAP declaration sites by crate' >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" --check-roadmap | tee -a "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
         shell: bash
       - name: List outstanding literal and dynamic tests and unclassified files

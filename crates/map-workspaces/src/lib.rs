@@ -39,14 +39,166 @@ fn compile(pattern: &str) -> Result<GlobMatcher, Error> {
         .map_err(|e| error("EWORKSPACESCONFIG", e.to_string()))
 }
 
+// A wildcard cannot stand in for a leading dot. Filter each alternative
+// independently, so {*,.hidden} cannot also select .cache.
+enum Segment {
+    Literal(Box<str>),
+    Star,
+    Globstar,
+    Pattern {
+        matcher: Box<GlobMatcher>,
+        dotted: Vec<GlobMatcher>,
+    },
+}
+
+fn has_glob(source: &str) -> bool {
+    source.contains(['*', '?', '[', '{'])
+}
+
+impl Segment {
+    fn new(source: &str) -> Result<Self, Error> {
+        // The complete glob is already compiled for discovery. Most
+        // prefixes only need a literal or one-component wildcard check.
+        match source {
+            "*" => return Ok(Self::Star),
+            "**" => return Ok(Self::Globstar),
+            _ if !has_glob(source) => return Ok(Self::Literal(source.into())),
+            _ => {}
+        }
+        let matcher = Box::new(compile(source)?);
+        let mut dotted = Vec::new();
+        if let Some(body) = source.strip_prefix('{')
+            && let Some((choices, suffix)) = body.split_once('}')
+        {
+            for choice in choices.split(',').filter(|p| explicit_dot(p)) {
+                dotted.push(compile(&format!("{choice}{suffix}"))?);
+            }
+        }
+        Ok(Self::Pattern { matcher, dotted })
+    }
+
+    fn globstar(&self) -> bool {
+        matches!(self, Self::Globstar)
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        match self {
+            Self::Literal(text) => text.as_ref() == name,
+            Self::Star | Self::Globstar => !name.starts_with('.'),
+            Self::Pattern { matcher, dotted } => {
+                if name.starts_with('.') && !explicit_dot(matcher.glob().glob()) {
+                    return dotted.iter().any(|p| p.is_match(name));
+                }
+                matcher.is_match(name)
+            }
+        }
+    }
+}
+
+fn explicit_dot(pattern: &str) -> bool {
+    pattern.starts_with('.') || pattern.starts_with("[.]")
+}
+
+// glob() discovers directories; minimatch() checks lockfile keys without
+// appending a directory separator. For example, "packages/**" includes
+// packages itself on disk but only its descendants in a lockfile.
+struct Pattern {
+    full: GlobMatcher,
+    parent: Option<GlobMatcher>,
+    directory_only: bool,
+    parts: Vec<Segment>,
+}
+
+impl Pattern {
+    fn new(source: &str) -> Result<Self, Error> {
+        let mut pattern = source.trim_end_matches('/');
+        // Consecutive terminal globstars have only one parent boundary.
+        while let Some(prefix) = pattern.strip_suffix("/**") {
+            if prefix != "**" && !prefix.ends_with("/**") {
+                break;
+            }
+            pattern = prefix;
+        }
+        let full = compile(pattern)?;
+        let parent = pattern
+            .strip_suffix("/**")
+            .filter(|s| has_glob(s))
+            .map(compile)
+            .transpose()?;
+        // A brace alternative can span a slash. Keep full-path matching
+        // for those patterns rather than treating the pieces as globs.
+        let parts = pattern
+            .split('/')
+            .map(Segment::new)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_default();
+        Ok(Self {
+            full,
+            parent,
+            directory_only: source.ends_with('/'),
+            parts,
+        })
+    }
+
+    fn lock_match(&self, key: &str) -> bool {
+        if key.is_empty() {
+            return self.full.glob().glob() == "**";
+        }
+        !self.directory_only && self.full.is_match(key) && self.visible(key, true)
+    }
+
+    fn directory_match(&self, key: &str) -> bool {
+        self.ignore_match(key) && self.visible(key, false)
+    }
+
+    // glob's Ignore class always matches dot directories on disk. The
+    // virtual implementation uses minimatch's ordinary dot rules instead.
+    fn ignore_match(&self, key: &str) -> bool {
+        self.full.is_match(key)
+            || self.parent.as_ref().map_or_else(
+                || self.full.glob().glob().strip_suffix("/**") == Some(key),
+                |p| p.is_match(key),
+            )
+    }
+
+    fn visible(&self, key: &str, virtual_key: bool) -> bool {
+        (!key.starts_with('.') && !key.contains("/.")) || self.prefix_match(key, virtual_key)
+    }
+
+    // npm orders the discovered directories with minimatch({partial:true}).
+    // A key may therefore be a prefix of an earlier, more specific pattern.
+    // A globstar can absorb all remaining ordinary components, but never
+    // a dot directory. Hidden names require an explicit dotted component.
+    fn prefix_match(&self, key: &str, virtual_key: bool) -> bool {
+        let mut parts = self.parts.iter().peekable();
+        for name in key.split('/') {
+            if parts.peek().is_some_and(|p| p.globstar()) {
+                if !name.starts_with('.') {
+                    continue;
+                }
+                // A recursive suffix can explicitly descend into a named
+                // hidden subtree. A simple globstar walk skips dot entries.
+                if !parts.any(|p| p.matches(name))
+                    || (!virtual_key && !parts.clone().any(Segment::globstar))
+                {
+                    return false;
+                }
+            } else if !parts.next().is_some_and(|p| p.matches(name)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 #[derive(Default)]
 struct Patterns {
-    patterns: Vec<GlobMatcher>,
-    negated: Vec<GlobMatcher>,
+    patterns: Vec<Pattern>,
+    negated: Vec<Pattern>,
 }
 
 fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
-    let mut negated = Vec::<GlobMatcher>::new();
+    let mut negated = Vec::<Pattern>::new();
     let mut positive = Vec::new();
     for item in items {
         let input = item
@@ -57,20 +209,20 @@ fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
         let pattern = pattern
             .strip_prefix("./")
             .unwrap_or(pattern)
-            .trim_matches('/')
+            .trim_start_matches('/')
             .replace('\\', "/");
         if negate {
-            negated.push(compile(&pattern)?);
+            negated.push(Pattern::new(&pattern)?);
         } else {
-            negated.retain(|n| !n.is_match(&pattern));
+            negated.retain(|n| !n.lock_match(&pattern));
             positive.push(pattern);
         }
     }
-    positive.retain(|p| !negated.iter().any(|n| n.is_match(p)));
+    positive.retain(|p| !negated.iter().any(|n| n.lock_match(p)));
     Ok(Patterns {
         patterns: positive
             .iter()
-            .map(|p| compile(p))
+            .map(|p| Pattern::new(p))
             .collect::<Result<_, _>>()?,
         negated,
     })
@@ -124,8 +276,8 @@ pub fn map_virtual(lockfile: &Value, cwd: &Path) -> Result<Workspaces, Error> {
     for pattern in patterns.patterns {
         for (key, pkg) in packages {
             if key.split('/').any(|s| s == "node_modules")
-                || patterns.negated.iter().any(|n| n.is_match(key))
-                || !pattern.is_match(key)
+                || patterns.negated.iter().any(|n| n.lock_match(key))
+                || !pattern.lock_match(key)
             {
                 continue;
             }
@@ -141,6 +293,15 @@ pub fn map_virtual(lockfile: &Value, cwd: &Path) -> Result<Workspaces, Error> {
 }
 
 pub fn map_workspaces(pkg: &Value, cwd: &Path, ignore: &[&str]) -> Result<Workspaces, Error> {
+    map_with_reader(pkg, cwd, ignore, |path| fs::read(path))
+}
+
+fn map_with_reader(
+    pkg: &Value,
+    cwd: &Path,
+    ignore: &[&str],
+    mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<Workspaces, Error> {
     if pkg.is_null() {
         return Err(error("EMAPWORKSPACESPKG", "mapWorkspaces missing pkg info"));
     }
@@ -149,7 +310,7 @@ pub fn map_workspaces(pkg: &Value, cwd: &Path, ignore: &[&str]) -> Result<Worksp
         return Ok(Workspaces::new());
     }
     for p in ignore {
-        patterns.negated.push(compile(p)?);
+        patterns.negated.push(Pattern::new(p)?);
     }
     let mut matches = Vec::new();
     for entry in WalkDir::new(cwd)
@@ -170,48 +331,51 @@ pub fn map_workspaces(pkg: &Value, cwd: &Path, ignore: &[&str]) -> Result<Worksp
                 .to_string_lossy()
                 .replace('\\', "/")
         };
-        if !patterns.negated.iter().any(|n| n.is_match(&key))
-            && patterns.patterns.iter().any(|p| p.is_match(&key))
+        if !patterns.negated.iter().any(|n| n.ignore_match(&key))
+            && patterns.patterns.iter().any(|p| p.directory_match(&key))
         {
             matches.push((key, entry.into_path()));
         }
     }
-    matches.sort_by_cached_key(|(key, _)| key.to_lowercase());
+    // Only the first matching pattern affects insertion order. Read each
+    // manifest once, including when multiple patterns share a prefix.
+    matches.sort_by_cached_key(|(key, _)| {
+        let order = patterns
+            .patterns
+            .iter()
+            .position(|p| p.directory_match(key) || p.prefix_match(key, false));
+        (order, key.to_lowercase())
+    });
     let mut seen = IndexMap::<String, IndexSet<PathBuf>>::new();
-    for pattern in patterns.patterns {
-        for (key, path) in &matches {
-            if !pattern.is_match(key) {
+    for (_, path) in &matches {
+        let manifest = path.join("package.json");
+        if manifest.is_symlink()
+            && !manifest
+                .canonicalize()
+                .is_ok_and(|p| cwd.canonicalize().is_ok_and(|root| p.starts_with(root)))
+        {
+            return Err(error(
+                "EINVALIDLOCATION",
+                "workspace package.json points outside the project",
+            ));
+        }
+        let bytes = match read(&manifest) {
+            Ok(bytes) => bytes,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
                 continue;
             }
-            let manifest = path.join("package.json");
-            if manifest.is_symlink()
-                && !manifest
-                    .canonicalize()
-                    .is_ok_and(|p| cwd.canonicalize().is_ok_and(|root| p.starts_with(root)))
-            {
-                return Err(error(
-                    "EINVALIDLOCATION",
-                    "workspace package.json points outside the project",
-                ));
-            }
-            let bytes = match fs::read(&manifest) {
-                Ok(bytes) => bytes,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    continue;
-                }
-                Err(e) => return Err(error("EIO", format!("{}: {e}", manifest.display()))),
-            };
-            let pkg = serde_json::from_slice(&bytes)
-                .map_err(|e| error("EJSONPARSE", format!("{}: {e}", manifest.display())))?;
-            seen.entry(get_package_name(&pkg, path))
-                .or_default()
-                .insert(path.clone());
-        }
+            Err(e) => return Err(error("EIO", format!("{}: {e}", manifest.display()))),
+        };
+        let pkg = serde_json::from_slice(&bytes)
+            .map_err(|e| error("EJSONPARSE", format!("{}: {e}", manifest.display())))?;
+        seen.entry(get_package_name(&pkg, path))
+            .or_default()
+            .insert(path.clone());
     }
     let mut errors = vec!["must not have multiple workspaces with the same name".to_owned()];
     let mut result = Workspaces::new();
@@ -274,4 +438,65 @@ pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
         ));
     }
     map_virtual(lock, &options_cwd(options)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn overlapping_patterns_read_each_candidate_once_including_missing_manifests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for key in [
+            "packages/app",
+            "packages/app/deps/leaf",
+            "packages/lib",
+            "packages/skip",
+        ] {
+            let dir = root.join(key);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("package.json"), "{}").unwrap();
+        }
+        let pkg = json!({"workspaces": [
+            "packages/**", "packages/*", "packages/app/**", "packages/**", "!packages/skip/**"
+        ]});
+        let mut reads = Vec::new();
+        let members = map_with_reader(&pkg, root, &[], |path| {
+            reads.push(path.strip_prefix(root).unwrap().to_owned());
+            fs::read(path)
+        })
+        .unwrap();
+        assert_eq!(
+            members.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["app", "leaf", "lib"]
+        );
+        assert_eq!(
+            reads,
+            [
+                "packages",
+                "packages/app",
+                "packages/app/deps",
+                "packages/app/deps/leaf",
+                "packages/lib",
+            ]
+            .map(|key| Path::new(key).join("package.json"))
+        );
+    }
+
+    #[test]
+    fn common_workspace_prefixes_need_no_extra_regexes() {
+        for source in ["packages/*", "packages/**", "modules/*/tools/*"] {
+            let pattern = Pattern::new(source).unwrap();
+            assert!(pattern.parent.is_none());
+            assert_eq!(pattern.parts.len(), source.split('/').count());
+            assert!(
+                pattern
+                    .parts
+                    .iter()
+                    .all(|s| !matches!(s, Segment::Pattern { .. }))
+            );
+        }
+    }
 }

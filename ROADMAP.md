@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux release replay](https://github.com/mkusaka/modpkg/actions/runs/52177077646)
+on b2b495e matched both pinned offline installation trees over one warmup
+and three measured pairs. See [samples and conditions](tools/optimization-bench.md).
+[Windows run 52175645141](https://github.com/mkusaka/modpkg/actions/runs/52175645141)
+on bf6de14 failed seven of nine platform comparisons. The reported differing
+paths were executable shims. No public or hidden lock differed.
+
 [Run 52174381452](https://github.com/mkusaka/modpkg/actions/runs/52174381452)
 on 87d9d8d repeated all 261 Linux comparisons with unchanged digests from
 d7d0175. Entry counts were 1,279,575 (ci), 1,278,580 (install) and 322,751
@@ -347,9 +354,10 @@ remain open.
 
 The reviewed
 literal count is 4,546 of 4,730, leaving 184 unmapped.
-290 dynamic sites have 3,103 reviewed cases tracked separately. The
-310 dynamic sites, 419 suites and 32 files without recognized registrations
-require separate accounting. A partially mapped group stays in the pending
+290 dynamic sites have 3,103 reviewed cases tracked separately.
+Of 310 dynamic sites, 20 are unreviewed and 2 are partial with 8 known
+cases outstanding. The 419 suites and 32 files without recognized
+registrations require separate accounting. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
 The 68 command-loading cases check native dispatch, usage, descriptions,
 parameters and workspace metadata. JavaScript prototype and async-function
@@ -391,7 +399,7 @@ The JSON report includes individual cases and the Rust tests that cover them.
 
 ```sh
 python3 tools/porting.py --fetch --upstream ../upstream
-python3 tools/test-ports.py --upstream ../upstream
+python3 tools/test-ports.py --upstream ../upstream --check-roadmap
 python3 tools/test-ports.py --upstream ../upstream --json > test-inventory.json
 ```
 

@@ -305,9 +305,16 @@ fn edit_target(
 }
 
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
+    install_with_config(cmd, args).map(drop)
+}
+
+// The following test command inherits the resolved lifecycle policy.
+pub(super) fn install_with_config(
+    cmd: &str,
+    args: &[String],
+) -> Result<modpkg_config::Config, String> {
     let mut flags = Vec::new();
     let mut specs = Vec::new();
-    let mut lock_only = None;
     let mut requested = None;
     let mut save_flag = None;
     let mut bundle = None;
@@ -360,7 +367,6 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         let target = match flag {
             "--save" | "--no-save" | "-S" => Some(&mut save),
             "--save-exact" | "--no-save-exact" | "-E" => Some(&mut exact),
-            "--package-lock-only" | "--no-package-lock-only" => Some(&mut lock_only),
             _ => None,
         };
         if let Some(option) = target {
@@ -423,10 +429,6 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         for spec in &specs {
             check_edit_arg(cmd, spec)?;
         }
-    }
-    // Keep the normalized lock-only choice visible to dry-run reporting.
-    if let Some(enabled) = lock_only {
-        flags.push(format!("--package-lock-only={enabled}"));
     }
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
@@ -963,7 +965,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     if cfg.get("dry-run") == Some("true") {
-        return reify(&cfg, Some(ideal), false, cmd).map(drop);
+        return reify(&cfg, Some(ideal), false, cmd).map(|_| cfg);
     }
     if lock_only {
         // Lock-only edits do not otherwise enter reify. Apply npm's engine,
@@ -974,9 +976,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     if !Arborist::should_save_ideal_tree(persist, cmd == "update") {
         if lock_only {
-            return Ok(());
+            return Ok(cfg);
         }
-        return reify(&cfg, Some(ideal), run_root, cmd).map(drop);
+        return reify(&cfg, Some(ideal), run_root, cmd).map(|_| cfg);
     }
     if save_update {
         // Updating selected workspaces limits resolution. Shared hoisted
@@ -1136,7 +1138,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             file.persist(&yarn_path).map_err(|e| e.to_string())?;
         }
     }
-    Ok(())
+    Ok(cfg)
 }
 
 // npm/cli lib/commands/update.js (RFC 19).

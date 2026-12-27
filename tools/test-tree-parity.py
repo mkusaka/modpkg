@@ -23,6 +23,20 @@ class TreeComparison(unittest.TestCase):
         self.modules = self.root / "node_modules"
         self.hidden = self.modules / ".package-lock.json"
 
+    def test_bin_diagnostics_count_every_difference_without_logging_bodies(self):
+        key = "node_modules/@scope/app/node_modules/.bin/run.cmd"
+        left, right = self.root / "npm", self.root / "mod"
+        for root, data in ((left, b"private\r\n"), (right, b"private\n")):
+            (root / key).parent.mkdir(parents=True)
+            (root / key).write_bytes(data)
+        before = {key: ("644", "a"), "absent": ("644", "b"), "mode": ("644", "c")}
+        after = {key: ("644", "d"), "extra": ("644", "e"), "mode": ("755", "c")}
+        result = harness["describe_changes"](left, right, before, after, before.keys() | after.keys())
+        self.assertEqual(result["counts"], dict(bin_content=1, extra=1, missing=1, mode_or_type=1))
+        self.assertNotIn("private", str(result))
+        self.assertEqual(result["bin_samples"][".cmd"],
+                         dict(path=key, sizes=[9, 8], offset=7, line=1, crlf_only=True))
+
     def test_cache_publishes_only_complete_pinned_archives(self):
         archive = self.root / "source.tgz"
         extract = harness["extract_project"]

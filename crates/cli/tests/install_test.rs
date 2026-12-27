@@ -47,3 +47,53 @@ fn failed_install_skips_test() {
     );
     assert!(!root.join("tested").exists());
 }
+
+#[test]
+fn dry_run_still_tests_with_the_effective_install_script_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = serde_json::json!({
+        "name":"app",
+        "version":"1.0.0",
+        "scripts":{
+            "pretest":"echo before>>events",
+            "test":"echo test>>events",
+            "posttest":"echo after>>events"
+        }
+    });
+    let lock = serde_json::json!({
+        "name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":{"name":"app","version":"1.0.0"}}
+    });
+    let lock = lock.to_string();
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    fs::write(root.join(".npmrc"), "ignore-scripts=true\n").unwrap();
+    for alias in ["it", "cit"] {
+        let invoke = |extra: &[&str]| {
+            fs::write(root.join("events"), "").unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("npm_config_offline", "true")
+                .args(["--dry-run", "true", alias, "--package-lock-only", "true"])
+                .args(extra)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{alias} {extra:?}: {out:?}");
+            assert_eq!(
+                fs::read_to_string(root.join("package-lock.json")).unwrap(),
+                lock
+            );
+            fs::read_to_string(root.join("events"))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        assert_eq!(invoke(&[]), "test\n");
+        let all = ["--ignore-scripts=true", "--no-ignore-scripts"];
+        assert_eq!(invoke(&all), "before\ntest\nafter\n");
+        let test_only = ["--no-ignore-scripts", "--ignore-scripts", "true"];
+        assert_eq!(invoke(&test_only), "test\n");
+    }
+}

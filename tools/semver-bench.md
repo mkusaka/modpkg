@@ -80,3 +80,11 @@ reported identical allocation counts and match totals for each input.
 Union evaluation still delegated to Range construction in this run.
 Use it as a baseline for the subsequent streaming predicate. Time
 differences across hosts are not a measure of OS overhead.
+
+[Linux x64 run 52176533556](https://github.com/mkusaka/modpkg/actions/runs/52176533556)
+on 11fd301 compared both paths again with streaming union evaluation.
+For the union workload, constructing a Range took 297.55 ns per check
+and 262,144 allocations per batch. The predicate took 254.44 ns per check
+and 131,072 allocations per batch. Both matched 24,576 of 65,536 checks.
+The Windows x64 job in the same run measured 363.76 and 293.86 ns
+respectively, with the same allocation and match counts.

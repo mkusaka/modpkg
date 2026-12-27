@@ -75,21 +75,12 @@ pub fn link_gently(_pkg: &Path, target: &Path, dest: &Path, force: bool) -> io::
     let target = target
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid shim target"))?;
-    if !target
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "@_ .-\\/".contains(c))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "unsupported shim target",
-        ));
-    }
     install_shims(&super::get_paths::shims(dest), target, force)?;
     Ok(true)
 }
 
 #[cfg(any(windows, test))]
-fn shim_matches(file: &Path, expected: &str) -> io::Result<Option<bool>> {
+fn shim_matches(file: &Path, expected: [&str; 2]) -> io::Result<Option<bool>> {
     inspect_shim(expected, std::fs::symlink_metadata(file), || {
         std::fs::read(file)
     })
@@ -97,15 +88,16 @@ fn shim_matches(file: &Path, expected: &str) -> io::Result<Option<bool>> {
 
 #[cfg(any(windows, test))]
 fn inspect_shim(
-    expected: &str,
+    expected: [&str; 2],
     metadata: io::Result<std::fs::Metadata>,
     read: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<Option<bool>> {
     let result = metadata.and_then(|m| {
-        if !m.is_file() || m.len() != expected.len() as u64 {
+        if !m.is_file() || !expected.iter().any(|s| m.len() == s.len() as u64) {
             return Ok(false);
         }
-        Ok(read()? == expected.as_bytes())
+        let bytes = read()?;
+        Ok(expected.iter().any(|s| bytes == s.as_bytes()))
     });
     match result {
         Ok(same) => Ok(Some(same)),
@@ -117,12 +109,22 @@ fn inspect_shim(
 #[cfg(any(windows, test))]
 fn install_shims(files: &[PathBuf], target: &str, force: bool) -> io::Result<()> {
     use std::io::Write;
+    if !target
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "@_ .-\\/".contains(c))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported shim target",
+        ));
+    }
     // Check the entire set before repairing a partial installation. Only reuse
     // regular files matching our exact launcher for this package and script.
     let mut pending = Vec::new();
-    for (file, script) in files.iter().zip(scripts(target)) {
-        if !force {
-            match shim_matches(file, &script)? {
+    let legacy = (!force).then(|| legacy_scripts(target));
+    for (i, (file, script)) in files.iter().zip(scripts(target)).enumerate() {
+        if let Some(old) = &legacy {
+            match shim_matches(file, [&script, &old[i]])? {
                 Some(true) => continue,
                 Some(false) => {
                     return Err(io::Error::new(
@@ -154,7 +156,14 @@ fn install_shims(files: &[PathBuf], target: &str, force: bool) -> io::Result<()>
 }
 
 #[cfg(any(windows, test))]
-fn scripts(target: &str) -> [String; 3] {
+mod node_shim;
+#[cfg(any(windows, test))]
+use node_shim::scripts;
+
+// Recognize previously installed mod launchers for the exact same owner.
+// New scripts always use the npm templates.
+#[cfg(any(windows, test))]
+fn legacy_scripts(target: &str) -> [String; 3] {
     [
         format!(
             "#!/bin/sh\nexec node \"$(dirname \"$0\")/{}\" \"$@\"\n",
@@ -191,11 +200,9 @@ fn owned_bins(path: &Path, pkg: &serde_json::Value, top: bool) -> io::Result<Vec
         }
         #[cfg(windows)]
         if let Some(target) = target.to_str() {
-            for (file, expected) in super::get_paths::shims(&dest)
-                .into_iter()
-                .zip(scripts(target))
-            {
-                if shim_matches(&file, &expected)? == Some(true) {
+            let scripts = scripts(target).into_iter().zip(legacy_scripts(target));
+            for (file, (new, old)) in super::get_paths::shims(&dest).into_iter().zip(scripts) {
+                if shim_matches(&file, [&new, &old])? == Some(true) {
                     paths.push(file);
                 }
             }
@@ -210,6 +217,54 @@ mod tests {
     use std::{fs, io::ErrorKind};
 
     #[test]
+    fn cmd_shim_node_launchers_match_npm_bytes() {
+        // Generated using cmd-shim 9.0.2 and a synthetic executable with
+        // "#!/usr/bin/env node" in local scoped and global directories.
+        let fixtures: Vec<(String, [String; 3])> =
+            serde_json::from_str(include_str!("../tests/fixtures/node-shims.json")).unwrap();
+        for (target, expected) in fixtures {
+            let root = tempfile::tempdir().unwrap();
+            let files = ["app", "app.cmd", "app.ps1"].map(|name| root.path().join(name));
+            install_shims(&files, &target, false).unwrap();
+            for (path, content) in files.iter().zip(expected) {
+                assert_eq!(fs::read(path).unwrap(), content.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_launchers_are_reused_only_for_the_same_target() {
+        let root = tempfile::tempdir().unwrap();
+        let files = ["app", "app.cmd", "app.ps1"].map(|name| root.path().join(name));
+        let target = r"..\pkg\hello.js";
+        for (file, content) in files.iter().zip(super::legacy_scripts(target)) {
+            fs::write(file, content).unwrap();
+        }
+        install_shims(&files, target, false).unwrap();
+        let err = install_shims(&files, r"..\other\hello.js", false).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+        for (file, content) in files.iter().zip(super::legacy_scripts(target)) {
+            assert_eq!(fs::read(file).unwrap(), content.as_bytes());
+        }
+        install_shims(&files, target, true).unwrap();
+        for (file, content) in files.iter().zip(scripts(target)) {
+            assert_eq!(fs::read(file).unwrap(), content.as_bytes());
+        }
+    }
+
+    #[test]
+    fn reject_metacharacters_before_creating_any_launcher() {
+        let root = tempfile::tempdir().unwrap();
+        let files = ["app", "app.cmd", "app.ps1"].map(|name| root.path().join(name));
+        for bad in ['"', '\'', '\n', '&', '|', '$', '%', '^', ';', '!', '`'] {
+            let target = format!("node_modules/pkg/{bad}bin.js");
+            let err = install_shims(&files, &target, true).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        }
+        assert_eq!(root.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
     fn reinstall_windows_shims() {
         let root = tempfile::tempdir().unwrap();
         let files = ["hello", "hello.cmd", "hello.ps1"].map(|name| root.path().join(name));
@@ -217,8 +272,8 @@ mod tests {
         install_shims(&files, target, false).unwrap();
         for (file, (path, args)) in files.iter().zip([
             ("node_modules/pkg/hello.js", r#""$@""#),
-            (r"%~dp0node_modules\pkg\hello.js", "%*"),
-            (r"$PSScriptRoot\node_modules\pkg\hello.js", "@args"),
+            (r"%dp0%\node_modules\pkg\hello.js", "%*"),
+            (r"$basedir/node_modules/pkg/hello.js", "$args"),
         ]) {
             let launcher = fs::read_to_string(file).unwrap();
             assert!(launcher.contains(path));
@@ -348,7 +403,7 @@ mod tests {
     #[test]
     fn shim_stat_errors() {
         let err = super::inspect_shim(
-            "hello",
+            ["hello"; 2],
             Err(std::io::Error::from_raw_os_error(1)),
             || panic!(),
         )
@@ -366,7 +421,7 @@ mod tests {
             let stat = fs::symlink_metadata(path);
             fs::remove_file(path).unwrap();
             assert_eq!(
-                super::inspect_shim(&script, stat, || fs::read(path)).unwrap(),
+                super::inspect_shim([script.as_str(); 2], stat, || fs::read(path)).unwrap(),
                 None
             );
         }
@@ -388,7 +443,8 @@ mod tests {
         let target = r"..\pkg\hello.js";
         install_shims(&paths, target, false).unwrap();
         for (path, script) in paths.iter().zip(scripts(target)) {
-            let error = super::inspect_shim(&script, fs::symlink_metadata(path), || {
+            let meta = fs::symlink_metadata(path);
+            let error = super::inspect_shim([script.as_str(); 2], meta, || {
                 Err(std::io::Error::other("ELDERGAWDS"))
             })
             .unwrap_err();

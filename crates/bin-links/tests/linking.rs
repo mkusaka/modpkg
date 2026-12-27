@@ -198,8 +198,8 @@ fn windows_shim_set() {
     );
     for (file, (script, args)) in paths.iter().zip([
         ("node_modules/@scope/pkg/hello.js", r#""$@""#),
-        (r"%~dp0node_modules\@scope\pkg\hello.js", "%*"),
-        (r"$PSScriptRoot\node_modules\@scope\pkg\hello.js", "@args"),
+        (r"%dp0%\node_modules\@scope\pkg\hello.js", "%*"),
+        (r"$basedir/node_modules/@scope/pkg/hello.js", "$args"),
     ]) {
         let contents = fs::read_to_string(file).unwrap();
         assert!(contents.contains(script));

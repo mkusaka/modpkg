@@ -17,7 +17,29 @@ output = parser.add_mutually_exclusive_group()
 output.add_argument("--json", action="store_true")
 output.add_argument("--pending", action="store_true",
                     help="List outstanding upstream sites as JSON lines")
+parser.add_argument("--check-roadmap", action="store_true",
+                    help="Check the reviewed counts in ROADMAP.md against the pinned sources")
 args = parser.parse_args()
+
+
+def dynamic_progress(files):
+    groups = [record for file in files for record in file["records"]
+              if record["status"] == "dynamic"]
+    partial = [r for r in groups if r.get("cases") and r.get("remaining")]
+    return dict(unreviewed=sum(not r.get("cases") for r in groups),
+                partial=len(partial), known_missing=sum(r["remaining"] for r in partial))
+
+
+def check_inventory_paragraph(total, sites, cases, progress, roadmap):
+    mapped, missing = total["mapped"], total["unmapped"]
+    expected = (
+        f"literal count is {mapped:,} of {mapped + missing:,}, leaving {missing:,} unmapped. "
+        f"{sites:,} dynamic sites have {cases:,} reviewed cases tracked separately. "
+        f"Of {total['dynamic']:,} dynamic sites, {progress['unreviewed']:,} are unreviewed "
+        f"and {progress['partial']:,} are partial with {progress['known_missing']:,} known cases outstanding."
+    )
+    if expected not in " ".join(roadmap.split()):
+        raise ValueError(f"Update ROADMAP.md from the current inventory: {expected}")
 
 
 def sources(row):
@@ -268,6 +290,10 @@ if dynamic:
 if ports:
     raise ValueError(f"Stale mappings: {ports}")
 total = {k: sum(row[k] for row in summary.values()) for k in next(iter(summary.values()))}
+progress = dynamic_progress(files)
+if args.check_roadmap:
+    check_inventory_paragraph(total, reviewed_groups, reviewed_cases, progress,
+                              (root / "ROADMAP.md").read_text(encoding="utf-8"))
 if args.pending:
     for file in files:
         if "top_level" in file:
@@ -282,10 +308,12 @@ if args.pending:
 elif args.json:
     print(json.dumps(dict(total=total, summary=summary, files=files,
                           upstream_inactive=upstream_inactive,
-                          dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases)), indent=2))
+                          dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases, **progress)), indent=2))
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
+    print(f"Dynamic sites: {progress['unreviewed']} unreviewed, {progress['partial']} partial "
+          f"({progress['known_missing']} known cases outstanding in partial sites)")
     for kind, info in upstream_inactive.items():
         print(f"Upstream explicit {kind}: {info['sites']} leaf sites, "
               f"{info['reviewed']} with mappings (included in totals)")

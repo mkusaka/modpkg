@@ -16,7 +16,8 @@ snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snap
 
 def archive(fmt):
     files = [
-        ("package.json", b'{"name":"sample","version":"1.0.0"}', 0o644),
+        ("package.json", b'{"name":"sample","version":"1.0.0","bin":{"sample":"lib/cli.js"}}', 0o644),
+        ("lib/cli.js", b"#!/usr/bin/env node\nconsole.log('sample')\n", 0o644),
         ("lib/empty", b"", 0o600),
         ("lib/binary", bytes(range(256)), 0o444),
         ("lib/hello world", b"line\r\n", 0o755),
@@ -49,11 +50,14 @@ def install(root, command, payload, mask):
     manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:sample.tgz"}}
     digest = base64.b64encode(hashlib.sha512(payload).digest()).decode()
     dep = {"version": "1.0.0", "resolved": "file:sample.tgz", "integrity": "sha512-" + digest}
+    dep["bin"] = {"sample": "lib/cli.js"}
     lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
             "packages": {"": manifest, "node_modules/sample": dep}}
     (root / "package.json").write_text(json.dumps(manifest))
     (root / "package-lock.json").write_text(json.dumps(lock))
-    env = {"PATH": os.environ["PATH"], "HOME": str(root), "LANG": "C.UTF-8"}
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT", "COMSPEC", "TEMP", "TMP")
+           if k in os.environ}
+    env.update(HOME=str(root), USERPROFILE=str(root), LANG="C.UTF-8")
     subprocess.run([*command, "ci", "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
                     "--cache", str(root / "cache")], env=env, cwd=root, check=True, umask=mask,
                    stdout=subprocess.DEVNULL, timeout=40)
@@ -61,6 +65,10 @@ def install(root, command, payload, mask):
     for folder, content in (("src", b"renamed"), ("first", b"native"), ("second", b"native")):
         if (base / folder / ".npmignore").read_bytes() != content:
             raise AssertionError(f"Wrong ignore file in {folder}")
+    bins = root / "node_modules/.bin"
+    for suffix in ("", ".cmd", ".ps1") if os.name == "nt" else ("",):
+        if not (bins / ("sample" + suffix)).is_file():
+            raise AssertionError(f"Missing sample{suffix}")
     return snapshot(root)
 
 
@@ -68,7 +76,7 @@ def replay(mod, npm):
     for kind, fmt in (("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
                       ("pax", tarfile.PAX_FORMAT)):
         payload = archive(fmt)
-        for mask in (0o022, 0o077):
+        for mask in (-1,) if os.name == "nt" else (0o022, 0o077):
             with tempfile.TemporaryDirectory() as tmp:
                 ref = install(Path(tmp) / "npm", npm, payload, mask)
                 actual = install(Path(tmp) / "mod", mod, payload, mask)
