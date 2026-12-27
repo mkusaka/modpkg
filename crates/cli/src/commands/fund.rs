@@ -1,6 +1,6 @@
 //! npm/cli lib/commands/fund.js in non-interactive mode.
 use modpkg_arborist::Arborist;
-use modpkg_libnpmfund::{is_valid_funding, normalize_funding, read_tree};
+use modpkg_libnpmfund::{is_valid_funding, normalize_funding, read_tree_with_options};
 use modpkg_node_semver::SemVer;
 use modpkg_npm_package_arg::npa;
 use serde_json::{Value, json};
@@ -36,7 +36,9 @@ fn group(name: &str, pkg: &Value, groups: &mut BTreeMap<String, Vec<String>>) {
     }
 }
 pub fn fund(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, fields) = super::config::parse_options(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
+    let scope = selection.scope(args);
+    let (cfg, fields) = super::config::parse_options(&selection.args)?;
     if cfg.get("global") == Some("true") {
         return Err("EFUNDGLOBAL: mod fund does not support global packages".into());
     }
@@ -49,10 +51,13 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
                 .ok_or("EFUNDNUMBER: --which must be a positive integer")
         })
         .transpose()?;
-    let root = super::prefix::local_prefix()?;
+    let root = selection
+        .workspace_prefix
+        .unwrap_or(super::prefix::local_prefix()?);
     let tree = Arborist::new(&root)
         .load_actual()
         .map_err(|e| e.to_string())?;
+    let selected = scope.dependencies(&tree);
     if let [spec] = fields.as_slice() {
         let arg = npa(spec, &root).map_err(|e| e.to_string())?;
         let local = arg
@@ -61,6 +66,11 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
             .and_then(|name| {
                 tree.inventory
                     .query("name", Some(name))
+                    .filter(|node| {
+                        selected.as_ref().is_none_or(|set| {
+                            set.contains(node.target.as_deref().unwrap_or(&node.location))
+                        })
+                    })
                     .filter_map(|node| Some((SemVer::parse(node.version.as_deref()?).ok()?, node)))
                     .max_by(|a, b| a.0.cmp(&b.0))
             })
@@ -117,7 +127,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     if !fields.is_empty() {
         return Err("EUSAGE: mod fund [package]".into());
     }
-    let info = read_tree(&tree)?;
+    let info = read_tree_with_options(&tree, root.to_str(), false, selected.as_ref())?;
     if json {
         println!("{}", serde_json::to_string_pretty(&info).unwrap());
     } else {

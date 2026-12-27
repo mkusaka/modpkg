@@ -37,6 +37,7 @@ pub fn is_valid_funding(value: &Value) -> bool {
 struct Visit<'a> {
     seen: HashSet<(&'a str, Option<&'a str>)>,
     count: usize,
+    selected: Option<&'a HashSet<&'a str>>,
 }
 impl<'a> Visit<'a> {
     fn dependencies(
@@ -58,6 +59,13 @@ impl<'a> Visit<'a> {
                 .as_deref()
                 .and_then(|target| tree.inventory.get(target))
                 .unwrap_or(node);
+            if !node.package.is_object()
+                || self
+                    .selected
+                    .is_some_and(|set| !set.contains(node.location.as_str()))
+            {
+                continue;
+            }
             if self
                 .seen
                 .insert((node.package_name(), node.version.as_deref()))
@@ -90,10 +98,30 @@ impl<'a> Visit<'a> {
     }
 }
 pub fn read_tree(tree: &Tree) -> Result<Value, String> {
+    read_tree_with_options(tree, None, false, None)
+}
+
+pub fn read_tree_with_options(
+    tree: &Tree,
+    path: Option<&str>,
+    count_only: bool,
+    selected: Option<&HashSet<&str>>,
+) -> Result<Value, String> {
     let root = tree.root().ok_or("missing funding root")?;
-    let mut visit = Visit::default();
+    let mut visit = Visit {
+        selected,
+        ..Default::default()
+    };
     let deps = visit.dependencies(tree, root, 0)?;
-    let mut result = json!({"length":visit.count,"name":root.package_name()});
+    if count_only {
+        return Ok(json!({"length":visit.count}));
+    }
+    let name = root.package["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| (!root.name.is_empty()).then_some(root.name.as_str()))
+        .or(path);
+    let mut result = json!({"length":visit.count,"name":name});
     if let Some(version) = &root.version {
         result["version"] = version.clone().into();
     }
@@ -102,4 +130,12 @@ pub fn read_tree(tree: &Tree) -> Result<Value, String> {
     }
     result["dependencies"] = Value::Object(deps);
     Ok(result)
+}
+
+/// Load the actual project tree, including links, before gathering funding data.
+pub fn read(path: &std::path::Path, count_only: bool) -> Result<Value, String> {
+    let tree = modpkg_arborist::Arborist::new(path)
+        .load_actual()
+        .map_err(|e| e.to_string())?;
+    read_tree_with_options(&tree, path.to_str(), count_only, None)
 }

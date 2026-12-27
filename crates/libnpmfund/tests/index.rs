@@ -68,3 +68,64 @@ fn tree_with_links() {
         })
     );
 }
+
+// Pinned npm/cli workspaces/libnpmfund/test/index.js:182-1267.
+// cases.json preserves the input and expected output of each TAP assertion.
+// Maps are ordered objects. JS undefined is null and RegExp is an opaque object.
+fn insert_fixture(tree: &mut modpkg_arborist::Tree, location: &str, input: &serde_json::Value) {
+    use modpkg_arborist::{Edge, EdgeType, Node};
+    let mut node = Node::new(location, json!({})).unwrap();
+    node.name = input["name"].as_str().unwrap_or_default().to_owned();
+    node.package = input["package"].clone();
+    node.version = node.package["version"].as_str().map(str::to_owned);
+    if let Some(edges) = input["edgesOut"].as_object() {
+        for (name, edge) in edges {
+            let to = edge.get("to").map(|child| {
+                let path = format!("{location}/node_modules/{name}");
+                insert_fixture(tree, &path, child);
+                path
+            });
+            node.edges_out.insert(
+                name.clone(),
+                Edge {
+                    to,
+                    from: location.into(),
+                    name: name.clone(),
+                    spec: "*".into(),
+                    raw_spec: "*".into(),
+                    override_key: None,
+                    kind: EdgeType::Prod,
+                },
+            );
+        }
+    }
+    tree.inventory.add(node);
+}
+
+#[test]
+fn upstream_funding_cases() {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("cases.json")).unwrap();
+    assert_eq!(cases.len(), 38);
+    for case in cases {
+        let input = &case["input"];
+        let got = match case["op"].as_str().unwrap() {
+            "valid" => json!(is_valid_funding(input)),
+            "normalize" => normalize_funding(input),
+            "tree" => {
+                let lock =
+                    Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}})).unwrap();
+                let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+                insert_fixture(&mut tree, "", input);
+                modpkg_libnpmfund::read_tree_with_options(
+                    &tree,
+                    input["path"].as_str(),
+                    case["opts"]["countOnly"] == true,
+                    None,
+                )
+                .unwrap()
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(got, case["want"], "{}: {}", case["title"], case["reason"]);
+    }
+}
