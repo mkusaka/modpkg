@@ -39,7 +39,7 @@ pub fn archive_tree(
     };
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir()?;
-    fetch(dir.path(), &url, sha, true)?;
+    fetch(dir.path(), &url, sha, true, 1)?;
     // A tree object avoids the commit-specific global PAX header.
     let mut child = git(dir.path(), &url)?
         .args(["archive", "--format=tar", "--prefix=package/", &tree])
@@ -65,7 +65,51 @@ pub fn archive_tree(
     Ok(bytes)
 }
 
-fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool) -> Result<()> {
+#[derive(Clone, Debug)]
+pub struct CommitMismatch {
+    pub sha: String,
+    pub head: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for CommitMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EGITCHECKOUT: {}", self.message)
+    }
+}
+
+impl std::error::Error for CommitMismatch {}
+
+fn mismatch(sha: &str, head: &str) -> Error {
+    let detail = CommitMismatch {
+        sha: sha.into(),
+        head: head.into(),
+        message: format!("Commit mismatch: expected SHA {sha} and cloned HEAD {head}"),
+    };
+    Error::new(ErrorKind::InvalidData, detail)
+}
+
+/// Resolve only a bounded first-parent offset from an already pinned head.
+/// No user-provided revision expression is passed to Git.
+pub fn first_parent(remote: &str, sha: &str, offset: u16, offline: bool) -> Result<String> {
+    if offset > 128 {
+        return Err(Error::other("EGITPATHSPEC: git ancestry limit exceeded"));
+    }
+    let url = remote_url(remote, offline)?;
+    let dir = tempfile::tempdir()?;
+    fetch(dir.path(), &url, sha, true, offset + 1)?;
+    let rev = format!("{sha}~{offset}^{{commit}}");
+    let out = git(dir.path(), &url)?
+        .args(["rev-parse", "--verify", &rev])
+        .output()?;
+    let ancestor = std::str::from_utf8(out.stdout.trim_ascii()).unwrap_or_default();
+    if !out.status.success() || !valid_sha(ancestor) {
+        return Err(Error::other("EGITPATHSPEC: no matching reference"));
+    }
+    Ok(ancestor.into())
+}
+
+fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool, depth: u16) -> Result<()> {
     if !valid_sha(sha) {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -92,18 +136,36 @@ fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool) -> Result
         init.push("--bare");
     }
     run(&init)?;
-    run(&[
+    let fetched = run(&[
         "fetch",
         "--quiet",
-        "--depth=1",
+        &format!("--depth={depth}"),
         "--no-tags",
         "--no-recurse-submodules",
         "--",
         url.as_str(),
         sha,
-    ])?;
+    ]);
+    if let Err(error) = fetched {
+        // Some Git versions treat a full hex branch name as an object ID
+        // and reject it before updating FETCH_HEAD. Report the local branch
+        // mismatch, but never use that branch to supply archive content.
+        if url.scheme() == "file"
+            && let Ok(refs) = crate::revs(url.as_str(), true)
+            && let Some(branch) = refs.refs.get(&format!("refs/heads/{sha}"))
+            && branch.sha != sha
+        {
+            return Err(mismatch(sha, &branch.sha));
+        }
+        return Err(error);
+    }
     let head = run(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?;
     if head.trim_ascii() != sha.as_bytes() {
+        if let Ok(actual) = std::str::from_utf8(head.trim_ascii())
+            && valid_sha(actual)
+        {
+            return Err(mismatch(sha, actual));
+        }
         return Err(Error::new(
             ErrorKind::InvalidData,
             "EGITCHECKOUT: commit mismatch",
@@ -139,7 +201,7 @@ pub fn checkout(
 ) -> Result<tempfile::TempDir> {
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir_in(std::path::absolute(parent)?)?;
-    fetch(dir.path(), &url, sha, false)?;
+    fetch(dir.path(), &url, sha, false, 1)?;
     let status = git(dir.path(), &url)?
         .args([
             "checkout",

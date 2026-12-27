@@ -1,6 +1,7 @@
 //! Terminal help for the implemented portion of npm/cli lib/commands/help.js.
 //! An installed manual tree takes precedence over the embedded usage text.
 mod manual;
+mod reference;
 mod search;
 mod usage;
 pub(super) use manual::completion;
@@ -400,7 +401,7 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
             let Some((cmd, usage, description)) = COMMANDS
                 .iter()
                 .filter(|(cmd, _, _)| {
-                    section.is_none_or(|n| n == 1)
+                    section.is_none_or(|n| n == 1 || n == 7)
                         && (*cmd == key || matcher.as_ref().is_some_and(|m| m.is_match(cmd)))
                 })
                 .min_by_key(|row| row.0)
@@ -408,6 +409,13 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 return help_search(terms);
             };
             let key = *cmd;
+            if let Some(text) = reference::render(key, section == Some(7))? {
+                println!("{text}");
+                return Ok(());
+            }
+            if section == Some(7) {
+                return help_search(terms);
+            }
             let mut command = modpkg_cli::base_cmd::Command::new(cmd, description);
             command.syntax = usage;
             println!("{description}\n\nUsage\n  {}", command.synopsis("mod"));

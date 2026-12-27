@@ -8,7 +8,7 @@ pub use revs::{revs, spawn, validate_remote};
 pub use which::{GitBinary, NoGit, which, which_in};
 mod archive;
 pub use archive::checkout as clone;
-pub use archive::{archive, archive_tree, checkout};
+pub use archive::{CommitMismatch, archive, archive_tree, checkout, first_parent};
 mod errors;
 mod local;
 pub use errors::{GitError, GitFailure};

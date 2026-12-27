@@ -290,7 +290,7 @@ impl Run {
 }
 
 impl crate::Arborist {
-    /// Fresh registry install with an explicitly initialized project extension.
+    /// Registry install with an explicitly initialized project extension.
     /// The caller owns public lock publication. Neither discovery nor lock
     /// metadata authorizes loading JavaScript. Consume the installer to keep
     /// transformed declarations local to this transaction.
@@ -312,7 +312,11 @@ impl crate::Arborist {
         {
             return Err(path_error("extension belongs to a different project"));
         }
-        let tree = self.build_ideal_tree_at(root, None, &[], |edge| {
+        // Memoization is per resolution. Do not carry manifests across
+        // installations when the caller reuses a loaded worker.
+        extension.cache.clear();
+        let hash = extension.source().map(|s| s.hash.clone());
+        let mut request = |edge: &crate::Edge| {
             let original = fetch(edge)?;
             let Some(change) = extension.apply(&original, true)? else {
                 return Ok(original);
@@ -327,7 +331,9 @@ impl crate::Arborist {
                 .or_insert_with(Vec::new)
                 .push((original, change));
             Ok(result)
-        })?;
+        };
+        let prior = self.extension_seed(&root, hash.as_deref(), &mut request)?;
+        let tree = self.build_ideal_tree_at(root, prior.as_ref(), &[], request)?;
         let mut lock = self.lockfile_for_install(&tree, None, false)?;
         if let Some(source) = extension.source() {
             let mut run = Run {
@@ -363,5 +369,95 @@ impl crate::Arborist {
             }
         }
         Ok((tree, lock))
+    }
+}
+
+impl crate::Arborist {
+    /// Lock entries contain effective declarations. Reconstruct the input
+    /// from pinned metadata before applying a trusted transform again.
+    fn extension_seed(
+        &self,
+        root: &Value,
+        hash: Option<&str>,
+        request: &mut impl FnMut(&crate::Edge) -> Result<Value, Error>,
+    ) -> Result<Option<crate::Tree>, Error> {
+        let mut lock = match crate::Shrinkwrap::load(&self.path) {
+            Ok(lock) => lock,
+            Err(error) if error.code == "ENOLOCK" => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let prior = lock
+            .packages
+            .get_mut("")
+            .and_then(Value::as_object_mut)
+            .and_then(|fields| fields.shift_remove("npmExtensionHash"));
+        if let Some(value) = &prior {
+            let valid = value.as_str().is_some_and(|s| {
+                modpkg_ssri::Integrity::parse(s).is_ok_and(|parsed| {
+                    parsed.preferred().algorithm == "sha512" && parsed.preferred().to_string() == s
+                })
+            });
+            if lock.version != 4 || !valid {
+                return Err(Error::new("EINVALIDLOCK", "Invalid npmExtensionHash"));
+            }
+        }
+        let mut transformed = Vec::new();
+        for (location, meta) in &mut lock.packages {
+            let Some(applied) = meta
+                .as_object_mut()
+                .and_then(|fields| fields.shift_remove("npmExtensionApplied"))
+            else {
+                continue;
+            };
+            if prior.is_none()
+                || location.is_empty()
+                || applied["extensionPoint"] != EXTENSION_POINT
+                || meta["link"] == true
+                || meta["inBundle"] == true
+            {
+                return Err(Error::new("EINVALIDLOCK", location));
+            }
+            transformed.push(location.clone());
+        }
+        lock.validate_install_format()?;
+        let different = prior.as_ref().and_then(Value::as_str) != hash;
+        if different && hash.is_some() {
+            // A different function can also affect previously untouched nodes.
+            return Ok(None);
+        }
+        let rules = crate::package_extensions::PackageExtensions::new(root.get("packageExtensions"))?;
+        for location in transformed {
+            let meta = lock.packages.get_mut(&location).unwrap();
+            let node = crate::Node::new(&location, meta.clone())?;
+            let name = node.package_name().to_owned();
+            let version = node.version.ok_or_else(|| Error::new("EINVALIDLOCK", &location))?;
+            let candidate = request(&crate::Edge {
+                from: String::new(),
+                to: None,
+                name: name.clone(),
+                raw_spec: version.clone(),
+                spec: version.clone(),
+                override_key: None,
+                kind: crate::EdgeType::Prod,
+            })?;
+            if candidate["name"] != name
+                || candidate["version"] != version
+                || !meta["integrity"].is_string()
+                || candidate["integrity"] != meta["integrity"]
+                || candidate["resolved"] != meta["resolved"]
+            {
+                return Err(Error::new("EINTEGRITY", location));
+            }
+            let effective = rules.candidate(candidate)?;
+            for field in FIELDS.into_iter().chain(["packageExtensionsApplied"]) {
+                let fields = meta.as_object_mut().unwrap();
+                if let Some(value) = effective.get(field) {
+                    fields.insert(field.into(), value.clone());
+                } else {
+                    fields.shift_remove(field);
+                }
+            }
+        }
+        Self::load_from_shrinkwrap(lock, Some(root.clone())).map(Some)
     }
 }

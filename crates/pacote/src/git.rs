@@ -68,6 +68,19 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
         return Ok(format!("git+{remote}#{committish}"));
     }
     let refs = revs(&remote, c.offline()).map_err(|e| e.to_string())?;
+    if spec.git_range.is_none()
+        && let Some(raw) = committish.strip_prefix("HEAD~")
+    {
+        let missing = "EGITPATHSPEC: no matching reference";
+        if !raw.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(missing.into());
+        }
+        let offset = raw.parse::<u16>().map_err(|_| missing)?;
+        let head = refs.refs.get("HEAD").ok_or(missing)?;
+        let sha = modpkg_git::first_parent(&remote, &head.sha, offset, c.offline())
+            .map_err(|e| e.to_string())?;
+        return Ok(format!("git+{remote}#{sha}"));
+    }
     let doc = if let Some(range) = &spec.git_range {
         let mut pack = json!({"versions":{},"dist-tags":{}});
         for v in refs.versions.keys() {
@@ -288,6 +301,7 @@ pub struct GitFetcher<'a> {
     resolved: Option<String>,
     preparation: Option<Preparation<'a>>,
     package: Option<(Vec<u8>, Value)>,
+    mismatch: Option<modpkg_git::CommitMismatch>,
 }
 
 impl<'a> GitFetcher<'a> {
@@ -322,6 +336,7 @@ impl<'a> GitFetcher<'a> {
             resolved,
             preparation: None,
             package: None,
+            mismatch: None,
         })
     }
     /// npm RFC 525. A caller's tarball integrity cannot identify a Git
@@ -343,6 +358,10 @@ impl<'a> GitFetcher<'a> {
         self
     }
 
+    pub fn checkout_mismatch(&self) -> Option<&modpkg_git::CommitMismatch> {
+        self.mismatch.as_ref()
+    }
+
     pub fn resolved_sha(&self) -> Option<&str> {
         self.resolved
             .as_deref()?
@@ -358,13 +377,20 @@ impl<'a> GitFetcher<'a> {
     fn load(&mut self) -> Result<&(Vec<u8>, Value), String> {
         if self.package.is_none() {
             let resolved = self.resolve()?.to_string();
+            self.mismatch = None;
             let (data, mut pkg) = fetch(
                 self.config,
                 &resolved,
                 self.subdir.as_deref(),
                 self.preparation.map_or(Packing::Raw, Packing::Prepared),
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                self.mismatch = e
+                    .get_ref()
+                    .and_then(|cause| cause.downcast_ref::<modpkg_git::CommitMismatch>())
+                    .cloned();
+                e.to_string()
+            })?;
             pkg["_id"] = format!(
                 "{}@{}",
                 pkg["name"].as_str().unwrap(),

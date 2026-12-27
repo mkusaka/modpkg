@@ -502,6 +502,13 @@ fn git_sha_shaped_branch_is_not_a_pin() {
     let error = source.manifest().unwrap_err();
     assert!(error.contains("EGITCHECKOUT"), "{error}");
     assert_eq!(source.resolved_sha(), Some(sha.as_str()));
+    let mismatch = source.checkout_mismatch().unwrap();
+    assert_eq!(mismatch.sha, sha);
+    assert_eq!(mismatch.head, actual);
+    assert_eq!(
+        mismatch.message,
+        format!("Commit mismatch: expected SHA {sha} and cloned HEAD {actual}")
+    );
     assert!(source.tarball().unwrap_err().contains("EGITCHECKOUT"));
 }
 
@@ -538,5 +545,102 @@ fn git_preparation_sees_original_ignore_files() {
     assert!(out.path().join("keep.js").is_file());
     for excluded in ["drop.js", ".gitignore", ".npmignore"] {
         assert!(!out.path().join(excluded).exists());
+    }
+}
+
+#[test]
+fn regular_first_parent_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = local(dir.path());
+    let mut commits = Vec::new();
+    for version in ["1.0.0", "1.1.0", "1.2.0", "2.0.0"] {
+        let pkg = serde_json::json!({"name":"repo","version":version});
+        commits.push(commit(dir.path(), &pkg.to_string()));
+    }
+    let expected = git(dir.path(), &["rev-parse", "HEAD~3"]);
+    assert_eq!(expected, commits[0]);
+    let cfg = Config::default();
+    let request = spec(&format!("{url}#HEAD~3"));
+    let mut source = GitFetcher::new(&cfg, &request).unwrap();
+    assert!(source.resolved_sha().is_none());
+    let out = tempfile::tempdir().unwrap();
+    let result = source.extract(out.path()).unwrap();
+    assert_eq!(result["resolved"], format!("{url}#{expected}"));
+    assert_ne!(source.resolved_sha(), Some(commits[3].as_str()));
+    assert_eq!(source.manifest().unwrap()["version"], "1.0.0");
+    let bytes = fs::read(out.path().join("package.json")).unwrap();
+    let pkg: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(pkg["version"], "1.0.0");
+
+    for selector in ["HEAD~4", "HEAD~129", "HEAD~65536", "HEAD~1~1"] {
+        let bad = spec(&format!("{url}#{selector}"));
+        let error = resolve(&cfg, &bad).unwrap_err();
+        assert!(error.starts_with("EGITPATHSPEC"), "{selector}: {error}");
+    }
+}
+
+// Local equivalent of the preparation and packing parts of test/git.js:387
+// and :607. No hosted tarball, submodule, install or script is executed.
+#[test]
+fn symbolic_and_pinned_sources_prepare_the_same_checkout() {
+    use modpkg_npm_packlist::packlist_with_global;
+    use serde_json::json;
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let url = local(root);
+    let tag = commit(root, r#"{"name":"repo","version":"1.0.0"}"#);
+    git(root, &["tag", "v1.0.0"]);
+    fs::write(root.join(".gitignore"), "unused.txt\n").unwrap();
+    fs::write(root.join("prepare.js"), "// fixture").unwrap();
+    git(root, &["add", "--", ".gitignore", "prepare.js"]);
+    let pkg = json!({
+        "name":"repo","version":"1.0.0","description":"just some random thing",
+        "scripts":{"prepare":"node prepare.js","test":"node index.js"},
+        "files":["index.js","prepare_ran_successfully"]
+    });
+    let sha = commit(root, &pkg.to_string());
+    let pin = format!("{url}#{sha}");
+    let cfg = Config::default();
+    let prepare = |dir: &Path, _: &serde_json::Value| {
+        assert_eq!(fs::read_to_string(dir.join(".gitignore"))?, "unused.txt\n");
+        fs::write(dir.join("index.js"), "// generated")?;
+        fs::write(dir.join("prepare_ran_successfully"), "")
+    };
+    let fetch = |raw: &str| {
+        GitFetcher::new(&cfg, &spec(raw))
+            .unwrap()
+            .with_preparer(&prepare, &packlist_with_global)
+    };
+    let mut head = fetch(&url);
+    let mut fixed = fetch(&pin);
+    assert_eq!(GitFetcher::TYPES, ["git"]);
+    assert!(head.resolved_sha().is_none());
+    assert_eq!(fixed.resolved_sha(), Some(sha.as_str()));
+    assert_eq!(head.resolve().unwrap(), pin);
+    let mut range = fetch(&format!("{url}#semver:1.x"));
+    assert!(range.resolved_sha().is_none());
+    assert_eq!(range.resolve().unwrap(), format!("{url}#{tag}"));
+    for source in [&mut head, &mut fixed] {
+        let out = tempfile::tempdir().unwrap();
+        let result = source.extract(out.path()).unwrap();
+        assert_eq!(result, json!({"resolved":pin}));
+        let mut files = fs::read_dir(out.path())
+            .unwrap()
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        files.sort();
+        assert_eq!(
+            files,
+            ["index.js", "package.json", "prepare_ran_successfully"]
+        );
+        let manifest = source.manifest().unwrap();
+        for (key, expected) in pkg.as_object().unwrap() {
+            assert_eq!(&manifest[key], expected);
+        }
+        assert_eq!(manifest["_id"], "repo@1.0.0");
+        assert_eq!(manifest["_resolved"], pin);
+        assert!(manifest.get("_integrity").is_none());
+        let first = std::ptr::from_ref(manifest);
+        assert_eq!(first, std::ptr::from_ref(source.manifest().unwrap()));
     }
 }

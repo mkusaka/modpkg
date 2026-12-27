@@ -58,7 +58,11 @@ impl DepsQueue {
     /// precede their transitive packages, which then share one sorted queue.
     pub(super) fn pop_with_deferred(&mut self, deferred: &mut Self) -> Option<String> {
         if let Some(member) = deferred.0.first() {
-            if self.0.first().is_none_or(|entry| entry.depth > member.depth) {
+            if self
+                .0
+                .first()
+                .is_none_or(|entry| entry.depth > member.depth)
+            {
                 return deferred.pop();
             }
         }
@@ -84,9 +88,8 @@ mod tests {
         let mut deferred = DepsQueue::default();
         deferred.push("packages/a".into());
         queue.push("packages/b".into());
-        let next = |queue: &mut DepsQueue, other: &mut DepsQueue| {
-            queue.pop_with_deferred(other).unwrap()
-        };
+        let next =
+            |queue: &mut DepsQueue, other: &mut DepsQueue| queue.pop_with_deferred(other).unwrap();
         assert_eq!(next(&mut queue, &mut deferred), "packages/b");
         queue.push("packages/b/node_modules/mkdirp".into());
         assert_eq!(next(&mut queue, &mut deferred), "packages/a");

@@ -1,0 +1,23 @@
+[
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    246,
+    "provenance round-trips through the lockfile",
+    "tests/reify_npm_extension.rs::round_trip"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    257,
+    "changing the extension file re-resolves affected packages",
+    "tests/reify_npm_extension.rs::changed_extension"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify-npm-extension.js",
+    271,
+    "removing the extension file reverts the locked graph",
+    "tests/reify_npm_extension.rs::removed_extension"
+  ]
+]

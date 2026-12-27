@@ -8,6 +8,7 @@ pub struct Command<'a> {
     pub description: &'a str,
     pub syntax: &'a str,
     pub params: &'a [&'a str],
+    pub aliases: &'a [&'a str],
     pub definitions: Option<&'a [Definition]>,
     pub subcommands: &'a [Command<'a>],
     lifecycle: bool,
@@ -20,6 +21,7 @@ impl<'a> Command<'a> {
             description,
             syntax: "",
             params: &[],
+            aliases: &[],
             definitions: None,
             subcommands: &[],
             lifecycle: false,
@@ -88,18 +90,37 @@ impl<'a> Command<'a> {
                 out.push_str(&option);
                 width += len;
             }
-            if descriptions && !defs.is_empty() {
+            if defs.is_empty() {
+                out.push('\n');
+            } else if descriptions {
                 out.push('\n');
                 for def in defs {
                     if let Some(line) = def.description.trim().lines().next() {
-                        writeln!(out, "\n  --{}\n    {line}", def.key).unwrap();
+                        let short = def
+                            .usage
+                            .split_once("|--")
+                            .map(|(flag, _)| flag)
+                            .filter(|s| s.len() == 2 && s.starts_with('-'));
+                        let flag = short.map(|s| format!("{s}|")).unwrap_or_default();
+                        writeln!(out, "\n  {flag}--{}\n    {line}", def.key).unwrap();
                     }
                 }
             }
         }
+        if let Some(aliases) = self.alias_line() {
+            write!(out, "\n\n{aliases}").unwrap();
+        }
         let name = self.name;
         write!(out, "\n\nRun \"{program} help {name}\" for more info").unwrap();
         out
+    }
+
+    pub fn alias_line(&self) -> Option<String> {
+        match self.aliases {
+            [] => None,
+            [only] => Some(format!("alias: {only}")),
+            many => Some(format!("aliases: {}", many.join(", "))),
+        }
     }
 
     /// A metadata-only command has no action. Lifecycle commands invoke run

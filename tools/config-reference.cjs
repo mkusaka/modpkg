@@ -37,6 +37,7 @@ for (const [, name, body] of source.matchAll(/new Definition\('([^']+)', \{([\s\
   const exclusive = body.match(/^    exclusive: \[([^\]]+)\]/m)?.[1].split(', ').map(scalar)
   definitions[name] = {
     type, default: value, defaultDescription, typeDescription: text('typeDescription'),
+    short: body.match(/^    short: '([^']+)',/m)?.[1], hint: text('hint'),
     description: text('description'), deprecated: text('deprecated'), exclusive,
     envExport: /^    envExport: false/m.test(body) ? false : undefined,
     flatten: /^    flatten\b/m.test(body)

@@ -42,7 +42,7 @@ fn install(
     pkg["dependencies"] = json!({"foo":"1.0.0"});
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     let file = root.join(format!(".npm-extension.{format}"));
-    if !file.exists() {
+    if !file.exists() && !ignore {
         fs::write(file, source(format)).unwrap();
     }
     let mut extension = NpmExtension::default();
@@ -143,6 +143,7 @@ fn override_transform_request() {
 #[test]
 fn ignored_extension_has_no_provenance() {
     let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join(".npm-extension.cjs"), source("cjs")).unwrap();
     let (_, lock) = install(tmp.path(), "cjs", json!({}), true, false).unwrap();
     let packages = &lock["packages"];
     assert!(packages[""].get("npmExtensionHash").is_none());
@@ -199,4 +200,67 @@ fn derive_only_transformed_provenance() {
     assert_eq!(foo.edges_out["bar"].spec, "^1.0.0");
     let qux = tree.inventory.get("node_modules/qux").unwrap();
     assert!(qux.package.get("npmExtensionApplied").is_none());
+}
+
+fn installed() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (_, lock) = install(root, "cjs", json!({}), false, false).unwrap();
+    assert_eq!(lock["packages"]["node_modules/bar"]["version"], "1.2.3");
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    tmp
+}
+
+#[test]
+fn round_trip() {
+    let tmp = installed();
+    let root = tmp.path();
+    let (tree, lock) = install(root, "cjs", json!({}), false, false).unwrap();
+    let foo = tree.inventory.get("node_modules/foo").unwrap();
+    assert!(tree.edge_valid(&foo.edges_out["bar"]));
+    let meta = json!({"extensionPoint":"transformManifest","dependencies":["bar"]});
+    assert_eq!(foo.package["npmExtensionApplied"], meta);
+    assert_eq!(lock["packages"]["node_modules/foo"]["npmExtensionApplied"], meta);
+    assert_eq!(lock, read(root, "package-lock.json"));
+}
+
+#[test]
+fn changed_extension() {
+    let tmp = installed();
+    let root = tmp.path();
+    let code = "module.exports = { transformManifest(pkg) { return pkg } }";
+    fs::write(root.join(".npm-extension.cjs"), code).unwrap();
+    let (_, lock) = install(root, "cjs", json!({}), false, false).unwrap();
+    let packages = &lock["packages"];
+    assert!(packages.get("node_modules/bar").is_none());
+    assert!(packages["node_modules/foo"].get("npmExtensionApplied").is_none());
+    assert!(!root.join("node_modules/bar").exists());
+    let hash = hash_file("cjs", code.as_bytes()).unwrap();
+    assert_eq!(packages[""]["npmExtensionHash"], hash);
+}
+
+#[test]
+fn removed_extension() {
+    let tmp = installed();
+    let root = tmp.path();
+    fs::remove_file(root.join(".npm-extension.cjs")).unwrap();
+    let (_, lock) = install(root, "cjs", json!({}), true, false).unwrap();
+    let packages = &lock["packages"];
+    assert!(packages.get("node_modules/bar").is_none());
+    assert!(packages[""].get("npmExtensionHash").is_none());
+    assert!(packages["node_modules/foo"].get("npmExtensionApplied").is_none());
+    assert!(!root.join("node_modules/bar").exists());
+}
+
+#[test]
+fn replay_checks_original_pin() {
+    let tmp = installed();
+    let root = tmp.path();
+    let mut lock = read(root, "package-lock.json");
+    lock["packages"]["node_modules/foo"]["integrity"] =
+        "sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M=".into();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let err = install(root, "cjs", json!({}), false, false).unwrap_err();
+    assert_eq!(err.code, "EINTEGRITY");
+    assert!(root.join("node_modules/bar/package.json").is_file());
 }
