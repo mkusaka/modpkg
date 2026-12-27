@@ -1,0 +1,1627 @@
+{
+  "packages": {
+    "node_modules/@npmcli/abbrev": {
+      "name": "@npmcli/abbrev",
+      "version": "2.0.0-beta.45"
+    },
+    "node_modules/a": {
+      "link": true,
+      "resolved": "a"
+    },
+    "node_modules/abbrev": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "license": "ISC",
+      "engines": {
+        "node": "^16.0.0"
+      }
+    },
+    "node_modules/b": {
+      "link": true,
+      "resolved": "b"
+    },
+    "node_modules/bar": {
+      "name": "bar",
+      "version": "2.0.0",
+      "dependencies": {
+        "moo": "3.0.0"
+      },
+      "engines": {
+        "node": ">= 14.0.0"
+      },
+      "arbitrary": {
+        "foo": [
+          false,
+          "foo",
+          "bar",
+          {
+            "funding": {
+              "type": "GH"
+            }
+          },
+          {
+            "funding": {
+              "type": "MS"
+            }
+          },
+          10000,
+          13000,
+          15000
+        ],
+        "bar": "bar",
+        "baz": [
+          "a",
+          "b",
+          "c"
+        ]
+      }
+    },
+    "node_modules/baz": {
+      "name": "baz",
+      "version": "1.0.0",
+      "license": [
+        "ISC",
+        "Something"
+      ],
+      "dependencies": {
+        "lorem": "latest"
+      },
+      "scripts": {
+        "test": "tap"
+      },
+      "engines": {
+        "node": "nope"
+      }
+    },
+    "node_modules/c": {
+      "link": true,
+      "resolved": "c"
+    },
+    "node_modules/foo/node_modules/bar": {
+      "name": "bar",
+      "version": "1.4.0",
+      "peerDependencies": {
+        "dasher": "2.1.0"
+      }
+    },
+    "node_modules/foo": {
+      "name": "foo",
+      "version": "2.2.2",
+      "arbitrary": "foo key",
+      "dependencies": {
+        "bar": "^1.0.0",
+        "dash-separated-pkg": "^1.0.0"
+      }
+    },
+    "node_modules/dash-separated-pkg": {
+      "name": "dash-separated-pkg",
+      "version": "1.0.0",
+      "description": "One of the best libraries every dev should know about."
+    },
+    "node_modules/dasher": {
+      "name": "dasher",
+      "version": "2.0.0",
+      "description": "The best library ever."
+    },
+    "node_modules/ipsum": {
+      "name": "sit",
+      "version": "1.0.0",
+      "keywords": [
+        "lorem",
+        "ipsum",
+        "dolor"
+      ],
+      "dependencies": {
+        "missing-dep": "^1.0.0"
+      }
+    },
+    "node_modules/lorem": {
+      "name": "lorem",
+      "version": "1.0.0",
+      "keywords": [
+        "lorem",
+        "ipsum",
+        "sit",
+        "amet"
+      ],
+      "devDependencies": {
+        "moo": "^3.0.0"
+      },
+      "funding": [
+        {
+          "type": "GitHub",
+          "url": "https://github.com/sponsors"
+        }
+      ]
+    },
+    "node_modules/moo": {
+      "name": "moo",
+      "version": "3.0.0"
+    },
+    "node_modules/recur": {
+      "name": "recur",
+      "version": "1.0.0",
+      "dependencies": {
+        "sive": "1.0.0"
+      }
+    },
+    "node_modules/sive": {
+      "name": "sive",
+      "version": "1.0.0",
+      "dependencies": {
+        "recur": "1.0.0"
+      }
+    },
+    "a": {
+      "name": "a",
+      "version": "1.0.0",
+      "optionalDependencies": {
+        "baz": "^1.0.0"
+      }
+    },
+    "b": {
+      "name": "b",
+      "version": "1.0.0",
+      "private": true,
+      "devDependencies": {
+        "a": "^1.0.0"
+      },
+      "dependencies": {
+        "bar": "^2.0.0"
+      }
+    },
+    "c": {
+      "name": "c",
+      "version": "1.0.0",
+      "dependencies": {
+        "b": "^1.0.0"
+      }
+    },
+    "": {
+      "name": "query-selector-all-tests",
+      "version": "1.0.0",
+      "workspaces": [
+        "a",
+        "b",
+        "c"
+      ],
+      "dependencies": {
+        "a": "^1.0.0",
+        "abbrev": "^1.1.1",
+        "bar": "^2.0.0",
+        "ipsum": "npm:sit@1.0.0"
+      },
+      "overrides": {
+        "dasher": "2.0.0"
+      },
+      "devDependencies": {
+        "foo": "^2.0.0",
+        "moo": "^3.0.0",
+        "recur": "1.0.0"
+      },
+      "bundleDependencies": [
+        "abbrev"
+      ]
+    }
+  },
+  "queries": [
+    [
+      "*",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      "* > *",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      "> #a",
+      [
+        "a@1.0.0"
+      ]
+    ],
+    [
+      ":root",
+      [
+        "query-selector-all-tests@1.0.0"
+      ]
+    ],
+    [
+      ":scope",
+      [
+        "query-selector-all-tests@1.0.0"
+      ]
+    ],
+    [
+      ":root > *",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "foo@2.2.2",
+        "ipsum@npm:sit@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0"
+      ]
+    ],
+    [
+      ":root > .workspace",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":root > *.workspace",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":root > .workspace[name=a]",
+      [
+        "a@1.0.0"
+      ]
+    ],
+    [
+      ":root > [name=bar]",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":root > .workspace[version=1.0.0]",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":root > .workspace[name=a][version=1.0.0]",
+      [
+        "a@1.0.0"
+      ]
+    ],
+    [
+      ":root > :root",
+      []
+    ],
+    [
+      "* > :root",
+      []
+    ],
+    [
+      "* :root",
+      []
+    ],
+    [
+      ":root, :root",
+      [
+        "query-selector-all-tests@1.0.0"
+      ]
+    ],
+    [
+      "#a *:root",
+      []
+    ],
+    [
+      "#a > :root",
+      []
+    ],
+    [
+      "#a ~ :root",
+      []
+    ],
+    [
+      ":empty",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "a@1.0.0",
+        "abbrev@1.1.1",
+        "b@1.0.0",
+        "c@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":root > :empty",
+      [
+        "a@1.0.0",
+        "abbrev@1.1.1",
+        "b@1.0.0",
+        "c@1.0.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":extraneous",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45"
+      ]
+    ],
+    [
+      ":invalid",
+      [
+        "lorem@1.0.0"
+      ]
+    ],
+    [
+      ":link",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":deduped",
+      [
+        "bar@2.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0"
+      ]
+    ],
+    [
+      ":missing",
+      [
+        "missing-dep@^1.0.0"
+      ]
+    ],
+    [
+      ":private",
+      [
+        "b@1.0.0"
+      ]
+    ],
+    [
+      ":overridden",
+      [
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      ":not(#foo)",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":root > .workspace:not(#b)",
+      [
+        "a@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":root > .workspace > *:not(#bar)",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      ".bundled ~ :not(.workspace)",
+      [
+        "bar@2.0.0",
+        "foo@2.2.2",
+        "ipsum@npm:sit@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0"
+      ]
+    ],
+    [
+      "*:root > *:empty:not(*[name^=a], #b, #c)",
+      [
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":not(:not(:link))",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":root > *:has(* > #bar:semver(1.4.0))",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      "*:has(* > #bar:semver(1.4.0))",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      "*:has(> #bar:semver(1.4.0))",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      ".workspace:has(> * > #lorem)",
+      [
+        "a@1.0.0"
+      ]
+    ],
+    [
+      ".workspace:has(* #lorem, ~ #b)",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":is(#a, #b) > *",
+      [
+        "a@1.0.0",
+        "bar@2.0.0",
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      ":root > *:is(.prod:not(:empty), .dev > [name=bar]) > *",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dasher@2.0.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":is(*:semver(2.0.0), :semver(=2.0.0-beta.45))",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "bar@2.0.0",
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      ":type()",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":type(tag)",
+      [
+        "lorem@1.0.0"
+      ]
+    ],
+    [
+      ":type(alias)",
+      [
+        "ipsum@npm:sit@1.0.0"
+      ]
+    ],
+    [
+      ":type(range)",
+      [
+        "a@1.0.0",
+        "abbrev@1.1.1",
+        "b@1.0.0",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":type(registry)",
+      [
+        "a@1.0.0",
+        "abbrev@1.1.1",
+        "b@1.0.0",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":type(git)",
+      []
+    ],
+    [
+      ":path(node_modules/*)",
+      [
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":path(node_modules/bar)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":path(./node_modules/bar)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":path(node_modules/foo/node_modules/bar)",
+      [
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":path(**/bar)",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":path(*)",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ":path()",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":semver()",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":semver(*)",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":semver(2.0.0)",
+      [
+        "bar@2.0.0",
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      ":semver(>=2)",
+      [
+        "bar@2.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":semver(~2.0.x)",
+      [
+        "bar@2.0.0",
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      ":semver(2 - 3)",
+      [
+        "bar@2.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":semver(=1.4.0)",
+      [
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":semver(1.4.0 || 2.2.2)",
+      [
+        "foo@2.2.2",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":semver(^16.0.0, :attr(engines, [node]))",
+      [
+        "abbrev@1.1.1",
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":semver(18.0.0, :attr(engines, [node]))",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":semver(^16.0.0, :attr(engines, [node^=\">=\"]))",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":semver(3.0.0, [version], eq)",
+      [
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":semver(^3.0.0, [version], eq)",
+      []
+    ],
+    [
+      ":semver(1.0.0, [version], neq)",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":semver(^1.0.0, [version], neq)",
+      []
+    ],
+    [
+      ":semver(2.0.0, [version], gt)",
+      [
+        "foo@2.2.2",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":semver(^2.0.0, [version], gt)",
+      []
+    ],
+    [
+      ":semver(2.0.0, [version], gte)",
+      [
+        "bar@2.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":semver(^2.0.0, [version], gte)",
+      []
+    ],
+    [
+      ":semver(1.1.1, [version], lt)",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":semver(^1.1.1, [version], lt)",
+      []
+    ],
+    [
+      ":semver(1.1.1, [version], lte)",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "abbrev@1.1.1",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":semver(^1.1.1, [version], lte)",
+      []
+    ],
+    [
+      ":semver(^14.0.0, :attr(engines, [node]), intersects)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":semver(>=14, :attr(engines, [node]), subset)",
+      [
+        "abbrev@1.1.1",
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":semver(^2.0.0, [version], gtr)",
+      [
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":semver(^2.0.0, :attr(engines, [node]), gtr)",
+      []
+    ],
+    [
+      ":semver(20.0.0, :attr(engines, [node]), gtr)",
+      [
+        "abbrev@1.1.1"
+      ]
+    ],
+    [
+      ":semver(1.0.1, [version], gtr)",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":semver(^1.1.1, [version], ltr)",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":semver(^1.1.1, :attr(engines, [node]), ltr)",
+      []
+    ],
+    [
+      ":semver(0.0.1, :attr(engines, [node]), ltr)",
+      [
+        "abbrev@1.1.1",
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":semver(1.1.1, [version], ltr)",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "bar@2.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":outdated",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":outdated(any)",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":outdated(major)",
+      [
+        "dash-separated-pkg@1.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":outdated(minor)",
+      [
+        "abbrev@1.1.1"
+      ]
+    ],
+    [
+      ":outdated(patch)",
+      [
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      ":outdated(in-range)",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      ":outdated(out-of-range)",
+      [
+        "dash-separated-pkg@1.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      ":outdated(nonsense)",
+      []
+    ],
+    [
+      ":outdated",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0"
+      ],
+      "yesterday"
+    ],
+    [
+      ":outdated(any)",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0"
+      ],
+      "yesterday"
+    ],
+    [
+      ":outdated(major)",
+      [
+        "dash-separated-pkg@1.0.0"
+      ],
+      "yesterday"
+    ],
+    [
+      ":outdated(minor)",
+      [
+        "abbrev@1.1.1"
+      ],
+      "yesterday"
+    ],
+    [
+      ":outdated(patch)",
+      [
+        "baz@1.0.0"
+      ],
+      "yesterday"
+    ],
+    [
+      ":outdated(in-range)",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0"
+      ],
+      "yesterday"
+    ],
+    [
+      ":outdated(out-of-range)",
+      [
+        "dash-separated-pkg@1.0.0"
+      ],
+      "yesterday"
+    ],
+    [
+      ":outdated(nonsense)",
+      [],
+      "yesterday"
+    ],
+    [
+      ":vuln",
+      [
+        "foo@2.2.2",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":vuln([severity=high])",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      ":vuln:not(:vuln([cwe=123]))",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      ":vuln([cwe])",
+      [
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":vuln([cwe=123])",
+      [
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ":vuln([severity=critical])",
+      []
+    ],
+    [
+      "#nomatch:vuln",
+      []
+    ],
+    [
+      ":attr([name=dasher])",
+      [
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      ":attr(dependencies, [bar=\"^1.0.0\"])",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      ":attr(dependencies, :attr([bar=\"^1.0.0\"]))",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      ":attr([keywords=lorem])",
+      [
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0"
+      ]
+    ],
+    [
+      ":attr(arbitrary, [foo$=oo])",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":attr(arbitrary, [foo*=oo])",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":attr(arbitrary, [foo|=oo])",
+      []
+    ],
+    [
+      ":attr(funding, :attr([type=GitHub]))",
+      [
+        "lorem@1.0.0"
+      ]
+    ],
+    [
+      ":attr(arbitrary, foo, :attr(funding, [type=GH]))",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":attr(arbitrary, foo, :attr(funding, [type=gh i]))",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":attr(arbitrary, :attr([foo=10000]))",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "[scripts]",
+      [
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      "[name]",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      "[name=a]",
+      [
+        "a@1.0.0"
+      ]
+    ],
+    [
+      "[name=@npmcli/abbrev]",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45"
+      ]
+    ],
+    [
+      "[name=a], [name=b]",
+      [
+        "a@1.0.0",
+        "b@1.0.0"
+      ]
+    ],
+    [
+      "[name=a], *[name=b]",
+      [
+        "a@1.0.0",
+        "b@1.0.0"
+      ]
+    ],
+    [
+      "[name^=a]",
+      [
+        "a@1.0.0",
+        "abbrev@1.1.1"
+      ]
+    ],
+    [
+      "[name|=dash]",
+      [
+        "dash-separated-pkg@1.0.0"
+      ]
+    ],
+    [
+      "[name$=oo]",
+      [
+        "foo@2.2.2",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      "[description]",
+      [
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      "[description~=ever]",
+      [
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      "[description~=best]",
+      [
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      "[name*=a]",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "[arbitrary^=foo]",
+      [
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      "[license=ISC]",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      "[license=isc i]",
+      [
+        "abbrev@1.1.1",
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      ".prod",
+      [
+        "query-selector-all-tests@1.0.0",
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "ipsum@npm:sit@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ".workspace",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0"
+      ]
+    ],
+    [
+      ".workspace > *",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "bar@2.0.0",
+        "baz@1.0.0"
+      ]
+    ],
+    [
+      ".workspace .workspace",
+      [
+        "a@1.0.0",
+        "b@1.0.0"
+      ]
+    ],
+    [
+      ".workspace .workspace .workspace",
+      [
+        "a@1.0.0"
+      ]
+    ],
+    [
+      ".workspace ~ *",
+      [
+        "abbrev@1.1.1",
+        "bar@2.0.0",
+        "foo@2.2.2",
+        "ipsum@npm:sit@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0"
+      ]
+    ],
+    [
+      ".dev",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "a@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "foo@2.2.2",
+        "bar@1.4.0",
+        "moo@3.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ".dev *",
+      [
+        "baz@1.0.0",
+        "dash-separated-pkg@1.0.0",
+        "dasher@2.0.0",
+        "bar@1.4.0",
+        "lorem@1.0.0",
+        "recur@1.0.0",
+        "sive@1.0.0"
+      ]
+    ],
+    [
+      ".peer",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      ".optional",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45",
+        "baz@1.0.0",
+        "lorem@1.0.0"
+      ]
+    ],
+    [
+      ".bundled",
+      [
+        "abbrev@1.1.1"
+      ]
+    ],
+    [
+      ".bundled ~ *",
+      [
+        "a@1.0.0",
+        "b@1.0.0",
+        "c@1.0.0",
+        "bar@2.0.0",
+        "foo@2.2.2",
+        "ipsum@npm:sit@1.0.0",
+        "moo@3.0.0",
+        "recur@1.0.0"
+      ]
+    ],
+    [
+      "#bar",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "#bar:semver(2.0.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#@npmcli/abbrev:semver(2.0.0-beta.45)",
+      [
+        "@npmcli/abbrev@2.0.0-beta.45"
+      ]
+    ],
+    [
+      "#bar:semver(2.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(2)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(^2.0.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(~2.0.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(=2.0.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(>=2.0.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(<3.0.0)",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "#bar:semver(2 - 3)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(2.0.0 - 3.0.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(*)",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "#bar:semver(^2.0.0-beta.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(>1.5.0 <3.0.0)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(2.x)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(2.x.x)",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(1||2)",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "#bar:semver(1 || 2)",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "#bar:semver(1 || 2.0.0)",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "#bar:semver(1.4.0 || 2)",
+      [
+        "bar@2.0.0",
+        "bar@1.4.0"
+      ]
+    ],
+    [
+      "#ipsum",
+      [
+        "ipsum@npm:sit@1.0.0"
+      ]
+    ],
+    [
+      "#bar > *",
+      [
+        "dasher@2.0.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":root > #bar",
+      [
+        "bar@2.0.0"
+      ]
+    ],
+    [
+      ":root > #bar > *",
+      [
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":root #bar > *",
+      [
+        "dasher@2.0.0",
+        "moo@3.0.0"
+      ]
+    ],
+    [
+      ":root #bar:semver(1) > *",
+      [
+        "dasher@2.0.0"
+      ]
+    ],
+    [
+      ":root #bar:semver(1) ~ *",
+      [
+        "dash-separated-pkg@1.0.0"
+      ]
+    ],
+    [
+      "#bar:semver(2), #foo",
+      [
+        "bar@2.0.0",
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      "#a, #bar:semver(2), #foo:semver(2.2.2)",
+      [
+        "a@1.0.0",
+        "bar@2.0.0",
+        "foo@2.2.2"
+      ]
+    ],
+    [
+      "#b *",
+      [
+        "a@1.0.0",
+        "bar@2.0.0",
+        "baz@1.0.0",
+        "lorem@1.0.0",
+        "moo@3.0.0"
+      ]
+    ]
+  ]
+}

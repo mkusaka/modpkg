@@ -472,3 +472,45 @@ fn patch_policy_reviews_without_building() {
         }
     }
 }
+
+#[test]
+fn previous_patch_bytes() {
+    let d = registry_fixture(true);
+    let root = d.path();
+    install(root);
+    add(root, "foo", "edit", "1.0.0");
+    fs::write(root.join("edit/index.js"), "patched\n").unwrap();
+    fs::create_dir_all(root.join("patches")).unwrap();
+    fs::write(root.join(PATCH), "previous patch bytes\n").unwrap();
+    let files = || {
+        [
+            "package.json",
+            "package-lock.json",
+            PATCH,
+            "node_modules/foo/index.js",
+            "edit/index.js",
+        ]
+        .map(|path| fs::read(root.join(path)).unwrap())
+    };
+    let args = ["patch", "commit", "edit", "--strict-allow-scripts"];
+    // An unrelated existing file is never an authorized replacement.
+    let before = files();
+    let out = run(root, &args, false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EEXIST"),
+        "{out:?}"
+    );
+    assert_eq!(files(), before);
+
+    // With the exact selector registered, the patch is replaced before
+    // strict review. A late failure must restore even non-diff bytes.
+    register(root, json!({"foo@1.0.0":PATCH}));
+    let before = files();
+    let out = run(root, &args, false);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("ESTRICTALLOWSCRIPTS"),
+        "{out:?}"
+    );
+    assert_eq!(files(), before);
+    assert!(root.join("edit").is_dir());
+}

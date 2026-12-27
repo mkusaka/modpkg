@@ -87,3 +87,32 @@ fn workspace_named_ref_is_refetched_even_when_version_does_not_change() {
     .unwrap();
     assert_eq!(fetched, 1);
 }
+
+#[test]
+fn unsupported_dependency_type() {
+    let kid = Node::new("node_modules/kid", json!({"name":"kid"})).unwrap();
+    let request = json!({"type":"not a type"});
+    let mut errors = Vec::new();
+    assert!(!kid.dep_valid_request(&request, None, &mut errors));
+    assert_eq!(
+        errors,
+        [json!({
+            "message":"Unsupported dependency type",
+            "dependency":"kid",
+            "requested":request
+        })]
+    );
+}
+
+#[test]
+fn serialized_requests_use_the_parsed_source() {
+    let kid = Node::new("node_modules/kid", json!({"version":"1.2.3"})).unwrap();
+    let mut errors = Vec::new();
+    let valid = json!({"type":"range","rawSpec":"^1","fetchSpec":"^2"});
+    assert!(kid.dep_valid_request(&valid, None, &mut errors));
+    assert!(!kid.dep_valid_request(&json!("2"), None, &mut errors));
+    assert!(errors.is_empty());
+    let inconsistent = json!({"type":"git","rawSpec":"^1"});
+    assert!(!kid.dep_valid_request(&inconsistent, Some("*"), &mut errors));
+    assert_eq!(errors[0]["message"], "Inconsistent dependency type");
+}

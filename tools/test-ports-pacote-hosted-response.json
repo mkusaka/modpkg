@@ -1,0 +1,6 @@
+[
+  ["pacote", "test/git.js", 646, "fetch a private repo where the tgz is a 404", "tests/git.rs::recover_unavailable_hosted_archives"],
+  ["pacote", "test/git.js", 653, "fetch a private repo where the tgz is a 404 and http error has minified class name", "tests/git.rs::recover_unavailable_hosted_archives"],
+  ["pacote", "test/git.js", 669, "fetch a private repo where the tgz is not a tarball", "tests/git.rs::recover_unavailable_hosted_archives"],
+  ["pacote", "test/git.js", 679, "non-retriable tarball error is thrown, not retried", "tests/git.rs::reject_non_retriable_hosted_archive_errors"]
+]

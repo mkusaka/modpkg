@@ -423,7 +423,7 @@ impl Tree {
         peer: &Edge,
         provider: &Node,
     ) -> bool {
-        use crate::EdgeType::{Dev, Peer, Prod};
+        use crate::EdgeType::{Dev, Optional, Peer, PeerOptional, Prod};
         let root = &self.inventory.nodes[""];
         let direct = |node: &Node| {
             node.target.is_none()
@@ -434,13 +434,16 @@ impl Tree {
                         .is_some_and(|u| u.starts_with("https://") || u.starts_with("http://"))
                 })
                 && root.edges_out.get(&node.name).is_some_and(|request| {
-                    matches!(request.kind, Prod | Dev | Peer)
+                    // A present peerOptional can conflict with a direct
+                    // optional dependency even though absence is allowed.
+                    (matches!(request.kind, Prod | Dev | Peer)
+                        || peer.kind == PeerOptional && request.kind == Optional)
                         && request.override_key.is_none()
                         && Range::parse(&request.spec).is_ok()
                         && node.dep_valid(&request.spec)
                 })
         };
-        peer.kind == Peer
+        peer.peer()
             && peer.override_key.is_none()
             && peer.name == provider.name
             && peer.from == consumer.location
@@ -450,14 +453,87 @@ impl Tree {
                 == Ok(false)
     }
 
+    // A forced direct conflict can close a peer cycle. For example, when
+    // A1 and B2 are explicit, A1 requires B1 but B2 -> C2 -> D2 requires
+    // A2. Follow only valid, required peers back to the other direct pin.
+    // The start can be the current consumer or the source of a pending peer.
+    pub(crate) fn closes_project_peer_cycle(
+        &self,
+        start: &str,
+        peer: &Edge,
+        provider: &Node,
+    ) -> bool {
+        use crate::EdgeType::{Dev, Peer, Prod};
+        let root = &self.inventory.nodes[""];
+        let Some(request) = root.edges_out.get(&provider.name) else {
+            return false;
+        };
+        if peer.kind != Peer
+            || peer.override_key.is_some()
+            || peer.name != provider.name
+            || !matches!(request.kind, Prod | Dev)
+            || request.override_key.is_some()
+            || request.to.as_deref() != Some(&provider.location)
+            || !root.package["overrides"].is_null()
+            || provider.dep_valid(&peer.spec)
+            || modpkg_node_semver::intersects(&request.spec, &peer.spec) != Ok(false)
+        {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        let mut queue = vec![start];
+        while let Some(location) = queue.pop() {
+            if !seen.insert(location) || location.is_empty() {
+                continue;
+            }
+            let node = &self.inventory.nodes[location];
+            if node.target.is_some()
+                || node.name != node.package_name()
+                || node.location != crate::can_place_dep::child_location("", &node.name)
+                || node.package["inBundle"] == true
+                || node.package.get("resolved").is_some_and(|url| {
+                    !url.as_str()
+                        .is_some_and(|u| u.starts_with("https://") || u.starts_with("http://"))
+                })
+            {
+                continue;
+            }
+            if let Some(open) = provider.edges_out.get(&node.name) {
+                if open.kind == Peer
+                    && open.to.as_deref() == Some(location)
+                    && !self.edge_valid(open)
+                    && self.project_peer_conflict(provider, open, node)
+                {
+                    return true;
+                }
+            }
+            // Do not walk through a second independent project declaration.
+            if root.edges_out.contains_key(&node.name) {
+                continue;
+            }
+            for (source, key) in &node.edges_in {
+                let edge = &self.inventory.nodes[source].edges_out[key];
+                if edge.kind == Peer
+                    && edge.override_key.is_none()
+                    && Range::parse(&edge.spec).is_ok()
+                    && self.edge_valid(edge)
+                {
+                    queue.push(source.as_str());
+                }
+            }
+        }
+        false
+    }
+
     pub(super) fn project_peer_override(&self, edge: &Edge) -> bool {
-        edge.kind == crate::EdgeType::Peer
+        edge.peer()
             && edge
                 .to
                 .as_deref()
                 .and_then(|to| self.inventory.get(to))
                 .is_some_and(|provider| {
                     self.project_peer_conflict(&self.inventory.nodes[&edge.from], edge, provider)
+                        || self.closes_project_peer_cycle(&edge.from, edge, provider)
                 })
     }
 

@@ -34,6 +34,11 @@ jobs:
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: nextest@0.9.154
+      - name: Validate measurement tools
+        if: runner.os == 'Linux'
+        run: |
+          node --test tools/test-http3-bench.cjs
+          python3 tools/test-bench-syscalls.py
       - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace

@@ -181,7 +181,10 @@ def dynamic_mappings(inventory):
             validate_target(group["crate"], case["rust"])
             for target in case.get("also", []):
                 validate_target(group["crate"], target)
-        groups[key] = cases
+        expected = group.get("expectedCases")
+        if expected is not None and (type(expected) is not int or expected < len(cases)):
+            raise ValueError(f"Invalid dynamic case count: {key}")
+        groups[key] = (cases, expected)
     return groups
 
 
@@ -236,7 +239,9 @@ for file in files:
             status = "suites"
         elif record["dynamic"]:
             status = "dynamic"
-            cases = dynamic.pop((*key, file["revision"]), None)
+            cases, expected = dynamic.pop((*key, file["revision"]), (None, None))
+            if expected is not None:
+                record["remaining"] = expected - len(cases)
             if cases:
                 record["cases"] = cases
                 reviewed_groups += 1
@@ -260,7 +265,9 @@ if args.pending:
         if "top_level" in file:
             continue
         for record in file["records"] or [dict(status="no_sites")]:
-            if record["status"] not in ("unmapped", "dynamic", "no_sites") or "cases" in record:
+            if record["status"] not in ("unmapped", "dynamic", "no_sites"):
+                continue
+            if "cases" in record and not record.get("remaining"):
                 continue
             print(json.dumps([file["crate"], file["file"], record.get("line"),
                               record.get("name"), record["status"]]))

@@ -7375,5 +7375,984 @@
         "rust": "tests/rebuild_global_owner.rs::owner_exemption_is_exact"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "line": 1989,
+    "expression": "c",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "multi",
+        "rust": "tests/ideal_peer_dynamic.rs::cases_requiring_nested_peer_sets"
+      },
+      {
+        "name": "simple",
+        "rust": "tests/ideal_peer_dynamic.rs::cases_requiring_nested_peer_sets"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "line": 2774,
+    "expression": "`case ${c}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "case a",
+        "rust": "tests/ideal_peer_dynamic.rs::ignored_optional_peers_do_not_conflict"
+      },
+      {
+        "name": "case b",
+        "rust": "tests/ideal_peer_dynamic.rs::ignored_optional_peers_do_not_conflict"
+      },
+      {
+        "name": "case c",
+        "rust": "tests/ideal_peer_dynamic.rs::ignored_optional_peers_do_not_conflict"
+      },
+      {
+        "name": "case d",
+        "rust": "tests/ideal_peer_dynamic.rs::ignored_optional_peers_do_not_conflict"
+      },
+      {
+        "name": "case e",
+        "rust": "tests/ideal_peer_dynamic.rs::ignored_optional_peers_do_not_conflict"
+      },
+      {
+        "name": "case f",
+        "rust": "tests/ideal_peer_dynamic.rs::ignored_optional_peers_do_not_conflict"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "line": 2803,
+    "expression": "type",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "peerDependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_same_type"
+      },
+      {
+        "name": "optionalDependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_same_type"
+      },
+      {
+        "name": "devDependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_same_type"
+      },
+      {
+        "name": "dependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_same_type"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "line": 2831,
+    "expression": "type",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "optionalDependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_peer_consumer"
+      },
+      {
+        "name": "devDependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_peer_consumer"
+      },
+      {
+        "name": "dependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_peer_consumer"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "line": 2858,
+    "expression": "type",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "optionalDependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_peer_provider"
+      },
+      {
+        "name": "devDependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_peer_provider"
+      },
+      {
+        "name": "dependencies",
+        "rust": "tests/ideal_peer_dynamic.rs::force_peer_provider"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/strict-allow-scripts-preflight.js",
+    "line": 107,
+    "expression": "installStrategy",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "hoisted",
+        "rust": "tests/strict_orphan.rs::hoisted"
+      },
+      {
+        "name": "linked",
+        "rust": "tests/strict_orphan.rs::linked"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/query-selector-all.js",
+    "line": 396,
+    "expression": "title",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "*",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "* > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "> #a",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":scope",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > .workspace",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > *.workspace",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > .workspace[name=a]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > [name=bar]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > .workspace[version=1.0.0]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > .workspace[name=a][version=1.0.0]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > :root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "* > :root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "* :root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root, :root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#a *:root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#a > :root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#a ~ :root",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":empty",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > :empty",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":extraneous",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":invalid",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":link",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":deduped",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":missing",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":private",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":overridden",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":not(#foo)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > .workspace:not(#b)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > .workspace > *:not(#bar)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".bundled ~ :not(.workspace)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "*:root > *:empty:not(*[name^=a], #b, #c)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":not(:not(:link))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > *:has(* > #bar:semver(1.4.0))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "*:has(* > #bar:semver(1.4.0))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "*:has(> #bar:semver(1.4.0))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".workspace:has(> * > #lorem)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".workspace:has(* #lorem, ~ #b)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":is(#a, #b) > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > *:is(.prod:not(:empty), .dev > [name=bar]) > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":is(*:semver(2.0.0), :semver(=2.0.0-beta.45))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":type()",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":type(tag)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":type(alias)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":type(range)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":type(registry)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":type(git)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":path(node_modules/*)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":path(node_modules/bar)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":path(./node_modules/bar)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":path(node_modules/foo/node_modules/bar)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":path(**/bar)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":path(*)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":path()",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver()",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(*)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(2.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(>=2)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(~2.0.x)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(2 - 3)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(=1.4.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(1.4.0 || 2.2.2)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^16.0.0, :attr(engines, [node]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(18.0.0, :attr(engines, [node]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^16.0.0, :attr(engines, [node^=\">=\"]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(3.0.0, [version], eq)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^3.0.0, [version], eq)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(1.0.0, [version], neq)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^1.0.0, [version], neq)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(2.0.0, [version], gt)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^2.0.0, [version], gt)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(2.0.0, [version], gte)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^2.0.0, [version], gte)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(1.1.1, [version], lt)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^1.1.1, [version], lt)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(1.1.1, [version], lte)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^1.1.1, [version], lte)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^14.0.0, :attr(engines, [node]), intersects)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(>=14, :attr(engines, [node]), subset)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^2.0.0, [version], gtr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^2.0.0, :attr(engines, [node]), gtr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(20.0.0, :attr(engines, [node]), gtr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(1.0.1, [version], gtr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^1.1.1, [version], ltr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(^1.1.1, :attr(engines, [node]), ltr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(0.0.1, :attr(engines, [node]), ltr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":semver(1.1.1, [version], ltr)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":outdated",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(any)",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(major)",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(minor)",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(patch)",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(in-range)",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(out-of-range)",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(nonsense)",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(any) before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(major) before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(minor) before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(patch) before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(in-range) before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(out-of-range) before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":outdated(nonsense) before yesterday",
+        "rust": "cli:src/commands/query/outdated.rs::outdated_matrix"
+      },
+      {
+        "name": ":vuln",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":vuln([severity=high])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":vuln:not(:vuln([cwe=123]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":vuln([cwe])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":vuln([cwe=123])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":vuln([severity=critical])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#nomatch:vuln",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr([name=dasher])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(dependencies, [bar=\"^1.0.0\"])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(dependencies, :attr([bar=\"^1.0.0\"]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr([keywords=lorem])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(arbitrary, [foo$=oo])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(arbitrary, [foo*=oo])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(arbitrary, [foo|=oo])",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(funding, :attr([type=GitHub]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(arbitrary, foo, :attr(funding, [type=GH]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(arbitrary, foo, :attr(funding, [type=gh i]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":attr(arbitrary, :attr([foo=10000]))",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[scripts]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name=a]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name=@npmcli/abbrev]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name=a], [name=b]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name=a], *[name=b]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name^=a]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name|=dash]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name$=oo]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[description]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[description~=ever]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[description~=best]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[name*=a]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[arbitrary^=foo]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[license=ISC]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "[license=isc i]",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".prod",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".workspace",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".workspace > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".workspace .workspace",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".workspace .workspace .workspace",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".workspace ~ *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".dev",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".dev *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".peer",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".optional",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".bundled",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ".bundled ~ *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#@npmcli/abbrev:semver(2.0.0-beta.45)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(^2.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(~2.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(=2.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(>=2.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(<3.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2 - 3)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2.0.0 - 3.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(*)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(^2.0.0-beta.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(>1.5.0 <3.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2.x)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2.x.x)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(1||2)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(1 || 2)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(1 || 2.0.0)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(1.4.0 || 2)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#ipsum",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > #bar",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root > #bar > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root #bar > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root #bar:semver(1) > *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":root #bar:semver(1) ~ *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#bar:semver(2), #foo",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#a, #bar:semver(2), #foo:semver(2.2.2)",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": "#b *",
+        "rust": "tests/query_matrix.rs::local_query_matrix"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 1779,
+    "expression": "`complete=${complete}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "complete=true",
+        "rust": "tests/reify_legacy_bins.rs::legacy_bins"
+      },
+      {
+        "name": "complete=false",
+        "rust": "tests/reify_legacy_bins.rs::legacy_bins"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "line": 606,
+    "expression": "title",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "scoped registry URL is not rewritten again by pacote",
+        "rust": "cli:tests/ci.rs::scoped_bundle_host"
+      },
+      {
+        "name": "scoped alias is allowed from its target registry",
+        "rust": "cli:tests/ci.rs::scoped_alias_bundle_allowed"
+      },
+      {
+        "name": "scoped alias cannot exempt a default-registry URL",
+        "rust": "cli:tests/ci.rs::scoped_alias_bundle_denied"
+      },
+      {
+        "name": "local file source is not rewritten",
+        "rust": "cli:tests/ci.rs::local_bundle_not_rewritten"
+      },
+      {
+        "name": "Git repository source is not rewritten",
+        "rust": "cli:tests/ci.rs::git_bundle_not_rewritten"
+      },
+      {
+        "name": "full-URL replacement leaves another port unchanged",
+        "rust": "cli:tests/ci.rs::bundle_registry_replacement_matches_port"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "line": 1914,
+    "expression": "name",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "this is fine",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, newer",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, older",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, full peer set, newer",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, full peer set, older",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "collision forcing duplication, order 1",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "collision forcing duplication, order 2",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "collision forcing duplication via add, order 1",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "collision forcing duplication via add, order 2",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "collision forcing metadep duplication, order 1",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "collision forcing metadep duplication, order 2",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "direct collision forcing metadep duplication, order 1",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      },
+      {
+        "name": "direct collision forcing metadep duplication, order 2",
+        "rust": "tests/ideal_peer_chains.rs::overlapping_peer_chains"
+      }
+    ],
+    "expectedCases": 25
   }
 ]

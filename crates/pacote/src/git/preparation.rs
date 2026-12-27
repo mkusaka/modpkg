@@ -33,10 +33,28 @@ pub fn preparation_context(config: &Config) -> Option<PreparationContext> {
     })
 }
 
-struct Active;
+impl PreparationContext {
+    /// Propagate a snapshot into a worker preparing a nested Git dependency.
+    /// Preserve any active ancestor on the worker, and restore its prior
+    /// scope even if preparation fails or unwinds.
+    pub fn scope<T>(&self, task: impl FnOnce() -> T) -> T {
+        let _restore = ACTIVE.with_borrow_mut(|stack| {
+            let previous = stack.len();
+            for pin in &self.no_prepare {
+                if !stack.contains(pin) {
+                    stack.push(pin.clone());
+                }
+            }
+            Active(previous)
+        });
+        task()
+    }
+}
+
+struct Active(usize);
 impl Drop for Active {
     fn drop(&mut self) {
-        let _ = ACTIVE.with_borrow_mut(Vec::pop);
+        ACTIVE.with_borrow_mut(|stack| stack.truncate(self.0));
     }
 }
 
@@ -44,8 +62,11 @@ pub(super) fn run(pin: &str, callback: impl FnOnce() -> io::Result<()>) -> io::R
     if ACTIVE.with_borrow(|stack| stack.iter().any(|item| item == pin)) {
         return Ok(());
     }
-    ACTIVE.with_borrow_mut(|stack| stack.push(pin.to_owned()));
-    let _active = Active;
+    let _active = ACTIVE.with_borrow_mut(|stack| {
+        let previous = stack.len();
+        stack.push(pin.to_owned());
+        Active(previous)
+    });
     callback()
 }
 

@@ -1,0 +1,1071 @@
+{
+  "registry": {
+    "@isaacs/testing-peer-dep-conflict-chain-a": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-a",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-b": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-a/-/testing-peer-dep-conflict-chain-a-1.0.0.tgz",
+        "integrity": "sha512-yUUG0Sem+AzNZ0uPXmEZN/GHHMmAg3kbM/zrijnd+tAAKVV5PhWXVUuLKJ3Q6wSAxz3WuYG08OaJl3lpV4UFOA=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-a",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-b": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-a/-/testing-peer-dep-conflict-chain-a-2.0.0.tgz",
+        "integrity": "sha512-B1L3NDBf8/nZSDM+E0AmotxaSGi5e/EUPRpoGLS0nAqulv3itMULe7s4VREyuS195j4JlhJEaz9C8idB9mA8Bw=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-a",
+        "version": "3.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-b": "3"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-a/-/testing-peer-dep-conflict-chain-a-3.0.0.tgz",
+        "integrity": "sha512-n9ICK3COzUPtDP+Qo8iEPSGxffOA3S58/oaSViZPOJR+if2VGaGF6CYzfcK9CuNdEwJAqtS6RMYrTZlFpXyk/Q=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-b": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-b",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-c": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-b/-/testing-peer-dep-conflict-chain-b-1.0.0.tgz",
+        "integrity": "sha512-tbsZ8No4L7h5YiIqDwGlJ14dg44oG4ZstF/wx7eZKUlnZax392thEeac5MNGFsv1T0Uqtiby9+SdpIRpejrHSw=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-b",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-c": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-b/-/testing-peer-dep-conflict-chain-b-2.0.0.tgz",
+        "integrity": "sha512-6Lh4Gj5Nl5i+IhYxCjBmD5acTRkSni5m/wjXZCVaj0xJUVaNO+MprVlktUc0w1WN8E6CM4yhrkVdFTMDxBIZ0Q=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-b",
+        "version": "3.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-c": "3"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-b/-/testing-peer-dep-conflict-chain-b-3.0.0.tgz",
+        "integrity": "sha512-Aip2zXyqNDevJeC6Xktj8ycy39Gq9qCnGJrv7z6rct03Rwyt1qeDS9m9y3UYKWdeEIju63P2vQQ+nmh6ZzpGGQ=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-c": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-c",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-d": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-c/-/testing-peer-dep-conflict-chain-c-1.0.0.tgz",
+        "integrity": "sha512-173OUwUJK8QN4CGTF+oPHwoOHbUzgxjC3tzg2kBVLE/eak02ZXJrW9l4LmW03vqcToADVhsVMcFLIaAb6yd1mQ=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-c",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-d": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-c/-/testing-peer-dep-conflict-chain-c-2.0.0.tgz",
+        "integrity": "sha512-iRawfr15PBTW8PHYySyCF/DvgNuEy8hCZQfWkLrdfiQvJfbMWsbSLAdX2HBT2hh0pefc0v+vBKpuhPi/jy6pvQ=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-c",
+        "version": "3.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-d": "3"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-c/-/testing-peer-dep-conflict-chain-c-3.0.0.tgz",
+        "integrity": "sha512-79gG69UhEDjuhB4PAgPCwh0iU2qrxIPOO+ZTmJuGZwI9guWkbVFHoS9aLAnXd74EaYSVs8Wp++DmMxglRa63Ag=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-d": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-d",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-e": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-d/-/testing-peer-dep-conflict-chain-d-1.0.0.tgz",
+        "integrity": "sha512-zOtmaure/xJHmz7yGU7T33hjV6MZpo8Y6v1GuxDBx0PbqGoCxxCMacNtTUsEL5Sj8T19r5UShGZQmirNqPuhww=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-d",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-e": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-d/-/testing-peer-dep-conflict-chain-d-2.0.0.tgz",
+        "integrity": "sha512-zDS6IzO10KmLdtrG1m8M5wZ8wzmHPWaUBc4QaqptvI/nhLrgcH8OZB0hoMmK8tQg4MalbOyam4EdKOg7u9kGGg=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-d",
+        "version": "3.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "3"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-d/-/testing-peer-dep-conflict-chain-d-3.0.0.tgz",
+        "integrity": "sha512-K0/J7B5vBYXLaFZOEEmfFH195R/rnMKFeIqe2cx0dXAnKkvzCeP7BkqUMvP10N68RyuE1QlPTsEg9pamX7a+ow=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-e": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-e",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-e/-/testing-peer-dep-conflict-chain-e-1.0.0.tgz",
+        "integrity": "sha512-EDuAVgd6DBGe2tKQKdQt7Z6RoptSWQem4W++F+bqC31E0JuRVJHu44sENtIviUGsi0jVJS5xD75cL6kvvbaw/Q=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-e",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-e/-/testing-peer-dep-conflict-chain-e-2.0.0.tgz",
+        "integrity": "sha512-HEcKq/WWndty//qXYNL9TxDve0FAJqSPAAFU7t6Hm5AtluOGmIPiGUf7Ei9HGe60iBrrfmnzSxfFRG7j0SbW9Q=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-x": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-x",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-c": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-x/-/testing-peer-dep-conflict-chain-x-1.0.0.tgz",
+        "integrity": "sha512-t9wWye6fQ3uojwNg4iPd3mCNna5fkxtDopBnc6By5xOdCmvj7F2YpH0Ry4DDYaHO6iMJr2BhLU/LD8D9GHjfjw=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-x",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-c": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-x/-/testing-peer-dep-conflict-chain-x-2.0.0.tgz",
+        "integrity": "sha512-i1Sl7d2xx9o/R4rnqHw5o5bIOarUNXqd8FVHX7rjAqn0yIjb87NlQf+4+Ww0/2BNV6ehL94FPNp3T0Mgw4Jnkw=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-x",
+        "version": "3.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-c": "1",
+          "@isaacs/testing-peer-dep-conflict-chain-e": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-x/-/testing-peer-dep-conflict-chain-x-3.0.0.tgz",
+        "integrity": "sha512-g5N6MDubSbANydjiJyAPJD13/ye6ilYUE/DCY9zYsVSntFn94VX5D8R+Rt0C4MbHMUiDOUlKTksnw0dAxd/m/w=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-x",
+        "version": "4.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-c": "1 || 2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-x/-/testing-peer-dep-conflict-chain-x-4.0.0.tgz",
+        "integrity": "sha512-lXILPhq2fllEdnc8e1fOYwwG58V7YtNW2njB8d6rLgS+5QxHPzupmAFUsF3TkJLS9nc+7B4x6c+xay7od+IhhQ=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-j": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-j",
+        "version": "1.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-b": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-j/-/testing-peer-dep-conflict-chain-j-1.0.0.tgz",
+        "integrity": "sha512-xs7FilrjPFJ1Vhpn/MpZpaESLmSm+PIQ225+HrTPNbNyZJFRu9Bc2HBacdT9IqIG2J3tdJaBbbd6gGUI2yGQVQ=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-j",
+        "version": "2.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-b": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-j/-/testing-peer-dep-conflict-chain-j-2.0.0.tgz",
+        "integrity": "sha512-ZvA41wqKZQUbpABx0hsCjE80hcVesETotSm5QmIfvHStPeRfM177spC0r1WXLfwG+DkNR8OmjvcguzltjBs1Og=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-v": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-v",
+        "version": "1.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-v/-/testing-peer-dep-conflict-chain-v-1.0.0.tgz",
+        "integrity": "sha512-CyUzKJMsTwURFGIz1ju4dDgMZ3raA8Yig6N+3CFsa8pBJrhZbqTeDfXkWBA4XUxRl3PukmPCpySsXmhA64PPsg=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-v",
+        "version": "2.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-v/-/testing-peer-dep-conflict-chain-v-2.0.0.tgz",
+        "integrity": "sha512-ZZfOvkHBmR1vXvZNp0XwVe9zQbfKM++eZPbUOCYS4hX7/06v5PUQDUJh2TroYqrUSzXclZoV1WKvqGmOXGYvUQ=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-v",
+        "version": "3.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "1",
+          "@isaacs/testing-peer-dep-conflict-chain-c": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-v/-/testing-peer-dep-conflict-chain-v-3.0.0.tgz",
+        "integrity": "sha512-ETQSYtEGbloJGQu7pjDoiR5TJJBvRo6R4D1VRSG1iTRg8pfnw+3Be43bJ2iMURcAFNK+Ux7LAyyApsLx3E0U8A=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-v",
+        "version": "4.0.0",
+        "peerDependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "1 || 2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-v/-/testing-peer-dep-conflict-chain-v-4.0.0.tgz",
+        "integrity": "sha512-qCX5A8T2k83L9AhgVUomEx+FFgNslPb+C/OiPaoopAGx0IRVsfCYKG11GUV/+shoikABq2iAckg6FHzmtKuRBQ=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-i": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-i",
+        "version": "1.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-i/-/testing-peer-dep-conflict-chain-i-1.0.0.tgz",
+        "integrity": "sha512-oAtPu4womCWG6CCzLxApX4Rpx0l8X7lcOx8xwYSVH2ieMsVkODaneBfls2uoP5zLqKsP49isHmX3xnWgRFfmYw=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-i",
+        "version": "2.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-a": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-i/-/testing-peer-dep-conflict-chain-i-2.0.0.tgz",
+        "integrity": "sha512-o/B3YeuKESxDNwJIMEz6QeR5stp9T50raTHiBUIVClneRcLW79MTM3ww9v0naWn4gy9FSJR/zyT4R8K32t2CWA=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-ii": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-ii",
+        "version": "1.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-i": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-ii/-/testing-peer-dep-conflict-chain-ii-1.0.0.tgz",
+        "integrity": "sha512-Zti2LO3UfcCDNZxER2WF1VoysPbnzTYZxkOwSx9xB8uyJPMs8pSTpB3CunY+n5M1JLqqvJinCMZdtVaUXwsr7g=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-ii",
+        "version": "2.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-i": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-ii/-/testing-peer-dep-conflict-chain-ii-2.0.0.tgz",
+        "integrity": "sha512-uDd8EV8yPoFy6ss4n4eL1qUwqJcAQUGpnkQzCxhSpU+dzGu0AhfI3qnqY9M1a7icbxhItzQRElv3NndjhWGsRA=="
+      }
+    ],
+    "@isaacs/testing-peer-dep-conflict-chain-jj": [
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-jj",
+        "version": "1.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-j": "1"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-jj/-/testing-peer-dep-conflict-chain-jj-1.0.0.tgz",
+        "integrity": "sha512-jb6bbN2lK5nI1RoLOH84W7lguRPPnejEbGxw2z8rAXYbAAdmU8BviU6nfyNOJcOOv/wbJg6hDpc9yznhvDoHEg=="
+      },
+      {
+        "name": "@isaacs/testing-peer-dep-conflict-chain-jj",
+        "version": "2.0.0",
+        "dependencies": {
+          "@isaacs/testing-peer-dep-conflict-chain-j": "2"
+        },
+        "resolved": "https://registry.npmjs.org/@isaacs/testing-peer-dep-conflict-chain-jj/-/testing-peer-dep-conflict-chain-jj-2.0.0.tgz",
+        "integrity": "sha512-z9nYlY69o/35KQ18YPpkCdcR2kT4SNvCA41O0F6szstq7VLYnxNMLqFElWR5spgTM0ZYB1IlYfXsd5wjFc7CUw=="
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "this is fine",
+      "deps": {
+        "x": "3"
+      },
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "b": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "x": {
+          "version": "3.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "prod dep directly on conflicted peer, newer",
+      "deps": {
+        "a": "1",
+        "b": "2"
+      },
+      "error": true,
+      "tree": {
+        "a": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": [
+            "b"
+          ]
+        },
+        "b": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": [
+            "a"
+          ]
+        }
+      }
+    },
+    {
+      "name": "prod dep directly on conflicted peer, older",
+      "deps": {
+        "a": "2",
+        "b": "1"
+      },
+      "error": true,
+      "tree": {
+        "a": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": [
+            "b"
+          ]
+        },
+        "b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": [
+            "a"
+          ]
+        }
+      }
+    },
+    {
+      "name": "prod dep directly on conflicted peer, full peer set, newer",
+      "deps": {
+        "a": "1",
+        "b": "2",
+        "c": "2",
+        "d": "2",
+        "e": "2"
+      },
+      "error": true,
+      "tree": {
+        "a": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": [
+            "b"
+          ]
+        },
+        "b": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "c": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "d": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "e": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": [
+            "a"
+          ]
+        }
+      }
+    },
+    {
+      "name": "prod dep directly on conflicted peer, full peer set, older",
+      "deps": {
+        "a": "2",
+        "b": "1",
+        "c": "1",
+        "d": "1",
+        "e": "1"
+      },
+      "error": true,
+      "tree": {
+        "a": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": [
+            "b"
+          ]
+        },
+        "b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "c": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "d": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "e": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": [
+            "a"
+          ]
+        }
+      }
+    },
+    {
+      "name": "collision forcing duplication, order 1",
+      "deps": {
+        "j": "1",
+        "v": "2"
+      },
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "b": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/a": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "v": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "collision forcing duplication, order 2",
+      "deps": {
+        "a": "2",
+        "j": "1"
+      },
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "b": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/a": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "collision forcing duplication via add, order 1",
+      "deps": {
+        "j": "1"
+      },
+      "add": "a@2",
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "b": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/a": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "collision forcing duplication via add, order 2",
+      "deps": {
+        "j": "1"
+      },
+      "add": "v@2",
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "b": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/a": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "v": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "collision forcing metadep duplication, order 1",
+      "deps": {
+        "ii": "1",
+        "j": "2"
+      },
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "b": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "i": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "ii": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/a": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/b": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "collision forcing metadep duplication, order 2",
+      "deps": {
+        "i": "1",
+        "jj": "2"
+      },
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "b": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "i": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/a": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/b": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "j/c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j/e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "jj": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "direct collision forcing metadep duplication, order 1",
+      "deps": {
+        "jj": "1",
+        "j": "2"
+      },
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "b": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "jj/a": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "jj/c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/j": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "jj": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    },
+    {
+      "name": "direct collision forcing metadep duplication, order 2",
+      "deps": {
+        "j": "1",
+        "jj": "2"
+      },
+      "error": false,
+      "tree": {
+        "a": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "b": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "c": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "d": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "e": {
+          "version": "1.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "j": {
+          "version": "1.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "jj/a": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/b": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "jj/c": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/d": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/e": {
+          "version": "2.0.0",
+          "peer": true,
+          "invalid": []
+        },
+        "jj/j": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        },
+        "jj": {
+          "version": "2.0.0",
+          "peer": false,
+          "invalid": []
+        }
+      }
+    }
+  ]
+}

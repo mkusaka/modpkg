@@ -191,7 +191,7 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
         }
         for result in tree
             .query_with_outdated(selector, &scope, |node, kind| {
-                releases.matches(node, kind, &config)
+                releases.matches(&tree, node, kind, &config)
             })
             .map_err(|e| e.to_string())?
         {
@@ -301,10 +301,8 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
             item["overridden"] = json!(result.overridden);
             item["queryContext"] = if result.missing {
                 json!({"missing":true})
-            } else if let Some(versions) = releases.versions(&node.name) {
-                json!({"versions":versions})
             } else {
-                json!({})
+                releases.context(node)
             };
             let key = if result.missing {
                 format!("\0{}:{id}", n.edges_in[0].0)

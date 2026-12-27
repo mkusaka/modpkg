@@ -185,6 +185,9 @@ fn extract_file_cache_states() {
             serde_json::from_slice(&fs::read(target.join("package.json")).unwrap()).unwrap();
         assert_eq!(package["name"], "abbrev");
         assert_eq!(package["version"], "1.1.1");
-        assert_eq!(modpkg_cacache::read(&cache, &digest).unwrap().as_slice(), bytes);
+        assert_eq!(
+            modpkg_cacache::read(&cache, &digest).unwrap().as_slice(),
+            bytes
+        );
     }
 }

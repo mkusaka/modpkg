@@ -41,6 +41,45 @@ fn scope(registry: &str) -> io::Result<String> {
 }
 
 impl Config {
+    /// Remove the selected user's credentials from this in-memory config.
+    /// A caller that also needs to persist edits must do so explicitly.
+    /// Project, environment and other registries' values are left alone.
+    pub fn clear_user_credentials(&mut self, registry: &str) -> io::Result<()> {
+        let prefix = scope(registry)?;
+        let is_default = self.get("registry") == Some(registry);
+        let Some(user) = self.layers.get_mut(&Source::User) else {
+            return Ok(());
+        };
+        let before = user.len();
+        if is_default {
+            for name in [
+                "-authtoken",
+                "_authToken",
+                "_authtoken",
+                "_auth",
+                "_password",
+                "username",
+            ] {
+                user.remove(name);
+            }
+        }
+        for field in [
+            "_authToken",
+            "_auth",
+            "_password",
+            "username",
+            "email",
+            "certfile",
+            "keyfile",
+        ] {
+            user.remove(&format!("{prefix}:{field}"));
+        }
+        if user.len() != before {
+            self.session = std::sync::Arc::new(());
+        }
+        Ok(())
+    }
+
     /// Read the exact user-level scope. A token takes precedence over basic
     /// credentials. Never combine a username and password from different layers.
     pub fn basic_credentials(&self, registry: &str) -> io::Result<Option<BasicCredentials>> {

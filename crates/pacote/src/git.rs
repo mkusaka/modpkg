@@ -123,6 +123,25 @@ pub struct HostedArchive<'a> {
     pub integrity: &'a str,
 }
 
+/// Hosted providers can hide a private archive behind an HTTP 404.
+/// Keep that status distinct from arbitrary I/O or verification errors.
+pub enum HostedResponse<'a> {
+    Archive(HostedArchive<'a>),
+    Http { resolved: &'a str, status: u16 },
+}
+
+impl<'a> HostedResponse<'a> {
+    pub fn from_http_error(
+        resolved: &'a str,
+        error: &modpkg_npm_registry_fetch::errors::HttpError,
+    ) -> Self {
+        Self::Http {
+            resolved,
+            status: error.status.as_u16(),
+        }
+    }
+}
+
 enum Packing<'a> {
     Raw,
     Prepared(Preparation<'a>),
@@ -406,6 +425,21 @@ impl<'a> GitFetcher<'a> {
         shorthand: &str,
         target: impl FnOnce(&modpkg_hosted_git_info::GitHost) -> Option<String>,
     ) -> Result<Self, String> {
+        Self::from_hosted_targets(config, registry, shorthand, |host| Ok(target(host)), |_| None)
+    }
+
+    /// An application may explicitly supply another target if its provider
+    /// has no primary endpoint. A failed lookup is final, including a
+    /// connection error. Neither target is tried after a failed checkout.
+    pub fn from_hosted_targets(
+        config: &'a Config,
+        registry: &modpkg_hosted_git_info::HostRegistry,
+        shorthand: &str,
+        primary: impl FnOnce(
+            &modpkg_hosted_git_info::GitHost,
+        ) -> Result<Option<String>, modpkg_git::GitError>,
+        alternate: impl FnOnce(&modpkg_hosted_git_info::GitHost) -> Option<String>,
+    ) -> Result<Self, String> {
         let invalid = || "EINVALIDGIT: invalid hosted shorthand".to_string();
         let (prefix, _) = shorthand.split_once(':').ok_or_else(invalid)?;
         let (name, shorthand) = if let Some((name, _)) = prefix.rsplit_once('@') {
@@ -442,7 +476,10 @@ impl<'a> GitFetcher<'a> {
         {
             return Err(invalid());
         }
-        let raw = target(&host).ok_or_else(|| format!("No git url for {base}"))?;
+        let raw = primary(&host)
+            .map_err(|err| err.class_name().to_string())?
+            .or_else(|| alternate(&host))
+            .ok_or_else(|| format!("No git url for {base}"))?;
         let remote = validate_remote(&raw).map_err(|e| e.to_string())?;
         let mut spec = format!("git+{remote}");
         if !fragment.is_empty() {
@@ -457,6 +494,13 @@ impl<'a> GitFetcher<'a> {
         Self::new(config, &request)
     }
 
+    fn require_hosted_pin(&self, resolved: &str) -> Result<(), String> {
+        if self.resolved.as_deref() != Some(resolved) || self.subdir.is_some() {
+            return Err("EGITCHECKOUT: hosted archive requires matching origin and commit".into());
+        }
+        Ok(())
+    }
+
     /// Use a trusted provider snapshot without enabling network access,
     /// registry fallback or implicit script execution. Both the canonical
     /// resolved URL including the commit and the SHA-512 digest are required.
@@ -469,15 +513,53 @@ impl<'a> GitFetcher<'a> {
         list: &'a super::dir::Packlist<'a>,
     ) -> Result<Self, String> {
         let mut source = Self::from_hosted(config, registry, shorthand, target)?;
-        if source.resolved.as_deref() != Some(archive.resolved) || source.subdir.is_some() {
-            return Err("EGITCHECKOUT: hosted archive requires matching origin and commit".into());
-        }
+        source.require_hosted_pin(archive.resolved)?;
         let digest = modpkg_ssri::from_data(archive.data, "sha512").map_err(|e| e.to_string())?;
         if digest.to_string() != archive.integrity {
             return Err("EINTEGRITY: hosted archive digest mismatch".into());
         }
         source.preparation = Some(Preparation {
             hosted: Some(archive.data),
+            run: None,
+            links: &[],
+            parent: None,
+            list,
+        });
+        Ok(source)
+    }
+
+    /// Explicitly allow a checkout of the same pinned repository if the
+    /// provider returned a 404 or a verified non-gzip response. Never switch
+    /// protocols or retry integrity, extraction or preparation failures.
+    pub fn from_hosted_response(
+        config: &'a Config,
+        registry: &modpkg_hosted_git_info::HostRegistry,
+        shorthand: &str,
+        target: impl FnOnce(&modpkg_hosted_git_info::GitHost) -> Option<String>,
+        response: HostedResponse<'a>,
+        list: &'a super::dir::Packlist<'a>,
+    ) -> Result<Self, String> {
+        let mut source = match response {
+            HostedResponse::Archive(archive) => {
+                let gzip = archive.data.starts_with(&[0x1f, 0x8b]);
+                let source =
+                    Self::from_hosted_archive(config, registry, shorthand, target, archive, list)?;
+                if gzip {
+                    return Ok(source);
+                }
+                source
+            }
+            HostedResponse::Http { resolved, status } => {
+                if status != 404 {
+                    return Err(format!("E{status}: hosted archive request failed"));
+                }
+                let source = Self::from_hosted(config, registry, shorthand, target)?;
+                source.require_hosted_pin(resolved)?;
+                source
+            }
+        };
+        source.preparation = Some(Preparation {
+            hosted: None,
             run: None,
             links: &[],
             parent: None,

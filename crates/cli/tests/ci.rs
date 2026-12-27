@@ -212,7 +212,8 @@ fn cached_package(root: &Path, name: &str, mut meta: serde_json::Value) -> serde
     fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
     fs::write(dir.join("test"), "test file").unwrap();
     invoke(root, &["pack", &format!("./tarballs/{name}-{version}")]);
-    let file = format!("{name}-{version}.tgz");
+    let base = name.trim_start_matches('@').replace('/', "-");
+    let file = format!("{base}-{version}.tgz");
     let bytes = fs::read(root.join(&file)).unwrap();
     let digest = modpkg_ssri::from_data(&bytes, "sha512")
         .unwrap()
@@ -2360,4 +2361,228 @@ fn linked_strict_root_lifecycle() {
             );
         }
     }
+}
+
+// workspaces/arborist/test/arborist/build-ideal-tree.js:606. Resolve a
+// partial bundle with cached bytes, so rejecting a URL tests the policy
+// before a cache hit rather than relying on the registry being unreachable.
+fn scoped_partial_bundle(name: &str, package: &str, url: &str, replace: &str, allow: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let spec = if name == package {
+        "1.0.0"
+    } else {
+        "npm:@private/pkg@1"
+    };
+    let pkg = json!({"name":"root","version":"1.0.0","dependencies":{(name):spec}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let child = root.join(format!("tarballs/{package}-1.0.0/node_modules/bundled"));
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"bundled","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let mut entry = cached_package(
+        root,
+        package,
+        json!({"version":"1.0.0","dependencies":{"bundled":"1.0.0"},"bundleDependencies":["bundled"]}),
+    );
+    entry["resolved"] = url.into();
+    entry["name"] = package.into();
+    let loc = format!("node_modules/{name}");
+    let lock = json!({
+        "name":"root","version":"1.0.0","requires":true,"lockfileVersion":3,
+        "packages":{"":pkg,(loc.clone()):entry}
+    });
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let default = if name == "pkg" {
+        "https://mirror.example.com/npm/"
+    } else {
+        "https://default.example.com/"
+    };
+    let registry = match package {
+        "@scope/pkg" => "https://scope.example.com:8443/",
+        "@private/pkg" => "https://private.example.com/",
+        _ => default,
+    };
+    assert_eq!(
+        modpkg_pacote::remote::registry_resolved(url, registry, replace).as_deref(),
+        Some(url)
+    );
+    fs::write(
+        root.join(".npmrc"),
+        format!(
+            "registry={default}\n@private:registry=https://private.example.com/\n\
+             @scope:registry=https://scope.example.com:8443/\n\
+             replace-registry-host={replace}\n"
+        ),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "install",
+            "--ignore-scripts",
+            "--no-audit",
+            "--offline",
+            "--cache=cache",
+        ])
+        .arg(format!("--allow-remote={allow}"))
+        .output()
+        .unwrap();
+    if url.starts_with("https://default.example.com/") {
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("EALLOWREMOTE"),
+            "{out:?}"
+        );
+        assert_eq!(read(root, "package-lock.json"), lock);
+        assert!(!root.join(loc).exists());
+    } else {
+        assert!(out.status.success(), "{out:?}");
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"][&loc]["resolved"], url);
+        let bundled = format!("{loc}/node_modules/bundled");
+        assert_eq!(lock["packages"][&bundled]["inBundle"], true);
+        assert_eq!(
+            read(root, &format!("{bundled}/package.json"))["name"],
+            "bundled"
+        );
+    }
+}
+
+#[test]
+fn scoped_bundle_host() {
+    scoped_partial_bundle(
+        "@scope/pkg",
+        "@scope/pkg",
+        "https://scope.example.com:8443/pkg-1.0.0.tgz",
+        "scope.example.com:8443",
+        "none",
+    );
+}
+
+#[test]
+fn scoped_alias_bundle_allowed() {
+    scoped_partial_bundle(
+        "alias",
+        "@private/pkg",
+        "https://private.example.com/pkg-1.0.0.tgz",
+        "never",
+        "none",
+    );
+}
+
+#[test]
+fn scoped_alias_bundle_denied() {
+    scoped_partial_bundle(
+        "alias",
+        "@private/pkg",
+        "https://default.example.com/pkg-1.0.0.tgz",
+        "never",
+        "none",
+    );
+}
+
+#[test]
+fn bundle_registry_replacement_matches_port() {
+    scoped_partial_bundle(
+        "pkg",
+        "pkg",
+        "https://old.example.com:9443/npm/pkg-1.0.0.tgz",
+        "https://old.example.com:8443/npm",
+        "all",
+    );
+}
+
+// As in npm's pacote.extract spy, the callback supplies the nested files
+// without contacting Git or invoking lifecycle scripts. The file request
+// stays relative to the isolated project, with its own content pin.
+fn direct_partial_bundle(url: &str, pinned: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({
+        "name":"root","version":"1.0.0","dependencies":{"local-bundle":url}
+    });
+    let mut entry = json!({
+        "name":"local-bundle","version":"1.0.0","resolved":url,
+        "dependencies":{"bundled":"1.0.0"},"bundleDependencies":["bundled"]
+    });
+    if url.starts_with("file:") {
+        let bytes = b"mock archive";
+        fs::write(root.join("local-bundle.tgz"), bytes).unwrap();
+        if pinned {
+            entry["integrity"] = modpkg_ssri::from_data(bytes, "sha512")
+                .unwrap()
+                .to_string()
+                .into();
+        }
+    }
+    let lock = json!({
+        "name":"root","version":"1.0.0","requires":true,"lockfileVersion":3,
+        "packages":{"":manifest,"node_modules/local-bundle":entry}
+    });
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let arb = modpkg_arborist::Arborist::new(root);
+    let locked = arb.load_virtual().unwrap();
+    let mut extracted = 0;
+    let result = arb.build_ideal_tree_with_bundles(
+        manifest,
+        Some(&locked),
+        &[],
+        |_| Err(modpkg_arborist::Error::new("ENOTCACHED", "no registry")),
+        |node, dest| {
+            extracted += 1;
+            assert_eq!(node.package["resolved"], url);
+            assert!(node.registry_names.is_empty());
+            let resolved = modpkg_pacote::remote::registry_resolved(
+                node.package["resolved"].as_str().unwrap(),
+                "https://mirror.example.com/npm/",
+                "always",
+            );
+            assert_eq!(resolved.as_deref(), Some(url));
+            let child = dest.join("node_modules/bundled");
+            fs::create_dir_all(&child).unwrap();
+            fs::write(dest.join("package.json"), entry.to_string()).unwrap();
+            fs::write(
+                child.join("package.json"),
+                r#"{"name":"bundled","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            Ok(())
+        },
+    );
+    if pinned {
+        let tree = result.unwrap();
+        assert_eq!(extracted, 1);
+        let child = tree
+            .inventory
+            .get("node_modules/local-bundle/node_modules/bundled")
+            .unwrap();
+        assert_eq!(child.package["inBundle"], true);
+    } else {
+        assert_eq!(extracted, 0);
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn local_bundle_not_rewritten() {
+    direct_partial_bundle("file:local-bundle.tgz", true);
+}
+
+#[test]
+fn git_bundle_not_rewritten() {
+    direct_partial_bundle(
+        "git+https://git.example.com/local-bundle.git#0123456789012345678901234567890123456789",
+        true,
+    );
+}
+
+#[test]
+fn partial_bundle_requires_a_pin() {
+    direct_partial_bundle("file:local-bundle.tgz", false);
+    direct_partial_bundle("git+https://git.example.com/local-bundle.git#main", false);
 }

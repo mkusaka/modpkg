@@ -237,7 +237,14 @@ impl Query<'_> {
                             ":private" => n.package["private"] == true,
                             ":extraneous" => item.flags.extraneous,
                             ":link" => n.target.is_some() || n.is_top() && i != self.root,
-                            ":deduped" => n.edges_in.len() > 1,
+                            ":deduped" => {
+                                let target = n
+                                    .target
+                                    .as_deref()
+                                    .and_then(|loc| self.tree.inventory.get(loc))
+                                    .unwrap_or(n.as_ref());
+                                target.edges_in.len() > 1
+                            }
                             ":overridden" => item.overridden,
                             ":has" => !self.select(args, &Set::from([i]), i, outdated)?.is_empty(),
                             ":invalid" => n.edges_in.iter().any(|(from, name)| {

@@ -165,7 +165,7 @@ fn authentication_challenges() {
             "headers":{"www-authenticate":[header],"authorization":"private"},
             "code":"E401","message":"challenge!"
         }));
-        let lines = detail.map_or_else(|| json!([]), |s| json!([["",s]]));
+        let lines = detail.map_or_else(|| json!([]), |s| json!([["", s]]));
         assert_eq!(actual, json!({"summary":[["",summary]],"detail":lines}));
     }
 }

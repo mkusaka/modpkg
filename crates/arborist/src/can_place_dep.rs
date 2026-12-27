@@ -131,9 +131,13 @@ impl CanPlaceDep {
                             modpkg_node_semver::intersects(constraint, &peer.spec).unwrap_or(false)
                         });
                     let can_force = self.force_peer_deps
-                        && edge.from.is_empty()
                         && target.location.is_empty()
-                        && tree.project_peer_conflict(dep, peer, provider);
+                        && (edge.from.is_empty() && tree.project_peer_conflict(dep, peer, provider)
+                            || edge.kind == crate::EdgeType::Peer
+                                && edge.override_key.is_none()
+                                && dep.name == dep.package_name()
+                                && dep.target.is_none()
+                                && tree.closes_project_peer_cycle(&edge.from, peer, provider));
                     if !can_refine && !can_force {
                         return Conflict;
                     }

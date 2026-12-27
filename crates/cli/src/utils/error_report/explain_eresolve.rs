@@ -31,7 +31,14 @@ fn print_node(node: &Value, color: bool) -> String {
     if node["isWorkspace"] == true {
         out = style(&out, "workspace", color);
     }
-    for key in ["extraneous", "dev", "optional", "peer", "bundled", "overridden"] {
+    for key in [
+        "extraneous",
+        "dev",
+        "optional",
+        "peer",
+        "bundled",
+        "overridden",
+    ] {
         if node[key] == true {
             out.push(' ');
             out.push_str(&style(key, key, color));

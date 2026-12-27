@@ -34,7 +34,9 @@ pub fn validate_options(options: &Value) -> Result<(), TypeError> {
         return Err(TypeError("valid path not provided to runScript"));
     }
     if options.get("scriptShell").is_some_and(|v| !v.is_string()) {
-        return Err(TypeError("invalid scriptShell option provided to runScript"));
+        return Err(TypeError(
+            "invalid scriptShell option provided to runScript",
+        ));
     }
     if options
         .get("env")

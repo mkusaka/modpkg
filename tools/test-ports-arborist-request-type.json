@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/dep-valid.js", 143, "unsupported dependency type", "tests/dep_valid.rs::unsupported_dependency_type"]
+]

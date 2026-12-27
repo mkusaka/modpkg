@@ -22,6 +22,47 @@ use std::{
 ///     let _ = editor.get("");
 /// }
 /// ```
+///
+/// ```compile_fail,E0381
+/// use modpkg_arborist::shrinkwrap::LockfileEditor;
+/// fn uninitialized_delete() {
+///     let mut editor: LockfileEditor;
+///     let _ = editor.delete("node_modules/a");
+/// }
+/// ```
+///
+/// ```compile_fail,E0381
+/// use modpkg_arborist::shrinkwrap::LockfileEditor;
+/// fn uninitialized_add() {
+///     let node = modpkg_arborist::Node::new("", serde_json::json!({})).unwrap();
+///     let mut editor: LockfileEditor;
+///     let _ = editor.add(&node, Default::default());
+/// }
+/// ```
+///
+/// ```compile_fail,E0381
+/// use modpkg_arborist::shrinkwrap::LockfileEditor;
+/// fn uninitialized_commit() {
+///     let editor: LockfileEditor;
+///     let _ = editor.commit(None);
+/// }
+/// ```
+///
+/// ```compile_fail,E0381
+/// use modpkg_arborist::shrinkwrap::LockfileEditor;
+/// fn uninitialized_render() {
+///     let editor: LockfileEditor;
+///     let _ = editor.render(None, None);
+/// }
+/// ```
+///
+/// ```compile_fail,E0381
+/// use modpkg_arborist::shrinkwrap::LockfileEditor;
+/// fn uninitialized_save() {
+///     let editor: LockfileEditor;
+///     let _ = editor.save(None, None);
+/// }
+/// ```
 pub struct LockfileEditor {
     pub filename: PathBuf,
     pub loaded_from_disk: bool,

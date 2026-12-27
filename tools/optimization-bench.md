@@ -128,12 +128,41 @@ workload from PGO. BOLT reported relocation warnings and skipped some
 assembly functions. Release validation, real workloads and portability
 remain open. Keep the rewritten executable out of release artifacts.
 
-## PERF-020 HTTP/3 and PERF-021 platform I/O
+## PERF-020 HTTP/3 negotiation
 
-The registry client uses ureq and the dependency graph has no HTTP/3
-transport. The loopback fixture serves HTTP/1.x. A local curl client
-advertised HTTP/3, but no local HTTP/3 test server was available. No
-negotiation, fallback or QUIC latency measurements were made.
+Run the optional transport probe with Node 24, curl 8.1+ with HTTP/3,
+OpenSSL 3 and Caddy 2.8+ on PATH. The tests require only Node.
+
+```sh
+node --test tools/test-http3-bench.cjs
+node tools/http3-bench.cjs 10
+```
+
+The probe creates a temporary localhost certificate and Caddy configuration.
+The server binds a single IPv4 loopback port for TCP and UDP. Automatic
+HTTPS provisioning and the admin API are disabled. curl ignores user
+configuration and proxies, resolves localhost explicitly and verifies the
+temporary certificate. No system trust changes or downloads are needed.
+
+The control uses HTTP/2 if curl supports it, otherwise HTTP/1.1. The
+candidate uses `--http3-only`. The server accepts requests for one
+deterministic 256-version registry document with `Cache-Control: no-store`
+and returns the same cache directive. One unmeasured transfer per protocol
+warms the server. Each trial uses fresh curl processes in alternating order.
+The probe checks the actual HTTP version, connection count, TLS verification,
+status, cache headers, size and complete response bytes before reporting
+timings. Any fallback or failed validation invalidates the run.
+
+A successful JSON report lists the tool versions, payload hash, per-transfer
+cumulative curl times in milliseconds through TLS, first byte and completion,
+and median total times. These exclude process startup. Missing tools or
+missing curl HTTP/3 support produce a JSON `skipped` result. With Node
+24.24.0 and curl 8.14.1 supporting both HTTP/2 and HTTP/3 the development
+environment lacked Caddy, so no timings were collected. The registry client
+uses ureq and has no HTTP/3 transport. This experiment cannot establish
+install speed, pooled-connection performance or QUIC fallback behavior.
+
+## PERF-021 platform I/O
 
 On Linux, the allocator trials above recorded median child resource
 counters of 0 block inputs and 3,488 block outputs cold, then 0 and 2,328
@@ -177,3 +206,12 @@ different commits and later failed unrelated Nextest cases. They provide
 no basis for ranking operating systems or claiming a release speedup.
 POSIX data before ca06ee5 used timed process polling with exponential
 backoff and should be remeasured before comparing short commands.
+
+### Linux pathname operations
+
+Run `python3 tools/bench-syscalls.py target/release/mod --count 12 --unique 3 --runs 2 --extra-files 4`
+on Linux with strace and permission to trace the child process. The wrapper
+counts pathname operations for each serial and default install, including
+failed file lookups and startup. It does not count descriptor-only reads
+and writes. Compare time separately with the uninstrumented benchmark.
+The standalone parser tests run with `python3 tools/test-bench-syscalls.py`.

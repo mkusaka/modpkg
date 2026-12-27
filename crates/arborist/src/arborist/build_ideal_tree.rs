@@ -353,7 +353,7 @@ impl Arborist {
             if let Some(extract) = &mut extract {
                 if !peer_only
                     && lock.is_some()
-                    && (tree.incomplete_registry_bundle(source)?
+                    && (tree.incomplete_bundle(source, true)?
                         || self.linked && tree.implicit_bundle(source)?)
                 {
                     tree.load_bundle(&from, extract)?;
@@ -579,7 +579,17 @@ impl Arborist {
                 {
                     requests = crate::place_dep::Requests::default();
                 }
-                let constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
+                let mut constraints = peers.load(&tree, &from, &dep, &mut fetch)?;
+                if self.force_peer_deps && edge.kind == crate::EdgeType::Peer {
+                    // A peer of a peer can close a direct conflict during
+                    // lookahead. Recheck the real consumer at placement.
+                    constraints.retain(|peer| {
+                        let key = crate::can_place_dep::child_location("", &peer.edge.name);
+                        !tree.inventory.get(&key).is_some_and(|provider| {
+                            tree.closes_project_peer_cycle(&from, &peer.edge, provider)
+                        })
+                    });
+                }
                 if self.install_strategy == crate::InstallStrategy::Hoisted
                     && peers.refine_group(
                         &mut tree,

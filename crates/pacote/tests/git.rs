@@ -991,7 +991,14 @@ mod local_packages {
                 "HEAD",
             ],
         );
-        let bytes = fs::read(tmp.path().join("source.tgz")).unwrap();
+        let (origin, worker) = archive_service(tmp.path(), 1);
+        let bytes = modpkg_npm_registry_fetch::get_remote(
+            &format!("{origin}/prepare-requires-gitignore-1.2.3.tgz"),
+            &Config::default(),
+        )
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(bytes, fs::read(tmp.path().join("source.tgz")).unwrap());
         let digest = modpkg_ssri::from_data(&bytes, "sha512").unwrap().to_string();
         let cfg = Config::default();
         let registry = origins();
@@ -1074,6 +1081,226 @@ mod local_packages {
                 let mut source = result.unwrap().with_preparer(&never, &packlist_with_global);
                 assert!(source.manifest().is_err());
             }
+        }
+    }
+
+    #[test]
+    fn explicit_secondary_when_primary_is_missing() {
+        let repo = tempfile::tempdir().unwrap();
+        let url = local(repo.path());
+        let sha = commit(repo.path(), r#"{"name":"repo","version":"1.0.0"}"#);
+        let cfg = Config::default();
+        let registry = origins();
+        let mut source = GitFetcher::from_hosted_targets(
+            &cfg,
+            &registry,
+            "localhostssh:repo/x",
+            |host| {
+                assert_eq!(host.provider, "localhostssh");
+                Ok(None)
+            },
+            |host| {
+                assert_eq!(host.user.as_deref(), Some("repo"));
+                assert_eq!(host.project, "x");
+                url.strip_prefix("git+").map(str::to_owned)
+            },
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let result = source.extract(out.path()).unwrap();
+        assert_eq!(result["resolved"], format!("{url}#{sha}"));
+    }
+
+    #[test]
+    fn provider_failures_are_terminal() {
+        use modpkg_git::GitError;
+        let cfg = Config::default();
+        let registry = origins();
+        for error in [GitError::Connection, GitError::Pathspec, GitError::Unknown] {
+            let result = GitFetcher::from_hosted_targets(
+                &cfg,
+                &registry,
+                "localhost:repo/x",
+                |_| Err(error),
+                |_| panic!("failed primary must not change transport"),
+            );
+            assert!(matches!(result, Err(message) if message == error.class_name()));
+        }
+        let result = GitFetcher::from_hosted_targets(
+            &cfg,
+            &registry,
+            "localhost:repo/x",
+            |_| Ok(Some("file://unexpected/repo".to_owned())),
+            |_| panic!("invalid primary must not change transport"),
+        );
+        assert!(result.is_err());
+    }
+
+    fn archive_service(base: &Path, count: usize) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let base = base.to_owned();
+        let worker = std::thread::spawn(move || {
+            for stream in listener.incoming().take(count) {
+                let mut stream = stream.unwrap();
+                let mut buf = [0; 4096];
+                let mut used = 0;
+                while !buf[..used].ends_with(b"\r\n\r\n") {
+                    let n = stream.read(&mut buf[used..]).unwrap();
+                    assert_ne!(n, 0);
+                    used += n;
+                }
+                let request = std::str::from_utf8(&buf[..used]).unwrap();
+                assert!(!request.to_ascii_lowercase().contains("authorization:"));
+                let path = request.split_ascii_whitespace().nth(1).unwrap();
+                let (status, data) = match path {
+                    "/repo-HEAD.tgz" | "/repo-1.0.0.tgz" => {
+                        ("200 OK", fs::read(base.join(&path[1..])).unwrap())
+                    }
+                    "/not-tar.tgz" => ("200 OK", b"this is not a gzipped tarball tho".to_vec()),
+                    "/prepare-requires-gitignore-1.2.3.tgz" => {
+                        ("200 OK", fs::read(base.join("source.tgz")).unwrap())
+                    }
+                    _ => ("404 Not Found", b"not found".to_vec()),
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    data.len()
+                )
+                .unwrap();
+                stream.write_all(&data).unwrap();
+            }
+        });
+        (origin, worker)
+    }
+
+    #[test]
+    fn hosted_service() {
+        use modpkg_npm_registry_fetch::get_remote;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        create_repo(base);
+        let (origin, worker) = archive_service(base, 4);
+        let cfg = Config::default();
+        for filename in ["repo-HEAD.tgz", "repo-1.0.0.tgz"] {
+            let data = get_remote(&format!("{origin}/{filename}"), &cfg).unwrap();
+            assert_eq!(data, fs::read(base.join(filename)).unwrap());
+        }
+        let non_tar = get_remote(&format!("{origin}/not-tar.tgz"), &cfg).unwrap();
+        assert_eq!(non_tar, b"this is not a gzipped tarball tho");
+        let missing = get_remote(&format!("{origin}/missing"), &cfg).unwrap_err();
+        assert!(missing.to_string().starts_with("E404"));
+        worker.join().unwrap();
+    }
+
+    // npm/pacote test/git.js:646,653,669. A real HTTP response and the same
+    // numeric status from a different client must select the same commit.
+    #[test]
+    fn recover_unavailable_hosted_archives() {
+        use modpkg_npm_registry_fetch::errors::HttpError;
+        use modpkg_pacote::git::{HostedArchive, HostedResponse};
+        let repo = tempfile::tempdir().unwrap();
+        let url = local(repo.path());
+        let head = commit(repo.path(), r#"{"name":"repo","version":"1.0.0"}"#);
+        commit(repo.path(), r#"{"name":"repo","version":"2.0.0"}"#);
+        let registry = origins();
+        let cfg = Config::default();
+        let raw = format!("localhost:repo/x#{head}");
+        let resolved = format!("{url}#{head}");
+        let (origin, worker) = archive_service(repo.path(), 1);
+        let missing =
+            modpkg_npm_registry_fetch::get_remote(&format!("{origin}/not-found.tgz"), &cfg)
+                .unwrap_err();
+        worker.join().unwrap();
+        let http = missing
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<HttpError>()
+            .unwrap();
+        let data = b"this is not a gzipped tarball tho";
+        let digest = modpkg_ssri::from_data(data, "sha512").unwrap().to_string();
+        for response in [
+            HostedResponse::from_http_error(&resolved, http),
+            HostedResponse::Http {
+                resolved: &resolved,
+                status: 404,
+            },
+            HostedResponse::Archive(HostedArchive {
+                data,
+                resolved: &resolved,
+                integrity: &digest,
+            }),
+        ] {
+            let mut source = GitFetcher::from_hosted_response(
+                &cfg,
+                &registry,
+                &raw,
+                |_| url.strip_prefix("git+").map(str::to_owned),
+                response,
+                &packlist_with_global,
+            )
+            .unwrap();
+            let out = tempfile::tempdir().unwrap();
+            let result = source.extract(out.path()).unwrap();
+            assert_eq!(result["resolved"], resolved);
+            let pkg: Value =
+                serde_json::from_slice(&fs::read(out.path().join("package.json")).unwrap())
+                    .unwrap();
+            assert_eq!(pkg["version"], "1.0.0");
+        }
+    }
+
+    // npm/pacote test/git.js:679. A valid repository is available but must
+    // never mask a digest mismatch or a different archive's pinned origin.
+    #[test]
+    fn reject_non_retriable_hosted_archive_errors() {
+        use modpkg_pacote::git::{HostedArchive, HostedResponse};
+        let repo = tempfile::tempdir().unwrap();
+        let url = local(repo.path());
+        let head = commit(repo.path(), r#"{"name":"repo","version":"1.0.0"}"#);
+        let registry = origins();
+        let cfg = Config::default();
+        let raw = format!("localhost:repo/x#{head}");
+        let resolved = format!("{url}#{head}");
+        let other = format!("{url}-other#{head}");
+        let digest = modpkg_ssri::from_data(b"expected", "sha512")
+            .unwrap()
+            .to_string();
+        for (response, code) in [
+            (
+                HostedResponse::Archive(HostedArchive {
+                    data: b"wrong archive",
+                    resolved: &resolved,
+                    integrity: &digest,
+                }),
+                "EINTEGRITY",
+            ),
+            (
+                HostedResponse::Http {
+                    resolved: &other,
+                    status: 404,
+                },
+                "EGITCHECKOUT",
+            ),
+            (
+                HostedResponse::Http {
+                    resolved: &resolved,
+                    status: 403,
+                },
+                "E403",
+            ),
+        ] {
+            let result = GitFetcher::from_hosted_response(
+                &cfg,
+                &registry,
+                &raw,
+                |_| url.strip_prefix("git+").map(str::to_owned),
+                response,
+                &packlist_with_global,
+            );
+            assert!(matches!(result, Err(e) if e.starts_with(code)));
         }
     }
 }
@@ -1159,6 +1386,9 @@ mod custom_host {
         let b = tempfile::tempdir().unwrap();
         let result = hosted.extract(a.path()).unwrap();
         assert_eq!(result["resolved"], format!("{url}#{}", pins[0]));
+        let sha = result["resolved"].as_str().unwrap().split_once('#').unwrap().1;
+        assert_eq!(sha.len(), 40);
+        assert!(sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(result["resolved"], format!("{url}#{}", pins[3]));
         assert_eq!(result, direct.extract(b.path()).unwrap());
         assert_eq!(
@@ -1257,23 +1487,45 @@ mod preparation_cycles {
         index: usize,
         dest: &Path,
         depth: usize,
+        parallel: bool,
     ) -> io::Result<Value> {
         assert!(depth <= 2, "cycle continued past the repeated commit");
         let run = |cwd: &Path, package: &Value| {
             let ctx = preparation_context(cfg).unwrap();
             assert_eq!(ctx.no_prepare.len(), depth + 1);
-            let mut args = ctx.install.npm_install_cmd;
-            args.extend(ctx.install.npm_cli_config);
-            let log = json!({"argv":args,"cwd":cwd,"noPrepare":ctx.no_prepare});
+            let mut args = ctx.install.npm_install_cmd.clone();
+            args.extend_from_slice(&ctx.install.npm_cli_config);
+            let log = json!({"argv":args,"cwd":cwd,"noPrepare":&ctx.no_prepare});
             fs::write(cwd.join("log"), log.to_string())?;
             let other = if index == 0 { "cycle-b" } else { "cycle-a" };
             assert_eq!(package["dependencies"][other], urls[1 - index]);
             let child = cwd.join(other);
             fs::create_dir(&child)?;
-            extract(cfg, parent, urls, 1 - index, &child, depth + 1)?;
+            let nested = || extract(cfg, parent, urls, 1 - index, &child, depth + 1, parallel);
+            if parallel {
+                std::thread::scope(|pool| {
+                    pool.spawn(|| {
+                        assert!(preparation_context(cfg).is_none());
+                        let result = ctx.scope(nested);
+                        assert!(preparation_context(cfg).is_none());
+                        result
+                    })
+                    .join()
+                    .unwrap()
+                })?;
+            } else {
+                nested()?;
+            }
             Ok(())
         };
-        GitFetcher::new(cfg, &spec(&urls[index]))
+        // Re-enter the first commit by an alias. The guard must compare
+        // resolved commits instead of the raw dependency strings.
+        let requested = if parallel && depth == 2 {
+            format!("{}#v1.0.0", urls[index])
+        } else {
+            urls[index].clone()
+        };
+        GitFetcher::new(cfg, &spec(&requested))
             .map_err(io::Error::other)?
             .with_preparer_in(parent, &run, &packlist_with_global)
             .extract(dest)
@@ -1286,6 +1538,15 @@ mod preparation_cycles {
 
     #[test]
     fn cyclic_git_preparation_stops_at_reentry() {
+        check_cycle(false);
+    }
+
+    #[test]
+    fn cyclic_preparation_across_workers_and_aliases() {
+        check_cycle(true);
+    }
+
+    fn check_cycle(parallel: bool) {
         let tmp = tempfile::tempdir().unwrap();
         let urls = pair(tmp.path());
         let parent = tmp.path().join("cache/tmp");
@@ -1294,7 +1555,7 @@ mod preparation_cycles {
         for (index, name, other) in [(0, "cycle-a", "cycle-b"), (1, "cycle-b", "cycle-a")] {
             let out = tempfile::tempdir().unwrap();
             let root = out.path();
-            let result = extract(&cfg, &parent, &urls, index, root, 0).unwrap();
+            let result = extract(&cfg, &parent, &urls, index, root, 0, parallel).unwrap();
             let log = read(root, "log");
             assert_eq!(log["noPrepare"], json!([result["resolved"]]));
             let argv = log["argv"].as_array().unwrap();

@@ -1,0 +1,4 @@
+[
+  ["pacote","test/git.js",345,"hosted service","tests/git.rs::hosted_service"],
+  ["pacote","test/git.js",629,"hosted","tests/git.rs::hosted_ancestor_matches_direct_checkout"]
+]

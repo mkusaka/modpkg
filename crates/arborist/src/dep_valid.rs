@@ -79,6 +79,54 @@ impl Node {
         Ok(self.valid_spec(&parsed) || accept.is_some_and(|s| self.dep_valid(s)))
     }
 
+    /// Validate a string or a serialized npm-package-arg request. Reparse
+    /// rawSpec so callers cannot override the inferred source with a forged
+    /// type or fetchSpec. The requester owns the resulting diagnostics.
+    pub fn dep_valid_request(
+        &self,
+        requested: &serde_json::Value,
+        accept: Option<&str>,
+        errors: &mut Vec<serde_json::Value>,
+    ) -> bool {
+        let invalid = |message: &str| {
+            serde_json::json!({
+                "message": message,
+                "dependency": self.name,
+                "requested": requested,
+            })
+        };
+        let kind = requested.get("type").and_then(serde_json::Value::as_str);
+        if kind.is_some_and(|value| {
+            !matches!(
+                value,
+                "version" | "range" | "tag" | "alias" | "remote" | "directory" | "file" | "git"
+            )
+        }) {
+            errors.push(invalid("Unsupported dependency type"));
+            return false;
+        }
+        let raw = requested
+            .as_str()
+            .or_else(|| kind.and_then(|_| requested["rawSpec"].as_str()));
+        let Some(raw) = raw else {
+            errors.push(invalid("Invalid dependency specifier"));
+            return false;
+        };
+        let spec = if raw.is_empty() { "*" } else { raw };
+        let parsed = match resolve(Some(&self.name), spec, Path::new(".")) {
+            Ok(spec) => spec,
+            Err(error) => {
+                errors.push(invalid(&error.message));
+                return false;
+            }
+        };
+        if kind.is_some_and(|value| serde_json::json!(parsed.kind) != value) {
+            errors.push(invalid("Inconsistent dependency type"));
+            return false;
+        }
+        self.valid_spec(&parsed) || accept.is_some_and(|s| self.dep_valid(s))
+    }
+
     /// Directory dependencies under install-links must be copies. Workspace
     /// members remain links regardless of the project's install-links setting.
     pub fn directory_valid(&self, target: &str, install_links: bool, workspace: bool) -> bool {

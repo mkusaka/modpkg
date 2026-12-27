@@ -76,20 +76,46 @@ pub(super) fn children(path: &Path, parent: &str) -> Result<Vec<String>, Error> 
 }
 
 impl Tree {
-    // A partial lock may describe a registry archive without listing its
-    // embedded packages. Load only reachable, pinned registry sources. File
-    // and git URLs must never gain permission through a lock entry alone.
-    pub(super) fn incomplete_registry_bundle(&self, node: &Node) -> Result<bool, Error> {
+    // A lock entry alone cannot grant permission to read a local file or
+    // check out a repository. Require an exact project declaration and pin.
+    fn direct_bundle_source(&self, node: &Node, resolved: &str) -> bool {
+        if node.location != format!("node_modules/{}", node.name) {
+            return false;
+        }
+        let Some(edge) = self.inventory.nodes[""].edges_out.get(&node.name) else {
+            return false;
+        };
+        if edge.raw_spec != resolved || edge.spec != resolved || !node.dep_valid(resolved) {
+            return false;
+        }
+        if resolved.starts_with("file:") && super::local::is_tarball(resolved) {
+            return node.package["integrity"]
+                .as_str()
+                .is_some_and(|raw| modpkg_ssri::Integrity::parse(raw).is_ok());
+        }
+        resolved.starts_with("git+https://")
+            && resolved.rsplit_once('#').is_some_and(|(_, rev)| {
+                matches!(rev.len(), 40 | 64) && rev.bytes().all(|c| c.is_ascii_hexdigit())
+            })
+    }
+
+    // Only ideal-tree completion may hydrate a direct non-registry archive.
+    // Frozen linked installs use their own implicit-bundle authorization.
+    pub(super) fn incomplete_bundle(&self, node: &Node, direct: bool) -> Result<bool, Error> {
         let pkg = &node.package;
         if node.is_top()
             || node.target.is_some()
             || (pkg.get("bundleDependencies").is_none() && pkg.get("bundledDependencies").is_none())
             || self.is_archive_member(node)
-            || !pkg["resolved"]
-                .as_str()
-                .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://"))
-            || !pkg["integrity"].as_str().is_some_and(|s| !s.is_empty())
         {
+            return Ok(false);
+        }
+        let Some(url) = pkg["resolved"].as_str() else {
+            return Ok(false);
+        };
+        let registry = (url.starts_with("https://") || url.starts_with("http://"))
+            && pkg["integrity"].as_str().is_some_and(|s| !s.is_empty());
+        if !(registry || direct && self.direct_bundle_source(node, url)) {
             return Ok(false);
         }
         let missing = names(pkg)?.into_iter().any(|name| {
@@ -101,7 +127,7 @@ impl Tree {
                     .get(&format!("{}/node_modules/{name}", node.location))
                     .is_none()
         });
-        Ok(missing && !self.registry_package_names(node).is_empty())
+        Ok(missing && (!registry || !self.registry_package_names(node).is_empty()))
     }
 
     // npm linked locks describe bundled archives without their embedded
@@ -128,7 +154,7 @@ impl Tree {
         {
             return Ok(false);
         }
-        if self.incomplete_registry_bundle(node)? {
+        if self.incomplete_bundle(node, false)? {
             return Ok(true);
         }
         if !node.package["resolved"]

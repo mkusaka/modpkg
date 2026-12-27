@@ -75,7 +75,10 @@ fn invalid_objects() {
         .iter()
         .map(|(name, value)| (name.to_string(), json!(value)))
         .chain([("[[]]".into(), json!([[]]))])
-        .chain(core.iter().map(|(name, value)| (format!("[{name}]"), json!([value]))));
+        .chain(
+            core.iter()
+                .map(|(name, value)| (format!("[{name}]"), json!([value]))),
+        );
     for (name, value) in values {
         assert_eq!(
             check_dev_engines(&value, &current, Default::default()).unwrap_err(),

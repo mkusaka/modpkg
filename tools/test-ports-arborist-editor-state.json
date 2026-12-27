@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/shrinkwrap.js", 231, "throws when attempting to access data before loading", "src/shrinkwrap/edit.rs::compile_fail:uninitialized_editor"]
+]
