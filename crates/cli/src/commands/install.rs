@@ -207,8 +207,7 @@ fn save_updates(
         include_prerelease: false,
     };
     for edge in node.edges_out.values_mut() {
-        if edge.override_key.is_some()
-            || edge.to.as_ref().is_none_or(|to| !providers.contains(to))
+        if edge.override_key.is_some() || edge.to.as_ref().is_none_or(|to| !providers.contains(to))
         {
             continue;
         }

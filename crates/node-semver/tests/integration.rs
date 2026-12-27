@@ -236,8 +236,18 @@ fn unicode_whitespace_and_utf16_length() {
 #[test]
 fn release_bounds() {
     let versions = [
-        "0.0.0", "0.2.3", "0.2.4", "0.3.0", "1.0.0", "1.2.2", "1.2.3-dev", "1.2.3", "1.2.4",
-        "1.3.0", "1.5.0", "2.0.0",
+        "0.0.0",
+        "0.2.3",
+        "0.2.4",
+        "0.3.0",
+        "1.0.0",
+        "1.2.2",
+        "1.2.3-dev",
+        "1.2.3",
+        "1.2.4",
+        "1.3.0",
+        "1.5.0",
+        "2.0.0",
     ];
     type Case<'a> = (&'a str, &'a str, Option<&'a str>, &'a [&'a str]);
     let cases: [Case<'_>; 9] = include!("fixtures/release-bounds.in");
@@ -262,7 +272,14 @@ fn loose_alternatives() {
             ("1.2.3-dev= 1 || 2.0.0", "2.0.0"),
             ("1.2.3 || 1.2.3= x", "1.2.3"),
         ] {
-            check(input, expected, Some(expected), &versions, &[expected], opts);
+            check(
+                input,
+                expected,
+                Some(expected),
+                &versions,
+                &[expected],
+                opts,
+            );
         }
     }
 }
