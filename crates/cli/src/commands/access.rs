@@ -54,7 +54,7 @@ pub(super) fn read(cfg: &Config, url: &Url) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid registry response".into())
 }
 
-fn get_packages(cfg: &Config, owner: &str) -> Result<Value, String> {
+pub(super) fn get_packages(cfg: &Config, owner: &str) -> Result<Value, String> {
     let (scope, team) = entity(owner)?;
     let path = match team {
         Some(team) => format!("-/team/{scope}/{team}/package"),

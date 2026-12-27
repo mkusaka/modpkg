@@ -60,6 +60,16 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         trust(previous, prefix);
         return Ok(());
     }
+    if index >= 2 && previous[1] == "deprecate" && !prefix.starts_with('-') {
+        if index == 2 {
+            for name in super::deprecate::completion(prefix)? {
+                if safe_candidate(&name) {
+                    println!("{name}");
+                }
+            }
+        }
+        return Ok(());
+    }
     let mut candidates = BTreeSet::new();
     let mut filter = prefix;
     if prefix.starts_with('-') {

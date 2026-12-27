@@ -1,0 +1,11 @@
+[
+  ["cli", "test/lib/commands/deprecate.js", 14, "completion", "src/commands/deprecate.rs::writable_packages"],
+  ["cli", "test/lib/commands/deprecate.js", 53, "no args", "tests/registry_accounts.rs::deprecate_usage"],
+  ["cli", "test/lib/commands/deprecate.js", 62, "only one arg", "tests/registry_accounts.rs::deprecate_usage"],
+  ["cli", "test/lib/commands/deprecate.js", 71, "invalid semver range", "tests/registry_accounts.rs::deprecate_invalid_range"],
+  ["cli", "test/lib/commands/deprecate.js", 80, "undeprecate", "tests/registry_accounts.rs::deprecation_ranges_and_dry_run"],
+  ["cli", "test/lib/commands/deprecate.js", 105, "deprecates given range", "tests/registry_accounts.rs::deprecation_ranges_and_dry_run"],
+  ["cli", "test/lib/commands/deprecate.js", 131, "deprecates all versions when no range is specified", "tests/registry_accounts.rs::deprecation_ranges_and_dry_run"],
+  ["cli", "test/lib/commands/deprecate.js", 162, "dry-run", "tests/registry_accounts.rs::deprecation_ranges_and_dry_run"],
+  ["cli", "test/lib/commands/deprecate.js", 188, "does nothing if version does not actually exist", "tests/registry_accounts.rs::deprecation_ranges_and_dry_run"]
+]

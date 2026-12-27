@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/commands/publish.js", 92, "prioritize CLI flags over publishConfig", "tests/publish_upstream.rs::prepare_reloads_publish_config"]
+]

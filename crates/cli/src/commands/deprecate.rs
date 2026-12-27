@@ -94,3 +94,74 @@ pub fn deprecate(command: &str, args: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(super) fn completion(prefix: &str) -> Result<Vec<String>, String> {
+    let (cfg, _) = super::config::parse_options(&[])?;
+    if cfg.source("registry") == Some(Source::Project) {
+        return Ok(Vec::new());
+    }
+    complete_with(
+        &[prefix],
+        || super::whoami::identity(&cfg),
+        |owner| super::access::get_packages(&cfg, owner),
+    )
+}
+
+fn complete_with(
+    words: &[&str],
+    identity: impl FnOnce() -> Result<String, String>,
+    packages: impl FnOnce(&str) -> Result<Value, String>,
+) -> Result<Vec<String>, String> {
+    let prefix = match words {
+        [] => "",
+        [prefix] => *prefix,
+        _ => return Ok(Vec::new()),
+    };
+    let data = packages(&identity()?)?;
+    let entries = data.as_object().ok_or("invalid package permissions")?;
+    Ok(entries
+        .iter()
+        .filter(|(name, access)| name.starts_with(prefix) && access.as_str() == Some("write"))
+        .map(|(name, _)| name.clone())
+        .collect())
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+    use serde_json::json;
+    use std::cell::Cell;
+
+    #[test]
+    fn writable_packages() {
+        let identities = Cell::new(0);
+        let requests = Cell::new(0);
+        let complete = |words: &[&str]| {
+            complete_with(
+                words,
+                || {
+                    identities.set(identities.get() + 1);
+                    Ok("test-user".into())
+                },
+                |user| {
+                    assert_eq!(user, "test-user");
+                    requests.set(requests.get() + 1);
+                    Ok(json!({"foo":"write","bar":"write","baz":"write","buzz":"read"}))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(complete(&[]), ["foo", "bar", "baz"]);
+        assert_eq!(complete(&["b"]), ["bar", "baz"]);
+        assert_eq!(complete(&["fo"]), ["foo"]);
+        assert!(complete(&["g"]).is_empty());
+        assert!(complete(&["foo", "something"]).is_empty());
+        assert_eq!((identities.get(), requests.get()), (4, 4));
+        let error = complete_with(
+            &[],
+            || Err("E401: unauthorized".into()),
+            |_| panic!("unexpected package request"),
+        );
+        assert_eq!(error.unwrap_err(), "E401: unauthorized");
+    }
+}

@@ -329,25 +329,47 @@ fn deprecation_ranges_and_dry_run() {
         success(&["deprecate", "foo@1.0.0", "test"], vec![get, one]),
         ""
     );
-    assert_eq!(success(&["deprecate", "foo", "test"], vec![get, all]), "");
+    let full = invoke(&["deprecate", "foo", "test"], vec![get, all]);
+    assert!(full.status.success(), "{full:?}");
+    assert!(full.stdout.is_empty());
     assert_eq!(success(&["undeprecate", "foo"], vec![get, clear]), "");
     assert_eq!(success(&["deprecate", "foo", ""], vec![get, clear]), "");
     let preview = invoke(&["deprecate", "foo", "test", "--dry-run"], vec![get]);
     assert!(preview.status.success());
-    let logs = String::from_utf8(preview.stderr).unwrap();
-    for v in ["1.0.0", "1.0.1", "1.0.1-pre"] {
-        assert!(logs.contains(&format!("deprecating foo@{v} with message \"test\"")));
+    assert!(preview.stdout.is_empty());
+    let expected = ["1.0.0", "1.0.1", "1.0.1-pre"]
+        .map(|v| format!("mod notice deprecating foo@{v} with message \"test\""));
+    for output in [full, preview] {
+        let logs = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<_> = logs.lines().filter(|s| s.contains("deprecating")).collect();
+        assert_eq!(lines, expected);
     }
     let none = invoke(&["deprecate", "foo@1.0.99", "ignored"], vec![get]);
     assert!(none.status.success());
-    assert!(String::from_utf8_lossy(&none.stderr).contains("No version found"));
-    for args in [
-        &["deprecate"][..],
-        &["deprecate", "foo"],
-        &["deprecate", "foo@notaversion", "test"],
-    ] {
-        assert!(!invoke(args, vec![]).status.success());
+    assert!(none.stdout.is_empty());
+    let stderr = String::from_utf8(none.stderr).unwrap();
+    assert!(stderr.contains("mod warn deprecate No version found for 1.0.99"));
+}
+
+#[test]
+fn deprecate_usage() {
+    for args in [&["deprecate"][..], &["deprecate", "foo"]] {
+        let out = invoke(args, vec![]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EUSAGE: mod deprecate"), "{stderr}");
     }
+}
+
+#[test]
+fn deprecate_invalid_range() {
+    let args = ["deprecate", "foo@notaversion", "this will fail"];
+    let out = invoke(&args, vec![]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("invalid version range"), "{stderr}");
 }
 
 #[test]

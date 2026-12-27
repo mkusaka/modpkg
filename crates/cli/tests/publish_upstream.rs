@@ -461,10 +461,12 @@ fn prepare_reloads_publish_config() {
         let mock = Mock::new();
         pkg["scripts"]["prepare"] = "node prepare.js".into();
         write(d.path(), &pkg);
+        let registry = mock.1.clone();
+        let initial = pkg.clone();
         let target = if redirect {
             "http://127.0.0.1:1/"
         } else {
-            &mock.1
+            &registry
         };
         pkg["publishConfig"] = json!({"registry":target});
         fs::write(d.path().join("new.json"), pkg.to_string()).unwrap();
@@ -481,8 +483,15 @@ fn prepare_reloads_publish_config() {
         );
         if redirect {
             assert!(log.contains("EREGISTRY"), "{log}");
+            write(d.path(), &initial);
+            let args = ["--dry-run", "--offline", "--foreground-scripts=false"];
+            let (out, preview) = invoke(d.path(), &args, true);
+            assert_eq!(out, "+ @npmcli/test-package@1.0.0\n");
+            assert!(preview.contains(&format!("Publishing to {target}")));
         } else {
             assert_eq!(out, "+ @npmcli/test-package@1.0.0\n");
+            assert_eq!(req[1].0, "PUT /@npmcli%2ftest-package");
+            assert!(log.contains(&format!("Publishing to {target}")), "{log}");
             assert_eq!(
                 req[1].1["versions"]["1.0.0"]["publishConfig"],
                 pkg["publishConfig"]
