@@ -58,6 +58,7 @@ fn basic_placement_checks() {
         let check = CanPlaceDep {
             explicit_request: explicit,
             prefer_dedupe: false,
+            force_peer_deps: false,
         };
         assert_eq!(
             check.check(&tree, tree.inventory.get(target).unwrap(), edge, &dep),

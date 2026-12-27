@@ -170,3 +170,58 @@ fn update_skips_hidden_entries() {
     assert_eq!(version(&once), "1.4.0");
     assert_eq!(version(&wrappy), "1.0.2");
 }
+
+#[test]
+fn global_workspace_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_package(
+        root,
+        &json!({"name":"root","version":"1.0.0","workspaces":["./packages/*"]}),
+    );
+    for name in ["a", "b"] {
+        write_package(
+            &root.join("packages").join(name),
+            &json!({"name":name,"version":"1.0.0","scripts":{"test":format!("echo test {name}")}}),
+        );
+    }
+    for args in [
+        &["run", "--workspaces"][..],
+        &["install", "-w", "a", "-w", "b", "-w", "c"],
+        &["install", "--workspace=a", "example"],
+        &["update", "--ws"],
+        &["uninstall", "--workspace", "b", "example"],
+    ] {
+        let result = run(root, &json!([]), args, true);
+        assert!(!result.status.success(), "{args:?}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("Workspaces not supported for global packages"),
+            "{args:?}: {error}"
+        );
+        assert!(!modules(root).exists());
+    }
+    let result = run(
+        root,
+        &json!([]),
+        &["install", "--no-workspaces", "-w", "a"],
+        true,
+    );
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("Cannot use --no-workspaces and --workspace")
+    );
+    let result = run(
+        root,
+        &json!([{"name":"example","version":"1.0.0"}]),
+        &["install", "--workspaces", "--no-workspaces", "example"],
+        true,
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(version(&modules(root).join("example")), "1.0.0");
+}

@@ -1,9 +1,10 @@
 //! Local directory packing from libnpmpack, pacote/lib/dir and npm/cli/lib/utils/tar.
+mod gzip;
 mod header;
 mod inspect;
 mod order;
 mod source;
-use flate2::{Compression, write::GzEncoder};
+
 pub use inspect::{inspect, inspect_manifest};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
@@ -161,7 +162,7 @@ impl Package {
             .as_object_mut()
             .and_then(|p| p.shift_remove("patchedDependencies"))
             .is_some();
-        let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::best()));
+        let mut tar = Builder::new(gzip::Encoder::new());
         let mut files = Vec::new();
         let mut bundled = Vec::new();
         let mut unpacked = 0usize;
@@ -210,7 +211,7 @@ impl Package {
             unpacked += data.len();
             files.push(json!({"path":path,"size":data.len(),"mode":mode}));
         }
-        let bytes = tar.into_inner()?.finish()?;
+        let bytes = tar.into_inner()?.finish();
         let integrity = modpkg_ssri::from_data(&bytes, "sha512")?.to_string();
         let shasum = modpkg_ssri::from_data(&bytes, "sha1")?
             .digest

@@ -2,6 +2,7 @@
 #[path = "patch_diff.rs"]
 mod patch_diff;
 mod update;
+mod write;
 use modpkg_arborist::{
     Arborist, Shrinkwrap,
     patched_dependencies::{match_selector, parse_selector},
@@ -154,18 +155,79 @@ fn baseline(name: &str, version: &str, cfg: &Config, dest: &Path) -> Result<(), 
     Ok(())
 }
 
-fn add(input: &str, dir: Option<String>, cfg: &Config) -> Result<(), String> {
+// Only an explicit CLI flag may replace an edit directory. Reject project roots,
+// protected locations, and symlinked ancestors before writing anything.
+fn check_edit_path(path: &Path) -> Result<(), String> {
+    let root = std::env::current_dir().map_err(msg)?;
+    let unsafe_path = || format!("EPATCHUNSAFE: refusing to replace {}", path.display());
+    let relative = path.strip_prefix(&root).map_err(|_| unsafe_path())?;
+    let mut current = root;
+    for part in relative.components() {
+        let Component::Normal(name) = part else {
+            return Err(unsafe_path());
+        };
+        let name = name.to_str().ok_or_else(unsafe_path)?;
+        if name.starts_with('.')
+            || name.ends_with([' ', '.'])
+            || name.contains(':')
+            || name.eq_ignore_ascii_case("node_modules")
+        {
+            return Err(unsafe_path());
+        }
+        current.push(name);
+        if current.is_symlink() {
+            return Err(unsafe_path());
+        }
+    }
+    if relative.as_os_str().is_empty()
+        || path.join(".git").symlink_metadata().is_ok()
+        || path.join("node_modules").symlink_metadata().is_ok()
+    {
+        return Err(unsafe_path());
+    }
+    Ok(())
+}
+
+fn replace_edit(path: &Path, name: &str, version: &str, cfg: &Config) -> Result<(), String> {
+    // Finish verifying and extracting the replacement before moving the original.
+    let stage = tempfile::tempdir_in(path.parent().ok_or("EPATCHUNSAFE")?).map_err(msg)?;
+    let fresh = stage.path().join("fresh");
+    let old = stage.path().join("previous");
+    fs::create_dir(&fresh).map_err(msg)?;
+    baseline(name, version, cfg, &fresh)?;
+    check_edit_path(path)?;
+    fs::rename(path, &old).map_err(msg)?;
+    if let Err(e) = fs::rename(&fresh, path) {
+        if let Err(rollback) = fs::rename(&old, path) {
+            let retained = stage.keep();
+            return Err(format!(
+                "EPATCHROLLBACK: {rollback} after {e}, previous directory retained in {}",
+                retained.display()
+            ));
+        }
+        return Err(msg(e));
+    }
+    Ok(())
+}
+
+fn add(input: &str, dir: Option<String>, replace: bool, cfg: &Config) -> Result<(), String> {
     let (name, version) = target(input, cfg)?;
     let edit = if let Some(dir) = dir {
         let path = std::path::absolute(dir).map_err(msg)?;
-        if path.is_symlink() {
+        if replace {
+            check_edit_path(&path)?;
+        } else if path.is_symlink() {
             return Err("EPATCHUNSAFE: symbolic edit directory".into());
         }
         fs::create_dir_all(&path).map_err(msg)?;
         if fs::read_dir(&path).map_err(msg)?.next().is_some() {
-            return Err("EEXIST: edit directory must be empty".into());
+            if !replace {
+                return Err("EEXIST: edit directory must be empty".into());
+            }
+            replace_edit(&path, &name, &version, cfg)?;
+        } else {
+            baseline(&name, &version, cfg, &path)?;
         }
-        baseline(&name, &version, cfg, &path)?;
         path
     } else {
         let tmp = tempfile::Builder::new()
@@ -238,6 +300,7 @@ fn publish_mode(pkg: &PackageJson, cfg: &Config, lock_only: bool) -> Result<(), 
         })
         .map_err(msg)?;
     let data = tree.lockfile().map_err(msg)?;
+    warn_lock_upgrade(cfg, tree.patch_upgrade_warning(&data));
     let reference = if lock.is_some() {
         "package-lock.json"
     } else {
@@ -253,6 +316,14 @@ fn publish_mode(pkg: &PackageJson, cfg: &Config, lock_only: bool) -> Result<(), 
     lock.persist("package-lock.json").map_err(msg)?;
     Ok(())
 }
+pub(super) fn warn_lock_upgrade(cfg: &Config, message: Option<String>) {
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+        && let Some(warning) = message
+    {
+        eprintln!("mod warn shrinkwrap {warning}");
+    }
+}
+
 pub fn patch(args: &[String]) -> Result<(), String> {
     if args == ["ls"] {
         return list();
@@ -262,6 +333,7 @@ pub fn patch(args: &[String]) -> Result<(), String> {
     let mut dir = None;
     let mut patches = "patches".to_string();
     let mut keep = false;
+    let mut replace = false;
     let mut to = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -278,9 +350,18 @@ pub fn patch(args: &[String]) -> Result<(), String> {
             "--edit-dir" => dir = Some(value()?),
             "--patches-dir" => patches = value()?,
             "--keep-edit-dir" => keep = true,
-            "--cache" | "--registry" | "--replace-registry-host" | "--allow-remote" => {
-                flags.push(format!("{k}={}", value()?))
+            "--ignore-existing" => {
+                replace = match v {
+                    None | Some("true") => true,
+                    Some("false") => false,
+                    _ => return Err("EUSAGE: invalid --ignore-existing value".into()),
+                }
             }
+            "--cache"
+            | "--registry"
+            | "--replace-registry-host"
+            | "--allow-remote"
+            | "--allow-scripts" => flags.push(format!("{k}={}", value()?)),
             "--offline"
             | "--ignore-scripts"
             | "--prefer-offline"
@@ -294,13 +375,19 @@ pub fn patch(args: &[String]) -> Result<(), String> {
     if cfg.get("dry-run") == Some("true") {
         return Err("ENOTSUP: patch --dry-run".into());
     }
+    if matches!(words.first(), Some(&"commit" | &"rm"))
+        && cfg.get("strict-allow-scripts") == Some("true")
+        && cfg.get("ignore-scripts") != Some("true")
+    {
+        crate::utils::resolve_allow_scripts::check_project(&cfg)?;
+    }
     match words.as_slice() {
-        ["add", name] => add(name, dir, &cfg),
+        ["add", name] => add(name, dir, replace, &cfg),
         ["commit", edit] => commit(Path::new(edit), &patches, keep, &cfg),
         ["rm", spec] => remove(spec, &cfg),
         ["update", spec] => update::run(spec, to.as_deref(), dir, &patches, &cfg),
         ["update", ..] => Err("EUSAGE: mod patch update <selector> [--to version]".into()),
-        [name] if !matches!(*name, "commit" | "rm" | "add") => add(name, dir, &cfg),
+        [name] if !matches!(*name, "commit" | "rm" | "add") => add(name, dir, replace, &cfg),
         _ => Err("EUSAGE: mod patch add <package> | commit <edit-dir> | rm <package> | ls".into()),
     }
 }
@@ -345,11 +432,12 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
     }
     let tmp = tempfile::tempdir().map_err(msg)?;
     baseline(name, version, cfg, tmp.path())?;
-    let diff = patch_diff::diff(tmp.path(), &edit).map_err(msg)?;
+    let patch_diff::Changes {
+        diff,
+        manifest_changed,
+    } = patch_diff::diff(tmp.path(), &edit).map_err(msg)?;
     if diff.is_empty() {
-        if fs::read(tmp.path().join("package.json")).map_err(msg)?
-            != fs::read(edit.join("package.json")).map_err(msg)?
-        {
+        if manifest_changed {
             eprintln!(
                 "mod warn patch only package.json changed in {}, which is not patchable; nothing to commit",
                 edit.display()
@@ -362,6 +450,11 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
         }
         return Ok(());
     }
+    if manifest_changed {
+        eprintln!(
+            "mod warn patch changes to package.json are not included in patches and were ignored"
+        );
+    }
     let mut pkg = PackageJson::load(&root)?;
     let map = &mut pkg.content["patchedDependencies"];
     if map.is_null() {
@@ -370,31 +463,18 @@ fn commit(edit: &Path, patches: &str, keep: bool, cfg: &Config) -> Result<(), St
     if !map.is_object() {
         return Err("Expected a patchedDependencies object".into());
     }
-    let original = match fs::read(&file) {
-        Ok(bytes) if map[&key] == path => Some(String::from_utf8(bytes).map_err(msg)?),
-        Ok(_) => return Err(format!("EEXIST: refusing to overwrite {path}")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(msg(e)),
-    };
+    let original = write::previous(&path, map[&key] == path, fs::read(&file))?;
     map[&key] = Value::String(path.clone());
     let orphan = update::remove_old(map.as_object_mut().unwrap(), marker.as_deref(), &key)?;
     fs::create_dir_all(file.parent().unwrap()).map_err(msg)?;
     let staged = super::install::stage(&path, &diff)?;
-    if original.is_some() {
-        staged.persist(&file).map_err(msg)?;
-    } else {
-        staged.persist_noclobber(&file).map_err(msg)?;
-    }
-    if let Err(err) = publish_mode(&pkg, cfg, marker.is_some()) {
-        if let Some(previous) = original {
-            super::install::stage(&path, &previous)?
-                .persist(&file)
-                .map_err(|e| format!("EPATCHROLLBACK: {e} after {err}"))?;
-        } else {
-            fs::remove_file(&file).map_err(|e| format!("EPATCHROLLBACK: {e} after {err}"))?;
-        }
-        return Err(err);
-    }
+    write::publish(
+        &file,
+        staged,
+        original,
+        || publish_mode(&pkg, cfg, marker.is_some()),
+        |p| fs::remove_file(p),
+    )?;
     update::cleanup(orphan);
     if marker.is_some() {
         let _ = fs::remove_file(edit.join(update::MARKER));
@@ -468,8 +548,10 @@ fn remove(input: &str, cfg: &Config) -> Result<(), String> {
             return Err(e.to_string());
         }
     }
-    for key in removed {
-        println!("Removed patch for {key}");
-    }
+    println!(
+        "Removed patch{}: {}",
+        if removed.len() == 1 { "" } else { "es" },
+        removed.join(", ")
+    );
     Ok(())
 }

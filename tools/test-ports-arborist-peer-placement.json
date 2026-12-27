@@ -1,4 +1,6 @@
 [
+  ["arborist", "test/arborist/build-ideal-tree.js", 1544, "override a conflict with the root dep (with force)", "tests/ideal_peer_placement.rs::force_root_dependency"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 1555, "override a conflict with the root peer dep (with force)", "tests/ideal_peer_placement.rs::force_root_peer_dependency"],
   ["arborist", "test/arborist/build-ideal-tree.js", 1565, "push conflicted peer deps deeper into the tree to solve", "tests/ideal_peer_placement.rs::nest_conflicted_peer_set"],
   ["arborist", "test/arborist/build-ideal-tree.js", 1571, "do not continually re-resolve deps that failed to load", "tests/ideal_peer_placement.rs::failed_update_does_not_keep_resolving"],
   ["arborist", "test/arborist/build-ideal-tree.js", 2369, "do not ever nest peer deps underneath their dependent ever", "tests/ideal_peer_placement.rs::peer_cannot_be_nested_under_its_consumer"]

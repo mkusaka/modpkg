@@ -15,6 +15,7 @@ pub enum Placement {
 pub struct CanPlaceDep {
     pub prefer_dedupe: bool,
     pub explicit_request: bool,
+    pub force_peer_deps: bool,
 }
 
 pub(crate) fn child_location(parent: &str, name: &str) -> String {
@@ -61,7 +62,11 @@ impl CanPlaceDep {
                             let constraint = &tree.inventory.nodes[from].edges_out[name].spec;
                             modpkg_node_semver::intersects(constraint, &peer.spec).unwrap_or(false)
                         });
-                    if !can_refine {
+                    let can_force = self.force_peer_deps
+                        && edge.from.is_empty()
+                        && target.location.is_empty()
+                        && tree.project_peer_conflict(dep, peer, provider);
+                    if !can_refine && !can_force {
                         return Conflict;
                     }
                 }

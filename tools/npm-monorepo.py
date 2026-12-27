@@ -87,3 +87,35 @@ with tempfile.TemporaryDirectory() as tmp:
             assert len(json.loads(expected)["packages"]) < len(json.loads(original)["packages"])
         previous = expected
     print("Matched legacy peer lock rewrite and replay across all", len(previous), "bytes")
+
+
+def pack_workspace(directory, command):
+    args = ["pack", "--ignore-scripts", "--offline", "--json"]
+    report = json.loads(subprocess.check_output(command + args, cwd=directory, timeout=90))
+    name = json.loads((directory / "package.json").read_text())["name"]
+    assert list(report) == [name], (directory.name, list(report))
+    archives = list(directory.glob("*.tgz"))
+    assert len(archives) == 1, (directory.name, archives)
+    archive = archives[0]
+    assert archive.name == report[name]["filename"]
+    data = archive.read_bytes()
+    archive.unlink()
+    return report[name], data
+
+
+# A standalone copy avoids workspace inference and leaves the checkout intact.
+# Compare both the compressed file and the CLI's metadata for every member.
+with tempfile.TemporaryDirectory() as destination:
+    members = sorted((checkout / "workspaces").glob("*/package.json"))
+    assert len(members) == 12
+    for manifest in members:
+        with tempfile.TemporaryDirectory(dir=destination) as tmp:
+            path = Path(tmp) / manifest.parent.name
+            shutil.copytree(manifest.parent, path, symlinks=True,
+                            ignore=shutil.ignore_patterns("node_modules"))
+            info, expected = pack_workspace(path, ["node", str(oracle)])
+            result, actual = pack_workspace(path, [str(binary)])
+            assert actual == expected, (path.name, len(actual), len(expected))
+            assert result == info, (path.name, [key for key in set(info) | set(result)
+                                                if info.get(key) != result.get(key)])
+            print("Matched", path.name, "pack metadata and", len(actual), "gzip bytes")

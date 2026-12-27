@@ -6,6 +6,14 @@ use std::{path::PathBuf, sync::OnceLock};
 // the directory in which the user invoked the CLI.
 static INVOCATION_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
+// Missing install prefixes must not be created during argument normalization.
+// Install validates options and config first, including read-only modes.
+static MISSING_INSTALL_PREFIX: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn missing_install_prefix() -> Option<&'static std::path::Path> {
+    MISSING_INSTALL_PREFIX.get().map(PathBuf::as_path)
+}
+
 pub fn invocation_directory() -> Option<&'static std::path::Path> {
     INVOCATION_DIRECTORY.get().map(PathBuf::as_path)
 }
@@ -322,7 +330,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             if let Some((_, path)) = prefixes.last() {
                 let _ =
                     INVOCATION_DIRECTORY.set(std::env::current_dir().map_err(|e| e.to_string())?);
-                std::env::set_current_dir(path).map_err(|e| e.to_string())?;
+                match std::env::set_current_dir(path) {
+                    Err(e) if command == "install" && e.kind() == std::io::ErrorKind::NotFound => {
+                        let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
+                        let _ = MISSING_INSTALL_PREFIX.set(prefix);
+                    }
+                    result => result.map_err(|e| e.to_string())?,
+                }
             }
             for (range, _) in prefixes.into_iter().rev() {
                 args.drain(range);

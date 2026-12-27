@@ -1145,6 +1145,7 @@ impl Arborist {
                 .join(".package-lock.json")
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        let mut skipped_patches = Vec::new();
         let mut attempted_extraction = false;
         let mut nodes: Vec<_> = tree
             .inventory
@@ -1225,7 +1226,26 @@ impl Arborist {
                         }
                         return Err(error);
                     }
-                    self.apply_patch(node, &dest)?;
+                    if let Err(error) = self.apply_patch(node, &dest) {
+                        if self.patch_policy.is_none() || error.code != "EPATCHFAILED" {
+                            return Err(error);
+                        }
+                        if self.linked {
+                            return Err(Error::new("EPATCHFAILED",format!("Cannot skip the failed patch for {} under install-strategy=linked",node.name)));
+                        }
+                        // A failed multi-file patch may have already changed earlier files.
+                        // Restore from the same verified source, never from the partial tree.
+                        // Archive members have no independent source to restore from.
+                        if tree.is_archive_member(node) {
+                            return Err(error);
+                        }
+                        fs::remove_dir_all(&dest).map_err(io_error)?;
+                        fs::create_dir(&dest).map_err(io_error)?;
+                        extract(&[(node, dest.clone())])
+                            .pop()
+                            .expect("one result per job")?;
+                        skipped_patches.push((location.to_owned(), error));
+                    }
                     let pkg = read_manifest(&dest)?;
                     check_supported(&pkg)?;
                     // Validate the effective declarations against the lock,
@@ -1343,6 +1363,9 @@ impl Arborist {
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
         let mut hidden = tree.hidden_lockfile_for(&flags, &inert)?;
+        if !skipped_patches.is_empty() {
+            self.recover_patches(&mut tree, &mut hidden, skipped_patches)?;
+        }
         // npm ci copies the lock header verbatim, even when packages[""]
         // disagrees. A normal install derives a fresh header from the project.
         if !incremental {

@@ -149,6 +149,9 @@ fn hunks(lines: &[&str], i: &mut usize, source: &str) -> Result<String, Error> {
 }
 
 pub fn apply(root: &Path, diff: &str) -> Result<(), Error> {
+    if diff.is_empty() {
+        return Ok(());
+    }
     if diff.contains('\0') {
         return Err(failed("Binary diff unsupported"));
     }
@@ -223,4 +226,18 @@ pub fn apply(root: &Path, diff: &str) -> Result<(), Error> {
         return Err(failed("Empty patch"));
     }
     Ok(())
+}
+
+#[test]
+fn patch_integrity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("patch");
+    let hash = || read(dir.path(), "patch").unwrap().1;
+    fs::write(&path, "hello").unwrap();
+    let hello = hash();
+    assert!(hello.starts_with("sha512-"));
+    fs::write(&path, b"hello").unwrap();
+    assert_eq!(hello, hash());
+    fs::write(&path, "world").unwrap();
+    assert_ne!(hello, hash());
 }

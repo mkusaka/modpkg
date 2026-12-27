@@ -500,5 +500,43 @@
         "rust": "tests/ideal_peer_cycle.rs::nested_locked"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 428,
+    "expression": "omit.join(',')",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "dev",
+        "rust": "tests/reify_fixtures.rs::omit_dev_flags"
+      },
+      {
+        "name": "dev,optional",
+        "rust": "tests/reify_fixtures.rs::omit_dev_and_optional_flags"
+      },
+      {
+        "name": "optional",
+        "rust": "tests/reify_fixtures.rs::omit_optional_flags"
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 455,
+    "expression": "omit.join(',')",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "dev",
+        "rust": "tests/reify_fixtures.rs::omit_dev_nested_flags"
+      },
+      {
+        "name": "optional",
+        "rust": "tests/reify_fixtures.rs::omit_optional_nested_flags"
+      }
+    ]
   }
 ]

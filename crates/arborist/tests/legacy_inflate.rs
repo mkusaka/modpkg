@@ -129,3 +129,48 @@ fn local_manifest_metadata_keeps_the_file_source() {
     );
     assert_eq!(lock["packages"]["node_modules/ruy"]["bin"]["ruy"], "bin.js");
 }
+
+// build-ideal-tree.js "inflates old lockfile with hasInstallScript".
+#[test]
+fn inflate_install_script_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = json!({"dependencies":{"esbuild":"^0.11.10"}});
+    let url = "https://registry.npmjs.org/esbuild/-/esbuild-0.11.10.tgz";
+    let digest = "sha512-XvGbf+UreVFA24Tlk6sNOqNcvF2z49XAZt4E7A4H80+yqn944QOLTTxaU0lkdYNtZKFiITNea+VxmtrfjvnLPA==";
+    let lock = json!({
+        "lockfileVersion":1,"requires":true,
+        "dependencies":{"esbuild":{"version":"0.11.10","resolved":url,"integrity":digest}}
+    });
+    let manifest =
+        json!({"name":"esbuild","version":"0.11.10","scripts":{"postinstall":"node install.js"}});
+    let package = dir.path().join("node_modules/esbuild");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(dir.path().join("package.json"), root.to_string()).unwrap();
+    fs::write(dir.path().join("package-lock.json"), lock.to_string()).unwrap();
+    fs::write(package.join("package.json"), manifest.to_string()).unwrap();
+    let arb = Arborist::new(dir.path());
+    let previous = arb.load_virtual().unwrap();
+    for update in [false, true] {
+        let mut requested = root.clone();
+        let mut updates = Vec::new();
+        if update {
+            requested["dependencies"]["esbuild"] = json!("0.11.10");
+            updates.push("esbuild".into());
+        }
+        let tree = arb
+            .build_ideal_tree_at(requested, Some(&previous), &updates, |edge| {
+                assert_eq!(edge.name, "esbuild");
+                assert_eq!(edge.spec, "0.11.10");
+                let mut doc = manifest.clone();
+                doc["resolved"] = json!(url);
+                doc["integrity"] = json!(digest);
+                Ok(doc)
+            })
+            .unwrap();
+        let installed = tree.inventory.get("node_modules/esbuild").unwrap();
+        assert!(installed.has_install_script(), "explicit add: {update}");
+        let entry = &tree.lockfile_v3().unwrap()["packages"]["node_modules/esbuild"];
+        assert_eq!(entry["hasInstallScript"], true);
+        assert_eq!(entry["integrity"], digest);
+    }
+}

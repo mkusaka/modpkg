@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/npm.js", 177, "workspaces in global mode", "tests/ideal_global.rs::global_workspace_selection"]
+]

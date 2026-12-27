@@ -62,11 +62,13 @@ pub struct Arborist {
     prefer_dedupe: bool,
     pub path: PathBuf,
     pub(crate) allow_unused_patches: bool,
+    pub(crate) patch_policy: Option<crate::patched_dependencies::PatchPolicy>,
     pub(crate) removals: std::collections::HashSet<String>,
     save: bool,
     include_workspace_root: bool,
     legacy_peer_deps: bool,
     strict_peer_deps: bool,
+    force_peer_deps: bool,
     frozen_locations: Option<std::collections::HashSet<String>>,
     overlays: Overlays,
 }
@@ -164,6 +166,13 @@ impl Arborist {
         self
     }
 
+    /// Honor a project provider over an incompatible peer request from
+    /// another direct dependency. The conflict stays visible to diagnostics.
+    pub fn with_force_peer_deps(mut self, enabled: bool) -> Self {
+        self.force_peer_deps = enabled;
+        self
+    }
+
     /// Ignore peer edges when building a tree, without modifying the manifest.
     pub fn with_legacy_peer_deps(mut self, enabled: bool) -> Self {
         self.legacy_peer_deps = enabled;
@@ -186,12 +195,14 @@ impl Arborist {
             linked: false,
             prefer_dedupe: false,
             allow_unused_patches: false,
+            patch_policy: None,
             removals: Default::default(),
             frozen_locations: None,
             save: true,
             include_workspace_root: false,
             legacy_peer_deps: false,
             strict_peer_deps: false,
+            force_peer_deps: false,
             overlays: Overlays::new(),
         }
     }
@@ -202,6 +213,7 @@ pub struct Tree {
     /// Names explicitly added or removed while initializing the project from disk.
     pub explicit_requests: indexmap::IndexSet<String>,
     pub unreviewed_scripts: Vec<serde_json::Value>,
+    pub patch_recovery: Option<Box<crate::patched_dependencies::PatchRecovery>>,
     peer_replacements: Vec<crate::Edge>,
     trust_optional_peers: bool,
     pub(crate) legacy_peer_deps: bool,

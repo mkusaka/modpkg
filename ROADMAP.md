@@ -55,10 +55,12 @@ options and workspace behavior. Use isolated registries for writes.
 
 The [Rust matrix on 6ead1a0](https://github.com/mkusaka/modpkg/actions/runs/52105787063)
 passed on Linux, macOS and Windows after correcting directory link fixtures.
-The pack comparison checks all uncompressed tar bytes for a scoped package
-with a binary, README, nested file, long and Unicode names and numeric ordering. It verifies each reported size and
-digest against its own archive. Compressed streams still differ between
-the Rust and Node compressors. This does not establish publish byte parity.
+The scoped pack fixture compares tar and gzip bytes, including a binary,
+README, nested file, long and Unicode names and numeric ordering. The Linux
+monorepo check also compares the complete archive and JSON report for each
+of the 12 pinned npm workspaces packed separately. All 12 matched locally
+with Node 24.24 and npm 12.2.3 using offline mode and disabled scripts.
+This does not establish parity across Node versions or publish lifecycles.
 
 ## Compatibility backlog
 
@@ -283,8 +285,8 @@ I/O measurements remain open.
 ## Upstream inventory
 
 After the workspace, extension, peer placement and staged package batches the reviewed
-literal count is 3,551 of 4,727, leaving 1,176 unmapped.
-32 dynamic sites have 936 reviewed cases tracked separately. The
+literal count is 3,650 of 4,727, leaving 1,077 unmapped.
+34 dynamic sites have 941 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

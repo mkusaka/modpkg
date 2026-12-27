@@ -129,3 +129,98 @@ fn failed_update_does_not_keep_resolving() {
     assert_eq!(result.unwrap_err().code, "E404");
     assert_eq!(calls, 1);
 }
+
+fn force_override(group: &str, suffix: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut root = json!({"name":name(suffix),"version":"1.0.0","dependencies":{(name("v")):"1"}});
+    root[group][name("a")] = json!("2");
+    fs::write(dir.path().join("package.json"), root.to_string()).unwrap();
+    let fetch = |edge: &Edge| {
+        let mut pkg = chain(edge)?;
+        let url = format!(
+            "https://registry.npmjs.org/{}/-/fixture-{}.tgz",
+            edge.name, edge.spec
+        );
+        pkg["integrity"] = json!(modpkg_ssri::from_data(url.as_bytes(), "sha512")
+            .unwrap()
+            .to_string());
+        pkg["resolved"] = json!(url);
+        Ok(pkg)
+    };
+    for strict in [true, false] {
+        let arb = Arborist::new(dir.path()).with_strict_peer_deps(strict);
+        let error = arb
+            .build_ideal_tree_at(root.clone(), None, &[], fetch)
+            .unwrap_err();
+        assert_eq!(error.code, "ERESOLVE");
+        let arb = arb.with_force_peer_deps(true);
+        let tree = arb
+            .build_ideal_tree_at(root.clone(), None, &[], fetch)
+            .unwrap();
+        assert_eq!(tree.inventory.iter().len(), 7);
+        for key in ["a", "b", "c", "d", "e", "v"] {
+            let node = tree
+                .inventory
+                .get(&format!("node_modules/{}", name(key)))
+                .unwrap();
+            assert_eq!(
+                node.version.as_deref(),
+                Some(if key == "v" { "1.0.0" } else { "2.0.0" })
+            );
+            for edge in node.edges_out.values() {
+                assert_eq!(tree.edge_valid(edge), key != "v");
+            }
+        }
+        let warnings = tree.peer_overrides().collect::<Vec<_>>();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].from, format!("node_modules/{}", name("v")));
+        assert_eq!(warnings[0].name, name("a"));
+        assert_eq!(warnings[0].spec, "1");
+        assert_eq!(
+            warnings[0].to.as_deref(),
+            Some(format!("node_modules/{}", name("a")).as_str())
+        );
+        let lock = tree.lockfile_v3().unwrap().to_string();
+        fs::write(dir.path().join("package-lock.json"), &lock).unwrap();
+        let plain = Arborist::new(dir.path());
+        plain
+            .reify(|_, _| panic!("an invalid peer reached extraction without force"))
+            .unwrap_err();
+        arb.reify(|node, path| {
+            fs::write(path.join("package.json"), node.package.to_string()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("package-lock.json")).unwrap(),
+            lock
+        );
+    }
+}
+
+#[test]
+fn force_root_dependency() {
+    force_override("dependencies", "override");
+}
+
+#[test]
+fn force_root_peer_dependency() {
+    force_override("peerDependencies", "override-peer");
+}
+
+#[test]
+fn force_does_not_allow_a_conflicting_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(dir.path()).with_force_peer_deps(true);
+    let root = json!({"dependencies":{(name("v")):"1",(name("a")):"2"}});
+    let error = arb
+        .build_ideal_tree_at(root, None, &[], |edge| {
+            let mut pkg = chain(edge)?;
+            if edge.name == name("a") {
+                pkg["resolved"] = json!("file:package.tgz");
+            }
+            Ok(pkg)
+        })
+        .unwrap_err();
+    assert_eq!(error.code, "ERESOLVE");
+}

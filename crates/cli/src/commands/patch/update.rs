@@ -108,8 +108,8 @@ pub(super) fn run(
     let missing = || format!("EPATCHNOTFOUND: no patch registered for {input}");
     let map = pkg
         .content
-        .get_mut("patchedDependencies")
-        .and_then(Value::as_object_mut)
+        .get("patchedDependencies")
+        .and_then(Value::as_object)
         .ok_or_else(missing)?;
     let mut keys = map.keys().filter(|k| {
         let (n, s) = parse_selector(k);
@@ -137,59 +137,120 @@ pub(super) fn run(
     }
     let file = patch_path(&format!("{patches}/{new_key}.patch"))?;
     let old = patch_path(path)?;
+    with_workdir(
+        cfg.get("loglevel") == Some("verbose"),
+        |work| {
+            let repo = work.join("repo");
+            let new = work.join("new");
+            fs::create_dir(&repo).map_err(msg)?;
+            fs::create_dir(&new).map_err(msg)?;
+            baseline(&name, &base, cfg, &repo)?;
+            baseline(&name, &version, cfg, &new)?;
+            let exact = parse_selector(&key).1.and_then(valid).is_some();
+            if merge(&repo, &new, &old).map_err(msg)? {
+                let remove_key = exact.then_some(&key);
+                let dir = conflict(
+                    edit,
+                    &repo,
+                    &new_key,
+                    &json!({"name":name,"removeKey":remove_key}),
+                )?;
+                println!(
+                    "Patch did not apply cleanly to {new_key}.\nResolve the conflicts in: {}\nWhen done, run: mod patch commit {}",
+                    dir.display(),
+                    dir.display()
+                );
+                return Ok(());
+            }
+            let diff = patch_diff::diff(&new, &repo).map_err(msg)?.diff;
+            if diff.is_empty() {
+                return Err(format!(
+                    "EPATCHEMPTY: the patch no longer changes {new_key}"
+                ));
+            }
+            let path = file.to_str().ok_or("Invalid path")?.replace('\\', "/");
+            let map = pkg.content["patchedDependencies"].as_object_mut().unwrap();
+            let orphan = register(map, &key, &new_key, &path, &name, versions.as_ref())?;
+            fs::create_dir_all(file.parent().unwrap()).map_err(msg)?;
+            super::super::install::stage(&path, &diff)?
+                .persist_noclobber(&file)
+                .map_err(msg)?;
+            if let Err(e) = publish_mode(&pkg, cfg, true) {
+                fs::remove_file(&file).map_err(|err| format!("EPATCHROLLBACK: {err} after {e}"))?;
+                return Err(e);
+            }
+            cleanup(orphan);
+            println!("Updated {key} -> {new_key} ({path})");
+            Ok(())
+        },
+        |path| fs::remove_dir_all(path),
+    )
+}
+
+fn register(
+    map: &mut Map<String, Value>,
+    key: &str,
+    new_key: &str,
+    path: &str,
+    name: &str,
+    versions: Option<&BTreeSet<String>>,
+) -> Result<Option<PathBuf>, String> {
+    let exact = parse_selector(key).1.and_then(valid).is_some();
+    map.insert(new_key.to_owned(), json!(path));
+    let drop_old = exact
+        || versions.is_some_and(|all| {
+            all.iter().all(|v| {
+                match_selector(map.keys().map(String::as_str), name, v)
+                    .is_ok_and(|winner| winner != Some(key))
+            })
+        });
+    remove_old(map, drop_old.then_some(key), new_key)
+}
+// Git can hold temporary files briefly, especially on Windows. Preserve the
+// operation result even after exhausting all cleanup attempts.
+fn with_workdir(
+    verbose: bool,
+    action: impl FnOnce(&Path) -> Result<(), String>,
+    mut remove: impl FnMut(&Path) -> io::Result<()>,
+) -> Result<(), String> {
     let work = tempfile::Builder::new()
         .prefix("mod-patch-rebase-")
         .tempdir()
         .map_err(msg)?;
-    let repo = work.path().join("repo");
-    let new = work.path().join("new");
-    fs::create_dir(&repo).map_err(msg)?;
-    fs::create_dir(&new).map_err(msg)?;
-    baseline(&name, &base, cfg, &repo)?;
-    baseline(&name, &version, cfg, &new)?;
-    let exact = parse_selector(&key).1.and_then(valid).is_some();
-    if merge(&repo, &new, &old).map_err(msg)? {
-        let remove_key = exact.then_some(&key);
-        let dir = conflict(
-            edit,
-            &repo,
-            &new_key,
-            &json!({"name":name,"removeKey":remove_key}),
-        )?;
-        println!(
-            "Patch did not apply cleanly to {new_key}.\nResolve the conflicts in: {}\nWhen done, run: mod patch commit {}",
-            dir.display(),
-            dir.display()
-        );
-        return Ok(());
+    let outcome = action(work.path());
+    for retry in 0..=10 {
+        match remove(work.path()) {
+            Ok(()) => {
+                let _ = work.keep();
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let _ = work.keep();
+                break;
+            }
+            Err(e)
+                if retry < 10
+                    && matches!(
+                        e.kind(),
+                        io::ErrorKind::DirectoryNotEmpty
+                            | io::ErrorKind::PermissionDenied
+                            | io::ErrorKind::ResourceBusy
+                    ) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => {
+                if verbose {
+                    eprintln!(
+                        "mod verbose patch could not remove {}: {e}",
+                        work.path().display()
+                    );
+                }
+                break;
+            }
+        }
     }
-    let diff = patch_diff::diff(&new, &repo).map_err(msg)?;
-    if diff.is_empty() {
-        return Err(format!(
-            "EPATCHEMPTY: the patch no longer changes {new_key}"
-        ));
-    }
-    let path = file.to_str().ok_or("Invalid path")?.replace('\\', "/");
-    map.insert(new_key.clone(), json!(path));
-    let drop_old = exact
-        || versions.is_some_and(|all| {
-            all.iter().all(|v| {
-                match_selector(map.keys().map(String::as_str), &name, v)
-                    .is_ok_and(|winner| winner != Some(key.as_str()))
-            })
-        });
-    let orphan = remove_old(map, drop_old.then_some(&key), &new_key)?;
-    fs::create_dir_all(file.parent().unwrap()).map_err(msg)?;
-    super::super::install::stage(&path, &diff)?
-        .persist_noclobber(&file)
-        .map_err(msg)?;
-    if let Err(e) = publish_mode(&pkg, cfg, true) {
-        fs::remove_file(&file).map_err(|err| format!("EPATCHROLLBACK: {err} after {e}"))?;
-        return Err(e);
-    }
-    cleanup(orphan);
-    println!("Updated {key} -> {new_key} ({path})");
-    Ok(())
+    outcome
 }
 
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
@@ -284,6 +345,10 @@ fn merge(repo: &Path, new: &Path, patch: &Path) -> io::Result<bool> {
                 "core.autocrlf=false",
                 "-c",
                 "commit.gpgsign=false",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
             ])
             .args(args)
             .output()
@@ -323,4 +388,63 @@ fn merge(repo: &Path, new: &Path, patch: &Path) -> io::Result<bool> {
     }
     check(out)?;
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cleanup_failure() {
+        for drift in [true, false] {
+            let mut attempts = 0;
+            let mut selectors = json!({"foo@1.0.0":"patches/foo@1.0.0.patch"});
+            let result = with_workdir(
+                false,
+                |work| {
+                    let base = work.join("repo");
+                    let fresh = work.join("new");
+                    let patch = work.join("fix.patch");
+                    fs::create_dir(&base).unwrap();
+                    fs::create_dir(&fresh).unwrap();
+                    fs::write(
+                        base.join("index.js"),
+                        if drift { "wrong\n" } else { "a\nb\nc\n" },
+                    )
+                    .unwrap();
+                    fs::write(fresh.join("index.js"), "a\nb\nCC\n").unwrap();
+                    fs::write(
+                        &patch,
+                        "--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-a\n+AA\n",
+                    )
+                    .unwrap();
+                    assert!(!merge(&base, &fresh, &patch).map_err(msg)?);
+                    assert_eq!(
+                        fs::read_to_string(base.join("index.js")).unwrap(),
+                        "AA\nb\nCC\n"
+                    );
+                    register(
+                        selectors.as_object_mut().unwrap(),
+                        "foo@1.0.0",
+                        "foo@2.0.0",
+                        "patches/foo@2.0.0.patch",
+                        "foo",
+                        None,
+                    )?;
+                    Ok(())
+                },
+                |_| {
+                    attempts += 1;
+                    Err(io::ErrorKind::DirectoryNotEmpty.into())
+                },
+            );
+            assert_eq!(attempts, 11);
+            if drift {
+                assert!(result.unwrap_err().contains("EPATCHBASE"));
+                assert_eq!(selectors, json!({"foo@1.0.0":"patches/foo@1.0.0.patch"}));
+            } else {
+                result.unwrap();
+                assert_eq!(selectors, json!({"foo@2.0.0":"patches/foo@2.0.0.patch"}));
+            }
+        }
+    }
 }

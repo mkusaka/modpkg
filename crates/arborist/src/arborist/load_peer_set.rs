@@ -416,18 +416,66 @@ impl Tree {
             && modpkg_node_semver::intersects(&provider.spec, &edge.spec) == Ok(false)
     }
 
+    // Force only settles a semver disagreement between direct project
+    // dependencies. It cannot satisfy a missing peer or change the source,
+    // package identity, or range requested by the project.
+    pub(crate) fn project_peer_conflict(
+        &self,
+        consumer: &Node,
+        peer: &Edge,
+        provider: &Node,
+    ) -> bool {
+        use crate::EdgeType::{Dev, Peer, Prod};
+        let root = &self.inventory.nodes[""];
+        let direct = |node: &Node| {
+            node.target.is_none()
+                && node.name == node.package_name()
+                && node.location == crate::can_place_dep::child_location("", &node.name)
+                && node.package.get("resolved").is_none_or(|url| {
+                    url.as_str()
+                        .is_some_and(|u| u.starts_with("https://") || u.starts_with("http://"))
+                })
+                && root.edges_out.get(&node.name).is_some_and(|request| {
+                    matches!(request.kind, Prod | Dev | Peer)
+                        && request.override_key.is_none()
+                        && Range::parse(&request.spec).is_ok()
+                        && node.dep_valid(&request.spec)
+                })
+        };
+        peer.kind == Peer
+            && peer.override_key.is_none()
+            && peer.name == provider.name
+            && peer.from == consumer.location
+            && direct(consumer)
+            && direct(provider)
+            && modpkg_node_semver::intersects(&root.edges_out[&peer.name].spec, &peer.spec)
+                == Ok(false)
+    }
+
+    pub(super) fn project_peer_override(&self, edge: &Edge) -> bool {
+        edge.kind == crate::EdgeType::Peer
+            && edge
+                .to
+                .as_deref()
+                .and_then(|to| self.inventory.get(to))
+                .is_some_and(|provider| {
+                    self.project_peer_conflict(&self.inventory.nodes[&edge.from], edge, provider)
+                })
+    }
+
     pub fn peer_overrides(&self) -> impl Iterator<Item = &Edge> {
         self.inventory
             .iter()
             .flat_map(|(_, n)| n.edges_out.values())
-            .filter(|edge| self.overridden_peer(edge))
+            .filter(|edge| self.overridden_peer(edge) || self.project_peer_override(edge))
             .chain(self.peer_replacements.iter())
     }
 }
 
 impl crate::Arborist {
     pub(super) fn check_peer_override(&self, tree: &Tree, edge: &Edge) -> Result<bool, Error> {
-        if tree.workspace_peer_won(edge) {
+        if tree.workspace_peer_won(edge) || self.force_peer_deps && tree.project_peer_override(edge)
+        {
             return Ok(true);
         }
         if !tree.overridden_peer(edge) {

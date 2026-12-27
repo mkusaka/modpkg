@@ -1,0 +1,8 @@
+[
+  ["arborist", "test/arborist/reify.js", 1609, "add a dep present in the tree, with v1 lockfile", "../cli/tests/reify_format.rs::promote_v1_transitive"],
+  ["arborist", "test/arborist/reify.js", 1617, "store files with a custom indenting", "../cli/tests/reify_format.rs::tab_indentation"],
+  ["arborist", "test/arborist/reify.js", 1632, "do not rewrite valid package.json shorthands", "../cli/tests/reify_format.rs::bin_and_funding_shorthands"],
+  ["arborist", "test/arborist/reify.js", 1722, "add multiple pkgs in a specific order", "../cli/tests/reify_format.rs::sorted_dependencies"],
+  ["arborist", "test/arborist/reify.js", 1741, "save complete lockfile on update-all", "../cli/tests/reify_format.rs::update_all_root_metadata"],
+  ["arborist", "test/arborist/reify.js", 1757, "dry-run update does not save lockfiles", "../cli/tests/reify_format.rs::dry_run_preserves_both_locks"]
+]

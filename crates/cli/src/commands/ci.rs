@@ -2,6 +2,10 @@
 use modpkg_arborist::{Arborist, Error};
 use std::{collections::BTreeMap, path::Path};
 pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
+    config_at(args, Path::new("."))
+}
+
+pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::Config, String> {
     let mut cli = BTreeMap::new();
     let mut unknown = vec![];
     let mut iter = args.iter();
@@ -53,6 +57,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "strict-allow-scripts"
                     | "package-lock"
                     | "allow-unused-patches"
+                    | "ignore-patch-failures"
                     | "dangerously-allow-all-scripts"
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
@@ -147,8 +152,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
             cli.insert(key.to_owned(), value.to_owned());
         }
     }
-    let cfg =
-        modpkg_config::Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    let cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| e.to_string())?;
     crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
     if !matches!(
         cfg.get("allow-directory"),
@@ -195,7 +199,7 @@ pub fn ci(args: &[String]) -> Result<(), String> {
     }
     let scope = selection.scope(args);
     let cfg = config(&selection.args)?;
-    reify_selected(&cfg, None, true, false, "ci", Some(scope), None)
+    reify_selected(&cfg, None, true, false, "ci", Some(scope), None).map(drop)
 }
 /// Return the effective URL alongside the bytes for the npm cache index.
 pub(super) fn registry_download(
@@ -387,7 +391,7 @@ pub fn reify_quiet(
     quiet: bool,
     command: &str,
 ) -> Result<(), String> {
-    reify_selected(cfg, ideal, run_root_scripts, quiet, command, None, None)
+    reify_selected(cfg, ideal, run_root_scripts, quiet, command, None, None).map(drop)
 }
 
 pub(super) fn reify_selected(
@@ -398,7 +402,7 @@ pub(super) fn reify_selected(
     command: &str,
     scope: Option<super::workspaces::Scope>,
     reference: Option<&modpkg_arborist::shrinkwrap::InstallReference<'_>>,
-) -> Result<(), String> {
+) -> Result<Option<serde_json::Value>, String> {
     let started = std::time::Instant::now();
     let options = options(cfg, run_root_scripts);
     let root = if let Some(tree) = &ideal {
@@ -417,6 +421,7 @@ pub(super) fn reify_selected(
     let mut arb = script_arborist(cfg, command)?
         .with_install_strategy(strategy(cfg)?)
         .with_strict_peer_deps(strict_peers(cfg))
+        .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     if command == "ci" {
         arb = arb.with_clean_before_scripts();
@@ -484,7 +489,18 @@ pub(super) fn reify_selected(
     {
         arb = arb.with_retained_links(current);
     }
-    let (tree, unchanged) = match (ideal, dry) {
+    // A project .npmrc must not silently authorize skipping its own patches.
+    if command == "install"
+        && ideal.is_some()
+        && cfg.source("ignore-patch-failures") == Some(modpkg_config::Source::Cli)
+        && cfg.get("ignore-patch-failures") == Some("true")
+    {
+        arb = arb.with_ignore_patch_failures(modpkg_arborist::patched_dependencies::PatchPolicy {
+            lockfile_version: cfg.get("lockfile-version").and_then(|s| s.parse().ok()),
+            omit_registry_resolved: cfg.get("omit-lockfile-registry-resolved") == Some("true"),
+        });
+    }
+    let (mut tree, unchanged) = match (ideal, dry) {
         (Some(t), true) => arb.validate_ideal(&t, options).map(|_| (t, false)),
         (None, true) => arb.preview_frozen_tree(options).map(|t| (t, false)),
         (tree, false) => {
@@ -539,8 +555,16 @@ pub(super) fn reify_selected(
             }
         }
     }
+    let corrected = tree.patch_recovery.take().map(|report| {
+        if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+            for warning in report.warnings {
+                eprintln!("mod warn patch {warning}");
+            }
+        }
+        report.lockfile
+    });
     if quiet {
-        return Ok(());
+        return Ok(corrected);
     }
     use crate::utils::reify_output;
     let silent = cfg.get("loglevel") == Some("silent");
@@ -707,7 +731,7 @@ pub(super) fn reify_selected(
         0
     };
     if silent {
-        return Ok(());
+        return Ok(corrected);
     }
     let funding = if cfg.get("fund") == Some("false") {
         0
@@ -743,7 +767,7 @@ pub(super) fn reify_selected(
             eprintln!("mod warn install-scripts {message}");
         }
     }
-    Ok(())
+    Ok(corrected)
 }
 
 pub fn options(

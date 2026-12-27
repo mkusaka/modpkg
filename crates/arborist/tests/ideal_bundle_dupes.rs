@@ -107,3 +107,31 @@ fn reinstall_a() {
 fn reinstall_b() {
     assert_layout(&install(true, B), "2.1.0", None);
 }
+
+// "update a node if it is bundled by the root project"
+#[test]
+fn update_installed_root_bundle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let root = json!({"bundleDependencies":["abbrev"],"dependencies":{"abbrev":"1"}});
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    let path = tmp.path().join("node_modules/abbrev");
+    fs::create_dir_all(&path).unwrap();
+    let installed = json!({"name":"abbrev","version":"1.0.0"});
+    fs::write(path.join("package.json"), installed.to_string()).unwrap();
+    let actual = arb.load_actual().unwrap();
+    let tree = arb
+        .build_ideal_tree_at(root, Some(&actual), &["abbrev".into()], |edge| {
+            assert_eq!(edge.name, "abbrev");
+            assert_eq!(edge.spec, "1");
+            Ok(json!({"name":"abbrev","version":"1.1.1"}))
+        })
+        .unwrap();
+    let abbrev = tree.inventory.get("node_modules/abbrev").unwrap();
+    assert_eq!(abbrev.version.as_deref(), Some("1.1.1"));
+    assert_eq!(abbrev.package["inBundle"], true);
+    assert_eq!(
+        fs::read_to_string(path.join("package.json")).unwrap(),
+        installed.to_string()
+    );
+}

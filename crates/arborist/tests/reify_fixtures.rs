@@ -214,3 +214,131 @@ fn root_bundler_installs_its_declared_archive() {
     assert_eq!(manifest["name"], "child");
     assert_eq!(manifest["version"], "1.2.3");
 }
+
+// npm/cli reify.js 428 and 455 use the same optional dependencies. When
+// reached through a development dependency both leaves are also development
+// dependencies. When installed directly, wrappy has a second path via once.
+fn omissions(dev: bool, optional: bool, nested: bool) {
+    use modpkg_arborist::EdgeType;
+    const FLAGS: &str = "@isaacs/testing-dev-optional-flags";
+    let optional_deps = json!({"own-or":"^1.0.0","wrappy":"^1.0.2"});
+    let base = json!({
+        "name":FLAGS, "version":"1.0.0",
+        "dependencies":optional_deps, "optionalDependencies":optional_deps,
+        "devDependencies":{"abbrev":"^1.1.1","once":"^1.4.0"}
+    });
+    let (root, packages, expected) = if nested {
+        (
+            json!({"name":"@isaacs/testing-dev-optional-flags-2","version":"1.0.0","devDependencies":{(FLAGS):"*"}}),
+            json!({
+                "node_modules/@isaacs/testing-dev-optional-flags":{"version":"1.0.0","dev":true,"optionalDependencies":optional_deps},
+                "node_modules/own-or":{"version":"1.0.0","optional":true,"dev":true},
+                "node_modules/wrappy":{"version":"1.0.2","optional":true,"dev":true}
+            }),
+            if dev { vec![] } else { vec![FLAGS] },
+        )
+    } else {
+        (
+            base,
+            json!({
+                "node_modules/abbrev":{"version":"1.1.1","dev":true},
+                "node_modules/once":{"version":"1.4.0","dev":true,"dependencies":{"wrappy":"1"}},
+                "node_modules/own-or":{"version":"1.0.0","optional":true},
+                "node_modules/wrappy":{"version":"1.0.2","devOptional":true}
+            }),
+            match (dev, optional) {
+                (true, true) => vec![],
+                (true, false) => vec!["own-or", "wrappy"],
+                (false, true) => vec!["abbrev", "once", "wrappy"],
+                _ => unreachable!(),
+            },
+        )
+    };
+    let (_dir, arb) = project(root.clone(), packages.clone());
+    let tree = arb
+        .reify_with_options(
+            ReifyOptions {
+                omit: Flags {
+                    dev,
+                    optional,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            unpack,
+        )
+        .unwrap();
+    let actual = tree.inventory.get("").unwrap();
+    assert_eq!(actual.name, root["name"]);
+    assert_eq!(tree.inventory.iter().len(), expected.len() + 1);
+    let hidden = fs::read(arb.path.join("node_modules/.package-lock.json"))
+        .ok()
+        .map(|data| serde_json::from_slice::<Value>(&data).unwrap());
+    for (loc, meta) in packages.as_object().unwrap() {
+        let name = loc.strip_prefix("node_modules/").unwrap();
+        let present = expected.contains(&name);
+        assert_eq!(arb.path.join(loc).join("package.json").exists(), present);
+        assert_eq!(tree.inventory.get(loc).is_some(), present);
+        if let Some(edge) = actual.edges_out.get(name) {
+            assert_eq!(edge.to.as_deref(), present.then_some(loc.as_str()));
+            assert_eq!(
+                edge.kind,
+                if matches!(name, "own-or" | "wrappy") {
+                    EdgeType::Optional
+                } else {
+                    EdgeType::Dev
+                }
+            );
+        }
+        if present {
+            let entry = &hidden.as_ref().unwrap()["packages"][loc];
+            for field in ["version", "dev", "optional", "devOptional"] {
+                assert_eq!(entry[field], meta[field], "{loc}: {field}");
+            }
+        }
+    }
+    if let Some(once) = tree.inventory.get("node_modules/once") {
+        assert_eq!(
+            once.edges_out["wrappy"].to.as_deref(),
+            Some("node_modules/wrappy")
+        );
+        assert_eq!(
+            tree.inventory
+                .get("node_modules/wrappy")
+                .unwrap()
+                .edges_in
+                .len(),
+            2
+        );
+    }
+    if let Some(flags) = tree
+        .inventory
+        .get("node_modules/@isaacs/testing-dev-optional-flags")
+    {
+        for name in ["own-or", "wrappy"] {
+            assert!(flags.edges_out[name].optional());
+            assert_eq!(flags.edges_out[name].to, None);
+        }
+    }
+}
+
+#[test]
+fn omit_dev_flags() {
+    omissions(true, false, false);
+}
+#[test]
+fn omit_dev_and_optional_flags() {
+    omissions(true, true, false);
+}
+#[test]
+fn omit_optional_flags() {
+    omissions(false, true, false);
+}
+#[test]
+fn omit_dev_nested_flags() {
+    omissions(true, false, true);
+}
+#[test]
+fn omit_optional_nested_flags() {
+    omissions(false, true, true);
+}

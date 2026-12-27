@@ -150,6 +150,7 @@ impl Arborist {
         let mut tree = Tree {
             explicit_requests: Default::default(),
             unreviewed_scripts: Vec::new(),
+            patch_recovery: None,
             peer_replacements: Vec::new(),
             trust_optional_peers: !self.save && update_names.is_empty() && self.removals.is_empty(),
             legacy_peer_deps: self.legacy_peer_deps,
@@ -415,6 +416,7 @@ impl Arborist {
                     &dep,
                     crate::CanPlaceDep {
                         explicit_request: explicit,
+                        force_peer_deps: self.force_peer_deps,
                         prefer_dedupe: self.prefer_dedupe,
                     },
                     &mut requests,
@@ -519,6 +521,7 @@ impl Arborist {
             if let Some(edge) = node.edges_out.values().find(|edge| {
                 !(tree.edge_installable(edge)
                     || tree.workspace_peer_won(edge)
+                    || self.force_peer_deps && tree.project_peer_override(edge)
                     || !self.strict_peer_deps && tree.overridden_peer(edge)
                     || tree.locked_optional_peer(edge)
                     || tree.trust_optional_peers && edge.kind == crate::EdgeType::PeerOptional)

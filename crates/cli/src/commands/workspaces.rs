@@ -27,12 +27,14 @@ fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
     )
 }
 
-fn select_at(
-    args: &[String],
-    implicit: bool,
-    prefix: PathBuf,
-    cwd: &std::path::Path,
-) -> Result<Selection, String> {
+struct Options<'a> {
+    all: Option<bool>,
+    filters: Vec<&'a str>,
+    include_root: bool,
+    rest: Vec<String>,
+}
+
+fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
     let mut all = None;
     let mut include_root = false;
     let mut filters = vec![];
@@ -61,8 +63,48 @@ fn select_at(
         }
     }
     if all == Some(false) && !filters.is_empty() {
-        return Err("Can not use --no-workspaces and --workspace at the same time".into());
+        return Err("Cannot use --no-workspaces and --workspace at the same time".into());
     }
+    if (all == Some(true) || !filters.is_empty())
+        && (global
+            || rest
+                .iter()
+                .take_while(|arg| arg.as_str() != "--")
+                .any(|arg| {
+                    matches!(
+                        arg.as_str(),
+                        "-g" | "--global" | "--global=true" | "--location=global"
+                    )
+                }))
+    {
+        return Err("Workspaces not supported for global packages".into());
+    }
+    Ok(Options {
+        all,
+        filters,
+        include_root,
+        rest,
+    })
+}
+
+// Global installs must reject workspace selectors before interpreting
+// positional arguments as packages, without loading any workspace files.
+pub(super) fn global_args(args: &[String]) -> Result<Vec<String>, String> {
+    Ok(options(args, true)?.rest)
+}
+
+pub(super) fn select_at(
+    args: &[String],
+    implicit: bool,
+    prefix: PathBuf,
+    cwd: &std::path::Path,
+) -> Result<Selection, String> {
+    let Options {
+        all,
+        filters,
+        include_root,
+        rest,
+    } = options(args, false)?;
     if implicit
         && all != Some(false)
         && filters.is_empty()

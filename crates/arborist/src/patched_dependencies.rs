@@ -88,6 +88,8 @@ impl Arborist {
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
         let mut result = HashMap::new();
         let mut used = HashSet::new();
+        // Share reads only within this resolution. Reification must recheck the file.
+        let mut integrities = HashMap::new();
         let settings = &root.package["patchedDependencies"];
         let map =
             if settings.is_null() {
@@ -134,7 +136,12 @@ impl Arborist {
             let file = map[key]
                 .as_str()
                 .ok_or_else(|| Error::new("EPATCHUNSAFE", key))?;
-            let (_, integrity) = patch::read(&self.path, file)?;
+            let integrity = match integrities.entry(file) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(patch::read(&self.path, file)?.1)
+                }
+            };
             result.insert(loc.to_owned(), json!({"path":file,"integrity":integrity}));
             used.insert(key);
         }
@@ -202,5 +209,82 @@ impl Arborist {
             return Err(Error::new("EPATCHINTEGRITY", file));
         }
         patch::apply(dest, &text)
+    }
+}
+
+impl Tree {
+    /// Only a transition of the public lockfile can trigger the npm shrinkwrap warning.
+    /// Ignore hidden locks, whose version is intentionally pinned to 3.
+    pub fn patch_upgrade_warning(&self, lock: &Value) -> Option<String> {
+        let old = self.original.as_ref().map_or(3, |sw| sw.version);
+        if old >= 4
+            || lock["lockfileVersion"] != 4
+            || !self
+                .inventory
+                .iter()
+                .any(|(_, n)| n.package["patched"].is_object())
+        {
+            return None;
+        }
+        Some(format!("patchedDependencies requires lockfileVersion 4; upgrading the lockfile from version {old}."))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PatchPolicy {
+    pub lockfile_version: Option<u64>,
+    pub omit_registry_resolved: bool,
+}
+
+/// Produced only when a failed patch was explicitly allowed to be skipped.
+/// Capture the public lock before pruning optional or omitted physical nodes.
+#[derive(Debug)]
+pub struct PatchRecovery {
+    pub warnings: Vec<String>,
+    pub lockfile: Value,
+}
+
+impl Arborist {
+    pub fn with_ignore_patch_failures(mut self, policy: PatchPolicy) -> Self {
+        self.patch_policy = Some(policy);
+        self
+    }
+
+    pub(crate) fn recover_patches(
+        &self,
+        tree: &mut Tree,
+        hidden: &mut Value,
+        skipped: Vec<(String, Error)>,
+    ) -> Result<(), Error> {
+        let policy = self.patch_policy.as_ref().expect("recovery was requested");
+        let mut warnings = Vec::new();
+        for (loc, error) in skipped {
+            let n = tree.inventory.nodes.get_mut(&loc).expect("extracted node");
+            let meta = n
+                .package
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("patched")
+                .unwrap();
+            if let Some(record) = hidden["packages"]
+                .get_mut(&loc)
+                .and_then(Value::as_object_mut)
+            {
+                record.shift_remove("patched");
+            }
+            let path = meta["path"].as_str().unwrap();
+            warnings.push(format!(
+                "failed to apply {path} to {}: {}",
+                n.name, error.message
+            ));
+            warnings.push(format!("{} was installed unpatched; package.json still declares this patch, so the lockfile is out of sync and `npm ci` will fail until the patch is fixed or its patchedDependencies entry is removed",n.name));
+        }
+        let lockfile = self.lockfile_for_install(
+            tree,
+            policy.lockfile_version,
+            policy.omit_registry_resolved,
+        )?;
+        tree.patch_recovery = Some(Box::new(PatchRecovery { warnings, lockfile }));
+        Ok(())
     }
 }

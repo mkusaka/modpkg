@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 1649, "not dry run", "../cli/tests/missing_prefix.rs::new_prefix_installs"],
+  ["arborist", "test/arborist/reify.js", 1667, "dry run scenarios", "../cli/tests/missing_prefix.rs::dry_run_keeps_missing_prefix_absent"]
+]

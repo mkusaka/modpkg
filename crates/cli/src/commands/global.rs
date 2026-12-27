@@ -404,6 +404,7 @@ pub(super) fn installed_names(
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
+    let args = super::workspaces::global_args(args)?;
     if cmd == "ci" {
         return Err("ECIGLOBAL: `mod ci` does not work for global packages".into());
     }

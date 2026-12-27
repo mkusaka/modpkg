@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 1608, "update a node if it is bundled by the root project", "tests/ideal_bundle_dupes.rs::update_installed_root_bundle"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 3445, "inflates old lockfile with hasInstallScript", "tests/legacy_inflate.rs::inflate_install_script_metadata"]
+]

@@ -1,5 +1,5 @@
 //! Ordinary registry dependency path for install, update and uninstall.
-use super::ci::config;
+use super::ci::config_at;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::Value;
@@ -231,7 +231,12 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut bundle = None;
     let mut save = None;
     let mut exact = false;
-    let selection = super::workspaces::select_implicit(args)?;
+    let missing = crate::utils::cmd_list::missing_install_prefix();
+    let selection = if let Some(path) = missing {
+        super::workspaces::select_at(args, false, path.to_owned(), path)?
+    } else {
+        super::workspaces::select_implicit(args)?
+    };
     // Workspace edits target the selected manifest, but the lockfile and
     // dependency tree belong to the root project.
     if let Some(root) = &selection.workspace_prefix {
@@ -324,7 +329,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             check_edit_arg(cmd, spec)?;
         }
     }
-    let cfg = config(&flags)?;
+    let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
     warn_update_depth(cmd, &cfg);
@@ -342,9 +347,16 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     lock_only |= cfg.get("package-lock-only") == Some("true");
     let use_lock = lock_only || cfg.get("package-lock") != Some("false");
     let run_root = cmd == "install" && specs.is_empty();
+    if let Some(prefix) = missing {
+        if lock_only || cfg.get("dry-run") == Some("true") {
+            return Err(format!("ENOENT: no such directory, '{}'", prefix.display()));
+        }
+        fs::create_dir_all(prefix).map_err(|e| e.to_string())?;
+        std::env::set_current_dir(prefix).map_err(|e| e.to_string())?;
+    }
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
-    let fresh = matches!(cmd, "install" | "uninstall")
-        && !specs.is_empty()
+    let fresh = (matches!(cmd, "install" | "uninstall") && !specs.is_empty()
+        || run_root && missing.is_some())
         && project
             .join("package.json")
             .symlink_metadata()
@@ -376,6 +388,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         .with_install_strategy(super::ci::strategy(&cfg)?)
         .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
         .with_strict_peer_deps(super::ci::strict_peers(&cfg))
+        .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
     let previous = if !use_lock {
         None
@@ -825,7 +838,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     if cfg.get("dry-run") == Some("true") {
-        return reify(&cfg, Some(ideal), false, cmd);
+        return reify(&cfg, Some(ideal), false, cmd).map(drop);
     }
     if lock_only {
         // Lock-only edits do not otherwise enter reify. Apply npm's engine,
@@ -838,7 +851,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         if lock_only {
             return Ok(());
         }
-        return reify(&cfg, Some(ideal), run_root, cmd);
+        return reify(&cfg, Some(ideal), run_root, cmd).map(drop);
     }
     for (location, mut pkg) in update_targets {
         let prefix = if exact {
@@ -870,16 +883,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         edits.retain(|(file, _)| file != &path);
         edits.push((path, pkg.render()?));
     }
-    let lock_file = if !use_lock {
-        None
-    } else {
-        let resolved = arb
-            .lockfile_for_install(
-                &ideal,
-                lock_version,
-                cfg.get("omit-lockfile-registry-resolved") == Some("true"),
-            )
-            .map_err(|e| e.to_string())?;
+    let stage_lock = |resolved: Value| {
         let serialized = if let Some(source) = &reference {
             source
                 .render_if_changed(resolved)
@@ -897,22 +901,47 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         };
         serialized
             .map(|text| stage("package-lock.json", &text))
-            .transpose()?
+            .transpose()
     };
 
+    let mut warning = None;
+    let mut lock_file = if !use_lock {
+        None
+    } else {
+        let resolved = arb
+            .lockfile_for_install(
+                &ideal,
+                lock_version,
+                cfg.get("omit-lockfile-registry-resolved") == Some("true"),
+            )
+            .map_err(|e| e.to_string())?;
+        warning = ideal.patch_upgrade_warning(&resolved);
+        stage_lock(resolved)?
+    };
     let mut staged = Vec::new();
     for (path, text) in edits {
         let file = stage(path.to_str().ok_or("Invalid package path")?, &text)?;
         staged.push((path, file));
     }
     if !lock_only {
-        reify(&cfg, Some(ideal), run_root, cmd)?
+        if let Some(corrected) = reify(&cfg, Some(ideal), run_root, cmd)?
+            && use_lock
+        {
+            if !corrected["packages"]
+                .as_object()
+                .is_some_and(|packages| packages.values().any(|v| v["patched"].is_object()))
+            {
+                warning = None;
+            }
+            lock_file = stage_lock(corrected)?;
+        }
     } else if cfg.get("json") == Some("true") && cfg.get("loglevel") != Some("silent") {
         println!(
             "{}",
             serde_json::json!({"add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":0,"remove":[],"removed":0})
         );
     }
+    super::patch::warn_lock_upgrade(&cfg, warning);
     for (path, file) in staged {
         file.persist(path).map_err(|e| e.to_string())?;
     }
