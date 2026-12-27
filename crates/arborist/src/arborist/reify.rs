@@ -675,6 +675,19 @@ impl Arborist {
         let stage = Stage(path);
         let modules = stage.0.join("node_modules");
         fs::create_dir(&modules).map_err(io_error)?;
+        let current = self.path.join("node_modules");
+        let has_modules = incremental && current.symlink_metadata().is_ok_and(|m| m.is_dir());
+        let uncached = has_modules
+            && current
+                .join(".package-lock.json")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        if has_modules {
+            let ignore = current.join(".gitignore");
+            if ignore.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                fs::copy(ignore, modules.join(".gitignore")).map_err(io_error)?;
+            }
+        }
         let mut nodes: Vec<_> = tree
             .inventory
             .iter()
@@ -718,6 +731,13 @@ impl Arborist {
                             continue;
                         }
                         return Err(error);
+                    }
+                    if uncached
+                        && !tree.is_archive_member(node)
+                        && node.package["patched"].is_null()
+                    {
+                        crate::diff::retain_payload(&self.path, location, &dest)
+                            .map_err(io_error)?;
                     }
                     self.apply_patch(node, &dest)?;
                     let pkg = read_manifest(&dest)?;

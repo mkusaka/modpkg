@@ -156,3 +156,76 @@ fn valid_link(source: &Path, dest: &Path) -> bool {
 fn valid_link(_: &Path, _: &Path) -> bool {
     false
 }
+
+// A repository can check in a subset of a dependency's published files.
+// Without npm's installation cache, preserve that layout only if the
+// installed package is an exact subset of the verified, staged archive.
+// Never copy installed executable content or follow a link into a package.
+fn collect_omissions(
+    current: &Path,
+    staged: &Path,
+    omitted: &mut Vec<std::path::PathBuf>,
+) -> std::io::Result<bool> {
+    for item in fs::read_dir(current)? {
+        let item = item?;
+        if item.file_name() == "node_modules" {
+            continue;
+        }
+        let path = staged.join(item.file_name());
+        let existing = item.file_type()?;
+        let expected = path.symlink_metadata()?;
+        if existing.is_dir() && expected.is_dir() {
+            if !collect_omissions(&item.path(), &path, omitted)? {
+                return Ok(false);
+            }
+        } else if !existing.is_file()
+            || !expected.is_file()
+            || item.metadata()?.len() != expected.len()
+            || fs::read(item.path())? != fs::read(&path)?
+        {
+            return Ok(false);
+        }
+    }
+    for item in fs::read_dir(staged)? {
+        let item = item?;
+        if item.file_name() == "node_modules" {
+            continue;
+        }
+        if current
+            .join(item.file_name())
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            omitted.push(item.path());
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn retain_payload(root: &Path, location: &str, staged: &Path) -> std::io::Result<()> {
+    let mut current = root.to_owned();
+    for part in location.split('/') {
+        current.push(part);
+        if !current.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Ok(());
+        }
+    }
+    if !current
+        .join("package.json")
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file())
+    {
+        return Ok(());
+    }
+    let mut omitted = Vec::new();
+    if collect_omissions(&current, staged, &mut omitted).unwrap_or(false) {
+        for path in omitted {
+            if path.symlink_metadata()?.is_dir() {
+                fs::remove_dir_all(path)?;
+            } else {
+                fs::remove_file(path)?;
+            }
+        }
+    }
+    Ok(())
+}
