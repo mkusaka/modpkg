@@ -110,14 +110,14 @@ def trial(command, base, warm, resources):
     modules = base / "node_modules"
     if modules.exists():
         shutil.rmtree(modules)
-    args = command + ["ci", "--cache", str(cache), "--ignore-scripts"]
+    invocation = command + ["ci", "--cache", str(cache), "--ignore-scripts"]
     if base.name == "bun":
         # Bun imports the npm lock in memory. Keep package-lock.json as
         # the only input on each run, even when reusing the archive cache.
-        args = command + ["install", "--no-save", "--ignore-scripts",
+        invocation = command + ["install", "--no-save", "--ignore-scripts",
                           "--cache-dir", str(cache), "--registry", registry]
     if warm:
-        args.append("--offline")
+        invocation.append("--offline")
     lock = (base / "package-lock.json").read_bytes()
     with server.guard:
         server.peak_pending = 0
@@ -125,13 +125,13 @@ def trial(command, base, warm, resources):
     accepted = [s.connections for s in servers]
     if resources:
         helper = Path(__file__).resolve().with_name("measure-command.py")
-        sample = json.loads(subprocess.check_output([sys.executable, helper, *args],
+        sample = json.loads(subprocess.check_output([sys.executable, helper, *invocation],
                                                     cwd=base, env=env, timeout=190))
         elapsed = sample.pop("elapsed_ms")
     else:
         sample = {}
         start = time.perf_counter_ns()
-        subprocess.run(args, cwd=base, env=env, stdout=subprocess.PIPE,
+        subprocess.run(invocation, cwd=base, env=env, stdout=subprocess.PIPE,
                        check=True, timeout=180)
         elapsed = (time.perf_counter_ns() - start) / 1e6
     if lock != (base / "package-lock.json").read_bytes() or any(
