@@ -1,9 +1,12 @@
 //! Port of the URL and clone representation logic in npm/hosted-git-info.
 mod from_url;
 mod hosts;
+mod manifest;
+mod templates;
+pub use manifest::{Repository, from_manifest};
 mod parse_url;
 
-pub use from_url::from_url;
+pub use from_url::{Coordinates, Host, HostRegistry, from_url};
 pub use parse_url::parse_url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

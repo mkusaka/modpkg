@@ -674,6 +674,7 @@ name = "modpkg-hosted-git-info"
 version = "0.1.0"
 dependencies = [
  "percent-encoding",
+ "serde_json",
  "url",
 ]
 

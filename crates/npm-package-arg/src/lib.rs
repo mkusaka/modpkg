@@ -283,8 +283,12 @@ fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
         Kind::Directory
     };
     res.base = Some(base.to_owned());
-    let base =
-        normalize(&std::path::absolute(base).map_err(|e| error("EINVALIDFILE", e.to_string()))?);
+    let base = normalize(&std::path::absolute(base).map_err(|_| {
+        error(
+            "EINVALIDFILE",
+            "Invalid file: URL, must comply with RFC 8089",
+        )
+    })?);
     let source = res.raw_spec.strip_prefix("file:").unwrap_or(&res.raw_spec);
     let trimmed = source.trim_start_matches('/');
     let source = if matches!(trimmed.split('/').next(), Some("." | ".." | "~"))

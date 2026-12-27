@@ -229,3 +229,12 @@ fn non_uri_directory_cwd() {
     assert_eq!(spec.raw_spec, "./");
     assert_eq!(spec.fetch_spec.as_deref(), Some(cwd));
 }
+
+// test/basic.js injects a failing URL constructor. An empty base makes
+// std::path::absolute fail at the corresponding step in the Rust port.
+#[test]
+fn invalid_file_url() {
+    let err = npa("file:./test", Path::new("")).unwrap_err();
+    assert_eq!(err.code, "EINVALIDFILE");
+    assert_eq!(err.message, "Invalid file: URL, must comply with RFC 8089");
+}

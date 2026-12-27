@@ -1,0 +1,12 @@
+[
+  ["hosted-git-info", "test/bitbucket.js", 180, "string methods populate correctly", "tests/templates.rs::bitbucket"],
+  ["hosted-git-info", "test/file.js", 5, "file:// URLs", "tests/templates.rs::file_urls"],
+  ["hosted-git-info", "test/gist.js", 343, "string methods populate correctly", "tests/templates.rs::gist"],
+  ["hosted-git-info", "test/github.js", 238, "string methods populate correctly", "tests/templates.rs::github"],
+  ["hosted-git-info", "test/github.js", 282, "from manifest", "tests/templates.rs::from_manifest"],
+  ["hosted-git-info", "test/gitlab.js", 286, "string methods populate correctly", "tests/templates.rs::gitlab"],
+  ["hosted-git-info", "test/gitlab.js", 331, "from manifest", "tests/templates.rs::from_manifest"],
+  ["hosted-git-info", "test/localhost.js", 5, "supports extensions", "tests/templates.rs::supports_extensions"],
+  ["hosted-git-info", "test/sourcehut.js", 93, "string methods populate correctly", "tests/templates.rs::sourcehut"],
+  ["npm-package-arg", "test/basic.js", 799, "invalid url", "tests/upstream.rs::invalid_file_url"]
+]
