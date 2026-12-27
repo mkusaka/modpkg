@@ -644,6 +644,7 @@ dependencies = [
  "modpkg-ssri",
  "modpkg-validate-npm-package-name",
  "regex-automata",
+ "rustix",
  "serde_json",
  "similar",
  "spdx",

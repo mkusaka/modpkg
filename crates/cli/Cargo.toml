@@ -84,3 +84,6 @@ path = "../init-package-json"
 version = "0.4"
 [dependencies.modpkg-libnpmsearch]
 path = "../libnpmsearch"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }

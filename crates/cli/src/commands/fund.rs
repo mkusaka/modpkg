@@ -1,10 +1,12 @@
-//! npm/cli lib/commands/fund.js in non-interactive mode.
+//! npm/cli lib/commands/fund.js.
 use modpkg_arborist::Arborist;
+use modpkg_config::{Config, Source};
 use modpkg_libnpmfund::{is_valid_funding, normalize_funding, read_tree_with_options};
 use modpkg_node_semver::SemVer;
 use modpkg_npm_package_arg::npa;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{path::Path, process::Command};
+mod display;
 
 fn sources(funding: &Value) -> Vec<&Value> {
     funding
@@ -21,18 +23,39 @@ fn printable(name: &str, pkg: &Value) -> String {
         .unwrap_or_default();
     format!("{name}{version}").escape_default().to_string()
 }
-fn group(name: &str, pkg: &Value, groups: &mut BTreeMap<String, Vec<String>>) {
-    if let Some(url) = sources(&pkg["funding"])
-        .first()
-        .and_then(|s| s["url"].as_str())
+// Never execute a browser configured by the checked-out project. Pass the
+// validated URL as a single argument without interpreting a shell command.
+fn open(cfg: &Config, url: &str) -> Result<bool, String> {
+    if cfg.get("no-browser") == Some("true")
+        || !matches!(
+            cfg.source("browser"),
+            Some(Source::Cli | Source::Environment)
+        )
     {
-        groups
-            .entry(url.into())
-            .or_default()
-            .push(printable(name, pkg));
+        return Ok(false);
     }
-    for (key, child) in pkg["dependencies"].as_object().into_iter().flatten() {
-        group(key, child, groups);
+    let Some(browser) = cfg
+        .get("browser")
+        .filter(|v| !matches!(*v, "false" | "true" | ""))
+    else {
+        return Ok(false);
+    };
+    if !Path::new(browser).is_absolute() {
+        return Err("EUSAGE: --browser requires an absolute executable path".into());
+    }
+    #[cfg(windows)]
+    if !Path::new(browser)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err("EUSAGE: --browser requires a Windows executable".into());
+    }
+    match Command::new(browser).arg(url).status() {
+        Ok(s) if s.success() => Ok(true),
+        Ok(s) if s.code() == Some(127) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+        Ok(s) => Err(format!("Failed to open browser ({s})")),
     }
 }
 pub fn fund(args: &[String], json: bool) -> Result<(), String> {
@@ -40,7 +63,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     let scope = selection.scope(args);
     let (cfg, fields) = super::config::parse_options(&selection.args)?;
     if cfg.get("global") == Some("true") {
-        return Err("EFUNDGLOBAL: mod fund does not support global packages".into());
+        return Err("EFUNDGLOBAL: `npm fund` does not support global packages".into());
     }
     let which = cfg
         .get("which")
@@ -48,7 +71,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
             v.parse::<usize>()
                 .ok()
                 .filter(|n| *n > 0)
-                .ok_or("EFUNDNUMBER: --which must be a positive integer")
+                .ok_or("EFUNDNUMBER: `npm fund [<package-spec>] --which=fundingSourceNumber` must be given a positive integer")
         })
         .transpose()?;
     let root = selection
@@ -77,12 +100,14 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
             .map(|(_, node)| node.package.clone());
         let pkg = match local {
             Some(pkg) => pkg,
-            None => super::repo::metadata(&cfg, spec)?,
+            None => super::repo::metadata(&cfg, spec).unwrap_or_default(),
         };
         let funding = normalize_funding(&pkg["funding"]);
         let sources = sources(&funding);
         if sources.is_empty() {
-            return Err("ENOFUND: no valid funding method available".into());
+            return Err(format!(
+                "ENOFUND: No valid funding method available for: {spec}"
+            ));
         }
         let selected = which
             .or((sources.len() == 1).then_some(1))
@@ -104,6 +129,9 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
                 .unwrap_or_else(|| "Funding".into());
             let title = format!("{prefix} available at the following URL");
             let url = source["url"].as_str().unwrap();
+            if selected.is_some() && open(&cfg, url)? {
+                return Ok(());
+            }
             if json {
                 results.push(json!({"title":title,"url":url}));
             } else if selected.is_some() {
@@ -111,6 +139,11 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
             } else {
                 println!("{}: {title}: {url}", index + 1);
             }
+        }
+        if selected.is_none() && !json {
+            println!(
+                "Run `npm fund [<package-spec>] --which=1`, for example, to open the first funding URL listed in that package"
+            );
         }
         if json {
             println!(
@@ -131,13 +164,14 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     if json {
         println!("{}", serde_json::to_string_pretty(&info).unwrap());
     } else {
-        let name = info["name"].as_str().unwrap_or_default();
-        let mut groups = BTreeMap::new();
-        group(name, &info, &mut groups);
-        println!("{}", printable(name, &info));
-        for (url, packages) in groups {
-            println!("  {url}\n    {}", packages.join(", "));
-        }
+        print!(
+            "{}",
+            display::human(
+                &info,
+                cfg.get("unicode") == Some("true"),
+                matches!(cfg.get("color"), Some("true" | "always"))
+            )
+        );
     }
     Ok(())
 }

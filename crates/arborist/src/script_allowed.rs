@@ -39,6 +39,24 @@ fn git_match(key: &str, resolved: &str) -> bool {
         if let Some(url) = modpkg_hosted_git_info::github_lock_remote(repo) {
             return Some(url);
         }
+        let clean;
+        let repo = if let Some(raw) = repo.strip_prefix("git+") {
+            let mut url = url::Url::parse(raw).ok()?;
+            if url.host_str() == Some("github.com")
+                && matches!(url.scheme(), "ssh" | "https")
+                && url.port().is_none()
+                && url.query().is_none()
+                && url.password().is_none()
+            {
+                url.set_username("").ok()?;
+                clean = format!("github:{}", url.path().strip_prefix('/')?);
+                clean.as_str()
+            } else {
+                repo
+            }
+        } else {
+            repo
+        };
         let github = repo
             .strip_prefix("github:")
             .or_else(|| repo.strip_prefix("git+https://github.com/"))
@@ -187,6 +205,54 @@ impl<'a> PolicySource<'a> {
     pub fn trusted_display(&self, node: &Value) -> Value {
         let id = self.trusted_identity();
         serde_json::json!({"name":id.map(|i|i.0).or(node["name"].as_str()),"version":id.and_then(|i|i.1).or(node["version"].as_str())})
+    }
+
+    /// Only suggest keys that round-trip and are safe to print in diagnostics.
+    pub fn source_key(&self) -> Option<String> {
+        if self.registry && self.identity.is_some() {
+            return None;
+        }
+        for source in &self.sources {
+            if source.contains('?') || source.chars().any(char::is_control) {
+                continue;
+            }
+            let candidate = if let Some(raw) = source.strip_prefix("git+") {
+                let Ok(mut url) = url::Url::parse(raw) else {
+                    continue;
+                };
+                if !matches!(url.scheme(), "ssh" | "https" | "http" | "git")
+                    || url.fragment().is_some_and(|s| {
+                        !(7..=40).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                {
+                    continue;
+                }
+                url.set_password(None).ok()?;
+                url.set_username("").ok()?;
+                format!("git+{url}")
+            } else if source.starts_with("file:") {
+                if source.contains('@') || source.contains('#') {
+                    continue;
+                }
+                source.to_string()
+            } else {
+                let Ok(url) = url::Url::parse(source) else {
+                    continue;
+                };
+                if !matches!(url.scheme(), "http" | "https")
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                    || url.fragment().is_some()
+                {
+                    continue;
+                }
+                source.to_string()
+            };
+            if self.decision(&serde_json::json!({(candidate.clone()):true})) == Some(true) {
+                return Some(candidate);
+            }
+        }
+        None
     }
 
     pub fn decision(&self, policy: &Value) -> Option<bool> {

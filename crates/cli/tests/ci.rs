@@ -1710,3 +1710,164 @@ fn workspace_remove_keeps_a_shared_provider() {
     assert!(root.join("node_modules/c/package.json").is_file());
     assert!(!root.join("node_modules/b").exists());
 }
+
+// npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js, adding
+// an existing dependency and explicitly installing optional peers.
+#[test]
+fn bare_add_uses_existing_range_until_an_explicit_tag_replaces_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"devDependencies":{"lodash":"^3.9.1"}}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("node_modules/lodash")).unwrap();
+    fs::write(
+        root.join("node_modules/lodash/package.json"),
+        r#"{"version":"3.9.1"}"#,
+    )
+    .unwrap();
+    let entries = ["3.9.1", "3.10.1", "4.17.21"]
+        .map(|version| cached_package(root, "lodash", json!({"version":version})));
+    seed_peer_packument(root, "lodash", &entries);
+    for (spec, version) in [
+        ("lodash", "3.10.1"),
+        ("lodash@*", "3.10.1"),
+        ("lodash@latest", "4.17.21"),
+    ] {
+        invoke(
+            root,
+            &[
+                "install",
+                spec,
+                "--no-audit",
+                "--registry=https://registry.npmjs.org/",
+            ],
+        );
+        let pkg = read(root, "package.json");
+        assert_eq!(pkg["devDependencies"]["lodash"], format!("^{version}"));
+        assert!(pkg.get("dependencies").is_none());
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"]["node_modules/lodash"]["version"], version);
+        assert_eq!(
+            read(root, "node_modules/lodash/package.json")["version"],
+            version
+        );
+    }
+    // A narrower saved range still constrains both selection and the
+    // persisted prefix, even if the requested version is already installed.
+    fs::write(
+        root.join("package.json"),
+        r#"{"devDependencies": {"lodash": "~3.9.1"}}"#,
+    )
+    .unwrap();
+    invoke(
+        root,
+        &[
+            "install",
+            "lodash",
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+        ],
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        r#"{"devDependencies":{"lodash":"~3.9.1"}}"#
+    );
+    assert_eq!(
+        read(root, "node_modules/lodash/package.json")["version"],
+        "3.9.1"
+    );
+}
+
+#[test]
+fn optional_peers_as_dev_or_explicit_requests() {
+    for (arg, flag) in [
+        ("abbrev", None),
+        ("wrappy", Some("-D")),
+        ("abbrev", Some("--save-peer")),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let manifest = json!({"peerDependencies":{"abbrev":"","wrappy":""},"devDependencies":{"wrappy":""},"peerDependenciesMeta":{"wrappy":{"optional":true},"abbrev":{"optional":true}}});
+        fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        for (name, version) in [("abbrev", "1.1.1"), ("wrappy", "1.0.2")] {
+            seed_peer_packument(
+                root,
+                name,
+                &[cached_package(root, name, json!({"version":version}))],
+            );
+        }
+        let mut args = vec![
+            "install",
+            arg,
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+        ];
+        args.extend(flag);
+        invoke(root, &args);
+        let pkg = read(root, "package.json");
+        assert_eq!(
+            pkg["peerDependenciesMeta"],
+            manifest["peerDependenciesMeta"]
+        );
+        assert_eq!(pkg["peerDependencies"]["wrappy"], "");
+        let lock = read(root, "package-lock.json");
+        if arg == "abbrev" {
+            assert_eq!(pkg["peerDependencies"]["abbrev"], "^1.1.1");
+            assert!(root.join("node_modules/abbrev/package.json").is_file());
+            assert_eq!(
+                lock["packages"][""]["peerDependenciesMeta"]["abbrev"]["optional"],
+                flag.is_none()
+            );
+        } else {
+            assert_eq!(pkg["devDependencies"]["wrappy"], "^1.0.2");
+            assert!(root.join("node_modules/wrappy/package.json").is_file());
+        }
+        if flag == Some("--save-peer") {
+            assert_eq!(lock["packages"]["node_modules/abbrev"]["peer"], true);
+            invoke(root, &["ci", "--no-audit"]);
+            assert!(!root.join("node_modules/abbrev").exists());
+            assert!(root.join("node_modules/wrappy/package.json").is_file());
+            assert_eq!(read(root, "package-lock.json"), lock);
+        }
+    }
+}
+
+#[test]
+fn bare_add_preserves_existing_alias_and_local_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"dependencies":{"tool":"npm:actual@1","local":"file:./local"}}"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("local")).unwrap();
+    fs::write(
+        root.join("local/package.json"),
+        r#"{"name":"local","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let entries = ["1.2.3", "2.0.0"]
+        .map(|version| cached_package(root, "actual", json!({"version":version})));
+    seed_peer_packument(root, "actual", &entries);
+    invoke(
+        root,
+        &[
+            "install",
+            "tool",
+            "local",
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+        ],
+    );
+    let pkg = read(root, "package.json");
+    assert_eq!(pkg["dependencies"]["tool"], "npm:actual@^1.2.3");
+    assert_eq!(pkg["dependencies"]["local"], "file:local");
+    let lock = read(root, "package-lock.json");
+    assert_eq!(lock["packages"]["node_modules/tool"]["name"], "actual");
+    assert_eq!(lock["packages"]["node_modules/tool"]["version"], "1.2.3");
+    assert_eq!(lock["packages"]["node_modules/local"]["link"], true);
+}

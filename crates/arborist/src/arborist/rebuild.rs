@@ -225,30 +225,37 @@ impl Tree {
             reviewed.push((task, run));
         }
         if options.strict_allow_scripts && !report.unreviewed.is_empty() {
-            return Err(Error::new(
-                "ESTRICTALLOWSCRIPTS",
-                format!(
-                    "Unreviewed scripts: {}",
-                    reviewed
-                        .iter()
-                        .filter(|(task, _)| report.unreviewed.contains(&task.location))
-                        .map(|(task, _)| {
-                            let install = RunOptions::new(&task.path, "install");
-                            if script_command(&install, &task.manifest) == Some("node-gyp rebuild")
-                            {
-                                let name = task.manifest["name"].as_str().unwrap_or(&task.location);
-                                let version = task.manifest["version"].as_str().unwrap_or("");
-                                format!("{name}@{version} (install: node-gyp rebuild)")
-                            } else {
-                                let name = task.manifest["name"].as_str().unwrap_or(&task.location);
-                                let version = task.manifest["version"].as_str().unwrap_or("");
-                                format!("{name}@{version} ({})", task.location)
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ));
+            let mut keys = Vec::new();
+            let mut entries = Vec::new();
+            for (task, _) in &reviewed {
+                if !report.unreviewed.contains(&task.location) {
+                    continue;
+                }
+                let source = crate::script_allowed::PolicySource::from_node(&task.metadata);
+                let display = source.trusted_display(&task.manifest);
+                let name = display["name"].as_str().unwrap_or(&task.location);
+                let version = display["version"].as_str().unwrap_or("");
+                if let Some(key) = source.source_key() {
+                    let entry = format!("  {name}: {key}");
+                    if !keys.contains(&entry) {
+                        keys.push(entry)
+                    }
+                }
+                let install = RunOptions::new(&task.path, "install");
+                let detail = if script_command(&install, &task.manifest) == Some("node-gyp rebuild")
+                {
+                    "install: node-gyp rebuild"
+                } else {
+                    &task.location
+                };
+                entries.push(format!("{name}@{version} ({detail})"));
+            }
+            let mut message = format!("Unreviewed scripts: {}", entries.join(", "));
+            if !keys.is_empty() {
+                message.push_str("\nMatching source policy keys:\n");
+                message.push_str(&keys.join("\n"));
+            }
+            return Err(Error::new("ESTRICTALLOWSCRIPTS", message));
         }
         for link in [false, true] {
             for event in ["preinstall", "prepare", "bin", "install", "postinstall"] {
@@ -404,54 +411,30 @@ impl Tree {
             if self.script_decision(&task, policy).is_some() {
                 continue;
             }
-            let mut scripts = Vec::new();
-            let events = ["preinstall", "install", "postinstall"];
-            let collect = |p: &Value| {
-                events
-                    .iter()
-                    .filter_map(|event| {
-                        p["scripts"][event]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .map(|s| format!("{event}: {s}"))
-                    })
-                    .collect::<Vec<_>>()
-            };
-            scripts.extend(collect(&node.package));
             let safe = super::reify::validate_parents(loc, |_| true).is_ok()
                 && path
                     .ancestors()
                     .take_while(|p| *p != arb.path)
                     .all(|p| !p.is_symlink());
-            if safe
-                && node.package["gypfile"] != false
-                && !["preinstall", "install"].iter().any(|e| {
-                    node.package["scripts"][e]
-                        .as_str()
-                        .is_some_and(|s| !s.is_empty())
+            let registry = (!node.edges_in.is_empty()).then(|| {
+                node.edges_in.iter().all(|(from, name)| {
+                    let edge = &self.inventory.nodes[from].edges_out[name];
+                    resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(|spec| {
+                        let target = spec.sub_spec.as_deref().unwrap_or(&spec);
+                        matches!(target.kind, Kind::Tag | Kind::Version | Kind::Range)
+                    })
                 })
-                && path
-                    .join("binding.gyp")
-                    .symlink_metadata()
-                    .is_ok_and(|m| m.is_file())
-            {
-                scripts.push("install: node-gyp rebuild".to_owned());
-            }
-            if scripts.is_empty() && node.package["hasInstallScript"] == true {
-                if safe
-                    && path
-                        .join("package.json")
-                        .symlink_metadata()
-                        .is_ok_and(|m| m.is_file())
-                {
-                    if let Ok(pkg) = super::reify::read_manifest(&path) {
-                        scripts.extend(collect(&pkg));
-                    }
-                }
-                if scripts.is_empty() {
-                    scripts.push("install: (install scripts present)".into());
-                }
-            }
+            });
+            let scripts = crate::install_scripts::get_install_scripts(
+                &node.package,
+                node.package["resolved"].as_str(),
+                registry,
+                node.package["hasInstallScript"] == true,
+                safe.then_some(path.as_path()),
+            )
+            .into_iter()
+            .map(|(event, cmd)| format!("{event}: {}", cmd.as_str().unwrap_or_default()))
+            .collect::<Vec<_>>();
             if !scripts.is_empty() {
                 let label = node.version.as_ref().map_or_else(
                     || node.package_name().to_owned(),

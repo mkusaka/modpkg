@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/script-allowed.js", 28, "late-error policy keys match non-registry sources without exposing credentials", "tests/policy_sources.rs::safe_policy_keys"],
+  ["arborist", "test/script-allowed.js", 78, "late-error policy keys reject an invalid parsed remote URL", "tests/policy_sources.rs::safe_policy_keys"],
+  ["arborist", "test/script-allowed.js", 292, "local tarball key — Windows absolute key forms match", "tests/policy_sources.rs::native_absolute_keys"],
+  ["arborist", "test/script-allowed.js", 316, "local tarball key — Windows UNC key matches", "tests/policy_sources.rs::native_absolute_keys"],
+  ["arborist", "test/script-allowed.js", 638, "isolated mode (linked): bundled IsolatedNode is blocked", "tests/policy_sources.rs::isolated_bundle_and_external_store"]
+]

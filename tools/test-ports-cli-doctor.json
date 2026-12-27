@@ -1,0 +1,8 @@
+[
+  ["cli", "test/lib/commands/doctor.js", 554, "ping", "tests/doctor_upstream.rs::ping"],
+  ["cli", "test/lib/commands/doctor.js", 595, "git", "tests/doctor_upstream.rs::git"],
+  ["cli", "test/lib/commands/doctor.js", 606, "permissions - not windows", "tests/doctor_upstream.rs::permissions"],
+  ["cli", "test/lib/commands/doctor.js", 617, "cache", "tests/doctor_upstream.rs::cache"],
+  ["cli", "test/lib/commands/doctor.js", 628, "permissions - windows", "tests/doctor_upstream.rs::permissions_windows"],
+  ["cli", "test/lib/commands/doctor.js", 649, "invalid environment", "tests/doctor_upstream.rs::invalid_environment"]
+]

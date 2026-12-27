@@ -205,10 +205,29 @@ from 17,928 to 19,072 KiB. Request totals and trees matched. Concurrent
 builds added noise. The adaptive limit trades memory for parallelism and
 does not consistently improve elapsed time on these workloads.
 
+### PERF-011 and PERF-012 inventory indexes
+
+A counting allocator measured insertion into empty secondary indexes
+for 10,000 prebuilt nodes with 10% aliases and 20% funding entries.
+With unique names, sharing locations and compacting singleton buckets
+reduced allocation calls from 160,204 to 30,215 and retained heap from
+19,997,639 to 10,185,132 bytes. At 1,000 distinct names the same measures
+fell from 133,592 to 45,403 calls and 15,113,009 to 9,632,774 bytes.
+These deltas exclude the prebuilt nodes and are not process RSS.
+
+Three interleaved Linux Ohm development runs on a 1,000-name fixture with
+100 unique archives compared the scheduler build with and without these
+index changes. Cold median peak RSS changed from 33,488 to 33,312 KiB
+and incremental from 35,676 to 33,660 KiB. Trees and both locks matched
+npm, with 100 cold and zero warm requests. Median time increased from
+3,333 to 4,289 ms cold and 1,296 to 2,148 ms incremental. Concurrent
+builds produced cold times ranging from 998 to 4,532 ms. Recheck release
+builds on an idle machine before drawing timing conclusions.
+
 ## Upstream inventory
 
 After the script policy, release age, peer and registry command batches the reviewed
-literal count is 2,801 of 4,727, leaving 1,926 unmapped.
+literal count is 2,861 of 4,727, leaving 1,866 unmapped.
 Eight dynamic sites have 46 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

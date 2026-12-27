@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 2316, "peerOptionals that are devDeps or explicit request", "../cli/tests/ci.rs::optional_peers_as_dev_or_explicit_requests"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 2717, "adding existing dep with updateable version in package.json", "../cli/tests/ci.rs::bare_add_uses_existing_range_until_an_explicit_tag_replaces_it"]
+]

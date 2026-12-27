@@ -1,9 +1,61 @@
 //! Location map with secondary indexes, ported from lib/inventory.js.
 use crate::Node;
 use indexmap::{IndexMap, IndexSet};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-type Values = IndexMap<Option<String>, IndexSet<String>>;
+type Values = IndexMap<Option<Arc<str>>, Locations>;
+
+/// Match the owned index key without allocating a string on each lookup.
+#[derive(Hash)]
+struct Lookup<'a>(Option<&'a str>);
+
+impl indexmap::Equivalent<Option<Arc<str>>> for Lookup<'_> {
+    fn equivalent(&self, other: &Option<Arc<str>>) -> bool {
+        self.0 == other.as_deref()
+    }
+}
+
+// Most names and real paths have exactly one entry. Allocate a full ordered
+// set only for shared keys, and release it when a removal leaves one member.
+#[derive(Debug)]
+enum Locations {
+    One(Arc<str>),
+    Many(Box<IndexSet<Arc<str>>>),
+}
+
+impl Locations {
+    fn insert(&mut self, location: &Arc<str>) {
+        match self {
+            Self::One(old) if old != location => {
+                *self = Self::Many(Box::new(IndexSet::from([old.clone(), location.clone()])));
+            }
+            Self::Many(entries) => {
+                entries.insert(location.clone());
+            }
+            Self::One(_) => {}
+        }
+    }
+
+    fn remove_last(&mut self, location: &str) -> bool {
+        match self {
+            Self::One(old) => old.as_ref() == location,
+            Self::Many(entries) => {
+                if entries.shift_remove(location) && entries.len() == 1 {
+                    *self = Self::One(entries.pop().unwrap());
+                }
+                false
+            }
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Arc<str>> {
+        let (one, many) = match self {
+            Self::One(location) => (Some(location), None),
+            Self::Many(entries) => (None, Some(entries.as_ref())),
+        };
+        one.into_iter().chain(many.into_iter().flatten())
+    }
+}
 
 #[derive(Default, Debug)]
 pub struct Inventory {
@@ -66,14 +118,27 @@ impl Inventory {
             return;
         }
         self.delete(&node.location);
+        // Intern strings within this node's secondary indexes. No process-wide
+        // pool retains paths or names once their last index entry is gone.
+        let location = Arc::<str>::from(node.location.as_str());
+        let name = Arc::<str>::from(node.name.as_str());
         for key in Self::INDEXES {
-            let value = Self::key(&node, key).map(str::to_owned);
-            self.indexes
-                .entry(key)
-                .or_default()
-                .entry(value)
-                .or_default()
-                .insert(node.location.clone());
+            let value = Self::key(&node, key);
+            let index = self.indexes.entry(key).or_default();
+            if let Some(existing) = index.get_mut(&Lookup(value)) {
+                existing.insert(&location);
+                continue;
+            }
+            let owned = value.map(|v| {
+                if v == location.as_ref() {
+                    location.clone()
+                } else if v == name.as_ref() {
+                    name.clone()
+                } else {
+                    Arc::from(v)
+                }
+            });
+            index.insert(owned, Locations::One(location.clone()));
         }
         self.nodes.insert(node.location.clone(), node);
     }
@@ -81,12 +146,12 @@ impl Inventory {
     pub fn delete(&mut self, location: &str) -> Option<Node> {
         let node = self.nodes.shift_remove(location)?;
         for (key, values) in &mut self.indexes {
-            let value = Self::key(&node, key).map(str::to_owned);
-            if let Some(set) = values.get_mut(&value) {
-                set.shift_remove(location);
-                if set.is_empty() {
-                    values.shift_remove(&value);
-                }
+            let value = Lookup(Self::key(&node, key));
+            if values
+                .get_mut(&value)
+                .is_some_and(|set| set.remove_last(location))
+            {
+                values.shift_remove(&value);
             }
         }
         Some(node)
@@ -102,9 +167,9 @@ impl Inventory {
     pub fn query(&self, key: &str, value: Option<&str>) -> impl Iterator<Item = &Node> {
         self.indexes
             .get(key)
-            .and_then(|m| m.get(&value.map(str::to_owned)))
+            .and_then(|m| m.get(&Lookup(value)))
             .into_iter()
-            .flatten()
-            .map(|location| &self.nodes[location])
+            .flat_map(Locations::iter)
+            .map(|location| &self.nodes[location.as_ref()])
     }
 }

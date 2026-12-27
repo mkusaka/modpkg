@@ -43,6 +43,24 @@ fn same_field(locked: &Value, manifest: &Value, key: &str) -> bool {
     required(locked).is_some_and(|deps| Some(deps) == required(manifest))
 }
 
+// npm --save-peer on an existing optional peer writes optional:false to
+// the lock but preserves the manifest metadata. A subsequent ci follows
+// the manifest. Other metadata changes must still fail validation.
+fn saved_optional_peer(locked: &Value, manifest: &Value) -> bool {
+    let Some(mut meta) = locked["peerDependenciesMeta"].as_object().cloned() else {
+        return false;
+    };
+    for (name, entry) in &mut meta {
+        if entry["optional"] == false
+            && manifest["peerDependenciesMeta"][name]["optional"] == true
+            && manifest["peerDependencies"][name].is_string()
+        {
+            entry["optional"] = true.into();
+        }
+    }
+    Value::Object(meta) == manifest["peerDependenciesMeta"]
+}
+
 fn valid_part(part: &str) -> bool {
     !part.is_empty()
         && !part.starts_with('.')
@@ -326,15 +344,18 @@ impl Arborist {
             .packages
             .get("")
             .ok_or_else(|| Error::new("EUSAGE", "Lockfile has no root"))?;
-        let edited =
-            !same_field(root, &pkg, "dependencies") || !same_field(root, &pkg, "devDependencies");
+        let edited = !same_field(root, &pkg, "dependencies")
+            || !same_field(root, &pkg, "devDependencies")
+            || !same_field(root, &pkg, "peerDependenciesMeta");
         for key in [
             "workspaces",
             "optionalDependencies",
             "peerDependencies",
             "peerDependenciesMeta",
         ] {
-            if !same_field(root, &pkg, key) {
+            if !(same_field(root, &pkg, key)
+                || key == "peerDependenciesMeta" && saved_optional_peer(root, &pkg))
+            {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }
         }

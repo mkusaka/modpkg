@@ -2,21 +2,11 @@
 use serde_json::json;
 use std::{path::Path, process::Command};
 pub fn doctor(args: &[String], json_output: bool) -> Result<(), String> {
-    let (cfg, groups) = super::config::parse_options(args)?;
-    if groups.iter().any(|g| {
-        !matches!(
-            g.as_str(),
-            "versions"
-                | "environment"
-                | "connection"
-                | "ping"
-                | "registry"
-                | "permissions"
-                | "cache"
-        )
-    }) {
-        return Err("EUSAGE: unknown doctor check group".into());
+    let (cfg, groups, silent) = super::access::membership_options(args)?;
+    if !json_output {
+        return checks::run(&cfg, &groups, silent);
     }
+    // The local machine-readable report does not check external release feeds.
     let selected = |s: &str| groups.is_empty() || groups.iter().any(|g| g == s);
     let mut checks = Vec::new();
     let mut failed = false;
@@ -24,9 +14,6 @@ pub fn doctor(args: &[String], json_output: bool) -> Result<(), String> {
         let ok = result.is_ok();
         failed |= !ok;
         let text = result.unwrap_or_else(|e| e);
-        if !json_output {
-            println!("{label}: {} {text}", if ok { "ok" } else { "failed" });
-        }
         checks.push(json!({"check":label,"ok":ok,"message":text}));
     };
     if selected("versions") {
@@ -74,11 +61,13 @@ pub fn doctor(args: &[String], json_output: bool) -> Result<(), String> {
             readable(&super::prefix::local_prefix()?.join("node_modules")),
         );
     }
-    if json_output {
-        println!("{}", json!(checks));
-    }
+    println!("{}", json!(checks));
     if failed {
         return Err("Some checks failed".into());
     }
     Ok(())
 }
+
+mod checks;
+#[cfg(unix)]
+mod permissions;

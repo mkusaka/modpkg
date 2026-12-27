@@ -50,17 +50,27 @@ pub(super) fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, S
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(f)
 }
+// npm/cli arborist/lib/add-rm-pkg-deps.js inferSaveType uses the
+// same precedence as Node's active edge when declarations overlap.
+const SAVE_PRIORITY: [&str; 4] = [
+    "devDependencies",
+    "optionalDependencies",
+    "dependencies",
+    "peerDependencies",
+];
+fn save_section<'a>(root: &Value, name: &str, requested: Option<&'a str>) -> &'a str {
+    requested
+        .or_else(|| {
+            SAVE_PRIORITY
+                .into_iter()
+                .find(|s| root[*s].get(name).is_some())
+        })
+        .unwrap_or("dependencies")
+}
+
 fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>) {
-    let sections = [
-        "dependencies",
-        "devDependencies",
-        "optionalDependencies",
-        "peerDependencies",
-    ];
-    let section = requested
-        .or_else(|| sections.into_iter().find(|s| root[*s].get(name).is_some()))
-        .unwrap_or("dependencies");
-    for key in sections {
+    let section = save_section(root, name, requested);
+    for key in SAVE_PRIORITY {
         if key == section
             || (key == "devDependencies" && section == "peerDependencies")
             || (key == "peerDependencies" && section == "devDependencies")
@@ -443,6 +453,44 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 );
                 continue;
             }
+            // A bare add or explicit wildcard uses the spec already declared
+            // in its destination section. A new tag or range replaces it.
+            let existing = if cmd == "install"
+                && arg.raw_spec == "*"
+                && let Some(name) = arg.name.as_deref()
+                && let Some(raw) = root[save_section(&root, name, requested)][name].as_str()
+                && !raw.is_empty()
+            {
+                Some(
+                    modpkg_npm_package_arg::resolve(Some(name), raw, &dir)
+                        .map_err(|e| e.to_string())?,
+                )
+            } else {
+                None
+            };
+            let inherited = existing.is_some();
+            let arg = if let Some(previous) = existing {
+                if previous.registry != Some(true) {
+                    // Keep local paths and git sources with Arborist instead
+                    // of querying the registry under their installation name.
+                    // Match npm's file: spelling without collapsing any
+                    // parent components before the usual path checks.
+                    if matches!(previous.kind, Kind::File | Kind::Directory)
+                        && let Some(name) = previous.name.as_deref()
+                        && let Some(path) = previous
+                            .raw_spec
+                            .strip_prefix("file:./")
+                            .or_else(|| previous.raw_spec.strip_prefix("./"))
+                        && !path.is_empty()
+                    {
+                        save_dep(&mut root, name, format!("file:{path}").into(), requested);
+                    }
+                    continue;
+                }
+                previous
+            } else {
+                arg
+            };
             let name = arg.name.ok_or("EUSAGE: expected package name")?;
             if !matches!(
                 arg.kind,
@@ -463,7 +511,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             } else if cmd == "update" {
                 updates.push(name)
             } else {
-                let wanted = if spec == name {
+                let wanted = if spec == name && !inherited {
                     cfg.get("tag").unwrap_or("latest")
                 } else {
                     &arg.raw_spec
@@ -475,7 +523,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     .map(|p| p.content)
                     .filter(|p| {
                         p["version"].as_str().is_some_and(|v| {
-                            spec == name || modpkg_node_semver::satisfies(v, wanted)
+                            spec == name && !inherited || modpkg_node_semver::satisfies(v, wanted)
                         })
                     });
                 let use_local = local.is_some();
@@ -517,6 +565,12 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     save = format!("npm:{real}@{save}");
                 }
                 save_dep(&mut root, &name, save.into(), requested);
+                if location.is_empty()
+                    && requested == Some("peerDependencies")
+                    && root["peerDependenciesMeta"][&name]["optional"] == true
+                {
+                    root["peerDependenciesMeta"][&name]["optional"] = false.into();
+                }
                 if use_local {
                     continue;
                 }
@@ -526,6 +580,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         if location.is_empty() {
             project_manifest = root.clone();
+            // npm applies the explicit peer policy to the installation and
+            // lock, but its manifest writer only updates dependency sections.
+            if requested == Some("peerDependencies")
+                && original.get("peerDependenciesMeta").is_some()
+            {
+                root["peerDependenciesMeta"] = original["peerDependenciesMeta"].clone();
+            }
         } else {
             arb = arb
                 .with_workspace_manifest(&dir, root.clone())
@@ -533,9 +594,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         if save_update {
             update_targets.push((location, pkg));
-        } else if root != original {
+        } else if root != original || cmd == "install" && !specs.is_empty() {
+            let unchanged = root == original;
             pkg.replace(root)?;
-            edits.push((dir.join("package.json"), pkg.render()?));
+            let file = dir.join("package.json");
+            let text = pkg.render()?;
+            if !unchanged || fs::read_to_string(&file).is_ok_and(|old| old.trim() != text.trim()) {
+                edits.push((file, text));
+            }
         }
     }
     let old_patches = project_manifest.get("patchedDependencies").cloned();

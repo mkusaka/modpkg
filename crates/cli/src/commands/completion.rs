@@ -270,7 +270,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             }
             return Ok(());
         }
-        if matches!(cmd, Some("update" | "ls"))
+        if matches!(cmd, Some("update" | "ls" | "fund"))
             && let Ok(tree) =
                 modpkg_arborist::Arborist::new(super::prefix::local_prefix()?).load_actual()
         {

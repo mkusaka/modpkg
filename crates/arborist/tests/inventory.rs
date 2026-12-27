@@ -74,3 +74,85 @@ fn basic_operations() {
         "n"
     );
 }
+
+// A shared key promotes a singleton to an ordered bucket. Removing either
+// end, replacing a node and reinserting it must retain npm's insertion order.
+#[test]
+fn singleton_shared_and_replaced_index_keys() {
+    let mut inv = Inventory::default();
+    let make = |parent: usize, target: &str| {
+        let location = format!("node_modules/group-{parent}/node_modules/@scope/pkg");
+        let mut node = Node::new(&location, json!({"name":"aliased","license":"MIT"})).unwrap();
+        node.target = Some(target.to_string());
+        node
+    };
+    let nodes: Vec<_> = (0..4).map(|i| make(i, "workspace/pkg")).collect();
+    let check = |inv: &Inventory, indexes: &[usize]| {
+        for (key, value) in [
+            ("name", Some("@scope/pkg")),
+            ("packageName", Some("aliased")),
+            ("license", Some("MIT")),
+            ("realpath", Some("workspace/pkg")),
+            ("funding", None),
+        ] {
+            assert_eq!(
+                inv.query(key, value)
+                    .map(|n| &n.location)
+                    .collect::<Vec<_>>(),
+                indexes
+                    .iter()
+                    .map(|&i| &nodes[i].location)
+                    .collect::<Vec<_>>(),
+                "{key}"
+            );
+        }
+    };
+    for (i, node) in nodes.iter().enumerate() {
+        inv.add(node.clone());
+        inv.add(node.clone());
+        check(&inv, &[0, 1, 2, 3][..=i]);
+    }
+    for i in [1, 0, 3] {
+        assert_eq!(inv.delete_node(&nodes[i]), Some(nodes[i].clone()));
+    }
+    check(&inv, &[2]);
+    inv.add(nodes[1].clone());
+    check(&inv, &[2, 1]);
+    inv.add(make(2, "workspace/new"));
+    assert_eq!(
+        inv.query("realpath", Some("workspace/pkg")).next(),
+        Some(&nodes[1])
+    );
+    assert_eq!(
+        inv.query("realpath", Some("workspace/new"))
+            .next()
+            .unwrap()
+            .location,
+        nodes[2].location
+    );
+    inv.add(nodes[2].clone());
+    check(&inv, &[1, 2]);
+    for i in [1, 2] {
+        inv.delete(&nodes[i].location).unwrap();
+    }
+    check(&inv, &[]);
+    for key in Inventory::INDEXES {
+        assert_eq!(inv.values(key).count(), 0);
+    }
+}
+
+#[test]
+fn index_queries_distinguish_missing_and_empty_keys() {
+    let mut inv = Inventory::default();
+    inv.add(Node::new("", json!({})).unwrap());
+    inv.add(Node::new("node_modules/a", json!({"funding":"","license":""})).unwrap());
+    for key in ["license", "funding"] {
+        assert_eq!(inv.query(key, None).next().unwrap().location, "");
+        assert_eq!(
+            inv.query(key, Some("")).next().unwrap().location,
+            "node_modules/a"
+        );
+    }
+    assert_eq!(inv.query("realpath", Some("")).count(), 1);
+    assert_eq!(inv.query("unknown", None).count(), 0);
+}

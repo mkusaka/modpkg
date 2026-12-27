@@ -5,7 +5,6 @@ use crate::{
     Arborist, EdgeType, Error, Flags, Shrinkwrap,
 };
 use modpkg_npm_package_arg::{resolve, Kind};
-use modpkg_run_script::{script_command, RunOptions};
 use serde_json::{Map, Value};
 use std::path::Path;
 
@@ -202,16 +201,13 @@ impl Arborist {
                     _ => continue,
                 }
             };
-            let mut scripts = Map::new();
-            for event in ["preinstall", "install", "postinstall", "prepare"] {
-                if event == "prepare" && (version.is_some() || resolved.is_none()) {
-                    continue;
-                }
-                let opts = RunOptions::new(&self.path.join(loc), event);
-                if let Some(script) = script_command(&opts, &node.package) {
-                    scripts.insert(event.into(), script.into());
-                }
-            }
+            let scripts = get_install_scripts(
+                &node.package,
+                resolved.as_deref(),
+                Some(version.is_some() || resolved.is_none()),
+                false,
+                Some(&self.path.join(loc)),
+            );
             results.push(InstallScripts {
                 name,
                 version,
@@ -222,4 +218,79 @@ impl Arborist {
         }
         Ok(results)
     }
+}
+
+/// Enumerate scripts for review only. Never execute a script from disk
+/// hydration or write it back into a lockfile node.
+pub fn get_install_scripts(
+    package: &Value,
+    resolved: Option<&str>,
+    registry: Option<bool>,
+    has_install_script: bool,
+    path: Option<&Path>,
+) -> Map<String, Value> {
+    let prepare =
+        !registry.unwrap_or_else(|| resolved.is_none_or(|url| version_from_tgz(url).is_some()));
+    let collect = |pkg: &Value| {
+        let mut result = Map::new();
+        for event in ["preinstall", "install", "postinstall", "prepare"] {
+            if event == "prepare" && !prepare {
+                continue;
+            }
+            if let Some(s) = pkg["scripts"][event].as_str().filter(|s| !s.is_empty()) {
+                result.insert(event.to_owned(), s.into());
+            }
+        }
+        result
+    };
+    let mut scripts = collect(package);
+    let disk = std::cell::OnceCell::new();
+    let installed = || {
+        disk.get_or_init(|| {
+            let file = path?.join("package.json");
+            match file.symlink_metadata() {
+                Ok(meta) if !meta.is_file() => return None,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    return None
+                }
+                _ => {}
+            }
+            Some(
+                std::fs::read(file)
+                    .ok()
+                    .and_then(|v| serde_json::from_slice::<Value>(&v).ok()),
+            )
+        })
+        .as_ref()
+    };
+    if !scripts.contains_key("preinstall")
+        && !scripts.contains_key("install")
+        && package["gypfile"] != false
+        && path.is_some_and(|p| {
+            p.join("binding.gyp")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+        })
+        && (package["version"].as_str().is_none_or(str::is_empty)
+            || installed().is_some_and(|pkg| {
+                pkg.as_ref()
+                    .is_none_or(|p| p["version"] == package["version"])
+            }))
+    {
+        scripts.insert("install".into(), "node-gyp rebuild".into());
+    }
+    if scripts.is_empty() && has_install_script {
+        if let Some(Some(pkg)) = installed() {
+            scripts = collect(pkg)
+        }
+        if scripts.is_empty() {
+            scripts.insert("install".into(), "(install scripts present)".into());
+        }
+    }
+    scripts
 }

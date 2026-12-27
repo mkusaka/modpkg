@@ -298,6 +298,15 @@ fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
     } else {
         source
     };
+    // The URL form file:////host/share retains the UNC authority after
+    // removing the two URL separators. Windows paths need native slashes.
+    #[cfg(windows)]
+    let unc = source
+        .strip_prefix("////")
+        .filter(|s| !s.starts_with('/'))
+        .map(|tail| format!(r"\\{}", tail.replace('/', r"\")));
+    #[cfg(windows)]
+    let source = unc.as_deref().unwrap_or(source);
     let path = Path::new(source);
     let (fetch, save) = if let Ok(tail) = path.strip_prefix("~") {
         let home =
