@@ -1,0 +1,169 @@
+{
+  "lockfileVersion": 3,
+  "packages": {
+    "": {
+      "name": "a",
+      "version": "1.2.3",
+      "dependencies": {
+        "abbrev": "^1.1.1",
+        "full-git-url": "git+https://github.com/isaacs/abbrev-js.git",
+        "ghshort": "github:isaacs/abbrev-js",
+        "old": "npm:abbrev@^1.0.3",
+        "pinned": "npm:abbrev@^1.1.1",
+        "reg": "npm:abbrev@^1.1.1",
+        "remote": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+        "symlink": "file:./abbrev-link-target",
+        "tarball": "file:abbrev-1.1.1.tgz",
+        "bundler": "1.2.3"
+      }
+    },
+    "node_modules/abbrev": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "node_modules/balanced-match": {
+      "name": "balanced-match",
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.0.tgz",
+      "integrity": "sha1-ibTRmasr7kneFk6gK4nORi1xt2c="
+    },
+    "node_modules/brace-expansion": {
+      "name": "brace-expansion",
+      "version": "1.1.11",
+      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.11.tgz",
+      "integrity": "sha512-iCuPHDFgrHX7H2vEI/5xpz07zSHB00TpugqhmYtVmMO6518mCuRMoOYFldEBl0g187ufozdaHgWKcYFb61qGiA=="
+    },
+    "node_modules/bundler": {
+      "name": "bundler",
+      "version": "1.2.3",
+      "resolved": "https://registry.internal/bundler/-/bundler-1.2.3.tgz",
+      "integrity": "sha1-2Klr13/Wjfd5OnMDajug1UBdR3s="
+    },
+    "node_modules/bundler/node_modules/a": {
+      "name": "a",
+      "version": "1.2.3",
+      "resolved": "https://registry.internal/a/-/a-1.2.3.tgz",
+      "integrity": "sha1-3Klr13/Wjfd5OnMDajug1UBdR3s="
+    },
+    "node_modules/bundler/node_modules/b": {
+      "name": "b",
+      "version": "1.2.3",
+      "resolved": "https://registry.internal/b/-/b-1.2.3.tgz",
+      "integrity": "sha1-4Klr13/Wjfd5OnMDajug1UBdR3s="
+    },
+    "node_modules/bundler/node_modules/c": {
+      "name": "c",
+      "version": "1.2.3",
+      "resolved": "https://registry.internal/c/-/c-1.2.3.tgz",
+      "integrity": "sha1-5Klr13/Wjfd5OnMDajug1UBdR3s="
+    },
+    "node_modules/concat-map": {
+      "name": "concat-map",
+      "version": "0.0.1",
+      "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz",
+      "integrity": "sha1-2Klr13/Wjfd5OnMDajug1UBdR3s="
+    },
+    "node_modules/fs.realpath": {
+      "name": "fs.realpath",
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/fs.realpath/-/fs.realpath-1.0.0.tgz",
+      "integrity": "sha1-FQStJSMVjKpA20onh8sBQRmU6k8="
+    },
+    "node_modules/full-git-url": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "git+https://github.com/isaacs/abbrev-js.git#a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb"
+    },
+    "node_modules/ghshort": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "git+ssh://git@github.com/isaacs/abbrev-js.git#a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb"
+    },
+    "node_modules/ghtgz": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "https://codeload.github.com/isaacs/abbrev-js/tar.gz/a9ee72ebc8fe3975f1b0c7aeb3a8f2a806a432eb",
+      "integrity": "sha512-yowslMd9y/lGBCDVO0RwZoXRK5X0zMsf6XECM6DdeqN7qwVnFQ6IAwJai7BD4mVe1xOdWWqWNkuzyuStvSBnHw=="
+    },
+    "node_modules/glob": {
+      "name": "glob",
+      "version": "7.1.4",
+      "resolved": "https://registry.npmjs.org/glob/-/glob-7.1.4.tgz",
+      "integrity": "sha512-hkLPepehmnKk41pUGm3sYxoFs/umurYfYJCerbXEyFIWcAzvpipAgVkBqqT9RBKMGjnq6kMuyYwha6csxbiM1A=="
+    },
+    "node_modules/inflight": {
+      "name": "inflight",
+      "version": "1.0.6",
+      "resolved": "https://registry.npmjs.org/inflight/-/inflight-1.0.6.tgz",
+      "integrity": "sha1-Sb1jMdfQLQwJvJEKEHW6gWW1bfk="
+    },
+    "node_modules/inherits": {
+      "name": "inherits",
+      "version": "2.0.4",
+      "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+      "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ=="
+    },
+    "node_modules/minimatch": {
+      "name": "minimatch",
+      "version": "3.0.4",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
+      "integrity": "sha512-yJHVQEhyqPLUTgt9B83PXu6W3rx4MvvHvSUvToogpwoGDOUQ+yDrR0HRot+yOCdCO7u4hX3pWft6kWBBcqh0UA=="
+    },
+    "node_modules/old": {
+      "name": "abbrev",
+      "version": "1.0.3",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.0.3.tgz",
+      "integrity": "sha1-qgScln+ZkiKqQuFENPDFYu9GgkE="
+    },
+    "node_modules/once": {
+      "name": "once",
+      "version": "1.4.0",
+      "resolved": "file:once-1.4.0.tgz",
+      "integrity": "sha512-oic2VxBO6ZRyhk4W/amcN3D4tGpSELjpXwShWPBHNVDvVXo2+JcNnNx6Dth+Y961vfz7SmCCc6RP2oNQE2yVwQ=="
+    },
+    "node_modules/path-is-absolute": {
+      "name": "path-is-absolute",
+      "version": "1.0.1",
+      "resolved": "https://registry.npmjs.org/path-is-absolute/-/path-is-absolute-1.0.1.tgz",
+      "integrity": "sha1-F0uSaHNVNP+8es5r9TpanhtcX18="
+    },
+    "node_modules/pinned": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "node_modules/reg": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "https://localhost:8080/abbrev/-/abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "node_modules/remote": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "node_modules/rimraf": {
+      "name": "rimraf",
+      "version": "2.6.3",
+      "resolved": "file:rimraf-2.6.3.tgz",
+      "integrity": "sha512-hKCr1HweNbIu6JN4K8WYBwikeg2ISRHU2D7OTX0fivTb+2dOM7mITni0cAjgWCsNGUQDFI+4BTNeGBVp/WbBow=="
+    },
+    "node_modules/tarball": {
+      "name": "abbrev",
+      "version": "1.1.1",
+      "resolved": "file:abbrev-1.1.1.tgz",
+      "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="
+    },
+    "node_modules/wrappy": {
+      "name": "wrappy",
+      "version": "1.0.2",
+      "resolved": "https://localhost:8080/wrappy/-/wrappy-1.0.2.tgz",
+      "integrity": "sha1-tSQ9jz7BqjXxNkYFvA0QNuMKtp8="
+    }
+  }
+}

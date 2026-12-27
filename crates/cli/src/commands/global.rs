@@ -1,5 +1,6 @@
 //! The global strategy keeps dependencies inside each installed package.
 //! Stage a complete isolated project before moving a package into the prefix.
+mod builtin;
 use modpkg_arborist::{Arborist, Error, InstallStrategy};
 use modpkg_bin_links::{BinLinks, bin_target, get_paths};
 use modpkg_config::{Config, Source};
@@ -333,6 +334,9 @@ fn replace_installation(
     manifest: &serde_json::Value,
     bins: bool,
 ) -> Result<(), String> {
+    if old["name"] == "npm" && manifest["name"] == "npm" {
+        builtin::preserve(base, target, source).map_err(io_error)?;
+    }
     let mut retired = modpkg_bin_links::owned_paths(target, old).map_err(io_error)?;
     if bins {
         for dest in get_paths(target, manifest, true, true).map_err(io_error)? {

@@ -205,3 +205,97 @@ fn packages_changed_snapshots() {
         assert_eq!(actual, case["expected"], "{case}");
     }
 }
+
+fn diff_table(dry: bool, long: bool) {
+    use output::diff::{Details, Package};
+    use std::path::Path;
+
+    let foo = Package {
+        name: "foo",
+        version: Some("1.0.0"),
+        path: Path::new("test/foo"),
+    };
+    let bar = Package {
+        name: "bar",
+        version: Some("1.0.0"),
+        path: Path::new(if dry { "test/foo" } else { "test/bar" }),
+    };
+    let from = Package {
+        path: Path::new("test/a/bar"),
+        ..bar
+    };
+    let to = Package {
+        version: Some("2.1.0"),
+        path: Path::new("test/i/bar"),
+        ..bar
+    };
+    let diff = |json| {
+        let mut details = Details::new(dry, long, json);
+        details.add(foo, false);
+        details.remove(bar);
+        details.change(from, to);
+        details
+    };
+    let details = diff(true);
+    assert_eq!(details.lines().count(), 0);
+    let report = details.report(0);
+    assert_eq!(
+        report,
+        json!({
+            "add": [], "added": 0, "audited": 0, "funding": 0,
+            "remove": [{"name":"bar","version":"1.0.0","path":bar.path}], "removed": 1,
+            "change": [{
+                "from":{"name":"bar","version":"1.0.0","path":"test/a/bar"},
+                "to":{"name":"bar","version":"2.1.0","path":"test/i/bar"}
+            }], "changed": 1
+        })
+    );
+    let count = |key: &str| report[key].as_u64().unwrap() as usize;
+    let lines = diff(false).lines().collect::<Vec<_>>().join("\n");
+    let summary = output::summary(count("added"), count("removed"), count("changed"), 0, 42);
+    assert_eq!(
+        format!("{lines}\n{summary}"),
+        "change bar 1.0.0 => 2.1.0\nremove bar 1.0.0\nadd foo 1.0.0\n\nremoved 1 package, and changed 1 package in 42ms"
+    );
+}
+
+#[test]
+fn diff_dry_run() {
+    diff_table(true, false);
+}
+
+#[test]
+fn diff_long() {
+    diff_table(false, true);
+}
+
+#[test]
+fn diff_json_only() {
+    for dry in [true, false] {
+        let mut details = output::diff::Details::new(dry, !dry, true);
+        details.add(
+            output::diff::Package {
+                name: "foo",
+                version: Some("1.0.0"),
+                path: std::path::Path::new("test/foo"),
+            },
+            true,
+        );
+        assert_eq!(details.lines().count(), 0);
+        assert_eq!(
+            details.report(0),
+            json!({
+                "add":[{"name":"foo","version":"1.0.0","path":"test/foo"}],
+                "added":1,"audited":0,"change":[],"changed":0,
+                "funding":0,"remove":[],"removed":0
+            })
+        );
+    }
+}
+
+#[test]
+fn non_silent_audit() {
+    let audit = json!({"metadata":{"vulnerabilities":{"total":1}}});
+    let output = output::vulnerability_count(&audit).unwrap();
+    assert!(output.ends_with("Run `mod audit` for details."));
+}

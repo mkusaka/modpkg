@@ -1,4 +1,5 @@
 //! Replacement checks from npm/cli workspaces/arborist/lib/node.js.
+mod relocate;
 use crate::{Node, Tree};
 use indexmap::IndexSet;
 

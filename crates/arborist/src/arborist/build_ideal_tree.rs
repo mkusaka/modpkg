@@ -60,21 +60,22 @@ impl Arborist {
             .and_then(|sw| sw.packages.get(""))
             .and_then(|entry| entry["packageExtensionsHash"].as_str());
         let changed = previous != rules.hash.as_deref();
-        // Apply repairs once, including manifests fetched while resolving peer sets.
-        let yarn = if lock.is_none()
-            && update_names.is_empty()
+        // A filesystem seed without a public lock can still have missing
+        // requests. Explicit edits only invalidate the names being edited.
+        let yarn = if self.yarn_hints
+            && lock.is_none_or(|tree| tree.original.is_none())
             && !self.named_update
-            && !self.path.join("package-lock.json").exists()
-            && !self.path.join("npm-shrinkwrap.json").exists()
+            && crate::Shrinkwrap::no_npm_lock(&self.path)
         {
             crate::Shrinkwrap::load_yarn(&self.path)
         } else {
             None
         };
+        // Apply repairs once, including manifests fetched while resolving peer sets.
         let mut fetch = |edge: &Edge| {
             let value = match &yarn {
-                Some(yarn) => yarn.fetch(edge, &mut fetch)?,
-                None => fetch(edge)?,
+                Some(yarn) if !update_names.contains(&edge.name) => yarn.fetch(edge, &mut fetch)?,
+                _ => fetch(edge)?,
             };
             rules.candidate(value)
         };

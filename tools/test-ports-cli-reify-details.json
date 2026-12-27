@@ -1,0 +1,51 @@
+[
+  [
+    "cli",
+    "test/lib/utils/reify-output.js",
+    271,
+    "output when not silent",
+    "tests/reify_output.rs::non_silent_audit"
+  ],
+  [
+    "cli",
+    "test/lib/utils/reify-output.js",
+    444,
+    "prints dedupe difference on dry-run",
+    "tests/reify_output.rs::diff_dry_run"
+  ],
+  [
+    "cli",
+    "test/lib/utils/reify-output.js",
+    519,
+    "prints dedupe difference on long",
+    "tests/reify_output.rs::diff_long"
+  ],
+  [
+    "cli",
+    "test/lib/utils/reify-finish.js",
+    50,
+    "ok by default",
+    "tests/reify_finish.rs::local_install"
+  ],
+  [
+    "cli",
+    "test/lib/utils/reify-finish.js",
+    109,
+    "should not write if no global npm module",
+    "tests/reify_finish.rs::other_global_package"
+  ],
+  [
+    "cli",
+    "test/lib/utils/reify-finish.js",
+    120,
+    "should not write if builtin conf had load error",
+    "tests/reify_finish.rs::builtin_load_error"
+  ],
+  [
+    "cli",
+    "test/lib/utils/reify-finish.js",
+    134,
+    "should write if everything above passes",
+    "tests/reify_finish.rs::global_npm"
+  ]
+]

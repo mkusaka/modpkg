@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/reify.js", 157, "update a yarn.lock file", "cli:tests/yarn_reify.rs::update_yarn_lock"],
+  ["arborist", "test/arborist/reify.js", 184, "yarn-lock-mkdirp", "cli:tests/yarn_reify.rs::yarn_lock_mkdirp"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 747, "respect the yarn.lock file", "tests/yarn_ideal.rs::respect_yarn_lock"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 753, "respect the yarn.lock file version, if lacking resolved", "tests/yarn_ideal.rs::unresolved_yarn_lock"]
+]

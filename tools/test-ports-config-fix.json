@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/commands/config.js", 632, "repairs all configs by default", "tests/config.rs::repair_all_configs"],
+  ["cli", "test/lib/commands/config.js", 673, "repairs only the config specified by --location if asked", "tests/config.rs::repair_selected_location"]
+]

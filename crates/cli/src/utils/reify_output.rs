@@ -1,4 +1,6 @@
 //! Human-readable install output, following npm/cli lib/utils/reify-output.js.
+#[path = "reify_output/diff.rs"]
+pub mod diff;
 #[path = "reify_output/workspace.rs"]
 pub mod workspace;
 use serde_json::Value;
@@ -82,7 +84,7 @@ pub fn warning(entries: &[Value], global: bool) -> Option<String> {
     }
     lines.push(String::new());
     lines.push(if global {
-        let list=names.join(",");
+        let list = names.join(",");
         format!("Run `mod install -g --allow-scripts={list}` to allow these scripts once, or `mod config set allow-scripts={list} --location=user` to allow them for all global installs.")
     } else {
         "Run `mod install-scripts ls` to review, or `mod install-scripts approve <pkg>` to allow.".into()
@@ -125,8 +127,12 @@ pub fn json_summary(
 pub fn vulnerability_count(audit: &Value) -> Option<String> {
     let metadata = audit.get("metadata").unwrap_or(audit);
     let count = metadata["vulnerabilities"]["total"].as_u64()?;
-    Some(format!(
+    let mut message = format!(
         "\nfound {count} vulnerabilit{}",
         if count == 1 { "y" } else { "ies" }
-    ))
+    );
+    if count > 0 {
+        message.push_str("\n\nRun `mod audit` for details.");
+    }
+    Some(message)
 }

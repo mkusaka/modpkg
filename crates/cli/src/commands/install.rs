@@ -441,6 +441,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         )
         .with_workspace_root(include_root)
         .with_save(persist || !run_root)
+        .with_yarn_hints(use_lock && cmd != "update")
         .with_install_strategy(super::ci::strategy(&cfg)?)
         .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
         .with_strict_peer_deps(super::ci::strict_peers(&cfg))
@@ -1005,6 +1006,27 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         warning = ideal.patch_upgrade_warning(&resolved);
         stage_lock(resolved)?
     };
+    // Only refresh an existing, valid Yarn v1 companion to a changed npm lock.
+    // Never convert a Berry lock, overwrite a malformed document, or follow links.
+    let yarn_path = project.join("yarn.lock");
+    let mut yarn_edit = None;
+    if lock_file.is_some()
+        && persist
+        && members.is_empty()
+        && yarn_path.symlink_metadata().is_ok_and(|m| m.is_file())
+        && let Ok(original) = fs::read_to_string(&yarn_path)
+        && original.lines().any(|line| line == "# yarn lockfile v1")
+        && let Ok(existing) = modpkg_arborist::yarn_lock::YarnLock::parse(&original)
+        && !existing.is_empty()
+    {
+        let yarn = modpkg_arborist::yarn_lock::YarnLock::from_tree_at(&ideal, &project);
+        if yarn.shares_selector(&existing) {
+            let rendered = yarn.to_string();
+            if rendered != original {
+                yarn_edit = Some((original, stage("yarn.lock", &rendered)?));
+            }
+        }
+    }
     let mut staged = Vec::new();
     for (path, text) in edits {
         let file = stage(path.to_str().ok_or("Invalid package path")?, &text)?;
@@ -1021,6 +1043,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 warning = None;
             }
             lock_file = stage_lock(corrected)?;
+            // Patch recovery replaced the staged tree.
+            yarn_edit = None;
         }
     } else if cfg.get("json") == Some("true") && cfg.get("loglevel") != Some("silent") {
         println!(
@@ -1034,6 +1058,12 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     if let Some(f) = lock_file {
         f.persist("package-lock.json").map_err(|e| e.to_string())?;
+        if let Some((original, file)) = yarn_edit
+            && yarn_path.symlink_metadata().is_ok_and(|m| m.is_file())
+            && fs::read_to_string(&yarn_path).is_ok_and(|text| text == original)
+        {
+            file.persist(&yarn_path).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }

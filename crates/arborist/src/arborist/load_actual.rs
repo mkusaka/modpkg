@@ -113,7 +113,9 @@ fn decorate_actual(
         let digest = node.package["integrity"]
             .as_str()
             .or_else(|| node.package["_integrity"].as_str());
-        let same_url = installed.zip(resolved.as_deref()).is_none_or(|(a, b)| a == b);
+        let same_url = installed
+            .zip(resolved.as_deref())
+            .is_none_or(|(a, b)| a == b);
         if !same_url || digest.zip(integrity).is_some_and(|(a, b)| a != b) {
             continue;
         }
@@ -257,7 +259,7 @@ impl Arborist {
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
             decorate_actual(&root, &mut tree, force_actual, reference);
-            if !force_actual {
+            if !force_actual && self.yarn_hints && crate::Shrinkwrap::no_npm_lock(&root) {
                 if let Some(yarn) = crate::Shrinkwrap::load_yarn(&root) {
                     yarn.decorate(&root, &mut tree);
                 }

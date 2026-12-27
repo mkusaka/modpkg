@@ -9,9 +9,12 @@ const HEADER: &str = "; mod: configuration options shown below with default valu
 const END: &str = "; mod: end of default values";
 
 pub(super) fn edit(cfg: &Config, source: Source) -> Result<(), String> {
-    edit_with(cfg, source, |_| {}, |command| {
-        command.status().map(|status| status.code().unwrap_or(1))
-    })
+    edit_with(
+        cfg,
+        source,
+        |_| {},
+        |command| command.status().map(|status| status.code().unwrap_or(1)),
+    )
 }
 
 fn edit_with(

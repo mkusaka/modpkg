@@ -301,3 +301,59 @@ fn redacted_proxy_values() {
         assert!(!text.contains("fixture-password"));
     }
 }
+
+fn repair_fixture(user_only: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let user = root.join(".npmrc");
+    let global = root.join("etc/npmrc");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    let original = "_authtoken=notatoken\n_authToken=afaketoken";
+    fs::write(&global, original).unwrap();
+    fs::write(&user, "_authtoken=thisisinvalid\n_auth=beef").unwrap();
+    let mut args = vec!["fix"];
+    if user_only {
+        args.push("--location=user");
+    }
+    let output = ok(root, &args);
+    assert!(!output.contains("afaketoken") && !output.contains("beef"));
+    assert!(output.contains("`_authtoken` deleted from user config"));
+    assert!(output.contains("`_auth` renamed to `//registry.npmjs.org/:_auth` in user config"));
+    assert_eq!(
+        fs::read_to_string(user).unwrap(),
+        "//registry.npmjs.org/:_auth=beef\n"
+    );
+    let saved = fs::read_to_string(global).unwrap();
+    if user_only {
+        assert!(!output.contains("global config"));
+        assert_eq!(saved, original);
+    } else {
+        assert!(output.contains("`_authtoken` deleted from global config"));
+        assert!(output.contains("`_authToken` renamed to `//registry.npmjs.org/:_authToken`"));
+        assert_eq!(saved, "//registry.npmjs.org/:_authToken=afaketoken\n");
+    }
+}
+
+#[test]
+fn repair_all_configs() {
+    repair_fixture(false);
+}
+
+#[test]
+fn repair_selected_location() {
+    repair_fixture(true);
+}
+
+#[test]
+fn repair_rejects_project_registry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let user = root.join(".npmrc");
+    let original = "_authToken=afaketoken";
+    fs::write(&user, original).unwrap();
+    fs::create_dir(root.join("project")).unwrap();
+    fs::write(root.join("project/.npmrc"), "registry=https://example.invalid/").unwrap();
+    let output = invoke(root, &["fix"]);
+    assert!(!output.status.success());
+    assert_eq!(fs::read_to_string(user).unwrap(), original);
+}

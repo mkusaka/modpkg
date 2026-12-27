@@ -4927,5 +4927,39 @@
         "rust": "tests/update_notifier.rs::notification_snapshots"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/yarn-lock.js",
+    "line": 90,
+    "expression": "basename(fixture)",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "install-types",
+        "rust": "tests/yarn_ideal.rs::install_types"
+      },
+      {
+        "name": "links-all-over",
+        "rust": "tests/yarn_ideal.rs::links_all_over"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/reify-output.js",
+    "line": 474,
+    "expression": "flag",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "dry-run",
+        "rust": "tests/reify_output.rs::diff_json_only"
+      },
+      {
+        "name": "long",
+        "rust": "tests/reify_output.rs::diff_json_only"
+      }
+    ]
   }
 ]

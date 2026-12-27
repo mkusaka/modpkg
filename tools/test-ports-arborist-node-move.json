@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/node.js", 715, "changing root", "tests/node_move.rs::changing_root"],
+  ["arborist", "test/node.js", 752, "attempt to assign parent to self on root node", "tests/node_move.rs::self_parent_is_noop"],
+  ["arborist", "test/node.js", 867, "move fsChildren when moving to a new fsParent in same root", "tests/node_move.rs::move_fs_children"],
+  ["arborist", "test/node.js", 923, "update metadata when moving between linked top-of-tree parents", "tests/node_move.rs::move_between_linked_tops"]
+]

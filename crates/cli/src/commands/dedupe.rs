@@ -1,8 +1,8 @@
 //! Ancestor replacement path of npm/cli dedupe and find-dupes.
 use super::{ci, install};
 use crate::utils::reify_output;
+use crate::utils::reify_output::diff::{Details, Package};
 use modpkg_arborist::{Arborist, Shrinkwrap};
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::{fs, path::Path};
 pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
@@ -42,10 +42,10 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         actual
     };
     let silent = cfg.get("loglevel") == Some("silent");
-    let show_diff = !silent && !json && (dry || cfg.get("long") == Some("true"));
+    let long = cfg.get("long") == Some("true");
     // Normal installs only require the counts. Save the minimal old identity
     // needed to report paths after in-place promotion and removal.
-    let before = (show_diff || json).then(|| {
+    let before = (!silent && (dry || long || json)).then(|| {
         tree.inventory
             .iter()
             .map(|(loc, n)| (loc.to_owned(), (n.name.clone(), n.version.clone())))
@@ -61,39 +61,37 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     } else {
         0
     };
-    let mut lines = Vec::new();
-    let (mut add, mut remove) = (Vec::new(), Vec::new());
-    let mut change = Vec::new();
+    let mut details = Details::new(dry, long, json);
     if let Some(before) = before
         && removed > 0
     {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let mut record =
-            |verb: &str, loc: &str, name: &str, version: Option<&str>, items: &mut Vec<Value>| {
-                if show_diff {
-                    lines.push(format!("{verb} {name} {}", version.unwrap_or("undefined")));
-                }
-                if json {
-                    let mut item = json!({"name":name,"path":cwd.join(loc)});
-                    if let Some(v) = version {
-                        item["version"] = v.into();
-                    }
-                    items.push(item);
-                }
-            };
         for (loc, node) in tree.inventory.iter() {
-            let version = node.version.as_deref();
+            let ideal = Package {
+                name: &node.name,
+                version: node.version.as_deref(),
+                path: &cwd.join(loc),
+            };
             match before.get(loc) {
-                None => record("add", loc, &node.name, version, &mut add),
-                Some((_, old)) if *old != node.version => {
-                    record("change", loc, &node.name, version, &mut change);
+                None => details.add(ideal, true),
+                Some((name, old)) if *old != node.version => {
+                    let actual = Package {
+                        name,
+                        version: old.as_deref(),
+                        path: ideal.path,
+                    };
+                    details.change(actual, ideal);
                 }
                 _ => {}
             }
         }
         for (loc, (name, version)) in before {
             if tree.inventory.get(&loc).is_none() {
-                record("remove", &loc, &name, version.as_deref(), &mut remove);
+                details.remove(Package {
+                    name: &name,
+                    version: version.as_deref(),
+                    path: &cwd.join(loc),
+                });
             }
         }
     }
@@ -120,12 +118,9 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         return Ok(());
     }
     if json {
-        println!(
-            "{}",
-            reify_output::json_summary(add, remove, change, 0, funding, None)
-        );
+        println!("{}", details.report(funding));
     } else {
-        for line in lines.into_iter().rev() {
+        for line in details.lines() {
             println!("{line}");
         }
         println!(

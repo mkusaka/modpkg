@@ -1,6 +1,7 @@
 //! Port of npm/cli lib/commands/config.js.
 use modpkg_config::{Config, Source, valid_option};
 mod editor;
+mod fix;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
@@ -460,7 +461,7 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
     };
     match command.as_str() {
         "edit" if keys.is_empty() => return editor::edit(&cfg, location(&cfg)?),
-        "fix" if keys.is_empty() => return cfg.validate_auth().map_err(|e| e.to_string()),
+        "fix" if keys.is_empty() => return fix::repair(&cfg),
         "get" | "list" | "ls" if keys.is_empty() => return list(&cfg, json),
         "set" if !keys.is_empty() => return update(&cfg, keys, false),
         "delete" | "del" | "rm" if !keys.is_empty() => return update(&cfg, keys, true),

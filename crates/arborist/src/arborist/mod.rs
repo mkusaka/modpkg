@@ -78,6 +78,7 @@ pub struct Arborist {
     strict_peer_deps: bool,
     force_peer_deps: bool,
     named_update: bool,
+    yarn_hints: bool,
     legacy_warnings: Option<inflate::Warnings>,
     frozen_locations: Option<std::collections::HashSet<String>>,
     overlays: Overlays,
@@ -160,6 +161,12 @@ impl Arborist {
         self
     }
 
+    /// Allow a companion v1 lock to suggest registry pins for missing requests.
+    pub fn with_yarn_hints(mut self, enabled: bool) -> Self {
+        self.yarn_hints = enabled;
+        self
+    }
+
     pub fn with_prefer_dedupe(mut self, enabled: bool) -> Self {
         self.prefer_dedupe = enabled;
         self
@@ -230,6 +237,7 @@ impl Arborist {
             strict_peer_deps: false,
             force_peer_deps: false,
             named_update: false,
+            yarn_hints: true,
             legacy_warnings: None,
             overlays: Overlays::new(),
         }
