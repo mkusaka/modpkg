@@ -35,11 +35,18 @@ fn parse_keys(mut key: &str, append: bool) -> Result<Vec<&str>, String> {
     Ok(parts)
 }
 
+fn property_index(key: &str) -> Option<usize> {
+    if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    key.parse().ok()
+}
+
 fn string_property(value: &str, key: &str) -> Option<Value> {
     if key == "length" {
         return Some(value.encode_utf16().count().into());
     }
-    let index = key.parse::<usize>().ok()?;
+    let index = property_index(key)?;
     let unit = value.encode_utf16().nth(index)?;
     Some(String::from_utf16_lossy(&[unit]).into())
 }
@@ -72,8 +79,10 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
         let mut label = String::new();
         for k in parse_keys(field, false)? {
             let next = if let Some(items) = cur.as_array() {
-                if let Ok(index) = k.parse::<usize>() {
-                    items.get(index)
+                // Number(k) classifies the query, but JS property lookup
+                // still uses k verbatim. "01" is not the index "1".
+                if k.parse::<f64>().is_ok_and(|n| n.fract() == 0.0) {
+                    property_index(k).and_then(|index| items.get(index))
                 } else {
                     for (idx, item) in items.iter().enumerate() {
                         if let Some(v) = item

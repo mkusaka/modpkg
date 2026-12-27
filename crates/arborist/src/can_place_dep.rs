@@ -132,7 +132,8 @@ impl CanPlaceDep {
                         });
                     let can_force = self.force_peer_deps
                         && target.location.is_empty()
-                        && (edge.from.is_empty() && tree.project_peer_conflict(dep, peer, provider)
+                        && (edge.from.is_empty()
+                            && tree.project_peer_conflict(dep, peer, provider)
                             || edge.kind == crate::EdgeType::Peer
                                 && edge.override_key.is_none()
                                 && dep.name == dep.package_name()

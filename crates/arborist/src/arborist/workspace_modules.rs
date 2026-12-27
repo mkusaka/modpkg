@@ -273,7 +273,7 @@ impl Swap {
         Ok(())
     }
 
-    fn apply(&mut self) -> Result<(), Error> {
+    fn apply(&mut self, ops: &mut impl Publication) -> Result<(), Error> {
         self.validate()?;
         let install = directory(&self.source)?;
         if install {
@@ -281,12 +281,12 @@ impl Swap {
         }
         if directory(&self.current)? {
             vacant(&self.backup)?;
-            fs::rename(&self.current, &self.backup).map_err(io_error)?;
+            ops.rename(&self.current, &self.backup).map_err(io_error)?;
             self.moved_old = true;
         }
         if install {
             vacant(&self.current)?;
-            fs::rename(&self.source, &self.current).map_err(io_error)?;
+            ops.rename(&self.source, &self.current).map_err(io_error)?;
             self.moved_new = true;
         }
         Ok(())
@@ -344,6 +344,36 @@ pub(super) fn publish(
     workspaces: &BTreeSet<String>,
     finish: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
+    publish_with(root, stage, workspaces, finish, &mut Filesystem)
+}
+
+trait Publication {
+    fn rename(&mut self, source: &Path, target: &Path) -> io::Result<()> {
+        fs::rename(source, target)
+    }
+
+    fn remove(&mut self, path: &Path) -> io::Result<()> {
+        fs::remove_dir_all(path)
+    }
+
+    fn warn(&mut self, path: &Path, err: io::Error) {
+        eprintln!(
+            "mod warn cleanup Failed to remove some directories: {}: {err}",
+            path.display()
+        );
+    }
+}
+
+struct Filesystem;
+impl Publication for Filesystem {}
+
+fn publish_with(
+    root: &Path,
+    stage: &Path,
+    workspaces: &BTreeSet<String>,
+    finish: impl FnOnce() -> Result<(), Error>,
+    ops: &mut impl Publication,
+) -> Result<(), Error> {
     let base = root.canonicalize().map_err(io_error)?;
     check(&base, workspaces)?;
     if !directory(stage)? {
@@ -360,7 +390,7 @@ pub(super) fn publish(
     swaps.push(Swap::prepare(&stage, &base, "")?);
     if let Err(cause) = swaps
         .iter_mut()
-        .try_for_each(Swap::apply)
+        .try_for_each(|item| item.apply(ops))
         .and_then(|()| finish())
     {
         let mut failures = Vec::new();
@@ -384,7 +414,11 @@ pub(super) fn publish(
     }
     for item in swaps.iter().filter(|s| s.moved_old) {
         item.validate_backup()?;
-        fs::remove_dir_all(&item.backup).map_err(io_error)?;
+        // Once the build has committed, a cleanup failure must not make
+        // the caller discard its new lockfile. Keep path validation fatal.
+        if let Err(error) = ops.remove(&item.backup) {
+            ops.warn(&item.backup, error);
+        }
     }
     Ok(())
 }

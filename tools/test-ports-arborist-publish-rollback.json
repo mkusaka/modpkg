@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 794, "fail retiring shallow nodes", "src/arborist/workspace_modules/rollback.rs::fail_retiring_shallow_nodes"],
+  ["arborist", "test/arborist/reify.js", 1125, "fail removing retired and deleted nodes", "src/arborist/workspace_modules/rollback.rs::failed_cleanup_preserves_successful_installation"]
+]

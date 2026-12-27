@@ -307,6 +307,7 @@ pub fn prepare_with_input(
 }
 
 fn finalize(dir: &Path, mut pkg: PackageJson, old: &Value) -> Result<PackageJson, String> {
+    pkg.infer_init_metadata(dir)?;
     let data = &mut pkg.content;
     if data["version"]
         .as_str()
@@ -333,7 +334,7 @@ fn finalize(dir: &Path, mut pkg: PackageJson, old: &Value) -> Result<PackageJson
         repository::normalize(dir, &mut data["repository"])?;
     }
     let obj = data.as_object_mut().unwrap();
-    for field in ["_id", "gitHead"] {
+    for field in ["_id", "gitHead", "readme", "readmeFilename"] {
         obj.shift_remove(field);
     }
     for field in ["author", "license", "repository"] {
@@ -366,7 +367,8 @@ pub fn finish(
     mut ask: impl FnMut(&str, &str) -> Result<String, String>,
     mut out: impl std::io::Write,
 ) -> Result<Option<Value>, String> {
-    let msg = format!("{}:\n\n{}", pkg.filename.display(), pkg.render()?);
+    let preview = pkg.render_with_format("  ", "\n")?;
+    let msg = format!("{}:\n\n{preview}\n", pkg.filename.display());
     if !yes {
         writeln!(out, "About to write to {msg}").map_err(|e| e.to_string())?;
         out.flush().map_err(|e| e.to_string())?;
@@ -376,7 +378,7 @@ pub fn finish(
             return Ok(None);
         }
     }
-    pkg.save().map_err(|e| e.to_string())?;
+    if yes { pkg.save() } else { pkg.save_sorted() }.map_err(|e| e.to_string())?;
     if yes && !silent {
         writeln!(out, "Wrote to {msg}").map_err(|e| e.to_string())?;
     }

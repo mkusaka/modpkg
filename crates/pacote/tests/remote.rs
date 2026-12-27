@@ -459,3 +459,62 @@ fn direct_metadata_is_scoped_and_restricted() {
     listener.set_nonblocking(true).unwrap();
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }
+
+#[test]
+fn ambient_registry_cannot_opt_in_to_direct_metadata() {
+    use modpkg_npm_registry_fetch::get_remote_with_headers;
+    use std::io::ErrorKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let registry = format!("http://{}/team/", listener.local_addr().unwrap());
+    let url = format!("{registry}example.tgz");
+    let mut env = BTreeMap::from([
+        ("HOME".into(), root.display().to_string()),
+        ("PREFIX".into(), root.display().to_string()),
+    ]);
+    let opts = BTreeMap::from([
+        ("fetch-retries".into(), "0".into()),
+        ("fetch-timeout".into(), "1000".into()),
+    ]);
+    std::fs::write(root.join(".npmrc"), format!("registry={registry}\n")).unwrap();
+    for from_env in [false, true] {
+        if from_env {
+            env.insert("npm_config_registry".into(), registry.clone());
+        }
+        let cfg = Config::load_from(root, &env, &opts, None).unwrap();
+        assert_eq!(cfg.get("registry"), Some(registry.as_str()));
+        let error =
+            get_remote_with_headers(&url, &cfg, &[("x-request-id", "fixture")]).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+    }
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn direct_metadata_size_boundary_and_one_request_scope() {
+    use modpkg_npm_registry_fetch::get_remote_with_headers;
+    use std::io::ErrorKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, worker) = serve_path("/team/example.tgz", ABBREV.to_vec(), "200 OK");
+    let cfg = diagnostics_config(tmp.path(), url.strip_suffix("example.tgz").unwrap());
+    let id = "r".repeat(1024);
+    for invalid in ["", "${NAME}", &format!("{id}x")] {
+        let err = get_remote_with_headers(&url, &cfg, &[("x-request-id", invalid)]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    }
+    let fields = [("x-request-id", id.as_str()), ("x-correlation-id", "job")];
+    let bytes = get_remote_with_headers(&url, &cfg, &fields).unwrap();
+    assert_eq!(bytes, ABBREV);
+    let request = worker.join().unwrap();
+    for (field, value) in fields {
+        let line = format!("\r\n{field}: {value}\r\n");
+        assert_eq!(request.matches(&line).count(), 1);
+    }
+    let (other, worker) = serve(ABBREV.to_vec(), "200 OK");
+    assert_eq!(get_remote_with_headers(&other, &cfg, &[]).unwrap(), ABBREV);
+    let request = worker.join().unwrap();
+    assert!(!request.contains("x-request-id"));
+    assert!(!request.contains("x-correlation-id"));
+}

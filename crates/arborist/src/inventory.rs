@@ -233,6 +233,13 @@ impl Inventory {
         }
     }
 
+    pub(crate) fn empty_sibling(&self) -> Self {
+        Self {
+            owner: self.owner.clone(),
+            ..Self::default()
+        }
+    }
+
     fn owner(&self) -> &Arc<PathBuf> {
         self.owner.get_or_init(Default::default)
     }

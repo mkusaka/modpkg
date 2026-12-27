@@ -94,7 +94,8 @@ impl Releases {
             // A shared package can satisfy one consumer and exceed another.
             // Keep context per location, even when the packument is shared.
             for (from, name) in &node.edges_in {
-                let Some(edge) = tree.inventory.get(from).and_then(|n| n.edges_out.get(name)) else {
+                let Some(edge) = tree.inventory.get(from).and_then(|n| n.edges_out.get(name))
+                else {
                     continue;
                 };
                 let range = Range::parse(&edge.spec).ok();
@@ -235,7 +236,10 @@ mod tests {
         if name == "baz" {
             versions["1.0.0"] = json!({});
         }
-        Ok(candidates(&json!({"time":time,"versions":versions}), cutoff))
+        Ok(candidates(
+            &json!({"time":time,"versions":versions}),
+            cutoff,
+        ))
     }
 
     #[test]

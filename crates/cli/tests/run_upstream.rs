@@ -204,7 +204,8 @@ fn workspace_listing() {
         "Lifecycle scripts included in d@1.0.0:\n  test\n    exit 0\n  posttest\n    echo posttest\n",
         "Lifecycle scripts included in e:\n  test\n    exit 0\n  start\n    echo start something\n",
     ];
-    let all = sections.join("\n");
+    // The last workspace has no scripts, so the prior section still gets its separator.
+    let all = sections.join("\n") + "\n";
     assert_eq!(output(root, &["run", "--workspaces"]), all);
     assert_eq!(
         output(root, &["run", "-w", "a", "-w", "b"]),
@@ -301,12 +302,12 @@ fn missing_in_all_or_some_workspaces() {
             let name = id.split('@').next().unwrap();
             assert!(
                 errors.contains(&format!(
-                    "Lifecycle script `{event}` failed with error:\nworkspace {id}\nlocation "
+                    "Lifecycle script `{event}` failed with error:\nmod error workspace {id}\nmod error location "
                 )),
                 "{errors}"
             );
             assert!(
-                errors.contains(&format!("/packages/{name}\nMissing script: \"{event}\"")),
+                errors.contains(&format!("/packages/{name}\nmod error Missing script: \"{event}\"")),
                 "{errors}"
             );
             assert!(
@@ -343,9 +344,9 @@ fn single_failed_workspace() {
     assert_eq!(out.status.code(), Some(17));
     let errors = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(
-        errors.contains("Lifecycle script `test` failed with error:\nworkspace c@1.0.0\nlocation ")
+        errors.contains("Lifecycle script `test` failed with error:\nmod error workspace c@1.0.0\nmod error location ")
     );
-    assert!(errors.contains("/packages/c\ncode 17"));
+    assert!(errors.contains("/packages/c\nmod error code 17"));
 }
 
 // The default restart script runs "npm stop --if-present && npm start".
@@ -383,4 +384,51 @@ fn default_restart() {
     assert!(out.stdout.is_empty());
     manifest(root, json!({"name":"x","version":"1.2.3"}));
     assert!(failure(root, &["run", "restart"]).contains("Missing script: \"start\""));
+}
+
+#[test]
+fn missing_workspace_does_not_consume_forwarded_flags_or_stop_later_members() {
+    let t = workspaces();
+    let root = t.path();
+    let observer = root.join("packages/b");
+    manifest(
+        &observer,
+        json!({"name":"b","version":"2.0.0","scripts":{
+            "preprobe":"node record.cjs",
+            "probe":"node record.cjs",
+            "postprobe":"node record.cjs"
+        }}),
+    );
+    fs::write(
+        observer.join("record.cjs"),
+        "console.log(JSON.stringify([process.env.npm_lifecycle_event,...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for optional in [false, true] {
+        let mut cmd = command(root);
+        cmd.args(["run", "probe", "--silent", "-w", "a", "-w", "b"]);
+        if optional {
+            cmd.arg("--if-present");
+        }
+        let out = cmd
+            .args(["--", "--if-present", "--workspace=elsewhere", "a b", "", "--"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(if optional { 0 } else { 1 }));
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            if optional { "" } else { "\n" }
+        );
+        assert_eq!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                r#"["preprobe"]"#,
+                r#"["probe","--if-present","--workspace=elsewhere","a b","","--"]"#,
+                r#"["postprobe"]"#,
+            ]
+        );
+    }
 }

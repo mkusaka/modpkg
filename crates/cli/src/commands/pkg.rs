@@ -78,14 +78,44 @@ fn workspace_value(value: &Value) -> String {
         _ => value.to_string(),
     }
 }
+
+/// Match the delimiters and control escapes chosen by Node's util.inspect
+/// when rendering string values in property lists and object projections.
+fn inspect_string(value: &str) -> String {
+    use std::fmt::Write;
+    let delimiter = if !value.contains('\'') {
+        '\''
+    } else if !value.contains('"') {
+        '"'
+    } else if !value.contains('`') && !value.contains("${") {
+        '`'
+    } else {
+        '\''
+    };
+    let mut out = String::new();
+    out.push(delimiter);
+    for c in value.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if c == delimiter || c == '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_control() => write!(out, "\\x{:02X}", c as u32).unwrap(),
+            c => out.push(c),
+        }
+    }
+    out.push(delimiter);
+    out
+}
+
 pub(super) fn inspect(v: &Value) -> String {
     match v {
-        Value::String(s) => format!(
-            "'{}'",
-            s.replace('\\', "\\\\")
-                .replace('\'', "\\'")
-                .replace('\n', "\\n")
-        ),
+        Value::String(s) => inspect_string(s),
         Value::Array(a) if !a.is_empty() => format!(
             "[ {} ]",
             a.iter().map(inspect).collect::<Vec<_>>().join(", ")

@@ -112,6 +112,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     if !exit.silent {
         warn_non_ascii_dash(&args[..end]);
     }
+    let usage = utils::cmd_list::usage_requested(&args[..end]);
     exit.configure(&mut args, end)?;
     if exit.versions {
         return commands::version::version(&[], exit.json, exit.silent);
@@ -120,6 +121,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [] => {
             exit.status = 1;
             return commands::help::help(&[]);
+        }
+        [cmd, ..] if usage => {
+            return commands::help::help(std::slice::from_ref(cmd));
         }
         [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
             return commands::help::help(rest);

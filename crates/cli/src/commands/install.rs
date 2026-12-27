@@ -669,7 +669,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 None
             };
             let inherited = existing.is_some();
-            let arg = if let Some(previous) = existing {
+            let mut arg = if let Some(previous) = existing {
                 if previous.registry != Some(true) {
                     // Keep local paths and git sources with Arborist instead
                     // of querying the registry under their installation name.
@@ -697,7 +697,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             } else {
                 arg
             };
-            let name = arg.name.ok_or("EUSAGE: expected package name")?;
+            let name = arg.name.take().ok_or("EUSAGE: expected package name")?;
             if !matches!(
                 arg.kind,
                 Kind::Range | Kind::Version | Kind::Tag | Kind::Alias
@@ -732,37 +732,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     modpkg_pacote::registry::manifest(&cfg, &name, wanted)?
                 };
                 let version = manifest["version"].as_str().ok_or("missing version")?;
-                // npm Arborist reify: narrow the saved range only if the prefix
-                // cannot admit a version outside the requested range.
-                let (kind, spec) = arg
-                    .sub_spec
-                    .as_deref()
-                    .map(|sub| (&sub.kind, sub.raw_spec.as_str()))
-                    .unwrap_or((&arg.kind, &arg.raw_spec));
-                let prefix = if exact {
-                    ""
-                } else {
-                    cfg.get("save-prefix").unwrap_or("^")
-                };
-                let mut save = format!("{prefix}{version}");
-                if *kind == Kind::Range
-                    && spec != "*"
-                    && !exact
-                    && !modpkg_node_semver::subset_with(
-                        &save,
-                        spec,
-                        modpkg_node_semver::Options {
-                            loose: true,
-                            include_prerelease: false,
-                        },
-                    )
-                    .unwrap_or(false)
-                {
-                    save = spec.to_owned();
-                }
-                if let Some(real) = manifest["name"].as_str().filter(|real| *real != name) {
-                    save = format!("npm:{real}@{save}");
-                }
+                let prefix = (!exact).then(|| cfg.get("save-prefix").unwrap_or("^"));
+                let save = Arborist::saved_spec(&name, &arg, &manifest, prefix);
                 // npm records the initial request separately from its
                 // final narrowed range for optional and dev+peer overlaps.
                 let section = save_section(&root, &name, requested);
@@ -914,7 +885,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             .inert(super::ci::options(&cfg, false))
             .map_err(|err| err.to_string())?;
     }
-    if !persist && cmd != "update" {
+    if !Arborist::should_save_ideal_tree(persist, cmd == "update") {
         if lock_only {
             return Ok(());
         }

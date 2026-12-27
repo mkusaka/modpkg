@@ -154,6 +154,123 @@ def exercise(root, command, url):
     return result
 
 
+def run_workspace_scripts(root, command, registry):
+    """Check lifecycle ordering, missing events and verbatim forwarded arguments."""
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({"name": "root", "workspaces": ["p/*"]}))
+    (root / "probe.cjs").write_text(
+        "console.log(JSON.stringify([process.env.npm_package_name,"
+        "process.env.npm_lifecycle_event,...process.argv.slice(2)]))\n")
+    for folder, name in [("a", "@org/a"), ("b", "b"), ("c", "c")]:
+        member = root / "p" / folder
+        member.mkdir(parents=True)
+        package = {"name": name, "version": "1.0.0"}
+        if folder != "b":
+            package["scripts"] = {event: "node ../../probe.cjs" for event in
+                                  ("preverify-argv", "verify-argv", "postverify-argv")}
+        (member / "package.json").write_text(json.dumps(package))
+    env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root),
+           "npm_config_ignore_scripts": "false", "npm_config_offline": "true", "npm_config_registry": registry}
+    forwarded = ["--", "--workspace=elsewhere", "--if-present", "a b", "a'b", "", "--"]
+    runs = [
+        (["-w", "@org/a", "-w", "b"], 0),
+        (["--workspaces", "--parseable"], 0),
+        (["--workspaces", "--json"], 0),
+        (["verify-argv", "--workspaces", "--silent", *forwarded], 1),
+        (["verify-argv", "--workspaces", "--silent", "--if-present", *forwarded], 0),
+        (["verify-argv", "-w", "@org/a", "--silent", "--ignore-scripts", *forwarded], 0),
+        (["verify-argv", "-w", "b"], 1),
+        (["verify-argv", "-w", "b", "--if-present"], 0),
+    ]
+    results = []
+    for args, status in runs:
+        result = subprocess.run(command + ["run", "--loglevel=error", *args],
+                                cwd=root, env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == status, (args, result)
+        def normalize(text):
+            return (text.replace(str(root.resolve()), "<root>")
+                    .replace("npm error", "mod error").replace("npm run", "mod run"))
+        results.append((args, normalize(result.stdout), normalize(result.stderr)))
+    return results
+
+
+def pkg_edits(root, command, registry):
+    """Exercise pkg with scoped members and preserve byte-for-byte manifest style."""
+    root.mkdir()
+    initial = {
+        "package.json": b'{\n  "name": "app",\n  "workspaces": ["packages/*"]\n}\n',
+        "packages/a/package.json": b'{\r\n\t"name": "@scope/a"\r\n}\r\n',
+        "packages/b/package.json": b'{"name":"b"}',
+    }
+    for name, payload in initial.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+    env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root),
+           "npm_config_offline": "true", "npm_config_registry": registry}
+    snapshots = {}
+    commands = [
+        ["set", 'contributors[].name="Ada"', 'contributors[].name="Bob"',
+         'keywords=["tool","test"]', "--workspaces", "--json"],
+        ["get", "contributors.name", "keywords", "--workspaces", "--json"],
+        ["set", "contributors[0].roles[]=author", "scripts[test.unit]=node a=b",
+         "-w", "@scope/a"],
+        ["get", "name", "name[01]", "contributors[01].name", "contributors[+1].name",
+         "contributors[1].name", "scripts[test.unit]", "-w", "packages/a", "--json"],
+        ["delete", "contributors[0]", "keywords[-1]", "-w", "packages/b"],
+        ["get", "contributors.name", "keywords", "--workspaces", "--json"],
+        ["set", r'notes="one\r\ntwo\tend"', 'title="Ada\'s"', "--json"],
+        ["get", "notes", "title"],
+        ["delete", "scripts[test.unit]", "contributors[0].roles[0]", "-w", "@scope/a"],
+        ["get", "name", "contributors", "scripts", "--workspaces",
+         "--include-workspace-root", "--json"],
+    ]
+    for i, args in enumerate(commands):
+        out = subprocess.run(command + ["pkg", *args], cwd=root, env=env,
+                             timeout=30, check=True, stdout=subprocess.PIPE)
+        if args[0] == "get":
+            snapshots[i, "stdout"] = json.loads(out.stdout) if "--json" in args else out.stdout
+        for path in initial:
+            snapshots[i, path] = (root / path).read_bytes()
+        assert not (root / "package-lock.json").exists()
+    return snapshots
+
+
+def init_packages(base, command, registry):
+    """Compare disk formatting, console previews and workspace lock metadata."""
+    snapshots = {}
+    env = {**os.environ, "HOME": str(base), "USERPROFILE": str(base)}
+    flags = ["--offline", "--ignore-scripts", "--registry", registry, "--cache", str(base / "cache")]
+    for name, source in (
+        ("demo", None),
+        ("tabbed", b'{\r\n\t"name": "tabbed",\r\n\t"readme": "Inline summary",\r\n'
+                   b'\t"readmeFilename": "old.md"\r\n}\r\n'),
+        ("compact", b'{"name":"compact","description":"Existing","typings":"index.d.ts"}'),
+    ):
+        root = base / name
+        root.mkdir(parents=True)
+        manifest = root / "package.json"
+        if source:
+            manifest.write_bytes(source)
+        (root / "README.md").write_bytes(b"# Demo\n\nFirst\nparagraph.\n\nMore.\n")
+        (root / "index.d.ts").touch()
+        result = subprocess.run(command + ["init", "-y", *flags], cwd=root, env=env,
+                                check=True, stdout=subprocess.PIPE, timeout=30)
+        snapshots[name] = manifest.read_bytes()
+        # Ignore only the absolute path prefix, keeping all preview whitespace.
+        prefix, marker, preview = result.stdout.partition(b"package.json:")
+        assert marker and prefix.startswith(b"Wrote to "), result.stdout
+        snapshots[name + "-preview"] = preview
+    root = base / "demo"
+    subprocess.run(command + ["init", "-y", "-w", "packages/lib", *flags], cwd=root, env=env,
+                   check=True, stdout=subprocess.PIPE, timeout=30)
+    assert (root / "node_modules/lib").resolve() == (root / "packages/lib").resolve()
+    for path in ("package.json", "packages/lib/package.json", "package-lock.json",
+                 "node_modules/.package-lock.json"):
+        snapshots[path] = (root / path).read_bytes()
+    return snapshots
+
+
 def workspaces(root, command):
     root.mkdir()
     (root / "package.json").write_text(json.dumps({
@@ -299,6 +416,21 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
         assert actual == wanted, (i, actual, wanted)
     registry = url.rsplit("/", 1)[0] + "/"
+    expected = run_workspace_scripts(Path(d) / "npm-run", oracle, registry)
+    found = run_workspace_scripts(Path(d) / "mod-run", [binary], registry)
+    for actual, wanted in zip(found, expected, strict=True):
+        assert actual == wanted, (actual, wanted)
+    print("Matched npm run missing scripts, workspace order and forwarded arguments")
+    expected = pkg_edits(Path(d) / "npm-pkg", oracle, registry)
+    found = pkg_edits(Path(d) / "mod-pkg", [binary], registry)
+    for key, wanted in expected.items():
+        assert found[key] == wanted, (key, found[key], wanted)
+    print("Matched npm pkg edits and projections across scoped and unscoped workspaces")
+    expected = init_packages(Path(d) / "npm-init", oracle, registry)
+    found = init_packages(Path(d) / "mod-init", [binary], registry)
+    for path, wanted in expected.items():
+        assert found[path] == wanted, (path, found[path], wanted)
+    print("Matched npm init manifest, preview, workspace links and both lockfiles")
     expected = workspace_conflict(Path(d) / "npm-conflict", oracle, registry)
     found = workspace_conflict(Path(d) / "mod-conflict", [binary], registry)
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):

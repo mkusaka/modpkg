@@ -53,7 +53,8 @@ fn clear_user_scope_in_memory() {
     let auth = "//registry.example/:_auth=aGVsbG86d29ybGQ=";
     let pair = "//registry.example/:username=hello\n//registry.example/:_password=d29ybGQ=\n\
                 //registry.example/:email=i@izs.me";
-    let tls = "//registry.example/:certfile=/path/to/cert\n//registry.example/:keyfile=/path/to/key";
+    let tls =
+        "//registry.example/:certfile=/path/to/cert\n//registry.example/:keyfile=/path/to/key";
     for (case, fields) in [
         ("nerfed_authToken", vec![token]),
         ("nerfed_userpass", vec![pair]),
@@ -107,7 +108,11 @@ fn clear_default_and_empty_configs() {
     let (_dir, mut config) = load(Some("_auth=${PATH}\n//other.registry/:_authToken=other"));
     assert!(config.validate_auth().is_err());
     assert!(config.repair_auth(DEFAULT).is_err());
-    assert!(config.clear_user_credentials("http://registry.example/").is_err());
+    assert!(
+        config
+            .clear_user_credentials("http://registry.example/")
+            .is_err()
+    );
     assert!(config.get("_auth").is_some());
     config.clear_user_credentials(DEFAULT).unwrap();
     config.validate_auth().unwrap();

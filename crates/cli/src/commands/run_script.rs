@@ -179,8 +179,9 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
         let pkg = modpkg_package_json::PackageJson::load(prefix)?;
         dev_engines::check(&pkg.content, force, flags.silent)?;
     }
-    let mut listed = false;
-    for (workspace, root) in selection.targets {
+    let count = selection.targets.len();
+    for (index, (workspace, root)) in selection.targets.into_iter().enumerate() {
+        let last = index + 1 == count;
         let mut manifest = modpkg_package_json::PackageJson::load(&root)?;
         if workspace.is_none() {
             dev_engines::check(&manifest.content, force, flags.silent)?;
@@ -212,11 +213,10 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                     println!("{prefix}{name}:{}", cmd.as_str().unwrap_or_default())
                 }
             } else {
-                if listed {
-                    println!()
-                }
                 list(&pkg, &scripts, cfg.get("color") == Some("always"));
-                listed = true;
+                if !last {
+                    println!();
+                }
             }
             continue;
         }
@@ -229,12 +229,24 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                         Ok(code) => (code, format!("code {code}")),
                         Err(e) => (1, e),
                     };
-                    let id = pkg["_id"].as_str().unwrap_or(&name);
-                    eprintln!(
-                        "mod error Lifecycle script `{}` failed with error:\nworkspace {id}\nlocation {}\n{detail}",
-                        pos[0],
-                        root.display()
-                    );
+                    if !flags.silent {
+                        let id = pkg["_id"].as_str().unwrap_or(&name);
+                        eprintln!("mod error Lifecycle script `{}` failed with error:", pos[0]);
+                        eprintln!("mod error workspace {id}");
+                        eprintln!("mod error location {}", root.display());
+                        for line in detail.lines() {
+                            if line.is_empty() {
+                                eprintln!("mod error");
+                            } else {
+                                eprintln!("mod error {line}");
+                            }
+                        }
+                    }
+                    // npm uses an output separator outside its log-level
+                    // filter, even when lifecycle diagnostics are silent.
+                    if !last {
+                        eprintln!();
+                    }
                     exit = code;
                 }
             }

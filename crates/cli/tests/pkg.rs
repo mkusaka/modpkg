@@ -50,3 +50,79 @@ fn string_indexes_and_json_flags() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("EPKGGLOBAL"));
 }
+
+#[test]
+fn workspace_array_edits_preserve_crlf_tabs_and_compact_json() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .arg("pkg")
+            .args(args)
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let original = r#"{"name":"app","workspaces":["packages/*"]}"#;
+    fs::write(root.join("package.json"), original).unwrap();
+    for dir in ["packages/a", "packages/b"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let a = root.join("packages/a/package.json");
+    let b = root.join("packages/b/package.json");
+    fs::write(&a, "{\r\n\t\"name\": \"@scope/a\"\r\n}\r\n").unwrap();
+    fs::write(&b, r#"{"name":"b"}"#).unwrap();
+    run(&[
+        "set",
+        "people[].name=Ada",
+        "people[].name=Bob",
+        "--workspaces",
+    ]);
+    let tabbed = fs::read_to_string(&a).unwrap();
+    assert!(tabbed.contains("\r\n\t\"people\": [\r\n\t\t{\r\n\t\t\t\"name\": \"Ada\""));
+    assert!(!tabbed.replace("\r\n", "").contains('\n'));
+    run(&["delete", "people[0]", "-w", "packages/b"]);
+    assert_eq!(fs::read_to_string(&a).unwrap(), tabbed);
+    assert_eq!(
+        fs::read_to_string(&b).unwrap(),
+        r#"{"name":"b","people":[{"name":"Bob"}]}"#
+    );
+    let output = run(&[
+        "get",
+        "people.name",
+        "people[01].name",
+        "people[+1].name",
+        "name[01]",
+        "--workspaces",
+        "--json",
+    ]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&output).unwrap(),
+        serde_json::json!({
+            "@scope/a":{"people[0].name":"Ada","people[1].name":"Bob"},
+            "b":{"people[0].name":"Bob"}
+        })
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        original
+    );
+    assert!(!root.join("package-lock.json").exists());
+
+    run(&[
+        "set",
+        r#"notes="one\r\ntwo\tend""#,
+        r#"title="Ada's""#,
+        "--json",
+    ]);
+    assert_eq!(
+        run(&["get", "notes", "title"]),
+        "notes = 'one\\r\\ntwo\\tend'\ntitle = \"Ada's\"\n"
+    );
+}

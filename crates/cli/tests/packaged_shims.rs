@@ -219,8 +219,12 @@ fn installed_powershell() {
             for arg in args {
                 line.push_str(&format!(" '{arg}'"));
             }
-            cmd.env("MOD_TEST_SHIM", &script)
-                .args(["-NoProfile", "-NonInteractive", "-Command", &line]);
+            cmd.env("MOD_TEST_SHIM", &script).args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &line,
+            ]);
             cmd
         });
     }

@@ -81,3 +81,56 @@ fn query_errors() {
         );
     }
 }
+
+#[test]
+fn link_traversal_keeps_edge_types_and_workspace_paths_distinct() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/query-matrix.json")).unwrap();
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion": 3,
+        "packages": fixture["packages"],
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for (selector, expected) in [
+        (".workspace.dev", "node_modules/a"),
+        (".prod.dev", "node_modules/a,node_modules/moo"),
+        (".dev #baz", "node_modules/baz"),
+        (".dev#baz", ""),
+        (".workspace:path(a)", "a,node_modules/a"),
+        (".workspace:path(node_modules/*)", ""),
+        (":path(node_modules/foo/../ipsum)#sit", "node_modules/ipsum"),
+        (":type(alias)#ipsum", "node_modules/ipsum"),
+        (":invalid", "node_modules/lorem"),
+        (":invalid:type(tag)", "node_modules/lorem"),
+        (":overridden:invalid", ""),
+    ] {
+        let items = tree.query_selector_all(selector, "").unwrap();
+        let paths = items
+            .iter()
+            .map(|item| item.node.location.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(paths, expected, "{selector}");
+    }
+}
+
+#[test]
+fn nested_is_returns_descendants_and_empty_semver_keeps_prereleases() {
+    let tree = graph();
+    for (selector, expected) in [
+        (":root > *:is(#foo > #bar)", "bar"),
+        (":root > *:is(#foo > #bar):semver(1)", "bar"),
+        ("#@scope/extra:semver()", "@scope/extra"),
+        ("#@scope/extra:semver(*)", ""),
+        (":path(.)", "project"),
+    ] {
+        let items = tree.query_selector_all(selector, "").unwrap();
+        let names = items
+            .iter()
+            .map(|item| item.node.name.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(names, expected, "{selector}");
+    }
+}

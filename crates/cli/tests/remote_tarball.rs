@@ -709,7 +709,10 @@ fn pinned_reify(mode: &str, corrupt: bool) {
     }
     worker.join().unwrap();
     unused.set_nonblocking(true).unwrap();
-    assert_eq!(unused.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(
+        unused.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }
 
 #[test]

@@ -2,6 +2,7 @@
 pub mod detached;
 pub mod explain;
 mod graph;
+mod move_parent;
 mod replace;
 pub mod tree_check;
 use crate::{Edge, EdgeType, Error};

@@ -184,3 +184,77 @@ fn failed_upgrade_preserves_retired_link() {
     assert_eq!(fs::read_to_string(manifest).unwrap(), before);
     assert_eq!(fs::read_to_string(lock).unwrap(), data);
 }
+
+struct Failure {
+    fail_on: usize,
+    calls: usize,
+    warnings: Vec<(std::path::PathBuf, String)>,
+}
+
+impl super::Publication for Failure {
+    fn rename(&mut self, source: &Path, target: &Path) -> std::io::Result<()> {
+        self.calls += 1;
+        if self.calls == self.fail_on {
+            return Err(std::io::Error::other("rename fail"));
+        }
+        fs::rename(source, target)
+    }
+
+    fn remove(&mut self, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("rm fail"))
+    }
+
+    fn warn(&mut self, path: &Path, error: std::io::Error) {
+        self.warnings.push((path.to_owned(), error.to_string()));
+    }
+}
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:794
+#[test]
+fn fail_retiring_shallow_nodes() {
+    for fail_on in 1..=4 {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let stage = root.join("stage");
+        let members = BTreeSet::from(["a".to_owned()]);
+        for name in ["", "a"] {
+            populate(&root.join(name), "old");
+            populate(&stage.join(name), "new");
+        }
+        let mut ops = Failure {
+            fail_on,
+            calls: 0,
+            warnings: Vec::new(),
+        };
+        let err = super::publish_with(root, &stage, &members, || panic!("build"), &mut ops)
+            .unwrap_err();
+        assert_eq!(err.message, "rename fail");
+        assert!(ops.warnings.is_empty());
+        for name in ["", "a"] {
+            let dir = root.join(name);
+            assert!(dir.join("node_modules/old").is_file());
+            assert!(!dir.join("node_modules/new").exists());
+            assert!(stage.join(name).join("node_modules/new").is_file());
+            assert!(!backup(&dir).exists());
+        }
+    }
+}
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:1125
+#[test]
+fn failed_cleanup_preserves_successful_installation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let stage = root.join("stage");
+    populate(&root, "old");
+    populate(&stage, "new");
+    let mut ops = Failure {
+        fail_on: 0,
+        calls: 0,
+        warnings: Vec::new(),
+    };
+    super::publish_with(&root, &stage, &BTreeSet::new(), || Ok(()), &mut ops).unwrap();
+    assert_eq!(ops.warnings, [(backup(&root), "rm fail".to_owned())]);
+    assert!(root.join("node_modules/new").is_file());
+    assert!(backup(&root).join("old").is_file());
+}

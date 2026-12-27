@@ -171,7 +171,47 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
+fn package_files(root: &Path) -> Result<Vec<String>, String> {
+    let mut files = fs::read_dir(root)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect::<Vec<_>>();
+    files.sort();
+    Ok(files)
+}
+
+fn readme_file(files: &[String]) -> Option<&String> {
+    files
+        .iter()
+        .find(|s| {
+            matches!(
+                s.to_ascii_lowercase().as_str(),
+                "readme.md" | "readme.markdown" | "readme.mdown" | "readme.mkd"
+            )
+        })
+        .or_else(|| files.iter().find(|s| s.eq_ignore_ascii_case("readme")))
+}
+
 impl PackageJson {
+    /// Infer fields from the edited manifest before npm init saves it.
+    /// Do not reload stale package.json data or persist README contents.
+    pub fn infer_init_metadata(&mut self, root: &Path) -> Result<(), String> {
+        let data = &mut self.content;
+        fill_types(root, data)?;
+        if data["description"].as_str().is_none_or(str::is_empty) {
+            let readme = match data["readme"].as_str().filter(|s| !s.is_empty()) {
+                Some(text) => Some(text.to_owned()),
+                None => readme_file(&package_files(root)?).and_then(|name| read(root, name)),
+            };
+            if let Some(text) = readme.filter(|s| s != "ERROR: No README data found!") {
+                data["description"] = crate::normalize::description(&text).into();
+            }
+        }
+        Ok(())
+    }
+
     /// Limit Git metadata discovery to the current package by default.
     pub fn prepare(dir: &Path) -> Result<Self, String> {
         Self::prepare_in(dir, dir, &mut Vec::new())
@@ -243,13 +283,7 @@ impl PackageJson {
             pkg.normalize_steps(SYNC, None)?;
         }
         let data = &mut pkg.content;
-        let mut files = fs::read_dir(&root)
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect::<Vec<_>>();
-        files.sort();
+        let files = package_files(&root)?;
         if enabled("gypfile")
             && data["scripts"]["install"].is_null()
             && data["scripts"]["preinstall"].is_null()
@@ -275,15 +309,7 @@ impl PackageJson {
         }
         if enabled("readme")
             && readme_needed
-            && let Some(name) = files
-                .iter()
-                .find(|s| {
-                    matches!(
-                        s.to_ascii_lowercase().as_str(),
-                        "readme.md" | "readme.markdown" | "readme.mdown" | "readme.mkd"
-                    )
-                })
-                .or_else(|| files.iter().find(|s| s.eq_ignore_ascii_case("readme")))
+            && let Some(name) = readme_file(&files)
             && let Some(text) = read(&root, name)
         {
             data["readme"] = text.into();

@@ -13,7 +13,7 @@ fn present(value: &Value) -> bool {
     }
 }
 
-fn description(readme: &str) -> String {
+pub(crate) fn description(readme: &str) -> String {
     readme
         .trim()
         .lines()

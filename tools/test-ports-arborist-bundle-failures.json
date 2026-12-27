@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 1030, "fail loading bundles and updating trees", "tests/reify_bundle_failures.rs::fail_loading_bundles_and_updating_trees"],
+  ["arborist", "test/arborist/reify.js", 1049, "fail unpacking new modules", "tests/reify_bundle_failures.rs::fail_unpacking_new_modules"]
+]

@@ -1392,7 +1392,12 @@ mod custom_host {
         let b = tempfile::tempdir().unwrap();
         let result = hosted.extract(a.path()).unwrap();
         assert_eq!(result["resolved"], format!("{url}#{}", pins[0]));
-        let sha = result["resolved"].as_str().unwrap().split_once('#').unwrap().1;
+        let sha = result["resolved"]
+            .as_str()
+            .unwrap()
+            .split_once('#')
+            .unwrap()
+            .1;
         assert_eq!(sha.len(), 40);
         assert!(sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(result["resolved"], format!("{url}#{}", pins[3]));

@@ -118,6 +118,39 @@ fn existing_fields_and_invalid_manifest() {
 }
 
 #[test]
+fn init_infers_metadata_without_copying_readme_or_disk_format_into_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("demo");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("package.json");
+    fs::write(&file, "{\r\n\t\"name\": \"demo\"\r\n}\r\n").unwrap();
+    fs::write(root.join("README.md"), "# Demo\n\nFirst\nparagraph.\n\nMore.").unwrap();
+    fs::write(root.join("index.d.ts"), "export {}").unwrap();
+    let output = init(&root, &["-y", "--offline"], true);
+    let data = read(&root);
+    assert_eq!(data["description"], "First paragraph.");
+    assert_eq!(data["types"], "./index.d.ts");
+    assert!(data.get("readme").is_none());
+    assert!(data.get("readmeFilename").is_none());
+    let disk = fs::read_to_string(&file).unwrap();
+    assert!(disk.contains("\r\n\t\"description\": \"First paragraph.\""));
+    let preview = serde_json::to_string_pretty(&data).unwrap();
+    assert!(output.ends_with(&format!("package.json:\n\n{preview}\n\n\n")));
+    fs::write(
+        &file,
+        r#"{"name":"demo","readme":"Existing","readmeFilename":"old","typings":"custom.d.ts"}"#,
+    )
+    .unwrap();
+    init(&root, &["-y", "--offline"], true);
+    let data = read(&root);
+    assert_eq!(data["description"], "Existing");
+    assert_eq!(data["typings"], "custom.d.ts");
+    for field in ["readme", "readmeFilename", "types"] {
+        assert!(data.get(field).is_none(), "{field}");
+    }
+}
+
+#[test]
 fn init_workspaces_and_glob_matches() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -178,6 +211,8 @@ fn interactive_abort_and_confirmation() {
     assert_eq!(read(root)["name"], "example");
     assert_eq!(read(root)["keywords"], serde_json::json!(["foo", "bar"]));
     assert_eq!(read(root)["type"], "module");
+    let saved = fs::read_to_string(root.join("package.json")).unwrap();
+    assert!(saved.find("\"keywords\"").unwrap() < saved.find("\"main\"").unwrap());
 }
 
 #[test]

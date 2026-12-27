@@ -95,7 +95,12 @@ fn check(strategy: &str, installed: &str) {
     assert_eq!(installed_manifest, abbrev);
     assert!(!root.join(ORPHAN).exists());
     let actual = arb.load_actual().unwrap();
-    assert!(actual.inventory.iter().all(|(_, node)| node.name != "orphan"));
+    assert!(
+        actual
+            .inventory
+            .iter()
+            .all(|(_, node)| node.name != "orphan")
+    );
 }
 
 #[test]

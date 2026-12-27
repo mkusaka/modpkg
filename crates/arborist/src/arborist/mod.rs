@@ -21,6 +21,7 @@ pub(crate) mod local;
 mod lockfile_string;
 mod prune;
 mod reify;
+mod save_ideal_tree;
 
 use crate::{Inventory, Node};
 use std::path::{Path, PathBuf};

@@ -48,6 +48,14 @@ jobs:
           binary=target/debug/mod
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           python3 tools/bench.py "$binary" --compare-serial --resources --count 12 --unique 3 --runs 2 --extra-files 4
+      - name: Count Linux pathname operations for cold and offline installs
+        if: runner.os == 'Linux'
+        run: |
+          if command -v strace >/dev/null && strace -qq -c -e trace=%file -o /dev/null -- true; then
+            python3 tools/bench-syscalls.py target/debug/mod --count 12 --unique 3 --runs 2
+          else
+            echo "::notice::Skipping syscall counts because child tracing is unavailable"
+          fi
       - run: cargo nextest run --locked --workspace --no-fail-fast
       - run: cargo test --locked --workspace --doc
       - name: Compare native CLI with npm 12.2.3

@@ -210,7 +210,7 @@ pub fn exec_options_end(args: &[String]) -> usize {
     while let Some(arg) = args.get(index) {
         match arg.as_str() {
             "--" => break,
-            a if a == "--prefix" || exec_takes_value(a) => index += 2,
+            a if matches!(a, "--prefix" | "-C") || exec_takes_value(a) => index += 2,
             a if a.starts_with('-') => index += 1,
             _ => break,
         }
@@ -218,7 +218,67 @@ pub fn exec_options_end(args: &[String]) -> usize {
     index.min(args.len())
 }
 
+// In npm's definitions, -C is the shorthand for --prefix. Expand it
+// only at option positions, never in script arguments or option values.
+fn expand_prefix(arg: &mut String) {
+    if arg == "-C" || arg.starts_with("-C=") {
+        arg.replace_range(..2, "--prefix");
+    }
+}
+
+fn takes_value(arg: &str) -> bool {
+    exec_takes_value(arg)
+        || matches!(
+            arg,
+            "--loglevel"
+                | "--message"
+                | "-m"
+                | "--node-gyp"
+                | "--tag"
+                | "--otp"
+                | "--omit"
+                | "--include"
+                | "--save-prefix"
+                | "--lockfile-version"
+                | "--install-strategy"
+                | "--scope"
+                | "--viewer"
+                | "--before"
+                | "--min-release-age-exclude"
+        )
+}
+
+// The caller supplies the option portion only, stopping before -- and
+// before an executable in exec. Trust owns its subcommand-specific usage.
+pub fn usage_requested(args: &[String]) -> bool {
+    let Some((cmd, options)) = args.split_first() else {
+        return false;
+    };
+    if options.is_empty() {
+        return false;
+    }
+    let mut requested = false;
+    let mut it = options.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-?" | "-H" => requested = true,
+            "-h" | "--help" | "--usage" | "--usage=true" if cmd != "trust" => requested = true,
+            "--no-usage" | "--usage=false" => requested = false,
+            flag if flag == "--prefix" || takes_value(flag) => {
+                it.next();
+            }
+            _ => {}
+        }
+    }
+    requested && deref(cmd).is_some()
+}
+
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
+    if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-?" | "-H" | "--usage" | "--usage=true"))
+    {
+        args[0] = "--help".into();
+        return Ok(());
+    }
     if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-l" | "--long")) {
         args.insert(0, "help".into());
         return Ok(());
@@ -230,6 +290,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut i = 0;
     let mut prefixes = Vec::new();
     while let Some(a) = args.get_mut(i) {
+        expand_prefix(a);
         modpkg_config::normalize_cli_flag(a)?;
         match a.as_str() {
             "-g"
@@ -248,6 +309,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--no-force"
             | "--timing"
             | "--no-timing"
+            | "-?"
+            | "-H"
+            | "--usage"
             | "--no-json"
             | "--no-workspaces"
             | "--json"
@@ -311,22 +375,21 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 | "restart"
                 | "pkg"
                 | "ls"
+                | "ll"
+                | "query"
+                | "explain"
+                | "install-test"
+                | "install-ci-test"
+                | "prefix"
+                | "root"
+                | "link"
                 | "audit"
                 | "exec"
                 | "pack"
         ) {
             while i < end {
-                if matches!(
-                    args[i].as_str(),
-                    "--workspace"
-                        | "-w"
-                        | "--node-gyp"
-                        | "--loglevel"
-                        | "--script-shell"
-                        | "--logs-dir"
-                        | "--logs-max"
-                ) || (command == "exec" && exec_takes_value(&args[i]))
-                {
+                expand_prefix(&mut args[i]);
+                if takes_value(&args[i]) {
                     i += 2;
                 } else if args[i] == "--prefix" {
                     let path = args
@@ -479,5 +542,28 @@ mod tests {
             args,
             ["run", "--offline", "--cache", "i", "t", "--", "--help"]
         );
+    }
+
+    #[test]
+    fn help_respects_options_and_child_boundaries() {
+        let scan = |tokens: &[&str]| {
+            let mut args = tokens.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            normalize(&mut args).unwrap();
+            let end = if args[0] == "exec" {
+                1 + exec_options_end(&args[1..])
+            } else {
+                args.iter().position(|s| s == "--").unwrap_or(args.len())
+            };
+            usage_requested(&args[..end])
+        };
+        assert!(scan(&["--usage", "installTest"]));
+        assert!(scan(&["install-cl", "--offline", "-H"]));
+        assert!(scan(&["i", "--workspace", "app", "-?"]));
+        assert!(!scan(&["i", "--workspace", "--help"]));
+        assert!(!scan(&["x", "tool", "--help"]));
+        assert!(!scan(&["x", "--call", "--help"]));
+        assert!(!scan(&["rum", "test", "--", "-C", "child", "-h"]));
+        assert!(!scan(&["trust", "github", "--usage"]));
+        assert!(!scan(&["i", "--usage=true", "--no-usage"]));
     }
 }

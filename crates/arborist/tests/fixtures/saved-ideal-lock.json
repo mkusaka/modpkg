@@ -1,0 +1,69 @@
+{
+  "name": "tap-testdir-reify-saving-the-ideal-tree-save-some-stuff",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "bundleDependencies": [
+        "a",
+        "b",
+        "c"
+      ],
+      "workspaces": [
+        "e"
+      ],
+      "dependencies": {
+        "a": "github:foo/bar#baz",
+        "b": "^1.2.3",
+        "d": "npm:c@1.x <1.9.9",
+        "e": "*",
+        "f": "git+https://github.com/baz/quux.git#asdf",
+        "g": "*",
+        "h": "~1.2.3"
+      },
+      "devDependencies": {
+        "c": "git+ssh://git@githost.com:a/b/c.git#master"
+      }
+    },
+    "node_modules/a": {
+      "resolved": "git+ssh://git@github.com/foo/bar.git#71f3ccfefba85d2048484569dba8c1829f6f41d7",
+      "extraneous": true,
+      "inBundle": true
+    },
+    "node_modules/b": {
+      "version": "1.2.3",
+      "resolved": "https://registry.npmjs.org/b/-/b-1.2.3.tgz",
+      "extraneous": true,
+      "inBundle": true
+    },
+    "node_modules/c": {
+      "resolved": "git+ssh://git@githost.com:a/b/c.git#71f3ccfefba85d2048484569dba8c1829f6f41d7",
+      "extraneous": true,
+      "inBundle": true
+    },
+    "node_modules/d": {
+      "name": "c",
+      "version": "1.2.3",
+      "resolved": "https://registry.npmjs.org/c/-/c-1.2.3.tgz",
+      "extraneous": true
+    },
+    "node_modules/e": {
+      "resolved": "e",
+      "link": true
+    },
+    "node_modules/f": {
+      "version": "1.2.3",
+      "resolved": "git+https://github.com/baz/quux.git#71f3ccfefba85d2048484569dba8c1829f6f41d7",
+      "extraneous": true
+    },
+    "node_modules/g": {
+      "resolved": "https://registry.npmjs.org/g/-/g-1.2.3.tgz",
+      "extraneous": true
+    },
+    "node_modules/h": {
+      "version": "1.2.3",
+      "resolved": "https://registry.npmjs.org/h/-/h-1.2.3.tgz",
+      "extraneous": true
+    }
+  }
+}

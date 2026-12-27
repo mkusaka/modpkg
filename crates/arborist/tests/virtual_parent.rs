@@ -1,0 +1,76 @@
+//! npm/cli workspaces/arborist/test/node.js:438, physical subtree moves.
+use modpkg_arborist::{Arborist, Shrinkwrap, Tree};
+use serde_json::json;
+
+fn fixture() -> Tree {
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"root","dependencies":{"a":"*","link":"","link2":"","link3":""}},
+            "node_modules/a":{"version":"1.2.3"},
+            "node_modules/link":{"link":true,"resolved":"link-target"},
+            "link-target":{"name":"link","version":"1.2.3","dependencies":{"a":"","kid":""}},
+            "link-target/node_modules/kid":{"dependencies":{"a":""}},
+            "node_modules/link2":{"link":true,"resolved":"node_modules/a/node_modules/link2-target"},
+            "node_modules/a/node_modules/link2-target":{
+                "name":"link2","version":"1.2.3","dependencies":{"link":""}
+            },
+            "packages":{"version":"2.3.4","dependencies":{"link":""}},
+            "packages/link3":{"version":"1.2.3","dependencies":{"link2":""}},
+            "node_modules/link3":{"link":true,"resolved":"packages/link3"}
+        }
+    }))
+    .unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+fn check_edges(tree: &Tree, target: &str) {
+    for loc in [target.to_owned(), format!("{target}/node_modules/kid")] {
+        let node = tree.inventory.get(&loc).unwrap();
+        let edge = &node.edges_out["a"];
+        assert_eq!(edge.from, loc);
+        assert_eq!(edge.to.as_deref(), Some("node_modules/a"));
+        let incoming = &tree.inventory.get("node_modules/a").unwrap().edges_in;
+        assert!(incoming.contains(&(loc, "a".into())));
+    }
+}
+
+#[test]
+fn move_virtual_parent() {
+    let mut tree = fixture();
+    let second = "node_modules/a/node_modules/link2-target";
+    assert_eq!(tree.parent_of(second).unwrap().location, "node_modules/a");
+    assert!(tree.fs_parent_of(second).is_none());
+    assert_eq!(tree.fs_parent_of("link-target").unwrap().location, "");
+    check_edges(&tree, "link-target");
+    let mut packages = "packages".to_owned();
+    for parent in ["node_modules/link", "link-target"] {
+        packages = tree.move_node(&packages, parent, false).unwrap();
+        assert_eq!(packages, "link-target/packages");
+        let loc = "link-target/packages/link3";
+        assert_eq!(tree.fs_parent_of(loc).unwrap().location, packages);
+        assert_eq!(tree.link("node_modules/link3").unwrap().target().location, loc);
+        assert_eq!(tree.links_in(loc).len(), 1);
+        assert!(tree.inventory.get("packages/link3").is_none());
+    }
+    let target = tree.move_node("link-target", second, false).unwrap();
+    assert_eq!(tree.fs_parent_of(&target).unwrap().location, second);
+    check_edges(&tree, &target);
+    let target = tree.move_node(&target, second, true).unwrap();
+    assert!(tree.fs_parent_of(&target).is_none());
+    assert_eq!(tree.parent_of(&target).unwrap().location, second);
+    assert_eq!(target, format!("{second}/node_modules/link-target"));
+    assert_eq!(tree.link("node_modules/link").unwrap().target().location, target);
+    check_edges(&tree, &target);
+}
+
+#[test]
+fn invalid_moves_leave_inventory_and_edges_intact() {
+    let mut tree = fixture();
+    for parent in ["packages", "node_modules/link3", "packages/link3"] {
+        assert!(tree.move_node("packages", parent, false).is_err());
+    }
+    assert!(tree.move_node("link-target", "node_modules/link", true).is_err());
+    assert_eq!(tree.fs_parent_of("packages/link3").unwrap().location, "packages");
+    check_edges(&tree, "link-target");
+}

@@ -120,10 +120,11 @@ impl Tree {
             if let Some(target) = &node.target {
                 let link = index[loc];
                 let target = index[target.as_str()];
+                // Combinators can follow a link, but npm's edgeIsType and
+                // sibling selection only follow actual incoming edges.
+                // A dev edge to a workspace link does not become a dev
+                // edge to the target or to every dependency of the target.
                 children[link] = children[target].clone();
-                for &child in &children[link] {
-                    parents[child].insert(link);
-                }
                 // A linked store target backs the logical link. Its outgoing
                 // edges are visible through the link, but the backing node
                 // itself is not another direct dependency of the consumer.
@@ -137,8 +138,6 @@ impl Tree {
                 for &parent in &parents[link] {
                     children[parent].insert(target);
                 }
-                let inherited = parents[link].clone();
-                parents[target].extend(inherited);
                 if workspace.contains(&link) {
                     workspace.insert(target);
                 }
@@ -219,7 +218,32 @@ impl Query<'_> {
                         .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
                     if matches!(key, ":not" | ":is") {
                         let inner = self.select(args, &current, scope, outdated)?;
-                        current.retain(|i| inner.contains(i) == (key == ":is"));
+                        if key == ":is" {
+                            // A nested combinator can select nodes outside the input.
+                            current = inner;
+                        } else {
+                            current.retain(|i| !inner.contains(i));
+                        }
+                        continue;
+                    }
+                    if key == ":path" {
+                        if !args.is_empty() {
+                            let path_value = path_pattern(args);
+                            let pattern = globset::GlobBuilder::new(&path_value)
+                                .literal_separator(true)
+                                .build()
+                                .map_err(|e| Error::new("EQUERYNOSELECTOR", e.to_string()))?
+                                .compile_matcher();
+                            current.retain(|i| {
+                                let n = &self.items[*i].node;
+                                let path = n.target.as_deref().unwrap_or(&n.location);
+                                if path.is_empty() {
+                                    path_value.is_empty()
+                                } else {
+                                    pattern.is_match(path)
+                                }
+                            });
+                        }
                         continue;
                     }
                     let mut filtered = Set::new();
@@ -256,7 +280,9 @@ impl Query<'_> {
                             ".bundled" => item.logical_bundle,
                             ".prod" => !item.flags.dev,
                             ".dev" | ".optional" | ".peer" => self.edge_type(i, key),
-                            ":semver" => attribute::semver_test(&n.package, args)?,
+                            ":semver" => {
+                                args.is_empty() || attribute::semver_test(&n.package, args)?
+                            }
                             ":attr" => !attribute::attributes(&n.package, token)?.is_empty(),
                             ":type" => {
                                 args.is_empty()
@@ -271,18 +297,6 @@ impl Query<'_> {
                                             },
                                         )
                                     })
-                            }
-                            ":path" => {
-                                args.is_empty()
-                                    || (!n.location.is_empty()
-                                        && globset::GlobBuilder::new(
-                                            unquote(args).trim_start_matches("./"),
-                                        )
-                                        .literal_separator(true)
-                                        .build()
-                                        .map_err(|e| Error::new("EQUERYNOSELECTOR", e.to_string()))?
-                                        .compile_matcher()
-                                        .is_match(n.target.as_deref().unwrap_or(&n.location)))
                             }
                             k if k.starts_with('#') => {
                                 let id = unquote(&k[1..]);
@@ -338,4 +352,25 @@ impl Query<'_> {
         }
         false
     }
+}
+
+// Paths in the inventory use forward slashes on every platform. Resolve
+// dot segments relative to the project before applying the glob, just as
+// npm resolves the selector against root.realpath before minimatch.
+fn path_pattern(args: &str) -> String {
+    let value = unquote(args);
+    if value.starts_with('/') {
+        return value;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in value.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
 }

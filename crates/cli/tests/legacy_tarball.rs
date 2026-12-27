@@ -9,7 +9,11 @@ const LOCATION: &str = "node_modules/legacy-tool";
 fn run(root: &Path, args: &[&str], success: bool) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().to_ascii_lowercase().starts_with("npm_") {
+        if key
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with("npm_")
+        {
             cmd.env_remove(key);
         }
     }
@@ -43,7 +47,9 @@ fn fixture(root: &Path, ancient: bool) -> (String, String) {
     fs::write(root.join("source/tool.js"), "#!/usr/bin/env node\n").unwrap();
     run(root, &["pack", "./source"], true);
     let bytes = fs::read(root.join("legacy-tool-1.2.3.tgz")).unwrap();
-    let digest = modpkg_ssri::from_data(&bytes, "sha512").unwrap().to_string();
+    let digest = modpkg_ssri::from_data(&bytes, "sha512")
+        .unwrap()
+        .to_string();
     let project = json!({
         "name":"client","version":"1.0.0","dependencies":{"legacy-tool":SPEC}
     });

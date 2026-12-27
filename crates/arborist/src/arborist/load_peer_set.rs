@@ -55,9 +55,10 @@ impl PeerSet {
                 if !existing.is_some_and(|node| {
                     request.satisfied_by(node)
                         || node.target.as_deref() == Some("")
-                            && root.edges_out.get(&node.name).is_some_and(|edge| {
-                                super::local::explicit_self_link(root, edge)
-                            })
+                            && root
+                                .edges_out
+                                .get(&node.name)
+                                .is_some_and(|edge| super::local::explicit_self_link(root, edge))
                 }) {
                     let key = (peer.name.clone(), peer.spec.clone());
                     let manifest = match self.manifests.entry(key) {
@@ -86,7 +87,10 @@ impl Tree {
         deferred: &mut VecDeque<String>,
     ) {
         let flexible = |node: &Node| {
-            let mut required = node.edges_out.values().filter(|e| e.peer() && !e.optional());
+            let mut required = node
+                .edges_out
+                .values()
+                .filter(|e| e.peer() && !e.optional());
             match required.next() {
                 None => true,
                 Some(edge) => {
@@ -469,10 +473,7 @@ impl Tree {
         let Some(declared) = owner.edges_out.get(&edge.name) else {
             return false;
         };
-        if target.target.is_some()
-            || consumer.target.is_some()
-            || target.dep_valid(&edge.spec)
-        {
+        if target.target.is_some() || consumer.target.is_some() || target.dep_valid(&edge.spec) {
             return false;
         }
         let direct = owner.edges_out.get(&consumer.name).is_some_and(|e| {
@@ -666,7 +667,8 @@ impl Tree {
                 .and_then(|to| self.inventory.get(to))
                 .is_some_and(|provider| {
                     self.project_peer_conflict(&self.inventory.nodes[&edge.from], edge, provider)
-                        || !self.edge_valid(edge) && self.forced_peer_group(&edge.from, edge, provider)
+                        || !self.edge_valid(edge)
+                            && self.forced_peer_group(&edge.from, edge, provider)
                 })
     }
 

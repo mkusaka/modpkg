@@ -425,7 +425,13 @@ impl<'a> GitFetcher<'a> {
         shorthand: &str,
         target: impl FnOnce(&modpkg_hosted_git_info::GitHost) -> Option<String>,
     ) -> Result<Self, String> {
-        Self::from_hosted_targets(config, registry, shorthand, |host| Ok(target(host)), |_| None)
+        Self::from_hosted_targets(
+            config,
+            registry,
+            shorthand,
+            |host| Ok(target(host)),
+            |_| None,
+        )
     }
 
     /// An application may explicitly supply another target if its provider
