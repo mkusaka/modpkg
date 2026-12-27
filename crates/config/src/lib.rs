@@ -1,5 +1,7 @@
 //! Rust port of @npmcli/config. The caller provides a resolved project root.
 mod definitions;
+mod flatten;
+pub use flatten::flatten;
 mod env_replace;
 mod save;
 pub use save::valid_option;
@@ -32,6 +34,7 @@ pub enum Source {
 #[derive(Clone, Default)]
 pub struct Config {
     session: std::sync::Arc<()>,
+    display_env: Env,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
     interpolated: BTreeSet<String>,
@@ -122,16 +125,12 @@ impl Config {
             .or_else(|| env.get("USERPROFILE"))
             .map(PathBuf::from)
             .unwrap_or_else(|| cwd.clone());
-        let cache = if cfg!(windows) {
-            env.get("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.clone())
-                .join("npm-cache")
-        } else {
-            home.join(".npm")
-        };
+        let cache = definitions::cache_path(env, &home, cfg!(windows));
         let prefix = global_prefix(env);
-        let mut config = Self::default();
+        let mut config = Self {
+            display_env: definitions::display_env(env, cfg!(windows)),
+            ..Self::default()
+        };
         let defaults = Layer::from([
             ("registry".into(), vec![REGISTRY.into()]),
             ("offline".into(), vec!["false".into()]),
@@ -159,10 +158,11 @@ impl Config {
                     .filter(|(_, v)| v.contains("${"))
                     .map(|(key, _)| key.clone()),
             );
-            let layer = values
+            let mut layer = values
                 .iter()
                 .map(|(k, v)| (k.clone(), v.split("\n\n").map(|f| parse(k, f)).collect()))
                 .collect();
+            definitions::validate_policies(&mut layer, source)?;
             config.layers.insert(source, layer);
         }
         let project = cwd.join(".npmrc");
@@ -246,6 +246,7 @@ impl Config {
                 layer.insert(key, vec![value]);
             }
         }
+        definitions::validate_policies(&mut layer, source)?;
         self.layers.insert(source, layer);
         Ok(())
     }
@@ -288,7 +289,11 @@ impl Config {
     pub fn prefer_offline(&self) -> bool {
         for values in self.layers.values().rev() {
             let value = |key: &str| values.get(key).and_then(|v| v.last()).map(String::as_str);
-            if value("prefer-online") == Some("true") || value("cache-max") == Some("0") {
+            if value("prefer-online") == Some("true")
+                || value("cache-max")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .is_some_and(|max| max <= 0)
+            {
                 return false;
             }
             if let Some(flag) = value("prefer-offline") {

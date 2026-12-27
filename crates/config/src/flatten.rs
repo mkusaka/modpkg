@@ -1,0 +1,353 @@
+//! Ports of workspaces/config/lib/definitions/{index,definitions}.js.
+//! These are typed options for consumers, never a printable config listing.
+use serde_json::{Map, Value, json};
+use std::{io::IsTerminal, path::Path};
+type Options = Map<String, Value>;
+
+fn camel(key: &str) -> String {
+    let mut out = String::new();
+    let mut iter = key.chars().peekable();
+    while let Some(c) = iter.next() {
+        if c == '-' && iter.peek().is_some_and(char::is_ascii_lowercase) {
+            out.push(iter.next().unwrap().to_ascii_uppercase());
+        } else {
+            out.push(c)
+        }
+    }
+    out
+}
+
+fn list(raw: &Value) -> Vec<&str> {
+    raw.as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(raw))
+        .iter()
+        .filter_map(Value::as_str)
+        .collect()
+}
+fn comma_list(raw: &Value) -> Vec<&str> {
+    list(raw)
+        .into_iter()
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+fn unique(values: &mut Vec<&str>) {
+    let mut seen = std::collections::BTreeSet::new();
+    values.retain(|&v| seen.insert(v));
+}
+fn build_omit(obj: &mut Options, flat: &mut Options) {
+    let mut omit = obj.get("omit").map(list).unwrap_or_default();
+    let mut include = obj.get("include").map(list).unwrap_or_default();
+    let flag = |key: &str| obj.get(key).and_then(Value::as_bool);
+    if matches!(
+        obj.get("only").and_then(Value::as_str),
+        Some("prod" | "production")
+    ) || flag("production") == Some(true)
+    {
+        omit.push("dev");
+    } else if flag("production") == Some(false) {
+        include.push("dev")
+    }
+    if flag("dev") == Some(true)
+        || obj
+            .get("also")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.starts_with("dev"))
+    {
+        include.push("dev")
+    }
+    match flag("optional") {
+        Some(false) => omit.push("optional"),
+        Some(true) => include.push("optional"),
+        _ => {}
+    }
+    unique(&mut include);
+    unique(&mut omit);
+    omit.retain(|v| !include.contains(v));
+    let (include, omit) = (json!(include), json!(omit));
+    obj.insert("include".into(), include);
+    obj.insert("omit".into(), omit.clone());
+    flat.insert("omit".into(), omit);
+}
+fn save_type(flat: &mut Options, kind: &str, enabled: bool) {
+    let current = flat.get("saveType").and_then(Value::as_str);
+    let next = match (enabled, kind, current) {
+        (true, "peer", Some("optional" | "peerOptional"))
+        | (true, "optional", Some("peer" | "peerOptional")) => "peerOptional",
+        (true, _, _) => kind,
+        (false, "peer", Some("peerOptional")) => "optional",
+        (false, "optional", Some("peerOptional")) => "peer",
+        (false, _, Some(v)) if v == kind => {
+            flat.remove("saveType");
+            return;
+        }
+        _ => return,
+    };
+    flat.insert("saveType".into(), json!(next));
+}
+fn search(flat: &mut Options, key: &str, value: &Value) {
+    let search = flat.entry("search").or_insert_with(|| json!({"limit":20}));
+    if !search.is_object() {
+        *search = json!({"limit":20});
+    }
+    let field = key.strip_prefix("search").unwrap_or(key);
+    if field != "opts" {
+        search[field] = value.clone();
+        return;
+    }
+    let mut opts = Options::new();
+    for (key, value) in
+        url::form_urlencoded::parse(value.as_str().unwrap_or_default().as_bytes()).take(1000)
+    {
+        match opts.entry(key.into_owned()).or_insert(Value::Null) {
+            v @ Value::Null => *v = json!(value),
+            Value::Array(a) => a.push(json!(value)),
+            v => *v = json!([v, value]),
+        }
+    }
+    search["opts"] = Value::Object(opts);
+}
+
+/// Merge one typed layer into an existing flat option set, from lowest to
+/// highest precedence. The caller controls which layers and secrets to pass.
+/// This function does not load files or change the process environment.
+pub fn flatten(obj: &mut Options, flat: &mut Options) {
+    flatten_with(
+        obj,
+        flat,
+        std::io::stdout().is_terminal(),
+        std::io::stderr().is_terminal(),
+        std::env::var("TERM").as_deref() != Ok("dumb"),
+    );
+}
+fn flatten_with(obj: &mut Options, flat: &mut Options, stdout: bool, stderr: bool, terminal: bool) {
+    let mut omit = false;
+    for key in obj.keys().cloned().collect::<Vec<_>>() {
+        let key = key.as_str();
+        let val = &obj[key];
+        let enabled = val == true;
+        let active = |k: &str| obj.get(k).is_some_and(|v| v == true);
+        let (dest, value) = match key {
+            s if s.starts_with("//") || s.starts_with('@') && s.ends_with(":registry") => {
+                (s, val.clone())
+            }
+            "access" if val == "private" => ("access", json!("restricted")),
+            "allow-scripts" => ("allowScripts", json!(comma_list(val))),
+            "min-release-age-exclude" => {
+                let mut entries = comma_list(val);
+                unique(&mut entries);
+                ("minReleaseAgeExclude", json!(entries))
+            }
+            "also" | "dev" | "include" | "omit" | "only" | "optional" | "production" => {
+                omit = true;
+                continue;
+            }
+            "cache" => {
+                let Some(dir) = val.as_str().map(Path::new) else {
+                    continue;
+                };
+                flat.insert("npxCache".into(), json!(dir.join("_npx")));
+                ("cache", json!(dir.join("_cacache")))
+            }
+            "cache-max" if val.as_i64().is_some_and(|n| n <= 0) => ("preferOnline", json!(true)),
+            "cache-min" if val.as_i64().is_some_and(|n| n >= 9999) => {
+                ("preferOffline", json!(true))
+            }
+            "cache-max" | "cache-min" => continue,
+            "color" => {
+                flat.insert(
+                    "logColor".into(),
+                    json!(val == "always" || enabled && stderr),
+                );
+                ("color", json!(val == "always" || enabled && stdout))
+            }
+            "progress" => ("progress", json!(enabled && stderr && stdout && terminal)),
+            "description" | "searchopts" | "searchlimit" | "searchexclude" | "searchstaleness" => {
+                search(flat, key, val);
+                continue;
+            }
+            "fetch-retries"
+            | "fetch-retry-factor"
+            | "fetch-retry-maxtimeout"
+            | "fetch-retry-mintimeout" => {
+                let field = match key {
+                    "fetch-retries" => "retries",
+                    "fetch-retry-factor" => "factor",
+                    "fetch-retry-maxtimeout" => "maxTimeout",
+                    _ => "minTimeout",
+                };
+                let retry = flat.entry("retry").or_insert_with(|| json!({}));
+                if !retry.is_object() {
+                    *retry = json!({});
+                }
+                retry[field] = val.clone();
+                continue;
+            }
+            "fetch-timeout" => ("timeout", val.clone()),
+            "global" | "location"
+                if active("global") || obj.get("location").is_some_and(|v| v == "global") =>
+            {
+                flat.insert("global".into(), json!(true));
+                ("location", json!("global"))
+            }
+            "global-style" if enabled => ("installStrategy", json!("shallow")),
+            "legacy-bundling" if enabled => ("installStrategy", json!("nested")),
+            "global-style" | "legacy-bundling" => continue,
+            "ignore-scripts" if enabled => {
+                flat.insert("ignoreExtension".into(), json!(true));
+                ("ignoreScripts", val.clone())
+            }
+            "lockfile-version" => (
+                "lockfileVersion",
+                val.as_str()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .map_or_else(|| val.clone(), |n| json!(n)),
+            ),
+            "loglevel" => ("silent", json!(val == "silent")),
+            "maxsockets" => ("maxSockets", val.clone()),
+            "noproxy" => ("noProxy", json!(list(val).join(","))),
+            "otp" if !val.is_null() && val != "" => {
+                flat.insert("otp".into(), val.clone());
+                obj.insert("auth-type".into(), json!("legacy"));
+                ("authType", json!("legacy"))
+            }
+            "package-lock" | "package-lock-only" => {
+                if key == "package-lock-only" {
+                    flat.insert("packageLockOnly".into(), val.clone());
+                }
+                if flat.get("packageLockOnly").is_some_and(|v| v == true) {
+                    ("packageLock", json!(true))
+                } else if key == "package-lock" {
+                    ("packageLock", val.clone())
+                } else {
+                    continue;
+                }
+            }
+            "save-bundle" => ("saveBundle", json!(enabled && !active("save-peer"))),
+            "save-dev" | "save-peer" | "save-optional" | "save-prod" => {
+                save_type(flat, &key[5..], enabled);
+                continue;
+            }
+            "save-exact" | "save-prefix" => {
+                let prefix = if active("save-exact") {
+                    json!("")
+                } else if let Some(v) = obj.get("save-prefix") {
+                    v.clone()
+                } else {
+                    continue;
+                };
+                obj.insert("save-prefix".into(), prefix.clone());
+                ("savePrefix", prefix)
+            }
+            "scope" => {
+                let scope = match val.as_str() {
+                    Some(s) if !s.is_empty() && !s.starts_with('@') => json!(format!("@{s}")),
+                    _ => val.clone(),
+                };
+                flat.insert("projectScope".into(), scope.clone());
+                ("scope", scope)
+            }
+            "strict-ssl" => ("strictSSL", val.clone()),
+            "tag" => ("defaultTag", val.clone()),
+            "workspaces" => ("workspacesEnabled", json!(val != false)),
+            "expect-results"
+            | "expect-result-count"
+            | "link"
+            | "logs-dir"
+            | "logs-max"
+            | "long"
+            | "node-options"
+            | "allow-unused-patches"
+            | "ignore-patch-failures"
+            | "edit-dir"
+            | "ignore-existing"
+            | "keep-edit-dir"
+            | "prefix"
+            | "timing"
+            | "to"
+            | "update-notifier"
+            | "usage"
+            | "userconfig"
+            | "version"
+            | "versions"
+            | "viewer"
+            | "which"
+            | "yes"
+            | "workspace" => continue,
+            s if s.starts_with("init-") && s != "init-private" || s.starts_with("init.") => {
+                continue;
+            }
+            s if crate::valid_option(s) => {
+                flat.insert(camel(s), val.clone());
+                continue;
+            }
+            _ => continue,
+        };
+        flat.insert(dest.into(), value);
+    }
+    if omit {
+        build_omit(obj, flat)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn terminal_color() {
+        for (color, out, err, expected, log) in [
+            (json!("always"), false, false, true, true),
+            (json!(false), true, true, false, false),
+            (json!(true), false, false, false, false),
+            (json!(true), true, false, true, false),
+            (json!(true), false, true, false, true),
+        ] {
+            let mut flat = Options::new();
+            flatten_with(
+                &mut Options::from_iter([("color".into(), color)]),
+                &mut flat,
+                out,
+                err,
+                true,
+            );
+            assert_eq!(
+                Value::Object(flat),
+                json!({"color":expected,"logColor":log})
+            );
+        }
+        for (value, expected) in [(None, true), (Some("0"), true), (Some("1"), false)] {
+            let mut env = crate::Env::new();
+            if let Some(value) = value {
+                env.insert("NO_COLOR".into(), value.into());
+            }
+            let config = crate::Config {
+                display_env: env,
+                ..Default::default()
+            };
+            assert_eq!(
+                config.display_layers()[&crate::Source::Default]["color"],
+                expected
+            );
+        }
+    }
+    #[test]
+    fn explicit_progress() {
+        for (tty, terminal, expected) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
+            let mut flat = Options::new();
+            flatten_with(
+                &mut Options::from_iter([("progress".into(), json!(true))]),
+                &mut flat,
+                tty,
+                tty,
+                terminal,
+            );
+            assert_eq!(flat["progress"], expected);
+        }
+    }
+}

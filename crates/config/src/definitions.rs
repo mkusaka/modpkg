@@ -1,9 +1,142 @@
 //! Display values from @npmcli/config/lib/definitions/definitions.js. Keep the
 //! presentation layer separate from runtime overrides. In particular, omitted
 //! credentials, registries and policy switches must never become CLI choices.
-use crate::{Config, Source};
+use crate::{Config, Env, Layer, Source};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, env, io::IsTerminal, path::Path};
+use std::{collections::BTreeMap, io::IsTerminal, path::Path};
+
+// Keep only the environment inputs needed by the display layer. In
+// particular never retain the caller's full environment or credentials.
+pub(crate) fn display_env(env: &Env, windows: bool) -> Env {
+    let mut filtered = Env::new();
+    for key in [
+        "EDITOR",
+        "VISUAL",
+        "SYSTEMROOT",
+        "ComSpec",
+        "SHELL",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LANG",
+        "NO_COLOR",
+        "NODE_ENV",
+        "CI",
+        "TERM",
+        "GITHUB_ACTIONS",
+    ] {
+        let value = env.get(key).or_else(|| {
+            if windows {
+                env.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v)
+            } else {
+                None
+            }
+        });
+        if let Some(value) = value.filter(|s| !s.is_empty()) {
+            filtered.insert(key.to_owned(), value.clone());
+        }
+    }
+    filtered
+}
+
+pub(crate) fn cache_path(env: &Env, home: &Path, windows: bool) -> std::path::PathBuf {
+    if windows {
+        env.get("LOCALAPPDATA")
+            .filter(|value| !value.is_empty())
+            .map(Path::new)
+            .unwrap_or(home)
+            .join("npm-cache")
+    } else {
+        home.join(".npm")
+    }
+}
+
+fn dynamic_defaults(
+    env: &Env,
+    windows: bool,
+    stdout: bool,
+    stderr: bool,
+) -> BTreeMap<String, Value> {
+    let var = |key: &str| env.get(key).map(String::as_str);
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .find_map(var)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let shell = if windows {
+        var("ComSpec").unwrap_or("cmd")
+    } else {
+        var("SHELL").unwrap_or("sh")
+    };
+    let editor = var("EDITOR")
+        .or_else(|| var("VISUAL"))
+        .map(String::from)
+        .unwrap_or_else(|| {
+            if windows {
+                var("SYSTEMROOT")
+                    .map(|root| format!(r"{root}\notepad.exe"))
+                    .unwrap_or_else(|| "notepad.exe".into())
+            } else {
+                "vi".into()
+            }
+        });
+    let ci = var("CI") != Some("false") && (var("CI").is_some() || var("GITHUB_ACTIONS").is_some());
+    BTreeMap::from([
+        (
+            "color".into(),
+            json!(matches!(var("NO_COLOR"), None | Some("0"))),
+        ),
+        (
+            "unicode".into(),
+            json!(locale.ends_with("utf8") || locale.ends_with("utf-8")),
+        ),
+        (
+            "progress".into(),
+            json!(stdout && stderr && !ci && var("TERM") != Some("dumb")),
+        ),
+        (
+            "omit".into(),
+            if var("NODE_ENV") == Some("production") {
+                json!(["dev"])
+            } else {
+                json!([])
+            },
+        ),
+        ("shell".into(), json!(shell)),
+        ("editor".into(), json!(editor)),
+        (
+            "viewer".into(),
+            json!(if windows { "browser" } else { "man" }),
+        ),
+    ])
+}
+
+const POLICY_KEYS: [&str; 4] = ["allow-directory", "allow-file", "allow-git", "allow-remote"];
+const POLICY_VALUES: [&str; 3] = ["all", "none", "root"];
+pub(crate) fn valid_policy(key: &str, value: &str) -> bool {
+    !POLICY_KEYS.contains(&key) || POLICY_VALUES.contains(&value)
+}
+
+pub(crate) fn validate_policies(layer: &mut Layer, source: Source) -> std::io::Result<()> {
+    for key in POLICY_KEYS {
+        if let Some(values) = layer.get(key)
+            && (values.len() != 1 || !valid_policy(key, &values[0]))
+        {
+            let message = format!("invalid config {key}: expected all, none, or root");
+            // Do not print an invalid value: it could be an expanded secret.
+            if source == Source::Cli {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    message,
+                ));
+            }
+            eprintln!("mod warn {message}");
+            layer.remove(key);
+        }
+    }
+    Ok(())
+}
 
 impl Config {
     pub fn path(&self, source: Source) -> Option<&Path> {
@@ -14,43 +147,12 @@ impl Config {
         let mut defaults: BTreeMap<String, Value> =
             serde_json::from_str(include_str!("defaults.json"))
                 .expect("checked-in npm definitions");
-        let var = |key: &str| env::var(key).ok().filter(|s| !s.is_empty());
-        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-            .into_iter()
-            .find_map(var)
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let windows = cfg!(windows);
-        let shell = var(if windows { "ComSpec" } else { "SHELL" })
-            .unwrap_or_else(|| if windows { "cmd" } else { "sh" }.into());
-        let editor = var("EDITOR")
-            .or_else(|| var("VISUAL"))
-            .unwrap_or_else(|| if windows { "notepad.exe" } else { "vi" }.into());
-        let interactive = std::io::stderr().is_terminal() && std::io::stdout().is_terminal();
-        for (key, value) in [
-            ("color", json!(var("NO_COLOR").is_none_or(|s| s == "0"))),
-            (
-                "unicode",
-                json!(locale.ends_with("utf8") || locale.ends_with("utf-8")),
-            ),
-            (
-                "progress",
-                json!(interactive && var("CI").is_none() && var("TERM").as_deref() != Some("dumb")),
-            ),
-            (
-                "omit",
-                if var("NODE_ENV").as_deref() == Some("production") {
-                    json!(["dev"])
-                } else {
-                    json!([])
-                },
-            ),
-            ("shell", json!(shell)),
-            ("editor", json!(editor)),
-            ("viewer", json!(if windows { "browser" } else { "man" })),
-        ] {
-            defaults.insert(key.into(), value);
-        }
+        defaults.extend(dynamic_defaults(
+            &self.display_env,
+            cfg!(windows),
+            std::io::stdout().is_terminal(),
+            std::io::stderr().is_terminal(),
+        ));
         if let Some(prefix) = self.get("prefix") {
             defaults.insert(
                 "global-ignore-file".into(),
@@ -133,4 +235,99 @@ mod tests {
             assert_eq!(cfg.get(key), None);
         }
     }
+}
+
+#[cfg(test)]
+mod environment {
+    use super::*;
+    #[test]
+    fn editor() {
+        let mut env = Env::from([
+            ("EDITOR".into(), "vim".into()),
+            ("VISUAL".into(), "mate".into()),
+            ("SYSTEMROOT".into(), r"C:\Windows".into()),
+        ]);
+        let value =
+            |env: &Env, windows| dynamic_defaults(env, windows, false, false)["editor"].clone();
+        assert_eq!(value(&env, false), "vim");
+        env.remove("EDITOR");
+        assert_eq!(value(&env, false), "mate");
+        env.remove("VISUAL");
+        assert_eq!(value(&env, true), r"C:\Windows\notepad.exe");
+        assert_eq!(value(&env, false), "vi");
+    }
+    #[test]
+    fn shell() {
+        let env = Env::from([
+            ("COMSPEC".into(), "command.com".into()),
+            ("SHELL".into(), "/usr/local/bin/bash".into()),
+        ]);
+        for (windows, shell, default) in [
+            (true, "command.com", "cmd"),
+            (false, "/usr/local/bin/bash", "sh"),
+        ] {
+            assert_eq!(
+                dynamic_defaults(&display_env(&env, windows), windows, false, false)["shell"],
+                shell
+            );
+            assert_eq!(
+                dynamic_defaults(&Env::new(), windows, false, false)["shell"],
+                default
+            );
+        }
+    }
+    #[test]
+    fn locales() {
+        let mut env = Env::from([
+            ("LANG".into(), "Unicode utf-8".into()),
+            ("LC_CTYPE".into(), "UTF-8".into()),
+            ("LC_ALL".into(), "utf8".into()),
+        ]);
+        for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            assert_eq!(dynamic_defaults(&env, false, false, false)["unicode"], true);
+            env.insert(key.into(), "ISO-8859-1".into());
+            assert_eq!(
+                dynamic_defaults(&env, false, false, false)["unicode"],
+                false
+            );
+            env.remove(key);
+        }
+    }
+    #[test]
+    fn progress_defaults() {
+        for (stdout, stderr, term, ci, expected) in [
+            (true, true, "xterm", false, true),
+            (false, false, "xterm", false, false),
+            (true, true, "dumb", false, false),
+            (false, true, "xterm", false, false),
+            (true, true, "xterm", true, false),
+        ] {
+            let env = Env::from([("TERM".into(), term.into()), ("CI".into(), ci.to_string())]);
+            assert_eq!(
+                dynamic_defaults(&env, false, stdout, stderr)["progress"],
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn cache() {
+    let home = Path::new("~");
+    let env = Env::from([("LOCALAPPDATA".into(), "app/data/local".into())]);
+    assert_eq!(
+        cache_path(&env, home, true),
+        Path::new("app/data/local/npm-cache")
+    );
+    assert_eq!(
+        cache_path(&Env::new(), home, true),
+        Path::new("~/npm-cache")
+    );
+    assert_eq!(cache_path(&env, home, false), Path::new("~/.npm"));
+    let mut input = serde_json::Map::from_iter([("cache".into(), json!("/some/cache/value"))]);
+    let mut flat = serde_json::Map::new();
+    crate::flatten(&mut input, &mut flat);
+    let root = Path::new("/some/cache/value");
+    assert_eq!(flat["cache"], json!(root.join("_cacache")));
+    assert_eq!(flat["npxCache"], json!(root.join("_npx")));
 }

@@ -13,7 +13,7 @@ pub(crate) fn parse_field(
     let value = env_replace(value.trim(), env);
     match key {
         "userconfig" | "globalconfig" | "prefix" | "cache" | "cafile" | "logs-dir"
-        | "init-module" => {
+        | "init-module" | "init.module" | "global-ignore-file" => {
             let path = if let Some(v) = value
                 .strip_prefix("~/")
                 .or_else(|| value.strip_prefix("~\\").filter(|_| cfg!(windows)))

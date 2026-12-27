@@ -68,6 +68,11 @@ impl Config {
                 return Err(invalid("not a valid npm option"));
             }
             if !value.is_empty() {
+                if !crate::definitions::valid_policy(key, value) {
+                    return Err(invalid(
+                        "invalid dependency policy: expected all, none, or root",
+                    ));
+                }
                 if DEFINITIONS.contains(&(key.as_str(), true)) {
                     return Err(invalid("deprecated npm option"));
                 }
