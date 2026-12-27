@@ -688,6 +688,7 @@ impl Arborist {
                 fs::copy(ignore, modules.join(".gitignore")).map_err(io_error)?;
             }
         }
+        let mut attempted_extraction = false;
         let mut nodes: Vec<_> = tree
             .inventory
             .iter()
@@ -707,6 +708,7 @@ impl Arborist {
                     let dest = stage.0.join(location);
                     fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;
                     fs::create_dir(&dest).map_err(io_error)?;
+                    attempted_extraction = true;
                     jobs.push((node, dest));
                 }
                 let results = if jobs.is_empty() {
@@ -890,7 +892,9 @@ impl Arborist {
         }
         // npm saves the hidden lock only if node_modules exists. Avoid
         // publishing the empty staging directory on a dependency-free CI.
-        if tree.inventory.iter().len() == 1
+        // A failed optional extraction still created node_modules in npm.
+        if !attempted_extraction
+            && tree.inventory.iter().len() == 1
             && self
                 .path
                 .join("node_modules")

@@ -286,7 +286,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
         (project / "package.json").write_text(json.dumps(root))
         path = project / "package-lock.json"
         path.write_text(json.dumps(lock))
-        for extra in [[], ["--offline"]]:
+        for extra in [[], ["--prefer-offline"], ["--offline"]]:
             subprocess.run(command + ["ci", "--registry", registry, "--ignore-scripts", "--no-audit",
                            "--cache", str(project / "cache")] + extra, cwd=project,
                            check=True, timeout=30, stdout=subprocess.PIPE)

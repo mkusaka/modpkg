@@ -329,3 +329,103 @@ fn ci_removes_dirty_unhoisted_workspace_modules() {
 fn ci_removes_dirty_hoisted_workspace_modules() {
     dirty_workspaces(false);
 }
+
+// A version-only lock resolves through a packument, then through the HTTP
+// tarball cache. Only locks with a pinned digest can start with byDigest.
+fn version_only_ci(optional: bool, indexed: bool) {
+    use modpkg_cacache::entry_index::record;
+    use modpkg_ssri::{Integrity, from_data};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache/_cacache");
+    let section = if optional {
+        "optionalDependencies"
+    } else {
+        "dependencies"
+    };
+    let pkg = json!({"name":"app","version":"1.0.0",section:{"demo":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut entry = json!({"version":"1.0.0"});
+    if optional {
+        entry["optional"] = json!(true);
+    }
+    let lock =
+        json!({"lockfileVersion":3,"requires":true,"packages":{"":pkg,"node_modules/demo":entry}})
+            .to_string();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+
+    let meta = cached_package(root, "demo", json!({"version":"1.0.0"}));
+    let url = "https://registry.invalid/demo/-/demo-1.0.0.tgz";
+    let packument = json!({"name":"demo","dist-tags":{"latest":"1.0.0"},"versions":{
+        "1.0.0":{"name":"demo","version":"1.0.0","dist":{"tarball":url,"integrity":meta["integrity"]}}
+    }}).to_string();
+    let hash = from_data(packument.as_bytes(), "sha512").unwrap();
+    let sri = Integrity::parse(&hash.to_string()).unwrap();
+    modpkg_cacache::write(&cache, &sri, packument.as_bytes()).unwrap();
+    record(
+        &cache,
+        "https://registry.invalid/demo",
+        &sri,
+        packument.len(),
+    )
+    .unwrap();
+
+    // Even a valid index for the same bytes at another URL is insufficient.
+    let tarball = Integrity::parse(meta["integrity"].as_str().unwrap()).unwrap();
+    let bytes = modpkg_cacache::read(&cache, &tarball).unwrap();
+    record(
+        &cache,
+        "https://registry.invalid/other.tgz",
+        &tarball,
+        bytes.len(),
+    )
+    .unwrap();
+    if indexed {
+        record(&cache, url, &tarball, bytes.len()).unwrap();
+    }
+    let registry = "--registry=https://registry.invalid/";
+    if indexed || optional {
+        invoke(root, &["ci", registry, "--no-audit"]);
+        let hidden = read(root, "node_modules/.package-lock.json");
+        assert_eq!(
+            hidden["packages"].get("node_modules/demo").is_some(),
+            indexed
+        );
+    } else {
+        fs::create_dir(root.join("node_modules")).unwrap();
+        fs::write(root.join("node_modules/test-file"), "should not be removed").unwrap();
+        failure(
+            root,
+            &[registry, "--no-audit", "--cache=cache"],
+            "ENOTCACHED",
+        );
+    }
+    assert_eq!(root.join("node_modules/demo").exists(), indexed);
+    if indexed {
+        assert_eq!(
+            read(root, "node_modules/demo/package.json")["version"],
+            "1.0.0"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock
+    );
+}
+
+#[test]
+fn offline_version_only_required_needs_tarball_url_index() {
+    version_only_ci(false, false);
+}
+
+#[test]
+fn offline_version_only_optional_skips_unindexed_tarball() {
+    version_only_ci(true, false);
+}
+
+#[test]
+fn offline_version_only_replays_indexed_tarball() {
+    version_only_ci(false, true);
+    version_only_ci(true, true);
+}

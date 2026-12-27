@@ -26,7 +26,7 @@ pub(super) fn cacheable(headers: &ureq::http::HeaderMap) -> bool {
             .is_ok_and(|s| header_allowed(key.as_str(), s))
     })
 }
-fn public_record(metadata: &Value, url: &str) -> bool {
+pub fn public_record(metadata: &Value, url: &str) -> bool {
     metadata["url"] == url
         && metadata["status"].as_u64().unwrap_or(200) == 200
         && ["reqHeaders", "resHeaders"]

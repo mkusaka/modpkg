@@ -74,3 +74,48 @@ pub fn registry_tarball(
         Err(denied())
     }
 }
+
+/// A version-only lock reaches RemoteFetcher via manifest resolution.
+/// npm cannot take its early by-digest shortcut without an upfront pin.
+pub fn version_tarball(config: &Config, url: &str, sri: &str) -> io::Result<Vec<u8>> {
+    use modpkg_cacache::entry_index::{HTTP_KEY, find, read_entry, record};
+    use modpkg_npm_registry_fetch::{
+        get_with_cacheability, metadata::public_record, public_metadata,
+    };
+
+    let cache = config.cache();
+    let integrity = Integrity::parse(sri)?;
+    if (config.offline() || config.prefer_offline())
+        && public_metadata(url, config)?
+        && let Some(item) = find(&cache, &format!("{HTTP_KEY}{url}"))?
+            .filter(|item| public_record(&item["metadata"], url))
+    {
+        match read_entry(&cache, &item) {
+            Ok(data) if integrity.check_data(&data).is_ok() => return Ok(data),
+            Ok(_) if config.offline() => {
+                return Err(Error::new(ErrorKind::InvalidData, "EINTEGRITY"));
+            }
+            Err(error) if config.offline() => return Err(error),
+            _ => {}
+        }
+    }
+    if config.offline() {
+        return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
+    }
+    // Online cache preference can reuse verified bytes across a redirect.
+    // This is deliberately after the strict offline URL lookup.
+    if config.prefer_offline()
+        && public_metadata(url, config)?
+        && let Ok(bytes) = modpkg_cacache::read(&cache, &integrity)
+    {
+        return Ok(bytes);
+    }
+    let (bytes, cacheable) = get_with_cacheability(url, config)?;
+    if cacheable {
+        modpkg_cacache::write(&cache, &integrity, &bytes)?;
+        record(&cache, url, &integrity, bytes.len())?;
+    } else {
+        integrity.check_data(&bytes)?;
+    }
+    Ok(bytes)
+}

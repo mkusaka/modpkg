@@ -145,7 +145,8 @@ python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
 ```
 
 The harness verifies the source archive revision and makes two clean copies.
-It runs npm ci first, then mod ci using the warmed cache. The default set
+It runs npm ci first, then mod ci using the warmed cache. Both use
+`--prefer-offline` to compare equivalent cache policies. The default set
 also runs with development dependencies omitted and with ordinary install.
 Clean installs must leave the root manifest and public lock unchanged.
 Ordinary installs compare the two clients’ resulting files, including updates

@@ -230,6 +230,12 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
         .read_to_vec()
         .map_err(|_| Error::other("failed to read registry response"))
 }
+/// Return whether an anonymous response can be indexed under the requested URL.
+pub fn get_with_cacheability(raw: &str, c: &Config) -> io::Result<(Vec<u8>, bool)> {
+    let (data, cacheable) = request_get(raw, c, false)?;
+    Ok((data, cacheable && public_metadata(raw, c)?))
+}
+
 pub fn get_with_config(raw: &str, c: &Config) -> io::Result<Vec<u8>> {
     request_get(raw, c, false).map(|p| p.0)
 }

@@ -77,14 +77,13 @@ def compare(args, project):
             flags.append("--allow-remote=all")
         # Socket.IO pins a direct Git dependency. Both clients need
         # network access because the npm tarball cache is insufficient.
-        native_flags = ["--offline"]
+        flags.append("--prefer-offline")
         if project == "socketio/socket.io 14be6b2215da7c359cc3fd4cd7d5b8e0d1850f6f":
             flags.append("--allow-git=root")
-            native_flags = []
         if args.production:
             flags.append("--omit=dev")
-        for cwd, command in [(oracle, ["node", args.npm, *flags, "--prefer-offline"]),
-                             (native, [args.mod, *flags, *native_flags])]:
+        for cwd, command in [(oracle, ["node", args.npm, *flags]),
+                             (native, [args.mod, *flags])]:
             result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=360)
             if result.returncode:
                 msg = (result.stdout + result.stderr).decode(errors="replace")

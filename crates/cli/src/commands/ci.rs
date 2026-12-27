@@ -224,6 +224,27 @@ pub(super) fn extract_node(
         hydrated.package["resolved"] = pkg["resolved"].clone();
         if locked.is_none() {
             hydrated.package["integrity"] = pkg["integrity"].clone();
+            let registry = cfg.registry_for(name);
+            let replacement = cfg.get("replace-registry-host").unwrap_or("npmjs");
+            let url = pkg["resolved"]
+                .as_str()
+                .and_then(|raw| {
+                    modpkg_arborist::registry_resolved::registry_resolved(
+                        raw,
+                        registry,
+                        replacement,
+                    )
+                })
+                .ok_or_else(|| Error::new("ERESOLVED", name))?;
+            if modpkg_npm_registry_fetch::in_registry(registry, &url) {
+                let sri = pkg["integrity"]
+                    .as_str()
+                    .ok_or_else(|| Error::new("EINTEGRITY", name))?;
+                let bytes = modpkg_pacote::remote::version_tarball(cfg, &url, sri)
+                    .map_err(|e| Error::new("EFETCH", format!("{name}: {e}")))?;
+                return modpkg_pacote::extract(&bytes, dest)
+                    .map_err(|e| Error::new("ETAR", e.to_string()));
+            }
         }
         return extract_node(cfg, root, &hydrated, dest);
     }
