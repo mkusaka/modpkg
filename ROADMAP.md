@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Run 52169588229](https://github.com/mkusaka/modpkg/actions/runs/52169588229)
+on d7d0175 reproduced the tree, hidden and public lock digests of e795ee0
+in 261 of 261 comparisons. The [script-enabled run on 22e7c0e](https://github.com/mkusaka/modpkg/actions/runs/52172761153)
+passed both real project jobs. The separate [platform replay](tools/platform-corpus.md)
+and [release benchmarks](tools/optimization-bench.md) are opt-in. Neither
+workflow counts as evidence until its measurements have been reviewed.
+
 [Run 52163461471](https://github.com/mkusaka/modpkg/actions/runs/52163461471)
 on e795ee0 repeated all 261 successful comparisons. Every project and mode
 had the same installation and hidden-lock digests as ed9877b. The separate
@@ -156,7 +163,10 @@ development machine are inconclusive.
 Public registry metadata honors explicit freshness for up to a day, subtracting
 Age and bypassing fresh reads when requested. `tools/metadata-parity.py`
 compares seven install policies and view with npm 12.2.3. All 64 invocations
-matched on request counts. Conditional ETag requests remain open.
+matched on request counts. Stale public metadata now uses conditional GET
+when the cache pointer includes a validated ETag. The loopback regression
+expects four requests for five reads, including two bodyless responses,
+one changed document and removal after no-store.
 
 Attestation verification tests use a caller-provided verifier as in the
 mocked upstream fixtures. Native Sigstore trust root management and a

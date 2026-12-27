@@ -1,0 +1,104 @@
+"""Synthetic checks for PERF-021 JSONL evidence."""
+import json
+from pathlib import Path
+import runpy
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+import os
+import sys
+import tempfile
+from unittest.mock import patch
+
+
+release = runpy.run_path(str(Path(__file__).with_name("bench-release.py")))
+validate = release["validate"]
+
+
+def lines(trace=False, comparisons=()):
+    result = []
+    for cli in ("mod", "mod-serial", *comparisons):
+        for warm in (True, False):
+            row = dict(cli=cli, warm=warm, requests=[0 if warm else 3] * 3)
+            if trace:
+                row.update(trace="%file", samples=[{"calls": 20}] * 3)
+            else:
+                row.update(resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6])
+            result.append(json.dumps(row))
+    return result
+
+
+class ReleaseEvidence(unittest.TestCase):
+    def test_four_groups_for_each_tool(self):
+        for trace in (False, True):
+            data = lines(trace)
+            self.assertEqual(validate("\n".join(data), 3, trace), list(map(json.loads, data)))
+
+    def test_missing_or_duplicate_group(self):
+        data = lines()
+        for invalid in (data[1:], data[1:] + [data[-1]]):
+            with self.assertRaises(ValueError):
+                validate("\n".join(invalid), 3, False)
+
+    def test_bad_counts_and_incomplete_samples(self):
+        for trace, key in [(False, "requests"), (False, "samples_ms"),
+                           (False, "resources"), (True, "samples")]:
+            data = lines(trace)
+            row = json.loads(data[0])
+            row[key] = [1, 0, 0] if key == "requests" else row[key][1:]
+            data[0] = json.dumps(row)
+            with self.assertRaises(ValueError):
+                validate("\n".join(data), 3, trace)
+
+    def test_comparison_alias_requests(self):
+        for label in ("baseline", "npm"):
+            data = lines(False, [label])
+            cold = json.loads(data[-1])
+            cold["requests"] = [12, 5, 3]
+            data[-1] = json.dumps(cold)
+            validate("\n".join(data), 3, False, [label])
+            with self.assertRaises(ValueError):
+                validate("\n".join(data[:-1]), 3, False, [label])
+            warm = json.loads(data[-2])
+            warm["requests"] = [1, 0, 0]
+            data[-2] = json.dumps(warm)
+            with self.assertRaises(ValueError):
+                validate("\n".join(data), 3, False, [label])
+
+    def test_oracle_and_baseline_digests_and_trace_labels(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            candidate = root / "candidate"
+            baseline = root / "previous"
+            oracle = root / "bin/npm-cli.js"
+            oracle.parent.mkdir()
+            for path in (candidate, baseline, oracle):
+                path.write_text(path.name)
+            manifest = root / "package.json"
+            manifest.write_text('{"name":"npm","version":"11.0.0"}')
+            with self.assertRaises(ValueError):
+                release["npm_cli"](oracle)
+            manifest.write_text('{"name":"npm","version":"12.2.3"}')
+            argv = ["bench-release.py", str(candidate), "--baseline", str(baseline),
+                    "--oracle", str(oracle), "--trace"]
+            output = StringIO()
+            replies = ["v24.24.0", "\n".join(lines(False, ["npm", "baseline"])),
+                       "\n".join(lines(True)), "\n".join(lines(True))]
+            with patch.object(sys, "argv", argv), patch.dict(os.environ, GITHUB_STEP_SUMMARY=""), \
+                    patch.dict(release["main"].__globals__, trace_status=lambda _: "enabled"), \
+                    patch("subprocess.check_output", side_effect=replies) as run, redirect_stdout(output):
+                release["main"]()
+            self.assertEqual(run.call_args_list[1].args[0][2:6],
+                             [str(candidate), str(oracle), "--baseline", str(baseline)])
+            self.assertEqual(run.call_args_list[-1].args[0][2], str(baseline))
+            records = [json.loads(row) for row in output.getvalue().splitlines()]
+            self.assertEqual(len(records), 16)
+            paths = {"mod": candidate, "baseline": baseline, "npm": oracle}
+            for row in records:
+                label = row["measurement"]["cli"].removesuffix("-serial")
+                self.assertEqual(row["sha256"], release["sha256"](paths[label]))
+            self.assertEqual(records[-1]["measurement"]["cli"], "baseline-serial")
+
+
+if __name__ == "__main__":
+    unittest.main()

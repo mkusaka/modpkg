@@ -11,17 +11,22 @@ pub fn main() -> ExitCode {
     let home = env::var("HOME")
         .or_else(|_| env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
-    let output = bin::main(&args, &home, io::stdout().is_terminal(), |conf, cmd, spec| {
-        let root = env::current_dir().map_err(|e| e.to_string())?;
-        fetch(
-            &root,
-            conf,
-            &env::vars().collect(),
-            cmd,
-            spec,
-            &mut io::stdout().lock(),
-        )
-    });
+    let output = bin::main(
+        &args,
+        &home,
+        io::stdout().is_terminal(),
+        |conf, cmd, spec| {
+            let root = env::current_dir().map_err(|e| e.to_string())?;
+            fetch(
+                &root,
+                conf,
+                &env::vars().collect(),
+                cmd,
+                spec,
+                &mut io::stdout().lock(),
+            )
+        },
+    );
     if let Some(value) = output.stdout {
         if let Some(text) = value.as_str() {
             println!("{text}");

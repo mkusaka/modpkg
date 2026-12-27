@@ -41,21 +41,36 @@ fn spawn_daemon() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
     let git = |args: &[&str]| {
-        let result = isolated(Path::new("git"), base).args(args).output().unwrap();
+        let result = isolated(Path::new("git"), base)
+            .args(args)
+            .output()
+            .unwrap();
         assert!(result.status.success(), "{result:?}");
         String::from_utf8(result.stdout).unwrap().trim().to_owned()
     };
     let executable = Path::new(&git(&["--exec-path"])).join("git-daemon");
     git(&["init", "--quiet", "--template=", "-b", "main", "repo"]);
     git(&[
-        "-C", "repo", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-        "commit", "-q", "--allow-empty", "-m", "fixture",
+        "-C",
+        "repo",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fixture",
     ]);
     let expected = git(&["-C", "repo", "rev-parse", "HEAD"]);
     let repo = base.join("repo");
     fs::write(repo.join(".git/git-daemon-export-ok"), "").unwrap();
 
-    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let address = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
     let log = base.join("daemon.log");
     // Invoke git-daemon directly: the supervised PID owns the listener.
     let mut daemon = Managed(
@@ -97,7 +112,13 @@ fn spawn_daemon() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut output = String::new();
-    client.0.stdout.take().unwrap().read_to_string(&mut output).unwrap();
+    client
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut output)
+        .unwrap();
     assert_eq!(output.trim(), format!("{expected}\tHEAD"));
     drop(client);
     drop(daemon);

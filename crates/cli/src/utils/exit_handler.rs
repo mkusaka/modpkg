@@ -93,10 +93,15 @@ impl ExitHandler {
                 | "--save-prefix" | "--lockfile-version" => {
                     iter.next();
                 }
+                "--install-strategy" | "--scope" | "--viewer" | "--before" | "--min-release-age"
+                | "--min-release-age-exclude" | "--fetch-timeout" | "--fetch-retries"
+                | "--allow-git" | "--allow-directory" | "--allow-scripts" => {
+                    iter.next();
+                }
                 "--versions" | "--versions=true" => self.versions = true,
                 "--no-versions" | "--versions=false" => self.versions = false,
-                "--json" | "--json=true" => self.json = true,
-                "--json=false" | "--no-json" => self.json = false,
+                "--json" | "--json=true" | "--no-json=false" => self.json = true,
+                "--json=false" | "--no-json" | "--no-json=true" => self.json = false,
                 "--silent" | "-s" => self.silent = true,
                 "--loglevel" => self.silent = iter.next() == Some("silent"),
                 s if s.starts_with("--loglevel=") => self.silent = s == "--loglevel=silent",
@@ -137,6 +142,8 @@ fn versions_boundaries() {
     };
     let flags = [
         "--cache",
+        "--install-strategy",
+        "--allow-scripts",
         "--registry",
         "--workspace",
         "--otp",

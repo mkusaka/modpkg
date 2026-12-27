@@ -1,0 +1,127 @@
+"""PERF-021 release evidence for the same fixture as the debug CI smoke test."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+
+
+def validate(raw, runs, trace, comparisons=()):
+    labels = ("mod", "mod-serial", *comparisons)
+    remaining = {(cli, warm) for cli in labels for warm in (False, True)}
+    rows = []
+    for line in raw.splitlines():
+        row = json.loads(line)
+        key = row["cli"], row["warm"]
+        if key not in remaining or not isinstance(row["warm"], bool):
+            raise ValueError("unexpected or duplicate measurement")
+        remaining.remove(key)
+        # A previous binary or npm may request an archive per alias. Preserve
+        # that difference, but require zero requests in every offline trial.
+        low = 0 if row["warm"] else 3
+        high = 12 if not row["warm"] and row["cli"] in comparisons else low
+        if len(row["requests"]) != runs or any(
+                type(n) is not int or not low <= n <= high for n in row["requests"]):
+            raise ValueError("unexpected loopback request counts")
+        if trace:
+            if row["trace"] != "%file" or len(row["samples"]) != runs:
+                raise ValueError("missing syscall samples")
+        elif len(row["resources"]) != runs or len(row["samples_ms"]) != runs:
+            raise ValueError("missing time or resource samples")
+        rows.append(row)
+    if remaining:
+        raise ValueError("missing benchmark group")
+    return rows
+
+
+def trace_status(requested):
+    if not requested:
+        return "disabled"
+    if sys.platform != "linux":
+        return "unsupported-platform"
+    tracer = shutil.which("strace")
+    if not tracer:
+        return "not-installed"
+    if subprocess.run([tracer, "-qq", "-f", "-c", "-e", "trace=%file",
+                       "-o", os.devnull, "--", "true"], timeout=10,
+                      stderr=subprocess.DEVNULL).returncode:
+        return "child-tracing-unavailable"
+    return "enabled"
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def npm_cli(path):
+    script = path.resolve(strict=True)
+    pkg = json.loads((script.parent.parent / "package.json").read_text(encoding="utf-8"))
+    if script.name != "npm-cli.js" or pkg.get("name") != "npm" or pkg.get("version") != "12.2.3":
+        raise ValueError("expected bin/npm-cli.js from npm 12.2.3")
+    return script
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--runs", type=int, choices=(3, 7), default=3)
+    parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--baseline", type=Path, help="Earlier native release binary")
+    parser.add_argument("--oracle", type=Path, help="Local npm 12.2.3 bin/npm-cli.js")
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
+    comparisons = {}
+    if args.oracle:
+        comparisons["npm"] = npm_cli(args.oracle)
+    if args.baseline:
+        comparisons["baseline"] = args.baseline.resolve(strict=True)
+    digests = {name: sha256(path) for name, path in {"mod": binary, **comparisons}.items()}
+    common = ["--count", "12", "--unique", "3", "--extra-files", "4",
+              "--file-bytes", "4096", "--runs", str(args.runs)]
+    status = trace_status(args.trace)
+    info = dict(schema=1, commit=os.getenv("GITHUB_SHA"), run_id=os.getenv("GITHUB_RUN_ID"),
+                attempt=os.getenv("GITHUB_RUN_ATTEMPT"), os=platform.system(),
+                arch=platform.machine(), kernel=platform.release(), python=platform.python_version(),
+                tracing=status, runs=args.runs)
+    if args.oracle:
+        info.update(npm="12.2.3", node=subprocess.check_output(["node", "--version"],
+                                                             text=True, timeout=10).strip())
+    rows = []
+    # Keep candidate, baseline and oracle in one untraced bench.py invocation:
+    # order rotates and complete installation snapshots must agree across tools.
+    command = [str(binary)]
+    if args.oracle:
+        command.append(str(comparisons["npm"]))
+    if args.baseline:
+        command.extend(["--baseline", str(comparisons["baseline"])])
+    command.extend(["--compare-serial", "--resources"])
+    passes = [("bench.py", "mod", command)]
+    if status == "enabled":
+        passes.append(("bench-syscalls.py", "mod", [str(binary)]))
+        if args.baseline:
+            passes.append(("bench-syscalls.py", "baseline", [str(comparisons["baseline"])]))
+    for tool, subject, options in passes:
+        trace = tool == "bench-syscalls.py"
+        cmd = [sys.executable, str(Path(__file__).with_name(tool)), *options, *common]
+        data = subprocess.check_output(cmd, text=True, timeout=600)
+        for row in validate(data, args.runs, trace, () if trace else comparisons):
+            if subject == "baseline":
+                row["cli"] = row["cli"].replace("mod", "baseline", 1)
+            label = row["cli"].removesuffix("-serial")
+            evidence = dict(**info, tool=tool, measurement=row, sha256=digests[label],
+                            digest_kind="npm-cli.js" if label == "npm" else "binary")
+            rows.append(json.dumps(evidence, sort_keys=True))
+    report = "\n".join(rows)
+    print(report)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as out:
+            print("### Release I/O profiles\n\n```jsonl", report, "```", sep="\n", file=out)
+
+
+if __name__ == "__main__":
+    main()

@@ -39,7 +39,10 @@ fn aliases_and_abbreviations_after_global_options() {
     assert_eq!(complete(&["--ws", "stag", "li"]), "list\n");
     assert_eq!(complete(&["-s", "trus", "git"]), "github\ngitlab\n");
     assert_eq!(complete(&["--workspace", "trust", "stage", "li"]), "list\n");
-    assert_eq!(complete(&["-C", "here", "trust", "git"]), "github\ngitlab\n");
+    assert_eq!(
+        complete(&["-C", "here", "trust", "git"]),
+        "github\ngitlab\n"
+    );
     assert_eq!(complete(&["-c", "trust", "stage", "li"]), "list\n");
 }
 

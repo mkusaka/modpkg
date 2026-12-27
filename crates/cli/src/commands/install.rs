@@ -265,15 +265,54 @@ fn save_updates(
     changed
 }
 
+const DEPENDENCY_SECTIONS: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+];
+
+// A bare install already loaded the root for engine and workspace checks.
+// No lifecycle hooks run between those checks and target selection. Never
+// carry this snapshot into a later reify or reuse it for member manifests.
+fn edit_target(
+    dir: &Path,
+    location: &str,
+    fresh: bool,
+    root_install: Option<&Value>,
+) -> Result<Option<modpkg_package_json::PackageJson>, String> {
+    let validate = |content: &Value| {
+        for section in DEPENDENCY_SECTIONS {
+            if content.get(section).is_some_and(|v| !v.is_object()) {
+                return Err(format!("EINVALIDPACKAGEDATA: {section}"));
+            }
+        }
+        Ok(())
+    };
+    if location.is_empty()
+        && let Some(root) = root_install
+    {
+        validate(root)?;
+        return Ok(None);
+    }
+    let pkg = if fresh && location.is_empty() {
+        modpkg_package_json::PackageJson::create(dir)
+    } else {
+        modpkg_package_json::PackageJson::load(dir)?
+    };
+    validate(&pkg.content)?;
+    Ok(Some(pkg))
+}
+
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut flags = Vec::new();
     let mut specs = Vec::new();
-    let mut lock_only = false;
+    let mut lock_only = None;
     let mut requested = None;
     let mut save_flag = None;
     let mut bundle = None;
     let mut save = None;
-    let mut exact = false;
+    let mut exact = None;
     let missing = crate::utils::cmd_list::missing_install_prefix();
     let mut selection = if let Some(path) = missing {
         super::workspaces::select_at(args, false, path.to_owned(), path)?
@@ -316,11 +355,22 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             requested = save_boolean(&mut it).then_some(section);
             continue;
         }
+        // nopt accepts both --flag=false and --flag false. Apply the
+        // last explicit setting before consulting .npmrc defaults.
+        let target = match flag {
+            "--save" | "--no-save" | "-S" => Some(&mut save),
+            "--save-exact" | "--no-save-exact" | "-E" => Some(&mut exact),
+            "--package-lock-only" | "--no-package-lock-only" => Some(&mut lock_only),
+            _ => None,
+        };
+        if let Some(option) = target {
+            if !matches!(value, None | Some("true" | "false")) {
+                return Err(format!("EUSAGE: invalid boolean for {flag}"));
+            }
+            *option = Some(save_boolean(&mut it));
+            continue;
+        }
         match a.as_str() {
-            "--package-lock-only" => lock_only = true,
-            "--no-save" => save = Some(false),
-            "-S" | "--save" => save = Some(true),
-            "-E" | "--save-exact" => exact = true,
             "--lockfile-version"
             | "--loglevel"
             | "--save-prefix"
@@ -386,8 +436,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         })
         .transpose()?;
     let persist = save.unwrap_or(cfg.get("save") != Some("false"));
-    exact |= cfg.get("save-exact") == Some("true");
-    lock_only |= cfg.get("package-lock-only") == Some("true");
+    let exact = exact.unwrap_or(cfg.get("save-exact") == Some("true"));
+    let lock_only = lock_only.unwrap_or(cfg.get("package-lock-only") == Some("true"));
     let use_lock = lock_only || cfg.get("package-lock") != Some("false");
     let run_root = cmd == "install" && specs.is_empty();
     if let Some(prefix) = missing {
@@ -530,12 +580,6 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     let mut updates = Vec::new();
     let mut selected = std::collections::HashMap::new();
-    let sections = [
-        "dependencies",
-        "devDependencies",
-        "peerDependencies",
-        "optionalDependencies",
-    ];
     let mut edits = Vec::new();
     let mut update_targets = Vec::new();
     let save_update = cmd == "update"
@@ -555,23 +599,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             .to_str()
             .ok_or("Invalid workspace path")?
             .replace('\\', "/");
-        let mut pkg = if fresh && location.is_empty() {
-            modpkg_package_json::PackageJson::create(&dir)
-        } else {
-            modpkg_package_json::PackageJson::load(&dir)?
+        let snapshot = run_root.then_some(&project_manifest);
+        let Some(mut pkg) = edit_target(&dir, &location, fresh, snapshot)? else {
+            continue;
         };
         let mut root = pkg.content.clone();
-        let original = root.clone();
         let mut optional_copies = Vec::new();
-        for section in sections {
-            if let Some(v) = root.get(section)
-                && !v.is_object()
-            {
-                return Err(format!("EINVALIDPACKAGEDATA: {section}"));
-            }
-        }
         if cmd == "update" && specs.is_empty() {
-            for section in sections {
+            for section in DEPENDENCY_SECTIONS {
                 if let Some(map) = root[section].as_object() {
                     updates.extend(map.keys().cloned())
                 }
@@ -804,13 +839,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         // The lock receives the edited peer policy. The manifest writer
         // updates dependency sections without rewriting peer metadata.
-        if let Some(meta) = original.get("peerDependenciesMeta") {
+        if let Some(meta) = pkg.content.get("peerDependenciesMeta") {
             root["peerDependenciesMeta"] = meta.clone();
         }
         if save_update {
             update_targets.push((location, pkg));
-        } else if root != original || cmd == "install" && !specs.is_empty() {
-            let unchanged = root == original;
+        } else if root != pkg.content || cmd == "install" && !specs.is_empty() {
+            let unchanged = root == pkg.content;
             pkg.replace(root)?;
             let file = dir.join("package.json");
             let text = pkg.render()?;
@@ -1110,5 +1145,52 @@ pub(super) fn warn_update_depth(cmd: &str, cfg: &modpkg_config::Config) {
         eprintln!(
             "mod warn update The --depth option no longer has any effect. See RFC0019.\nmod warn update https://github.com/npm/rfcs/blob/latest/implemented/0019-remove-update-depth-option.md"
         );
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bare_install_validates_its_loaded_root_without_a_second_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let file = dir.join("package.json");
+        let root = json!({"name": "demo", "description": "x".repeat(1024 * 1024)});
+        fs::write(&file, root.to_string()).unwrap();
+        let loaded = modpkg_package_json::PackageJson::load(dir).unwrap();
+        assert_eq!(loaded.content, root);
+
+        // Poison a redundant load. An explicit edit or workspace target
+        // must still open the file and report its parse error.
+        fs::write(&file, "{").unwrap();
+        let snapshot = Some(&loaded.content);
+        assert!(edit_target(dir, "", false, snapshot).unwrap().is_none());
+        for (location, source) in [("", None), ("packages/app", snapshot)] {
+            let err = edit_target(dir, location, false, source).unwrap_err();
+            assert!(err.starts_with("EJSONPARSE:"), "{err}");
+        }
+        for section in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ] {
+            let invalid = json!({(section): []});
+            let err = edit_target(dir, "", false, Some(&invalid)).unwrap_err();
+            assert_eq!(err, format!("EINVALIDPACKAGEDATA: {section}"));
+        }
+
+        fs::write(&file, r#"{"name":"edited"}"#).unwrap();
+        let pkg = edit_target(dir, "", false, None).unwrap().unwrap();
+        assert_eq!(pkg.content["name"], "edited");
+        let member = edit_target(dir, "packages/app", false, snapshot)
+            .unwrap()
+            .unwrap();
+        assert_eq!(member.content["name"], "edited");
+        let new = edit_target(dir, "", true, None).unwrap().unwrap();
+        assert_eq!(new.content, json!({}));
     }
 }

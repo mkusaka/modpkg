@@ -96,7 +96,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
         .unwrap_or(&selection.targets[0].1);
     let mut cli = std::collections::BTreeMap::new();
     let mut pos = vec![];
-    let mut it = args.iter();
+    let mut it = args.iter().peekable();
     while let Some(s) = it.next() {
         match s.as_str() {
             "--silent" | "-s" => {
@@ -128,10 +128,10 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                 cli.insert(key.into(), value.into());
             }
             s if s.starts_with("--") && s != "--" => {
-                let (key, value) = s[2..].split_once('=').unwrap_or((&s[2..], "true"));
-                let (key, value) = key
-                    .strip_prefix("no-")
-                    .map_or((key, value), |key| (key, "false"));
+                let (flag, inline) = s[2..]
+                    .split_once('=')
+                    .map_or((&s[2..], None), |(k, v)| (k, Some(v)));
+                let key = flag.strip_prefix("no-").unwrap_or(flag);
                 if !matches!(
                     key,
                     "ignore-scripts"
@@ -141,11 +141,21 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                         | "json"
                         | "parseable"
                         | "offline"
-                ) || !matches!(value, "true" | "false")
-                {
+                ) {
                     return Err(format!("EUSAGE: unsupported run option {s}"));
                 }
-                cli.insert(key.into(), value.into());
+                // Match nopt's lookahead for lifecycle booleans. Stop
+                // at -- so child arguments remain byte-for-byte intact.
+                let value = inline.or_else(|| {
+                    it.next_if(|next| matches!(next.as_str(), "true" | "false"))
+                        .map(String::as_str)
+                });
+                let enabled = match value {
+                    Some("false") => false,
+                    None | Some("true") => true,
+                    _ => return Err(format!("EUSAGE: unsupported run option {s}")),
+                };
+                cli.insert(key.into(), (enabled == (flag == key)).to_string());
             }
             "--" => {
                 pos.extend(it.cloned());

@@ -152,7 +152,8 @@ fn strict_native_after_manifest_damage() {
             let err = result.unwrap_err();
             assert_eq!(err.code, "ESTRICTALLOWSCRIPTS");
             assert!(
-                err.message.contains("dep@1.0.0 (install: node-gyp rebuild)"),
+                err.message
+                    .contains("dep@1.0.0 (install: node-gyp rebuild)"),
                 "{err}"
             );
             assert!(!root.join("node_modules/dep/probe.json").exists());

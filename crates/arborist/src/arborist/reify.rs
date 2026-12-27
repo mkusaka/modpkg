@@ -1472,9 +1472,8 @@ impl Arborist {
                             .map_err(io_error)?;
                     }
                     let declared = super::bundles::names(&node.package)?;
-                    let unexpected = || {
-                        Error::new("ENOTSUP", format!("Unexpected node_modules at {location}"))
-                    };
+                    let unexpected =
+                        || Error::new("ENOTSUP", format!("Unexpected node_modules at {location}"));
                     if super::bundles::names(&pkg)? != declared {
                         return Err(unexpected());
                     }

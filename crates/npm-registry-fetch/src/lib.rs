@@ -351,7 +351,8 @@ pub fn get_remote_with_headers(
 ) -> io::Result<Vec<u8>> {
     validate_remote_url(raw)?;
     let options = GetOptions::default();
-    request_with_headers(raw, c, true, None, &options, headers, buffered).map(|p| p.0)
+    let extra = ExtraHeaders::Remote(headers);
+    request_with_headers(raw, c, true, None, &options, extra, buffered).map(|p| p.0)
 }
 
 fn check_remote_headers(
@@ -436,7 +437,13 @@ fn request_with<T>(
     options: &GetOptions<'_>,
     consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, metadata::CachePolicy)> {
-    request_with_headers(raw, c, remote, spec, options, &[], consume)
+    let extra = ExtraHeaders::Remote(&[]);
+    request_with_headers(raw, c, remote, spec, options, extra, consume)
+}
+
+enum ExtraHeaders<'a> {
+    Remote(&'a [(&'a str, &'a str)]),
+    Revalidate(&'a str),
 }
 
 fn request_with_headers<T>(
@@ -445,9 +452,13 @@ fn request_with_headers<T>(
     remote: bool,
     spec: Option<&str>,
     options: &GetOptions<'_>,
-    headers: &[(&str, &str)],
+    extra: ExtraHeaders<'_>,
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, metadata::CachePolicy)> {
+    let (headers, validator) = match extra {
+        ExtraHeaders::Remote(headers) => (headers, None),
+        ExtraHeaders::Revalidate(tag) => (&[][..], Some(tag)),
+    };
     check_remote_headers(raw, c, remote, headers)?;
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
@@ -486,12 +497,20 @@ fn request_with_headers<T>(
                 }
                 request = request
                     .header("connection", "keep-alive")
-                    .header("user-agent", concat!("pacote/", env!("CARGO_PKG_VERSION"), " modpkg"))
+                    .header(
+                        "user-agent",
+                        concat!("pacote/", env!("CARGO_PKG_VERSION"), " modpkg"),
+                    )
                     .header("pacote-req-type", "tarball")
                     .header("pacote-version", env!("CARGO_PKG_VERSION"))
                     .header("pacote-pkg-id", format!("remote:{current}"))
                     .header("accept", "*/*");
             } else if hop == 0 {
+                if auth.is_none()
+                    && let Some(tag) = validator
+                {
+                    request = request.header("if-none-match", tag);
+                }
                 for (name, value) in request::headers(&current, c) {
                     request = request.header(name, value);
                 }
@@ -535,7 +554,11 @@ fn request_with_headers<T>(
                 }
                 return Err(errors::response("GET", &current, spec, &mut response));
             }
-            if response.status().is_redirection() {
+            let unchanged = status == 304 && validator.is_some() && hop == 0 && auth.is_none();
+            if status == 304 && !unchanged {
+                return Err(Error::other("unexpected registry 304 response"));
+            }
+            if !unchanged && status.is_redirection() {
                 let location = response
                     .headers()
                     .get("location")
@@ -555,9 +578,10 @@ fn request_with_headers<T>(
             }
             let cacheable = hop == 0
                 && auth.is_none()
-                && response.status() == 200
+                && (status == 200 || unchanged)
                 && metadata::cacheable(response.headers());
-            let policy = metadata::CachePolicy::new(cacheable, response.headers());
+            let mut policy = metadata::CachePolicy::new(cacheable, response.headers());
+            policy.unchanged = unchanged;
             match consume(response.body_mut())? {
                 Some(bytes) => return Ok((bytes, policy)),
                 None if attempt < retries => break,
@@ -592,7 +616,8 @@ pub fn get_verified_archive_with_headers(
         validate_remote_url(raw)?;
     }
     let options = GetOptions::default();
-    request_with_headers(raw, c, remote, None, &options, headers, |body| {
+    let extra = ExtraHeaders::Remote(headers);
+    request_with_headers(raw, c, remote, None, &options, extra, |body| {
         let length = body.content_length();
         let response = body.with_config().limit(256 * 1024 * 1024);
         match modpkg_cacache::VerifiedContent::from_reader(response.reader(), pin, length) {

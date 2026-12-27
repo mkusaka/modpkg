@@ -71,13 +71,16 @@ fn mock(args: &[&str]) -> Result<Option<Value>, String> {
 // carry their message, and the fixture uses npm's {HOME} substitution.
 #[test]
 fn main_output_snapshots() {
-    let raw = include_str!("fixtures/pacote-main.json")
-        .replace("{VERSION}", env!("CARGO_PKG_VERSION"));
+    let raw =
+        include_str!("fixtures/pacote-main.json").replace("{VERSION}", env!("CARGO_PKG_VERSION"));
     let fixtures: Value = serde_json::from_str(&raw).unwrap();
     let cases = fixtures.as_object().unwrap();
     assert_eq!(cases.len(), 12);
     for (name, expected) in cases {
-        let args = name.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let args = name
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         let result = modpkg_pacote::bin::main(&args, "{HOME}", false, response);
         let log: Vec<_> = result.stdout.into_iter().map(|value| [value]).collect();
         let errors: Vec<_> = result.stderr.into_iter().map(|message| [message]).collect();

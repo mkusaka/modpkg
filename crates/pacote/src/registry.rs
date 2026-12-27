@@ -424,10 +424,7 @@ impl<'a> RegistryFetcher<'a> {
             &self.spec,
             &self.options,
             &mut self.mismatch,
-            require_archive
-                || self.expected.is_some()
-                || self.verification_keys.is_some()
-                || self.attestation_policy.is_some(),
+            require_archive || self.expected.is_some(),
             // Verification requires the publisher's own signed metadata.
             if self.verification_keys.is_none() && self.attestation_policy.is_none() {
                 self.expected.as_ref()
@@ -435,6 +432,14 @@ impl<'a> RegistryFetcher<'a> {
                 None
             },
         )?;
+        // Verification can inspect metadata without a tarball. It must
+        // never rely on a digest computed later from a downloaded archive.
+        if (self.verification_keys.is_some() || self.attestation_policy.is_some())
+            && selected.get("resolved").is_some()
+            && !selected["integrity"].is_string()
+        {
+            return Err("EINTEGRITY: missing package digest".into());
+        }
         if let Some(keys) = self.verification_keys {
             let published = self.metadata.as_ref().unwrap()["time"]
                 [selected["version"].as_str().unwrap()]

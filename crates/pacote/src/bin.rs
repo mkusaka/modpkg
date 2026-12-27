@@ -134,7 +134,8 @@ pub fn main(
 ) -> MainOutput {
     let conf = parse(args, home);
     let mut output = MainOutput::default();
-    if conf["help"] != true && conf["h"] != true
+    if conf["help"] != true
+        && conf["h"] != true
         && let Err(error) = command(&conf)
         && error.starts_with("bad command: ")
     {

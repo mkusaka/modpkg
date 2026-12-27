@@ -205,7 +205,9 @@ impl Arborist {
             }
         }
         for location in archives {
-            preview.0.load_bundle(&location, &mut extract, false, None)?;
+            preview
+                .0
+                .load_bundle(&location, &mut extract, false, None)?;
         }
         preview.validate_bundle_layout(false, false)?;
         let diff = crate::FilteredDiff::calculate(&actual, &preview, &[], &self.path)?;

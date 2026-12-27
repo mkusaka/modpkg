@@ -70,16 +70,25 @@ fn approved_registry_dependency_replaces_carrier_copy() {
         arb.reify_tree(tree, options(), extract).unwrap();
         let installed = root.join(location);
         let bytes = fs::read(installed.join("package.json")).unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), package("trusted"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            package("trusted")
+        );
         let marker = installed.join("ran");
         if marker.exists() {
-            assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "genuine-install");
+            assert_eq!(
+                fs::read_to_string(&marker).unwrap().trim(),
+                "genuine-install"
+            );
             fs::remove_file(&marker).unwrap();
         }
         let report = arb.rebuild(options(), &[]).unwrap();
         assert_eq!(report.scripts_run.len(), 1);
         assert_eq!(report.scripts_run[0].0, location);
         assert_eq!(report.scripts_run[0].1, "install");
-        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "genuine-install");
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap().trim(),
+            "genuine-install"
+        );
     }
 }

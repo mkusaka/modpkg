@@ -215,3 +215,58 @@ counts pathname operations for each serial and default install, including
 failed file lookups and startup. It does not count descriptor-only reads
 and writes. Compare time separately with the uninstrumented benchmark.
 The standalone parser tests run with `python3 tools/test-bench-syscalls.py`.
+
+### Optional release profiles (PERF-021)
+
+Use **Actions → Release I/O profiles → Run workflow** to measure one
+hosted runner (Ubuntu by default), or select `all` for the three OSes.
+This manual workflow builds only the release CLI. It does not dispatch the
+full compatibility matrix. Choose three or seven runs per condition.
+Enable tracing for an additional Linux pass when strace is available.
+
+For a local run after `cargo build --locked --release --bin mod`:
+
+```sh
+python3 tools/bench-release.py target/release/mod --runs 3 --trace > profile.jsonl
+```
+
+Use `mod.exe` on Windows. The untraced pass uses the same 12-package,
+three-archive fixture as the debug smoke job. Each runner's step log and
+job summary contain four JSON lines for default and serial operation with
+cold and offline caches. The optional trace adds four lines. Copy the
+JSONL block from the summary to retain raw samples. Each line includes
+the binary digest, OS, architecture, run identity, tracing status and
+original measurement. A skipped trace supplies a reason, never a zero
+count. Compare untraced timings on the same runner type and workload.
+The fixture measures native installs only. Use the Rust workflow's manual
+benchmark for a separate comparison with the pinned npm CLI.
+
+### Comparing release binaries and the npm oracle
+
+Save a release binary from the baseline checkout before building the
+candidate with the same Rust toolchain, target and Cargo options. Supply
+either or both local references to the reporting wrapper:
+
+```sh
+python3 tools/bench-release.py target/release/mod \
+  --baseline /path/to/previous/mod \
+  --oracle /path/to/node_modules/npm/bin/npm-cli.js \
+  --runs 7 > comparison.jsonl
+```
+
+The wrapper checks the oracle package version (12.2.3). It does not
+download a reference or build either binary. All untraced trials share
+one loopback registry, rotate execution order, use private caches and
+require equal installation snapshots, including the hidden lock. The
+unmodified input lock is checked on every trial. Results are emitted
+only after all comparisons pass. Each additional reference adds cold and
+offline rows. Cold request counts can differ if the reference downloads
+one archive per alias. Offline requests must remain zero for every tool.
+
+Group by `measurement.cli`, `measurement.warm` and `tool`. Each row's
+`sha256` identifies its native executable or npm entry script as indicated
+by `digest_kind`. The npm digest does not cover its entire dependency
+tree. The commit, when present, identifies the reporting workflow.
+`--trace` adds separate native-only passes for the candidate and baseline,
+including their serial modes. Both binaries must support
+`--maxsockets=1` and three cold requests for the trace fixture.

@@ -213,10 +213,7 @@ impl Config {
     ) -> io::Result<()> {
         let prefix = scope(registry)?;
         let literal = |s: &str| {
-            !s.is_empty()
-                && s.trim() == s
-                && !s.chars().any(char::is_control)
-                && !s.contains("${")
+            !s.is_empty() && s.trim() == s && !s.chars().any(char::is_control) && !s.contains("${")
         };
         let mut fields = Vec::new();
         match (&credentials.certfile, &credentials.keyfile) {
@@ -227,7 +224,11 @@ impl Config {
             (None, None) => {}
             _ => return Err(invalid()),
         }
-        match (&credentials.token, &credentials.username, &credentials.password) {
+        match (
+            &credentials.token,
+            &credentials.username,
+            &credentials.password,
+        ) {
             (Some(token), _, _) if literal(token) => fields.push(("_authToken", token.clone())),
             (None, Some(name), Some(pass))
                 if literal(name) && !name.contains(':') && !pass.is_empty() =>

@@ -1158,7 +1158,11 @@ mod local_packages {
             .downcast_ref::<modpkg_git::GitFailure>()
             .unwrap();
         assert_eq!(details.args[0], "--no-replace-objects");
-        assert!(details.args.ends_with(&["ls-remote".into(), "--".into(), url.into()]));
+        assert!(
+            details
+                .args
+                .ends_with(&["ls-remote".into(), "--".into(), url.into()])
+        );
     }
 
     #[test]

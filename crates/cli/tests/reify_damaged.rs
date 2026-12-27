@@ -33,9 +33,10 @@ fn invoke(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)
         .args(args)
+        .arg("--cache")
+        .arg(root.parent().unwrap().join("cache"))
         .args([
             "--offline",
-            "--cache=cache",
             "--ignore-scripts",
             "--no-audit",
             "--registry=https://registry.npmjs.org/",
@@ -83,7 +84,9 @@ fn second_pass_just_does_the_right_thing() {
         }}
     })
     .to_string();
-    let cache = root.join("cache/_cacache");
+    // Keep the SHA-512 content path below MAX_PATH on Windows without
+    // shortening the project basename used in the upstream snapshot.
+    let cache = root.parent().unwrap().join("cache/_cacache");
     let pin = modpkg_ssri::from_data(metadata.as_bytes(), "sha512").unwrap();
     let digest = modpkg_ssri::Integrity::parse(&pin.to_string()).unwrap();
     modpkg_cacache::write(&cache, &digest, metadata.as_bytes()).unwrap();

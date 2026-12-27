@@ -572,7 +572,10 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
         ("pacote-pkg-id", id.as_str()),
         ("user-agent", user_agent.as_str()),
     ]) {
-        assert!(request.contains(&format!("\r\n{name}: {value}\r\n")), "{name}");
+        assert!(
+            request.contains(&format!("\r\n{name}: {value}\r\n")),
+            "{name}"
+        );
     }
     assert!(!request.contains("ambient"));
     // The only listener is now closed. A second fetch must verify cache bytes.
@@ -582,10 +585,22 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
     assert_eq!(second.packument("latest").unwrap(), expected);
 
     let direct = resolve(None, &url, tmp.path()).unwrap();
-    assert!(RemoteFetcher::new(&cfg, &direct).with_registry_mirror(&pin).is_err());
-    assert!(RemoteFetcher::new(&cfg, &anonymous).with_registry_mirror("invalid").is_err());
+    assert!(
+        RemoteFetcher::new(&cfg, &direct)
+            .with_registry_mirror(&pin)
+            .is_err()
+    );
+    assert!(
+        RemoteFetcher::new(&cfg, &anonymous)
+            .with_registry_mirror("invalid")
+            .is_err()
+    );
     let ambient = config(tmp.path(), &url, "root", true);
-    assert!(RemoteFetcher::new(&ambient, &anonymous).with_registry_mirror(&pin).is_err());
+    assert!(
+        RemoteFetcher::new(&ambient, &anonymous)
+            .with_registry_mirror(&pin)
+            .is_err()
+    );
     let home = tmp.path().display().to_string();
     let denied = Config::load_from(
         tmp.path(),
@@ -596,6 +611,11 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
             ("offline".into(), "true".into()),
         ]),
         None,
-    ).unwrap();
-    assert!(RemoteFetcher::new(&denied, &anonymous).with_registry_mirror(&pin).is_err());
+    )
+    .unwrap();
+    assert!(
+        RemoteFetcher::new(&denied, &anonymous)
+            .with_registry_mirror(&pin)
+            .is_err()
+    );
 }

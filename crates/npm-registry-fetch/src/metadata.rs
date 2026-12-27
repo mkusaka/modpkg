@@ -10,6 +10,7 @@ use std::{
 use ureq::http::HeaderMap;
 
 const FRESH_UNTIL: &str = "?mod-fresh-until=";
+const ETAG: &str = "?mod-etag=";
 const DAY: u64 = 24 * 60 * 60;
 fn now() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
@@ -18,12 +19,25 @@ fn now() -> Option<u64> {
 pub(super) struct CachePolicy {
     pub cacheable: bool,
     expires: Option<u64>,
+    pub(super) unchanged: bool,
+    validator: Option<String>,
 }
 impl CachePolicy {
     pub(super) fn new(cacheable: bool, headers: &HeaderMap) -> Self {
         Self {
             cacheable,
             expires: if cacheable { expires(headers) } else { None },
+            unchanged: false,
+            validator: if cacheable && known_variants(headers) {
+                let mut tags = headers.get_all("etag").iter();
+                let tag = tags
+                    .next()
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(entity_tag);
+                tag.filter(|_| tags.next().is_none()).map(str::to_owned)
+            } else {
+                None
+            },
         }
     }
 }
@@ -52,14 +66,8 @@ fn expires(headers: &HeaderMap) -> Option<u64> {
         }
     }
     let lifetime = lifetime?;
-    for header in headers.get_all("vary") {
-        if header.to_str().ok()?.split(',').any(|name| {
-            !["accept", "accept-encoding"]
-                .iter()
-                .any(|k| name.trim().eq_ignore_ascii_case(k))
-        }) {
-            return None;
-        }
+    if !known_variants(headers) {
+        return None;
     }
     let mut ages = headers.get_all("age").iter();
     let age = match ages.next() {
@@ -74,8 +82,31 @@ fn expires(headers: &HeaderMap) -> Option<u64> {
     now()?.checked_add(seconds)
 }
 
-fn fresh_packument(path: &Path, c: &Config) -> Option<Value> {
-    let marker = std::fs::read_to_string(path).ok()?;
+fn known_variants(headers: &HeaderMap) -> bool {
+    headers.get_all("vary").iter().all(|header| {
+        header.to_str().is_ok_and(|s| {
+            s.split(',').all(|name| {
+                ["accept", "accept-encoding"]
+                    .iter()
+                    .any(|k| name.trim().eq_ignore_ascii_case(k))
+            })
+        })
+    })
+}
+
+// Accept a single bounded, quoted validator. Validate again at the disk
+// boundary. Never turn a wildcard, list or untrusted line into a header.
+fn entity_tag(raw: &str) -> Option<&str> {
+    let token = raw.strip_prefix("W/").unwrap_or(raw);
+    let opaque = token.strip_prefix('"')?.strip_suffix('"')?;
+    (raw.len() <= 256
+        && opaque
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-/+".contains(&b)))
+        .then_some(raw)
+}
+
+fn fresh_document(marker: &str, c: &Config) -> Option<Value> {
     let (digest, expiry) = marker.split_once(FRESH_UNTIL)?;
     let remaining = expiry.parse::<u64>().ok()?.checked_sub(now()?)?;
     if remaining == 0 || remaining > DAY {
@@ -146,19 +177,37 @@ fn read_packument(path: &Path, url: &str, c: &Config) -> std::io::Result<Value> 
     let bytes = modpkg_cacache::read(&c.cache(), &key)?;
     Ok(serde_json::from_slice(&bytes)?)
 }
+#[cfg(test)]
+fn fresh_packument(path: &Path, c: &Config) -> Option<Value> {
+    fresh_document(&std::fs::read_to_string(path).ok()?, c)
+}
+
 fn cache_packument(
     path: &Path,
     bytes: &[u8],
     c: &Config,
     expires: Option<u64>,
+    tag: Option<&str>,
 ) -> std::io::Result<()> {
-    use std::io::Write;
     let digest = modpkg_ssri::from_data(bytes, "sha512")?.to_string();
     modpkg_cacache::write(&c.cache(), &Integrity::parse(&digest)?, bytes)?;
+    write_pointer(path, &digest, expires, tag)
+}
+
+fn write_pointer(
+    path: &Path,
+    digest: &str,
+    expires: Option<u64>,
+    tag: Option<&str>,
+) -> std::io::Result<()> {
+    use std::io::Write;
     let dir = path.parent().unwrap();
     std::fs::create_dir_all(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(digest.as_bytes())?;
+    if let Some(tag) = tag {
+        write!(tmp, "{ETAG}{tag}")?;
+    }
     // SRI options are ignored by older readers. Keep freshness and the
     // corresponding digest together across atomic pointer replacement.
     if let Some(until) = expires {
@@ -241,6 +290,11 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
     if c.offline() {
         return Err("ENOTCACHED: registry metadata unavailable offline".into());
     }
+    let pointer = if shared && !c.prefer_offline() {
+        std::fs::read_to_string(&path).ok()
+    } else {
+        None
+    };
     if shared
         && !refresh
         && !c.prefer_offline()
@@ -248,15 +302,63 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
         && c.get("cache-max")
             .and_then(|s| s.parse::<i64>().ok())
             .is_none_or(|v| v > 0)
-        && let Some(pack) = fresh_packument(&path, c)
+        && let Some(pack) = pointer.as_deref().and_then(|raw| fresh_document(raw, c))
     {
         return Ok(pack);
     }
-    let (bytes, policy) =
-        super::get_buffered(url, c, false, None, &Default::default()).map_err(|e| e.to_string())?;
+    let cached = pointer.as_deref().and_then(|raw| {
+        let (digest, options) = raw.split_once(ETAG)?;
+        let tag = entity_tag(options.split('?').next()?)?;
+        Some((Integrity::parse(digest).ok()?, tag))
+    });
+    let get = |extra| {
+        super::request_with_headers(
+            url,
+            c,
+            false,
+            None,
+            &Default::default(),
+            extra,
+            super::buffered,
+        )
+        .map_err(|e| e.to_string())
+    };
+    let unconditional = || get(super::ExtraHeaders::Remote(&[]));
+    let (bytes, policy) = if let Some((key, tag)) = cached {
+        let (body, policy) = get(super::ExtraHeaders::Revalidate(tag))?;
+        if !policy.unchanged {
+            (body, policy)
+        } else if let Ok(bytes) = modpkg_cacache::read(&c.cache(), &key) {
+            // Use the digest paired with the request, never a concurrently
+            // replaced pointer. A 304 with no freshness cannot extend it.
+            if std::fs::read_to_string(&path).ok() == pointer {
+                if !policy.cacheable {
+                    std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+                } else if policy.expires.is_some()
+                    || pointer.as_ref().is_some_and(|s| s.contains(FRESH_UNTIL))
+                {
+                    write_pointer(
+                        &path,
+                        &key.to_string(),
+                        policy.expires,
+                        Some(policy.validator.as_deref().unwrap_or(tag)),
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            return serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"));
+        } else {
+            // The response has no body. Recover a missing or corrupt blob
+            // with one ordinary GET rather than replaying unverified bytes.
+            unconditional()?
+        }
+    } else {
+        unconditional()?
+    };
     let pack = serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"))?;
     if shared && policy.cacheable {
-        cache_packument(&path, &bytes, c, policy.expires).map_err(|e| e.to_string())?;
+        cache_packument(&path, &bytes, c, policy.expires, policy.validator.as_deref())
+            .map_err(|e| e.to_string())?;
     } else if shared && path.is_file() {
         // A later private/no-store response must not leave a stale pointer.
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
@@ -279,7 +381,7 @@ mod tests {
         let c = Config::load_from(d.path(), &env, &BTreeMap::new(), None).unwrap();
         let url = "https://reg.example/p";
         let path = index_path(url, &c).unwrap();
-        cache_packument(&path, br#"{"name":"p"}"#, &c, None).unwrap();
+        cache_packument(&path, br#"{"name":"p"}"#, &c, None, None).unwrap();
         assert_eq!(packument(url, &c).unwrap()["name"], "p");
         assert!(packument("https://other.example/p", &c).is_err());
         let private = Config::load_from(
@@ -375,11 +477,11 @@ mod freshness {
         let path = index_path(url, &config).unwrap();
         let data = br#"{"ok":true}"#;
         for stale in [None, Some(0), Some(u64::MAX)] {
-            cache_packument(&path, data, &config, stale).unwrap();
+            cache_packument(&path, data, &config, stale, None).unwrap();
             assert!(fresh_packument(&path, &config).is_none());
             assert_eq!(read_packument(&path, url, &config).unwrap()["ok"], true);
         }
-        cache_packument(&path, data, &config, Some(now().unwrap() + 300)).unwrap();
+        cache_packument(&path, data, &config, Some(now().unwrap() + 300), None).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             Integrity::parse(&raw).unwrap().to_string(),
@@ -399,5 +501,92 @@ mod freshness {
         std::fs::write(file, b"broken").unwrap();
         assert!(fresh_packument(&path, &config).is_none());
         assert!(read_packument(&path, url, &config).is_err());
+    }
+}
+
+#[cfg(test)]
+mod conditional {
+    use super::*;
+    use std::{
+        collections::BTreeMap,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+
+    #[test]
+    fn only_single_entity_tags_for_known_variants() {
+        for value in ["*", "a", "\"a\", \"b\"", "W/\"a\"\r\nX-Test: 1", "W/\"?\""] {
+            assert!(entity_tag(value).is_none());
+        }
+        for value in ["\"a\"", "W/\"a-b.c\""] {
+            assert_eq!(entity_tag(value), Some(value));
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert("etag", "\"version\"".parse().unwrap());
+        headers.insert("vary", "accept-language".parse().unwrap());
+        assert!(CachePolicy::new(true, &headers).validator.is_none());
+        headers.remove("vary");
+        headers.append("etag", "\"duplicate\"".parse().unwrap());
+        assert!(CachePolicy::new(true, &headers).validator.is_none());
+        assert!(CachePolicy::new(false, &headers).validator.is_none());
+    }
+
+    #[test]
+    fn revalidate_public_metadata_then_replace_then_forget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let registry = format!("http://{}/", server.local_addr().unwrap());
+        let url = format!("{registry}fixture");
+        let opts = BTreeMap::from([
+            ("cache".into(), tmp.path().join("cache").display().to_string()),
+            ("registry".into(), registry),
+            ("fetch-retries".into(), "0".into()),
+            ("fetch-timeout".into(), "3000".into()),
+        ]);
+        let config = Config::load_from(tmp.path(), &BTreeMap::new(), &opts, None).unwrap();
+        let handle = std::thread::spawn(move || {
+            for (expected, status, headers, body) in [
+                (None, "200 OK", "ETag: W/\"first\"", r#"{"v":1}"#),
+                (
+                    Some("W/\"first\""),
+                    "304 Not Modified",
+                    "Cache-Control: max-age=300",
+                    "",
+                ),
+                (Some("W/\"first\""), "200 OK", "ETag: \"next\"", r#"{"v":2}"#),
+                (
+                    Some("\"next\""),
+                    "304 Not Modified",
+                    "Cache-Control: no-store",
+                    "",
+                ),
+            ] {
+                let (mut socket, _) = server.accept().unwrap();
+                let lines = BufReader::new(&socket)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|s| !s.is_empty())
+                    .collect::<Vec<_>>();
+                assert!(lines[0].starts_with("GET /fixture "));
+                let found = lines.iter().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("if-none-match").then(|| value.trim())
+                });
+                assert_eq!(found, expected);
+                write!(
+                    socket,
+                    "HTTP/1.1 {status}\r\n{headers}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        assert_eq!(packument(&url, &config).unwrap()["v"], 1);
+        assert_eq!(packument(&url, &config).unwrap()["v"], 1);
+        assert_eq!(packument(&url, &config).unwrap()["v"], 1);
+        assert_eq!(latest_packument(&url, &config).unwrap()["v"], 2);
+        assert_eq!(packument(&url, &config).unwrap()["v"], 2);
+        assert!(!index_path(&url, &config).unwrap().exists());
+        handle.join().unwrap();
     }
 }

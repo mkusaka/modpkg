@@ -1,7 +1,7 @@
 """Compare npm and mod public packument freshness on an isolated loopback registry.
 
 Run with Python 3.12+, a local mod binary and the README's npm 12.2.3 oracle.
-Each request exposes the request count as the patch version. The third call
+Each changed representation exposes the request count as the patch version. The third call
 forces a refresh. Each sample runs in a new process sharing only its own cache.
 """
 import argparse
@@ -37,6 +37,17 @@ class Registry(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         self.server.requests += 1
+        validator = self.headers.get("If-None-Match")
+        if self.server.revalidate:
+            current = '"first"' if self.server.requests <= 2 else '"second"'
+            self.server.validators.append(validator)
+            if validator == current:
+                self.send_response(304)
+                self.send_header("ETag", current)
+                self.send_header("Cache-Control", "max-age=0")
+                self.end_headers()
+                return
+            self.server.policy = {"ETag": current, "Cache-Control": "max-age=0"}
         version = f"1.0.{self.server.requests}"
         digest = base64.b64encode(hashlib.sha512(b"fixture").digest()).decode()
         dist = {"integrity": "sha512-" + digest,
@@ -54,7 +65,9 @@ class Registry(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def trial(server, command, policy, expected, mode):
+def trial(server, command, policy, expected, mode, *, revalidate=False):
+    server.revalidate = revalidate
+    server.validators = []
     server.requests = 0
     server.policy = policy
     registry = f"http://127.0.0.1:{server.server_port}/"
@@ -89,9 +102,12 @@ def trial(server, command, policy, expected, mode):
                 version = json.loads(result.stdout)
             else:
                 version = [json.loads(lock.read_text())["packages"]["node_modules/fixture"]["version"]]
-            if version != [f"1.0.{count}"] or server.requests != count:
+            generation = [1, 1, 3, 3][index] if revalidate else count
+            if version != [f"1.0.{generation}"] or server.requests != count:
                 raise AssertionError((command, policy, index, version, server.requests, count))
             samples.append(version)
+    if revalidate and server.validators != [None, '"first"', '"first"', '"second"']:
+        raise AssertionError((command, server.validators))
     return samples
 
 
@@ -116,6 +132,11 @@ def main():
                     raise AssertionError((policy, reference, actual))
                 print(json.dumps({"command": mode, "headers": policy, "requests": expected,
                                   "versions": actual}), flush=True)
+            for mode in ("install", "view"):
+                for command in (npm, mod):
+                    samples = trial(server, command, {}, STALE, mode, revalidate=True)
+                print(json.dumps({"command": mode, "validators": server.validators,
+                                  "versions": samples}), flush=True)
         finally:
             server.shutdown()
             thread.join()

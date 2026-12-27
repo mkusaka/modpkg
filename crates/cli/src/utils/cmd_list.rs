@@ -292,6 +292,77 @@ pub fn usage_requested(args: &[String]) -> Option<Usage> {
     requested.filter(|_| deref(cmd).is_some())
 }
 
+// nopt consumes only literal true and false after a boolean. Count
+// those values during command discovery so neither becomes the command.
+fn project_boolean(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-S" | "-E" | "-B" | "-O" | "-P" | "-D" | "-p" | "-f"
+    ) || matches!(
+        flag.strip_prefix("--no-").or_else(|| flag.strip_prefix("--")),
+        Some(
+            "save"
+                | "save-exact"
+                | "save-bundle"
+                | "save-optional"
+                | "save-dev"
+                | "save-peer"
+                | "save-prod"
+                | "package-lock-only"
+                | "if-present"
+                | "ignore-scripts"
+                | "foreground-scripts"
+                | "force"
+                | "offline"
+                | "parseable"
+                | "json"
+        )
+    )
+}
+
+// Bind boolean values once before diagnostics and command dispatch. A
+// value-taking option and the child's argument tail are both opaque.
+fn project_options(args: &mut Vec<String>, run: bool) {
+    let mut read = 0;
+    let mut write = 0;
+    let mut skip_value = false;
+    while read < args.len() {
+        let flag = &mut args[read];
+        if flag == "--" {
+            break;
+        }
+        let opaque = skip_value;
+        skip_value = !opaque && (flag == "--prefix" || takes_value(flag));
+        if !opaque && run && (flag == "-p" || flag.starts_with("-p=")) {
+            flag.replace_range(..2, "--parseable");
+        }
+        if !opaque && flag.starts_with("-f=") {
+            flag.replace_range(..2, "--force");
+        }
+        let bind = !opaque
+            && project_boolean(flag)
+            && args
+                .get(read + 1)
+                .is_some_and(|s| matches!(s.as_str(), "true" | "false"));
+        if write != read {
+            args.swap(write, read);
+        }
+        read += 1;
+        if bind {
+            let value = std::mem::take(&mut args[read]);
+            let flag = &mut args[write];
+            if flag == "-f" {
+                *flag = "--force".into();
+            }
+            flag.push('=');
+            flag.push_str(&value);
+            read += 1;
+        }
+        write += 1;
+    }
+    args.drain(write..read);
+}
+
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-?" | "-H" | "--usage" | "--usage=true"))
     {
@@ -308,9 +379,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     }
     let mut i = 0;
     let mut prefixes = Vec::new();
+    let mut first_value = None;
     while let Some(a) = args.get_mut(i) {
         expand_prefix(a);
         modpkg_config::normalize_cli_flag(a)?;
+        if project_boolean(a) {
+            i += 1;
+            if args.get(i).is_some_and(|v| matches!(v.as_str(), "true" | "false")) {
+                first_value.get_or_insert(i);
+                i += 1;
+            }
+            continue;
+        }
         match a.as_str() {
             "-g"
             | "--global"
@@ -318,24 +398,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "--silent"
             | "--long"
             | "-l"
-            | "--if-present"
-            | "--no-if-present"
-            | "--parseable"
             | "-y"
             | "--yes"
-            | "-f"
-            | "--force"
-            | "--no-force"
             | "--timing"
             | "--no-timing"
             | "-?"
             | "-H"
             | "--usage"
-            | "--no-json"
             | "--no-workspaces"
-            | "--json"
-            | "--offline"
-            | "--ignore-scripts"
             | "--dry-run"
             | "--no-audit"
             | "--no-fund"
@@ -357,13 +427,27 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 i += 1;
             }
             _ if a.starts_with("-w=") => i += 1,
+            _ if a.split_once('=').is_some_and(|(key, _)| project_boolean(key)) => i += 1,
             _ if a.starts_with("--") && a.contains('=') => i += 1,
             _ => break,
         }
     }
+    // Only these command families have matching boolean consumers.
+    // Keep unrelated dispatch (including exec's child boundary) unchanged.
+    let mut family = args.get(i).and_then(|s| deref(s));
+    let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
+    let install = matches!(family, Some("install" | "update" | "uninstall" | "ci"));
+    if !run
+        && !install
+        && let Some(value) = first_value
+    {
+        family = None;
+        i = value;
+        prefixes.retain(|(range, _)| range.end <= i);
+    }
     if i < args.len() {
         let mut command = args.remove(i);
-        if let Some(canonical) = deref(&command)
+        if let Some(canonical) = family
             && canonical != command
         {
             command.clear();
@@ -447,6 +531,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             for (range, _) in prefixes.into_iter().rev() {
                 args.drain(range);
             }
+        }
+        if run || install {
+            project_options(args, run);
         }
         if command == "pkg" {
             normalize_pkg(args)?;
@@ -585,4 +672,30 @@ mod tests {
         assert!(!scan(&["trust", "github", "--usage"]));
         assert!(!scan(&["i", "--usage=true", "--no-usage"]));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn project_flags_respect_values_aliases_and_child_boundaries() {
+    let parse = |input: &[&str]| {
+        let mut args = input.iter().map(|s| s.to_string()).collect();
+        normalize(&mut args).unwrap();
+        args
+    };
+    assert_eq!(
+        parse(&["-D", "false", "-E", "true", "i", "demo", "--save", "false"]),
+        ["install", "-D=false", "-E=true", "demo", "--save=false"]
+    );
+    assert_eq!(
+        parse(&["--if-present", "true", "rum", "-p", "false", "check"]),
+        ["run", "--if-present=true", "--parseable=false", "check"]
+    );
+    assert_eq!(
+        parse(&["run", "--script-shell", "-p", "--json", "false", "--", "-p", "true"]),
+        ["run", "--script-shell", "-p", "--json=false", "--", "-p", "true"]
+    );
+    assert_eq!(
+        parse(&["x", "tool", "--json", "false", "-p", "true"]),
+        ["exec", "tool", "--json", "false", "-p", "true"]
+    );
 }
