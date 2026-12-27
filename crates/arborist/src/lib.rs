@@ -1,4 +1,5 @@
 //! A partial port of @npmcli/arborist. Locations are graph keys relative to the project.
+pub mod add_rm_pkg_deps;
 pub mod arborist;
 pub mod case_insensitive_map;
 pub mod consistent_resolve;

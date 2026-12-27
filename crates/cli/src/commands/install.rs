@@ -50,22 +50,9 @@ pub(super) fn stage(path: &str, text: &str) -> Result<tempfile::NamedTempFile, S
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(f)
 }
-// npm/cli arborist/lib/add-rm-pkg-deps.js inferSaveType uses the
-// same precedence as Node's active edge when declarations overlap.
-const SAVE_PRIORITY: [&str; 4] = [
-    "devDependencies",
-    "optionalDependencies",
-    "dependencies",
-    "peerDependencies",
-];
+
 fn save_section<'a>(root: &Value, name: &str, requested: Option<&'a str>) -> &'a str {
-    requested
-        .or_else(|| {
-            SAVE_PRIORITY
-                .into_iter()
-                .find(|s| root[*s].get(name).is_some())
-        })
-        .unwrap_or("dependencies")
+    requested.unwrap_or_else(|| modpkg_arborist::add_rm_pkg_deps::infer(root, name).section())
 }
 
 fn save_type(flag: &str) -> Option<(&'static str, &'static str)> {
@@ -87,7 +74,32 @@ pub(super) fn save_dep(
     requested: Option<&str>,
     bundle: bool,
 ) {
-    let section = save_section(root, name, requested);
+    let meta = root.get("peerDependenciesMeta").cloned();
+    save_dep_with_raw(root, name, value, requested, bundle, None);
+    if let Some(meta) = meta {
+        root["peerDependenciesMeta"] = meta;
+    }
+}
+
+fn save_dep_with_raw(
+    root: &mut Value,
+    name: &str,
+    value: Value,
+    requested: Option<&str>,
+    bundle: bool,
+    raw: Option<&str>,
+) {
+    use modpkg_arborist::add_rm_pkg_deps::{self as deps, SaveType::*};
+    let kind = match requested {
+        Some("devDependencies") => Some(Dev),
+        Some("optionalDependencies") => Some(Optional),
+        Some("dependencies") => Some(Prod),
+        Some("peerDependencies") => Some(Peer),
+        _ => None,
+    };
+    let section = kind.unwrap_or_else(|| deps::infer(root, name)).section();
+    let spec = raw.or_else(|| value.as_str()).unwrap_or("*");
+    let _warnings = deps::add(root, &[(name, spec)], kind, false);
     // Reify updates overlapping declarations only when a dev add would
     // otherwise leave disjoint ranges. Explicit save types choose one
     // destination, and local archives or folders have no intersecting range.
@@ -104,21 +116,17 @@ pub(super) fn save_dep(
             }
         }
     }
-    for key in SAVE_PRIORITY {
-        if key == section
-            || (key == "devDependencies"
-                && matches!(section, "peerDependencies" | "optionalDependencies"))
-            || (matches!(key, "peerDependencies" | "optionalDependencies")
-                && section == "devDependencies")
-        {
-            continue;
-        }
-        if let Some(map) = root.get_mut(key).and_then(Value::as_object_mut)
-            && map.shift_remove(name).is_some()
-            && map.is_empty()
-        {
-            root.as_object_mut().unwrap().shift_remove(key);
-        }
+    let remove = match section {
+        "dependencies" => Some("optionalDependencies"),
+        "optionalDependencies" => Some("dependencies"),
+        _ => None,
+    };
+    if let Some(key) = remove
+        && let Some(map) = root.get_mut(key).and_then(Value::as_object_mut)
+        && map.shift_remove(name).is_some()
+        && map.is_empty()
+    {
+        root.as_object_mut().unwrap().shift_remove(key);
     }
     root[section][name] = value;
     root[section].as_object_mut().unwrap().sort_keys();
@@ -655,25 +663,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             }
             if cmd == "uninstall" {
                 arb = arb.with_removal(&name);
-                if let Some(names) = root
-                    .get_mut("bundleDependencies")
-                    .and_then(Value::as_array_mut)
-                {
-                    names.retain(|entry| entry != &name);
-                    if names.is_empty() {
-                        root.as_object_mut()
-                            .unwrap()
-                            .shift_remove("bundleDependencies");
-                    }
-                }
-                for section in sections {
-                    if let Some(map) = root.get_mut(section).and_then(Value::as_object_mut) {
-                        map.shift_remove(&name);
-                        if map.is_empty() {
-                            root.as_object_mut().unwrap().shift_remove(section);
-                        }
-                    }
-                }
+                modpkg_arborist::add_rm_pkg_deps::rm(&mut root, &[name.as_str()]);
             } else if cmd == "update" {
                 updates.push(name)
             } else {
@@ -741,18 +731,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 if section == "optionalDependencies" {
                     let copy = if inherited { &save } else { raw };
                     optional_copies.push((name.clone(), copy.to_owned()));
-                } else if section == "peerDependencies"
-                    && root["devDependencies"].get(&name).is_some()
-                {
-                    root["devDependencies"][&name] = raw.into();
                 }
-                save_dep(&mut root, &name, save.into(), requested, bundle);
-                if location.is_empty()
-                    && requested == Some("peerDependencies")
-                    && root["peerDependenciesMeta"][&name]["optional"] == true
-                {
-                    root["peerDependenciesMeta"][&name]["optional"] = false.into();
-                }
+                save_dep_with_raw(&mut root, &name, save.into(), requested, bundle, Some(raw));
                 if use_local {
                     continue;
                 }
@@ -768,17 +748,15 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         if location.is_empty() {
             project_manifest = tree_manifest;
-            // npm applies the explicit peer policy to the installation and
-            // lock, but its manifest writer only updates dependency sections.
-            if requested == Some("peerDependencies")
-                && original.get("peerDependenciesMeta").is_some()
-            {
-                root["peerDependenciesMeta"] = original["peerDependenciesMeta"].clone();
-            }
         } else {
             arb = arb
                 .with_workspace_manifest(&dir, tree_manifest)
                 .map_err(|e| e.to_string())?;
+        }
+        // The lock receives the edited peer policy. The manifest writer
+        // updates dependency sections without rewriting peer metadata.
+        if let Some(meta) = original.get("peerDependenciesMeta") {
+            root["peerDependenciesMeta"] = meta.clone();
         }
         if save_update {
             update_targets.push((location, pkg));
@@ -916,6 +894,9 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         let mut pkg = modpkg_package_json::PackageJson::load(&project)?;
         // Only copy the selector change back, preserving an unnamed manifest.
         let mut edited = bundle_root;
+        if let Some(meta) = pkg.content.get("peerDependenciesMeta") {
+            edited["peerDependenciesMeta"] = meta.clone();
+        }
         if let Some(patched) = root.package.get("patchedDependencies") {
             edited["patchedDependencies"] = patched.clone();
         } else {

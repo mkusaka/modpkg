@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/add-rm-pkg-deps.js", 4, "add", "tests/add_rm_pkg_deps.rs::add"],
+  ["arborist", "test/add-rm-pkg-deps.js", 256, "rm", "tests/add_rm_pkg_deps.rs::rm"]
+]

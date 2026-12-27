@@ -1,0 +1,573 @@
+[
+  {
+    "title": "inferred save types stay the same for each dependency",
+    "pkg": {
+      "dependencies": {
+        "bar": "1"
+      },
+      "devDependencies": {
+        "foo": "2"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ],
+      [
+        "bar",
+        "*"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "dependencies": {
+        "bar": "1"
+      },
+      "devDependencies": {
+        "foo": "1"
+      }
+    }
+  },
+  {
+    "title": "move foo to prod, leave bar as-is",
+    "pkg": {
+      "dependencies": {
+        "bar": "1"
+      },
+      "devDependencies": {
+        "foo": "2"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ],
+      [
+        "bar",
+        "*"
+      ],
+      [
+        "file",
+        "file:/some/path/foo.tgz"
+      ]
+    ],
+    "kind": "prod",
+    "bundle": false,
+    "expected": {
+      "dependencies": {
+        "foo": "1",
+        "bar": "1",
+        "file": "file:/some/path/foo.tgz"
+      }
+    }
+  },
+  {
+    "title": "move to bundle deps, foo to deps, leave bar version unchanged",
+    "pkg": {
+      "dependencies": {
+        "bar": "1"
+      },
+      "devDependencies": {
+        "foo": "2"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ],
+      [
+        "bar",
+        "*"
+      ]
+    ],
+    "kind": "prod",
+    "bundle": true,
+    "expected": {
+      "dependencies": {
+        "foo": "1",
+        "bar": "1"
+      },
+      "bundleDependencies": [
+        "bar",
+        "foo"
+      ]
+    }
+  },
+  {
+    "title": "never bundle peerDeps",
+    "pkg": {
+      "dependencies": {
+        "bar": "1"
+      },
+      "devDependencies": {
+        "foo": "2"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ],
+      [
+        "bar",
+        "*"
+      ]
+    ],
+    "kind": "peer",
+    "bundle": true,
+    "expected": {
+      "devDependencies": {
+        "foo": "1"
+      },
+      "peerDependencies": {
+        "foo": "1",
+        "bar": "*"
+      }
+    }
+  },
+  {
+    "title": "never bundle peerDeps",
+    "pkg": {
+      "dependencies": {
+        "bar": "1"
+      },
+      "devDependencies": {
+        "foo": "2"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ],
+      [
+        "bar",
+        "*"
+      ]
+    ],
+    "kind": "peerOptional",
+    "bundle": true,
+    "expected": {
+      "devDependencies": {
+        "foo": "1"
+      },
+      "peerDependencies": {
+        "foo": "1",
+        "bar": "*"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        },
+        "bar": {
+          "optional": true
+        }
+      }
+    }
+  },
+  {
+    "title": "add all new stuff",
+    "pkg": {},
+    "specs": [
+      [
+        "foo",
+        "1"
+      ],
+      [
+        "bar",
+        "*"
+      ]
+    ],
+    "bundle": true,
+    "expected": {
+      "dependencies": {
+        "foo": "1",
+        "bar": "*"
+      },
+      "bundleDependencies": [
+        "bar",
+        "foo"
+      ]
+    }
+  },
+  {
+    "title": "move from peerOptional to optional, and adds to dependencies",
+    "pkg": {
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ]
+    ],
+    "kind": "optional",
+    "bundle": false,
+    "expected": {
+      "optionalDependencies": {
+        "foo": "1"
+      },
+      "dependencies": {
+        "foo": "1"
+      }
+    }
+  },
+  {
+    "title": "move from optional to peerOptional",
+    "pkg": {
+      "optionalDependencies": {
+        "foo": "1"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ]
+    ],
+    "kind": "peerOptional",
+    "bundle": false,
+    "expected": {
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    }
+  },
+  {
+    "title": "move from peerOptional to peer",
+    "pkg": {
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ]
+    ],
+    "kind": "peer",
+    "bundle": false,
+    "expected": {
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": false
+        }
+      }
+    }
+  },
+  {
+    "title": "move from peerOptional to prod, remnants in peerDependencies",
+    "pkg": {
+      "peerDependencies": {
+        "foo": "1",
+        "bar": "2"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        },
+        "bar": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ]
+    ],
+    "kind": "prod",
+    "bundle": false,
+    "expected": {
+      "dependencies": {
+        "foo": "1"
+      },
+      "peerDependencies": {
+        "bar": "2"
+      },
+      "peerDependenciesMeta": {
+        "bar": {
+          "optional": true
+        }
+      }
+    }
+  },
+  {
+    "title": "move from peerOptional to prod, empty peerDependencies",
+    "pkg": {
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "1"
+      ]
+    ],
+    "kind": "prod",
+    "bundle": false,
+    "expected": {
+      "dependencies": {
+        "foo": "1"
+      }
+    }
+  },
+  {
+    "title": "update peerOptional",
+    "pkg": {
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "peerDependencies": {
+        "foo": "2"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    }
+  },
+  {
+    "title": "update peer",
+    "pkg": {
+      "peerDependencies": {
+        "foo": "1"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "peerDependencies": {
+        "foo": "2"
+      }
+    }
+  },
+  {
+    "title": "update optional, adding to dependencies",
+    "pkg": {
+      "optionalDependencies": {
+        "foo": "1"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "optionalDependencies": {
+        "foo": "2"
+      },
+      "dependencies": {
+        "foo": "2"
+      }
+    }
+  },
+  {
+    "title": "update dev",
+    "pkg": {
+      "devDependencies": {
+        "foo": "1"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "devDependencies": {
+        "foo": "2"
+      }
+    }
+  },
+  {
+    "title": "update dev (peer is updated during reify)",
+    "pkg": {
+      "devDependencies": {
+        "foo": "1"
+      },
+      "peerDependencies": {
+        "foo": "1"
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "devDependencies": {
+        "foo": "2"
+      },
+      "peerDependencies": {
+        "foo": "1"
+      }
+    }
+  },
+  {
+    "title": "update dev (peer is updated during reify)",
+    "pkg": {
+      "devDependencies": {
+        "foo": "1"
+      },
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "devDependencies": {
+        "foo": "2"
+      },
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    }
+  },
+  {
+    "title": "update dev (peer is updated during reify)",
+    "pkg": {
+      "devDependencies": {
+        "foo": "*"
+      },
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "devDependencies": {
+        "foo": "2"
+      },
+      "peerDependencies": {
+        "foo": "1"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    }
+  },
+  {
+    "title": "update dev (peer is updated during reify)",
+    "pkg": {
+      "devDependencies": {
+        "foo": "1"
+      },
+      "peerDependencies": {
+        "foo": "*"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    },
+    "specs": [
+      [
+        "foo",
+        "2"
+      ]
+    ],
+    "bundle": false,
+    "expected": {
+      "devDependencies": {
+        "foo": "2"
+      },
+      "peerDependencies": {
+        "foo": "*"
+      },
+      "peerDependenciesMeta": {
+        "foo": {
+          "optional": true
+        }
+      }
+    }
+  }
+]
