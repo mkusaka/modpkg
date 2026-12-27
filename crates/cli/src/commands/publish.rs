@@ -124,6 +124,19 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             path.canonicalize().map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if upload.is_some() {
+        // Record the local Node runtime only when available. Publishing
+        // remains native and does not require an npm installation.
+        opts.node_version = std::process::Command::new("node")
+            .env_remove("NODE_OPTIONS")
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|s| modpkg_node_semver::clean(s.trim()));
+        opts.npm_version = Some(env!("CARGO_PKG_VERSION").into());
+    }
     let mut result = Map::new();
     for ((workspace, _), root) in targets.iter().zip(&paths) {
         let data = match modpkg_libnpmpublish::publish(root, &opts, &paths, upload) {

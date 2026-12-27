@@ -38,7 +38,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python3 tools/bench.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
-            --count 16 --unique 2 --runs 1 --delay-ms 25 --compare-serial --resources
+            --count 16 --unique 2 --runs 1 --delay-ms 25 --compare-serial --resources --keep-alive
       - name: Compare complete npm and mod installations including hidden locks
         if: runner.os == 'Linux'
         run: |

@@ -1,0 +1,14 @@
+[
+  ["arborist", "test/arborist/load-actual.js", 194, "load from a hidden lockfile", "tests/linked_actual.rs::hidden_cache_and_force_actual"],
+  ["arborist", "test/arborist/load-actual.js", 200, "do not load from a hidden lockfile when forceActual is set", "tests/linked_actual.rs::hidden_cache_and_force_actual"],
+  ["arborist", "test/arborist/load-actual.js", 589, "no edge errors for nested deps", "tests/linked_actual.rs::nested_edges_resolve_without_errors"],
+  ["arborist", "test/arborist/load-actual.js", 634, "loading a workspace maintains overrides", "tests/linked_actual.rs::workspace_keeps_root_override_context"],
+  ["arborist", "test/arborist/load-actual.js", 711, "forwards a transitive override through a linked store link — npm/cli#9619", "tests/linked_actual.rs::transitive_override_across_store_links"],
+  ["arborist", "test/arborist/load-actual.js", 777, "forwards a transitive override across a file: link boundary — npm/cli#9659", "tests/linked_actual.rs::transitive_override_across_file_link_and_hidden_cache"],
+  ["arborist", "test/arborist/load-actual.js", 843, "store nodes do not load devDependencies as required edges", "tests/linked_actual.rs::store_ignores_dev_and_loads_optional_sibling"],
+  ["arborist", "test/arborist/load-actual.js", 875, "loads an installed transitive optional dep from the linked store", "tests/linked_actual.rs::store_ignores_dev_and_loads_optional_sibling"],
+  ["arborist", "test/arborist/load-actual.js", 912, "a project located under a .store path still loads its own devDependencies", "tests/linked_actual.rs::root_below_store_keeps_dev_dependencies"],
+  ["arborist", "test/arborist/load-virtual.js", 87, "load without a root package.json is fine", "tests/virtual_inputs.rs::virtual_without_root_manifest"],
+  ["arborist", "test/arborist/load-virtual.js", 209, "load installed workspace with dependency overrides", "tests/virtual_inputs.rs::workspace_with_overrides"],
+  ["arborist", "test/arborist/load-virtual.js", 218, "do not reset flags on supplied root option", "tests/virtual_inputs.rs::supplied_root_flags"]
+]

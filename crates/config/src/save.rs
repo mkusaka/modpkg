@@ -132,6 +132,14 @@ fn update(path: &Path, changes: &BTreeMap<String, String>) -> io::Result<()> {
     if raw == text {
         return Ok(());
     }
+    // npm removes a configuration file when its last setting is deleted.
+    // Never delete a file containing comments, blank lines or other sections.
+    if text.is_empty() && !changes.is_empty() {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("invalid config path"))?;

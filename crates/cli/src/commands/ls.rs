@@ -3,16 +3,9 @@ use modpkg_arborist::{Arborist, EdgeType, Flags, Node};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-fn id(node: &Node) -> String {
-    let name = if node.package_name() != node.name {
-        format!("{}@npm:{}", node.name, node.package_name())
-    } else {
-        node.name.clone()
-    };
-    node.version
-        .as_ref()
-        .map_or_else(|| name.clone(), |v| format!("{name}@{v}"))
-}
+mod display;
+mod metadata;
+use display::{Display, id};
 
 // npm sorts by pkgid using the English collator *before* claiming the
 // first occurrence of a shared dependency. The separator is significant:
@@ -44,37 +37,11 @@ struct Item<'a> {
     depth: usize,
     name: String,
     label: String,
+    invalid_at: Option<usize>,
+    description: &'a str,
     output: Value,
     include: bool,
     children: Vec<usize>,
-}
-
-fn human(items: &[Item<'_>], index: usize, prefix: &str) {
-    let kids: Vec<_> = items[index]
-        .children
-        .iter()
-        .copied()
-        .filter(|&i| items[i].include)
-        .collect();
-    if index == 0 && kids.is_empty() {
-        println!("└── (empty)");
-    }
-    for (i, &child) in kids.iter().enumerate() {
-        let last = i + 1 == kids.len();
-        let item = &items[child];
-        let branch = if last { "└" } else { "├" };
-        let joint = if item.children.iter().any(|&i| items[i].include) {
-            "┬"
-        } else {
-            "─"
-        };
-        println!("{prefix}{branch}─{joint} {}", item.label);
-        human(
-            items,
-            child,
-            &format!("{prefix}{} ", if last { " " } else { "│" }),
-        );
-    }
 }
 
 // Arborist Link.resolved is relative to the link's containing directory.
@@ -129,6 +96,9 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     let args = &selection.args;
     let mut omit = HashSet::new();
     let mut include_types = HashSet::new();
+    let mut display = Display::default();
+    let mut global = false;
+    let mut global_prefix = None;
     let mut link_only = false;
     let mut parseable = false;
     let mut all = false;
@@ -142,6 +112,13 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
             "--long" | "-l" => long = true,
             "--parseable" | "-p" => parseable = true,
             "--all" | "-a" => all = true,
+            "--global" | "-g" | "--location=global" => global = true,
+            "--prefix" => global_prefix = Some(iter.next().ok_or("Missing prefix")?.as_str()),
+            s if s.starts_with("--prefix=") => global_prefix = Some(&s[9..]),
+            "--no-unicode" | "--unicode=false" => display.ascii = true,
+            "--unicode" | "--unicode=true" => display.ascii = false,
+            "--color" | "--color=always" | "--color=true" => display.color = true,
+            "--no-color" | "--color=false" => display.color = false,
             "--link" => link_only = true,
             "--production" => {
                 omit.insert("dev");
@@ -188,32 +165,62 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     omit.retain(|key| !include_types.contains(key));
     if omit
         .iter()
-        .any(|key| !matches!(*key, "dev" | "peer" | "optional"))
+        .any(|key| !matches!(*key, "dev" | "peer" | "optional" | "prod"))
     {
         return Err("EUSAGE: unsupported omit value".into());
     }
-    let cwd = selection
+    display.long = long;
+    let mut cwd = selection
         .workspace_prefix
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
-    let arb = Arborist::new(&cwd);
-    let mut tree = if lock_only {
-        arb.load_virtual()
-    } else {
-        arb.load_actual()
-    }
-    .map_err(|e| e.to_string())?;
-    if !lock_only {
-        let config = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
-        if strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
-            tree.synthesize_workspace_links()
-                .map_err(|e| e.to_string())?;
+    let config = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
+    if global {
+        let prefix = global_prefix
+            .or_else(|| config.get("prefix"))
+            .ok_or("Missing global prefix")?;
+        cwd = std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(prefix);
+        if !cfg!(windows) {
+            cwd.push("lib");
         }
     }
-    let root = tree.root().ok_or("ENOENT: missing root")?;
-    if root.errors.iter().any(|e| e.code == "EJSONPARSE") {
-        return Err("EJSONPARSE: Failed to parse root package.json".into());
+    let arb = Arborist::new(&cwd);
+    let (mut tree, legacy) = if lock_only {
+        metadata::virtual_tree(&arb)?
+    } else {
+        (arb.load_actual().map_err(|e| e.to_string())?, false)
+    };
+    let linked = strategy.or_else(|| config.get("install-strategy")) == Some("linked");
+    if !lock_only && linked {
+        tree.synthesize_workspace_links()
+            .map_err(|e| e.to_string())?;
     }
+    let hidden = (!lock_only)
+        .then(|| metadata::hidden(&cwd, &tree))
+        .flatten();
+    let missing = if !lock_only
+        && tree
+            .inventory
+            .iter()
+            .any(|(_, n)| !n.is_top() && n.errors.iter().any(|e| e.code == "ENOENT"))
+    {
+        metadata::missing_urls(&cwd)
+    } else {
+        Default::default()
+    };
+    let root = tree.root().ok_or("ENOENT: missing root")?;
+    let broken = root.errors.iter().any(|e| e.code == "EJSONPARSE");
+    let root_name = if root.name.is_empty()
+        && (global || root.package.as_object().is_some_and(|obj| obj.len() > 1))
+    {
+        cwd.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+    } else {
+        &root.name
+    };
     let workspace_paths: HashSet<_> = root
         .edges_out
         .values()
@@ -223,7 +230,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     let flags = tree.calc_dep_flags(Flags::default());
     let mut extras = BTreeMap::<&str, Vec<&Node>>::new();
     for (loc, node) in tree.inventory.iter() {
-        if flags[loc].extraneous && !node.is_top() {
+        if !legacy && flags[loc].extraneous && !node.is_top() {
             let parent = loc.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
             extras.entry(parent).or_default().push(node);
         }
@@ -232,8 +239,8 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     if let Some(version) = &root.version {
         output["version"] = json!(version);
     }
-    if !root.name.is_empty() {
-        output["name"] = json!(root.name);
+    if !root_name.is_empty() {
+        output["name"] = json!(root_name);
     }
     if long && json {
         details(&mut output, root, &cwd);
@@ -243,8 +250,14 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
         depth: 0,
         name: root.name.clone(),
         label: id(root),
+        invalid_at: None,
+        description: root.package["description"].as_str().unwrap_or_default(),
         output,
-        include: filters.is_empty(),
+        include: filters.is_empty()
+            || filters.contains(&".")
+            || filters
+                .iter()
+                .any(|f| super::explain::matches_spec(root, f)),
         children: Vec::new(),
     }];
     let mut seen = HashSet::from([""]);
@@ -252,6 +265,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
     // Only the first keeps the original required spec when serialized.
     let mut seen_missing = false;
     let mut problems = Vec::new();
+    let mut invalid_reasons = BTreeMap::<&str, String>::new();
     let mut cursor = 0;
     while cursor < items.len() {
         let parent_idx = cursor;
@@ -273,7 +287,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
         }
         let mut children = BTreeMap::new();
         for edge in parent.edges_out.values() {
-            if !scope.accepts(edge) {
+            if !scope.accepts(edge) || linked && level > 0 && edge.kind == EdgeType::Dev {
                 continue;
             }
             let child = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc));
@@ -281,6 +295,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 && (parent.location.is_empty()
                     && selection.workspace_prefix.is_some()
                     && child.is_none()
+                    || edge.kind == EdgeType::Prod && omit.contains("prod")
                     || edge.kind == EdgeType::Dev && omit.contains("dev")
                     || edge.optional() && omit.contains("optional")
                     || edge.peer() && omit.contains("peer")
@@ -303,24 +318,48 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
             let include = filters.is_empty()
                 || node.is_some_and(|n| filters.iter().any(|f| super::explain::matches_spec(n, f)));
             let mut output = json!({});
-            let mut issue = None;
+            let mut issues = Vec::new();
             let mut deduped = false;
             let mut label = String::new();
+            let mut invalid_at = None;
             if let Some(n) = node {
                 deduped = !seen.insert(n.location.as_str());
+                let meta = hidden
+                    .as_ref()
+                    .and_then(|lock| lock.packages.get(&n.location))
+                    .unwrap_or(&Value::Null);
+                let resolved = n.package["resolved"]
+                    .as_str()
+                    .or_else(|| n.package["_resolved"].as_str())
+                    .or_else(|| meta["resolved"].as_str())
+                    .or_else(|| {
+                        n.errors
+                            .iter()
+                            .any(|e| e.code == "ENOENT")
+                            .then(|| missing.get(&n.location).map(String::as_str))
+                            .flatten()
+                    });
+                let git = resolved.filter(|s| s.starts_with("git+"));
                 label = id(n);
+                if !deduped
+                    && n.target
+                        .as_deref()
+                        .is_some_and(|target| workspace_paths.contains(target))
+                {
+                    label = display.paint(94, &label);
+                }
+                if include && !filters.is_empty() {
+                    label = display.paint(33, &label);
+                }
                 if let Some(version) = &n.version {
                     output["version"] = json!(version);
                 }
                 if deduped {
-                    label.push_str(" deduped");
+                    label.push_str(&format!(" {}", display.paint(2, "deduped")));
                 } else {
                     if let Some(target) = &n.target {
                         output["resolved"] = json!(link_resolved(&n.location, target));
-                    } else if let Some(url) = n.package["resolved"]
-                        .as_str()
-                        .or_else(|| n.package["_resolved"].as_str())
-                    {
+                    } else if let Some(url) = resolved {
                         output["resolved"] = json!(url);
                     }
                     output["overridden"] = json!(
@@ -333,20 +372,59 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 let path = cwd.join(&n.location);
                 if let Some(e) = edge
                     && !tree.edge_valid(e)
+                    && !git.is_some_and(|url| metadata::matches_git(e, n, url))
                 {
                     let from = if e.from.is_empty() {
                         "the root project"
                     } else {
                         &e.from
                     };
-                    let invalid = format!("{} from {from}", json!(e.spec));
-                    label.push_str(&format!(" invalid: {invalid}"));
+                    let reasons = invalid_reasons.entry(n.location.as_str()).or_default();
+                    if !reasons.is_empty() {
+                        reasons.push_str(", ");
+                    }
+                    reasons.push_str(&format!("{} from {from}", json!(e.spec)));
+                }
+                if let Some(invalid) = invalid_reasons.get(n.location.as_str()) {
+                    invalid_at = Some(label.len());
                     output["invalid"] = json!(invalid);
-                    issue = Some(format!("invalid: {} {}", id(n), path.display()));
-                } else if flags[n.location.as_str()].extraneous && !deduped && !n.is_top() {
-                    label.push_str(" extraneous");
+                    issues.push(format!("invalid: {} {}", id(n), path.display()));
+                }
+                if !global && flags[n.location.as_str()].extraneous && !deduped && !n.is_top() {
+                    label.push_str(&format!(" {}", display.paint(31, "extraneous")));
                     output["extraneous"] = json!(true);
-                    issue = Some(format!("extraneous: {} {}", id(n), path.display()));
+                    issues.push(format!("extraneous: {} {}", id(n), path.display()));
+                }
+                if output["overridden"] == true {
+                    label.push_str(&format!(" {}", display.paint(2, "overridden")));
+                }
+                if !deduped {
+                    let provenance = if lock_only { &n.package } else { meta };
+                    if let Some(patch) = provenance["patched"]["path"].as_str() {
+                        output["patched"] = json!(patch);
+                        label.push_str(&format!(
+                            " {}",
+                            display.paint(36, &format!("[patched: {patch}]"))
+                        ));
+                    }
+                    for (key, source) in [
+                        ("packageExtensionsApplied", "packageExtensions"),
+                        ("npmExtensionApplied", ".npm-extension"),
+                    ] {
+                        if let Some(value) = provenance.get(key) {
+                            output[key] = value.clone();
+                            let applied = display::extension(value);
+                            if !applied.is_empty() {
+                                label.push_str(&format!(
+                                    " {}",
+                                    display.paint(2, &format!("{source}: {applied}"))
+                                ));
+                            }
+                        }
+                    }
+                    if let Some(url) = git {
+                        label.push_str(&format!(" ({url})"));
+                    }
                 }
                 if let Some(target) = &n.target {
                     label.push_str(&format!(" -> ./{target}"));
@@ -354,7 +432,11 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
             } else if let Some(e) = edge {
                 let first_missing = !std::mem::replace(&mut seen_missing, true);
                 let optional = if e.optional() { "OPTIONAL " } else { "" };
-                label = format!("UNMET {optional}DEPENDENCY {}@{}", name, e.spec);
+                let message = display.paint(
+                    if e.optional() { 33 } else { 31 },
+                    &format!("UNMET {optional}DEPENDENCY"),
+                );
+                label = format!("{message} {}@{}", name, e.spec);
                 if !e.optional() {
                     let required = if e.kind == EdgeType::Workspace {
                         format!(
@@ -368,7 +450,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                         output["required"] = json!(required);
                     }
                     output["missing"] = json!(true);
-                    issue = Some(format!(
+                    issues.push(format!(
                         "missing: {}@{}, required by {}",
                         name,
                         required,
@@ -376,10 +458,12 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                     ));
                 }
             }
-            if include && let Some(issue) = issue {
-                output["problems"] = json!([issue]);
-                if !problems.contains(&issue) {
-                    problems.push(issue);
+            if include && !issues.is_empty() {
+                output["problems"] = json!(issues);
+                for issue in issues {
+                    if !problems.contains(&issue) {
+                        problems.push(issue);
+                    }
                 }
             }
             let child_idx = items.len();
@@ -396,19 +480,47 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 },
                 name: name.clone(),
                 label,
+                invalid_at,
+                description: node
+                    .and_then(|n| n.package["description"].as_str())
+                    .unwrap_or_default(),
                 output,
                 include,
                 children: vec![],
             });
         }
     }
+    // npm holds the original node by reference. A duplicate keeps the
+    // reasons known at the moment it is encountered, while the first
+    // occurrence includes subsequent invalid incoming edges as well.
+    for item in &mut items {
+        if let Some(pos) = item.invalid_at {
+            if let Some(node) = item.node
+                && let Some(invalid) = invalid_reasons.get(node.location.as_str())
+            {
+                item.output["invalid"] = json!(invalid);
+            }
+            if let Some(invalid) = item.output["invalid"].as_str() {
+                item.label.insert_str(
+                    pos,
+                    &format!(" {}", display.paint(31, &format!("invalid: {invalid}"))),
+                );
+            }
+        }
+    }
     if !problems.is_empty() {
         items[0].output["problems"] = json!(problems);
     }
+    if broken && json {
+        items[0].output = json!({"invalid":true,"problems":[format!("error in {}: Failed to parse root package.json",cwd.display())],"error":{"code":"EJSONPARSE","summary":"Failed to parse root package.json","detail":"Failed to parse JSON data.\nNote: package.json must be actual JSON, not just JavaScript."}});
+    }
+    let matched = items.iter().any(|item| item.include);
     for i in (0..items.len()).rev() {
         for j in items[i].children.clone() {
             if items[j].include {
-                items[i].include = true;
+                if !parseable || json {
+                    items[i].include = true;
+                }
                 if json {
                     let name = items[j].name.clone();
                     let child = items[j].output.take();
@@ -448,24 +560,40 @@ pub fn ls(args: &[String], json: bool, mut long: bool) -> Result<(), String> {
                 if !item.output["invalid"].is_null() {
                     line.push_str(":INVALID");
                 }
+                if item.output["overridden"] == true {
+                    line.push_str(":OVERRIDDEN");
+                }
             }
             println!("{line}");
         }
     } else {
-        if root.name.is_empty() {
-            println!("{}", cwd.display());
-        } else if long {
-            println!("{}\n│ {}", id(root), cwd.display());
+        if root_name.is_empty() || global {
+            display.line(&cwd.display().to_string());
         } else {
-            println!("{} {}", id(root), cwd.display());
+            let id = format!(
+                "{}@{}",
+                root_name,
+                root.version.as_deref().unwrap_or_default()
+            );
+            if long {
+                display.line(&id);
+                let bar = if display.ascii { "|" } else { "│" };
+                display.line(&format!("{bar} {}", cwd.display()));
+                display.line(&format!("{bar} {}", items[0].description));
+            } else {
+                display.line(&format!("{id} {}", cwd.display()));
+            }
         }
-        human(&items, 0, "");
-        println!();
+        display.human(&items, 0, "");
+        display.line("");
+    }
+    if broken {
+        return Err("EJSONPARSE: Failed to parse root package.json".into());
     }
     if failed {
         return Err(format!("ELSPROBLEMS: {}", problems.join("\n")));
     }
-    if !items[0].include {
+    if !matched {
         return Err("No matching dependencies".into());
     }
     Ok(())

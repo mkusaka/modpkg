@@ -44,7 +44,12 @@ fn revision<'a>(doc: &'a Value, name: &str) -> Result<&'a str, String> {
 
 // Never allow a packument to choose an arbitrary DELETE endpoint. Scoped
 // packages may have either a scoped or a basename-only attachment filename.
-fn tarball(registry: &str, name: &str, version: &str, data: &Value) -> Result<Url, String> {
+pub(super) fn tarball(
+    registry: &str,
+    name: &str,
+    version: &str,
+    data: &Value,
+) -> Result<Url, String> {
     let err = "EREGISTRY: unexpected tarball URL";
     if data.get("name").is_some_and(|n| n != name)
         || data.get("version").is_some_and(|v| v != version)
@@ -55,7 +60,12 @@ fn tarball(registry: &str, name: &str, version: &str, data: &Value) -> Result<Ur
     let short = name.rsplit('/').next().ok_or(err)?;
     for file in [name, short] {
         let expected = endpoint(registry, &format!("{name}/-/{file}-{version}.tgz"))?;
-        if raw == expected.as_str() {
+        // Match npm's legacy HTTP metadata but retain the configured
+        // transport and authority for the actual request.
+        if raw == expected.as_str()
+            || (expected.scheme() == "https"
+                && raw.strip_prefix("http://") == expected.as_str().strip_prefix("https://"))
+        {
             return Ok(expected);
         }
     }

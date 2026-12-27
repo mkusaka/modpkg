@@ -43,9 +43,20 @@ fn certificate_bundle() {
     assert_eq!(cfg.get("ca"), None);
     cfg.save(Source::User, &BTreeMap::new()).unwrap();
     assert_eq!(
-        fs::read_to_string(file).unwrap(),
+        fs::read_to_string(&file).unwrap(),
         "cafile=~/certs.pem\n//registry.example/:_authToken=synthetic\n"
     );
+    let deletions = BTreeMap::from([
+        ("cafile".into(), String::new()),
+        ("//registry.example/:_authToken".into(), String::new()),
+    ]);
+    for _ in 0..2 {
+        cfg.save(Source::User, &deletions).unwrap();
+        assert_eq!(
+            fs::read(&file).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
 }
 
 #[test]

@@ -118,10 +118,9 @@ fn protected_fields() {
     assert_eq!(public["offline"], true);
     assert!(public.get("proxy").is_none());
     ok(d, &["delete", "//example.invalid/:_authToken"]);
-    assert!(
-        !fs::read_to_string(&user)
-            .unwrap()
-            .contains("sensitive-value")
+    assert_eq!(
+        fs::metadata(&user).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
     );
 }
 #[test]
@@ -137,10 +136,9 @@ fn save_location_and_precedence() {
     ok(d, &["delete", "tag"]);
     assert_eq!(ok(d, &["get", "tag"]), "global\n");
     ok(d, &["delete", "tag", "--location=global"]);
-    assert!(
-        !fs::read_to_string(d.join("etc/npmrc"))
-            .unwrap()
-            .contains("tag=")
+    assert_eq!(
+        fs::metadata(d.join("etc/npmrc")).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
     );
 }
 #[test]

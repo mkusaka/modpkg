@@ -131,17 +131,53 @@ fn relative(root: &Path, path: &Path) -> Result<String, Error> {
         .ok_or_else(|| Error::new("EINVALIDLOCATION", path.display().to_string()))
 }
 
+impl Node {
+    /// Linked installations keep the package and its dependency links as
+    /// siblings. Inspect the root-relative location so a project checked
+    /// out under a store path still has its own dev dependencies.
+    pub(crate) fn store_slot(&self) -> Option<&str> {
+        let (slot, _) = self.location.split_once("/node_modules/")?;
+        let key = slot.strip_prefix("node_modules/.store/")?;
+        (!key.is_empty() && !key.contains('/')).then_some(slot)
+    }
+
+    pub fn is_in_store(&self) -> bool {
+        self.store_slot().is_some()
+    }
+}
+
+fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error> {
+    let mut packages = Vec::new();
+    for entry in children(root, dir, files)? {
+        if !entry.is_file()
+            && entry
+                .file_name()
+                .is_some_and(|s| s.to_string_lossy().starts_with('@'))
+        {
+            packages.extend(children(root, &entry, files)?);
+        } else {
+            packages.push(entry);
+        }
+    }
+    Ok(packages)
+}
+
 impl Arborist {
     /// Inspect the project subtree. External symlink targets are unsupported.
     pub fn load_actual(&self) -> Result<Tree, Error> {
-        self.read_actual(false)
+        self.read_actual(false, false)
     }
 
     /// Include non-directory entries that a clean install would remove.
     pub fn load_actual_for_diff(&self) -> Result<Tree, Error> {
-        self.read_actual(true)
+        self.read_actual(true, false)
     }
-    fn read_actual(&self, files: bool) -> Result<Tree, Error> {
+    /// Ignore the hidden cache and inspect the installed manifests.
+    pub fn load_actual_force(&self) -> Result<Tree, Error> {
+        self.read_actual(false, true)
+    }
+
+    fn read_actual(&self, files: bool, force_actual: bool) -> Result<Tree, Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut inventory = Inventory::default();
         let mut seen = HashSet::new();
@@ -174,22 +210,23 @@ impl Arborist {
                 queue.extend(workspaces.values().cloned());
                 node.load_workspaces(workspaces, &root)?;
             }
+            // The store itself is intentionally excluded from the root
+            // scan. Follow declared sibling edges only, including optional
+            // dependencies which do not report "missing" when unresolved.
+            if let Some(slot) = node.store_slot().filter(|_| !node.edges_out.is_empty()) {
+                let dir = root.join(slot).join("node_modules");
+                for entry in module_children(&root, &dir, false)? {
+                    let key = relative(&dir, &entry)?;
+                    if node.edges_out.contains_key(&key) {
+                        queue.push(entry);
+                    }
+                }
+            }
             inventory.add(node);
             if files && actual.is_file() {
                 continue;
             }
-            let mut packages = Vec::new();
-            for entry in children(&root, &actual.join("node_modules"), files)? {
-                if !entry.is_file()
-                    && entry
-                        .file_name()
-                        .is_some_and(|s| s.to_string_lossy().starts_with('@'))
-                {
-                    packages.extend(children(&root, &entry, files)?);
-                } else {
-                    packages.push(entry);
-                }
-            }
+            let packages = module_children(&root, &actual.join("node_modules"), files)?;
             queue.extend(packages.into_iter().rev());
         }
         let original = None;
@@ -201,12 +238,18 @@ impl Arborist {
         };
         tree.resolve_edges();
         tree.apply_overrides()?;
-        if let Ok(lock) = crate::Shrinkwrap::load_hidden(&root, &tree) {
+        let hidden = (!force_actual)
+            .then(|| crate::Shrinkwrap::load_hidden(&root, &tree).ok())
+            .flatten();
+        if let Some(lock) = hidden {
             for (loc, meta) in &lock.packages {
                 if loc.is_empty() || meta["link"] == true {
                     continue;
                 }
-                let node = &mut tree.inventory.nodes[loc];
+                // Store slots in the cache are structural records, not packages.
+                let Some(node) = tree.inventory.nodes.get_mut(loc) else {
+                    continue;
+                };
                 for field in ["integrity", "resolved"] {
                     if let Some(value) = meta.get(field) {
                         node.package[field] = value.clone();
@@ -264,7 +307,7 @@ impl Tree {
             for link in links {
                 self.inventory.add(link)
             }
-            self.resolve_edges();
+            self.reload_edges()?;
         }
         Ok(())
     }

@@ -77,6 +77,7 @@ impl Shrinkwrap {
             .map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
         let lock = Self::from_json(data)?;
         let mut dirs = HashSet::from([modules]);
+        let mut store_slots = HashSet::new();
         for (loc, node) in actual.inventory.iter() {
             if loc.is_empty() {
                 continue;
@@ -134,6 +135,10 @@ impl Shrinkwrap {
             {
                 return Err(stale(format!("metadata changed: {loc}")));
             }
+            if let Some(slot) = node.store_slot() {
+                store_slots.insert(slot);
+                dirs.insert(root.join(slot));
+            }
             let dir = root.join(loc);
             if let Some(parent) = dir.parent() {
                 if parent.ends_with("node_modules")
@@ -154,7 +159,12 @@ impl Shrinkwrap {
                 )));
             }
         }
-        for loc in lock.packages.keys() {
+        for (loc, meta) in &lock.packages {
+            if store_slots.contains(loc.as_str())
+                && meta.as_object().is_some_and(|obj| obj.is_empty())
+            {
+                continue;
+            }
             if actual.inventory.get(loc).is_none() {
                 return Err(stale(format!("missing from node_modules: {loc}")));
             }

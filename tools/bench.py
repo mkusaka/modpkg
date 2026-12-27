@@ -39,10 +39,21 @@ def archive(name):
 class Server(ThreadingHTTPServer):
     request_queue_size = 128
     requests = 0
+    connections = 0
+
+    def get_request(self):
+        sock, address = super().get_request()
+        with self.guard:
+            self.connections += 1
+        return sock, address
+
     guard = threading.Lock()
 
 
 class Registry(BaseHTTPRequestHandler):
+    # Avoid delayed ACKs masking the cost of connection establishment.
+    disable_nagle_algorithm = True
+
     def log_message(self, *args):
         pass
 
@@ -78,6 +89,7 @@ def trial(command, base, warm, resources):
         args.append("--offline")
     lock = (base / "package-lock.json").read_bytes()
     before = server.requests
+    accepted = server.connections
     if resources:
         helper = Path(__file__).resolve().with_name("measure-command.py")
         sample = json.loads(subprocess.check_output([sys.executable, helper, *args],
@@ -101,7 +113,7 @@ def trial(command, base, warm, resources):
         if tree != reference:
             changes = [key for key in reference.keys() | tree.keys() if tree.get(key) != reference.get(key)]
             raise RuntimeError(f"{base.name} installation differs at {sorted(changes)[:5]}")
-    return elapsed, server.requests - before, sample
+    return elapsed, server.requests - before, server.connections - accepted, sample
 
 
 parser = argparse.ArgumentParser()
@@ -109,6 +121,7 @@ parser.add_argument("binary", type=Path)
 parser.add_argument("oracle", type=Path)
 parser.add_argument("--bun", type=Path, help="Also compare Bun importing the npm lock")
 parser.add_argument("--resources", action="store_true", help="Collect per-child RSS, CPU and block I/O on Linux or macOS")
+parser.add_argument("--keep-alive", action="store_true", help="Use persistent HTTP/1.1 registry connections")
 parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--extra-files", type=int, default=0, help="Additional files per package")
 parser.add_argument("--file-bytes", type=int, default=4096, help="Bytes per additional file")
@@ -119,6 +132,8 @@ parser.add_argument("--delay-every", type=int, default=1, help="Delay every Nth 
 parser.add_argument("--baseline", type=Path, help="Include an earlier mod binary")
 parser.add_argument("--delay-ms", type=int, default=0, help="Loopback response delay per archive")
 args = parser.parse_args()
+if args.keep_alive:
+    Registry.protocol_version = "HTTP/1.1"
 if args.resources and sys.platform not in ("linux", "darwin"):
     parser.error("--resources requires Linux or macOS")
 if args.extra_files < 0 or args.file_bytes < 1:
@@ -172,11 +187,14 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
             for warm in (False, True):
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
     for (label, warm), observations in samples.items():
-        times, requests, resources = zip(*observations)
+        times, requests, connections, resources = zip(*observations)
+        if args.keep_alive and label == "mod-serial" and any(n != int(not warm) for n in connections):
+            raise RuntimeError(f"serial connection pool did not reuse one socket: {connections}")
         if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               extra_files=args.extra_files, file_bytes=args.file_bytes,
+                              connections=connections, keep_alive=args.keep_alive,
                               unique=unique, requests=requests, delay_every=args.delay_every,
                               resources=resources if args.resources else None,
                               median_ms=statistics.median(times), samples_ms=times)))

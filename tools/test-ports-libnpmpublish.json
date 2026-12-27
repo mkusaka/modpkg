@@ -7,5 +7,15 @@
   ["libnpmpublish", "test/unpublish.js", 98, "404 considered a success", "tests/unpublish.rs::absent"],
   ["libnpmpublish", "test/unpublish.js", 110, "non-404 errors", "tests/unpublish.rs::server_error"],
   ["libnpmpublish", "test/unpublish.js", 139, "packument with missing specific version assumed unpublished", "tests/unpublish.rs::missing_version"],
-  ["libnpmpublish", "test/unpublish.js", 150, "unpublish specific version without dist-tag update", "tests/unpublish.rs::keep_latest"]
+  ["libnpmpublish", "test/unpublish.js", 150, "unpublish specific version without dist-tag update", "tests/unpublish.rs::keep_latest"],
+  ["libnpmpublish", "test/publish.js", 27, "basic publish - no npmVersion", "src/upstream.rs::basic_publish"],
+  ["libnpmpublish", "test/publish.js", 78, "publish strips patchedDependencies from the registry manifest", "src/upstream.rs::strip_patches"],
+  ["libnpmpublish", "test/publish.js", 132, "fails when publishing a package with packageExtensions", "src/upstream.rs::extensions"],
+  ["libnpmpublish", "test/publish.js", 149, "scoped publish", "src/upstream.rs::scoped"],
+  ["libnpmpublish", "test/publish.js", 200, "scoped publish - restricted access", "src/upstream.rs::restricted"],
+  ["libnpmpublish", "test/publish.js", 255, "refuse if package marked private", "src/upstream.rs::private"],
+  ["libnpmpublish", "test/publish.js", 272, "publish includes access", "src/upstream.rs::public_access"],
+  ["libnpmpublish", "test/publish.js", 329, "refuse if package is unscoped plus `restricted` access", "src/upstream.rs::unscoped"],
+  ["libnpmpublish", "test/publish.js", 345, "refuse if bad semver on manifest", "src/upstream.rs::bad_version"],
+  ["libnpmpublish", "test/publish.js", 1223, "stage publish returns stageId", "tests/publish.rs::stage_id"]
 ]

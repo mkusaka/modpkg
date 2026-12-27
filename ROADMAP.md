@@ -142,10 +142,19 @@ Every run compared the installation with npm, including hidden locks.
 Both implementations made two cold requests and zero warm requests per
 trial. Scheduling noise and the debug build preclude a release speed claim.
 
+### PERF-007 connection reuse
+
+With --keep-alive --compare-serial --count 24 --runs 3 --resources the
+loopback server counted 24 cold GETs per run and 0 warm GETs. The serial
+mod process used one TCP connection per cold run, parallel mod used 6, 8
+and 8, and npm used 15 in each run. Warm offline installs accepted no
+connections. The Linux CI alias benchmark checks serial reuse on HTTP/1.1.
+TLS and mixed-origin measurements are still open.
+
 ## Upstream inventory
 
-The registry transport, cache, unpublish, edit and Arborist batches bring
-the reviewed literal count to 1,617 of 4,727, leaving 3,110 unmapped.
+After the ls, publish metadata, config and linked store batches the reviewed
+literal count is 1,782 of 4,727, leaving 2,945 unmapped.
 Four dynamic sites have 32 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a

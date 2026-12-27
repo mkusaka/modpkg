@@ -1,0 +1,9 @@
+[
+  ["config", "test/definitions/definition.js", 10, "basic definition", "tests/definition.rs::basic_definition"],
+  ["config", "test/definitions/definition.js", 157, "missing fields", "tests/definition.rs::missing_fields"],
+  ["config", "test/definitions/definition.js", 179, "long description", "tests/definition.rs::long_description"],
+  ["config", "test/definitions/definitions.js", 108, "get list from os.networkInterfaces", "tests/definition.rs::network_interfaces"],
+  ["config", "test/definitions/definitions.js", 124, "handle os.networkInterfaces throwing", "tests/definition.rs::network_interfaces"],
+  ["config", "test/definitions/definitions.js", 1301, "global-ignore-file", "tests/definition.rs::ignore_file"],
+  ["config", "test/index.js", 668, "cafile loads as ca (and some saving tests)", "tests/cafile.rs::certificate_bundle"]
+]

@@ -2,6 +2,7 @@
 mod auth_repair;
 mod basic_auth;
 pub use basic_auth::BasicCredentials;
+pub mod definition;
 mod definitions;
 mod diagnostics;
 pub use diagnostics::{Diagnostics, Origin, Unknown, normalize_cli_flag};

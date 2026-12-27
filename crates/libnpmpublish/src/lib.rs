@@ -17,6 +17,8 @@ use url::Url;
 #[derive(Default)]
 pub struct Options {
     pub stage: bool,
+    pub npm_version: Option<String>,
+    pub node_version: Option<String>,
     pub default_tag: Option<String>,
     pub default_access: Option<String>,
     pub tag: Option<String>,
@@ -82,7 +84,7 @@ fn settings(root: &Path, manifest: &Value, opts: &Options) -> Result<(String, St
             .as_str()
             .ok_or("Missing package version")?,
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|_| "EBADSEMVER: invalid package version".to_owned())?;
     if !opts.force && !version.prerelease.is_empty() && explicit.is_none() {
         return Err(
             "You must specify a tag using --tag when publishing a prerelease version.".into(),
@@ -246,10 +248,19 @@ fn endpoint(
 fn build_metadata(
     base: &Url,
     archive: &Archive,
+    opts: &Options,
     tag: &str,
     access: &str,
 ) -> Result<Vec<u8>, String> {
     let mut manifest = archive.manifest.clone();
+    let fields = manifest.as_object_mut().ok_or("Invalid manifest")?;
+    fields.shift_remove("patchedDependencies");
+    if let Some(version) = &opts.npm_version {
+        fields.insert("_npmVersion".into(), version.clone().into());
+    }
+    if let Some(version) = &opts.node_version {
+        fields.insert("_nodeVersion".into(), version.clone().into());
+    }
     let name = manifest["name"]
         .as_str()
         .ok_or("Missing package name")?
@@ -264,7 +275,15 @@ fn build_metadata(
         .map_err(|_| "Invalid tarball location")?;
     manifest["version"] = version.clone().into();
     manifest["_id"] = format!("{name}@{version}").into();
-    manifest["dist"] = json!({"integrity":archive.contents["integrity"],"shasum":archive.contents["shasum"],"tarball":tarball.as_str()});
+    // npm writes a legacy mirror URI into the metadata. Always use the
+    // configured registry transport for the upload itself.
+    let uri = tarball.as_str().replacen("https://", "http://", 1);
+    if !manifest["dist"].is_object() {
+        manifest["dist"] = json!({});
+    }
+    manifest["dist"]["integrity"] = archive.contents["integrity"].clone();
+    manifest["dist"]["shasum"] = archive.contents["shasum"].clone();
+    manifest["dist"]["tarball"] = uri.into();
     let mut root = json!({"_id":name,"name":name,"dist-tags":{(tag):version},"versions":{(version):manifest},
         "access":(access!="default").then_some(access),
         "_attachments":{(filename):{"content_type":"application/octet-stream","data":STANDARD.encode(&archive.data),"length":archive.data.len()}}});
@@ -345,7 +364,7 @@ fn upload(
             && opts.default_tag.is_none()
             && archive.manifest["publishConfig"]["tag"].is_null(),
     )?;
-    let payload = build_metadata(base, archive, tag, access)?;
+    let payload = build_metadata(base, archive, opts, tag, access)?;
     if opts.stage {
         let bytes = post_json(target.as_str(), config, &payload).map_err(|e| e.to_string())?;
         let reply: Value =
@@ -406,3 +425,6 @@ fn publish_tarball(
         contents: archive.contents,
     })
 }
+
+#[cfg(test)]
+mod upstream;

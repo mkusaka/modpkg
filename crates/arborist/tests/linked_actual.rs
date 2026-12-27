@@ -1,0 +1,305 @@
+//! Ports from npm/cli workspaces/arborist/test/arborist/load-actual.js.
+use modpkg_arborist::{Arborist, EdgeType};
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+use tempfile::tempdir;
+
+fn package(root: &Path, path: &str, data: Value) {
+    let dir = root.join(path);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("package.json"), data.to_string()).unwrap();
+}
+
+fn hidden(root: &Path, packages: Value) {
+    let path = root.join("node_modules/.package-lock.json");
+    fs::write(
+        &path,
+        json!({"name":"root","requires":true,"lockfileVersion":3,"packages":packages}).to_string(),
+    )
+    .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(10))
+        .unwrap();
+}
+
+#[test]
+fn nested_edges_resolve_without_errors() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(
+        root,
+        "",
+        json!({"name":"a","version":"1.0.0","dependencies":{"b":"1.0.0"}}),
+    );
+    package(
+        root,
+        "node_modules/b",
+        json!({"name":"b","version":"1.0.0","dependencies":{"c":"1.0.0"}}),
+    );
+    package(
+        root,
+        "node_modules/c",
+        json!({"name":"c","version":"1.0.0"}),
+    );
+    let tree = Arborist::new(root).load_actual().unwrap();
+    assert_eq!(tree.inventory.iter().len(), 3);
+    for (_, node) in tree.inventory.iter() {
+        for edge in node.edges_out.values() {
+            assert_eq!(tree.edge_error(edge), None);
+        }
+    }
+}
+
+#[test]
+fn hidden_cache_and_force_actual() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(root, "", json!({"name":"root","dependencies":{"a":"1"}}));
+    package(
+        root,
+        "node_modules/a",
+        json!({"name":"a","version":"1.0.0"}),
+    );
+    hidden(
+        root,
+        json!({"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"}}),
+    );
+    let arb = Arborist::new(root);
+    let cached = arb.load_actual().unwrap();
+    let actual = arb.load_actual_force().unwrap();
+    let path = "node_modules/a";
+    assert_eq!(
+        cached.inventory.get(path).unwrap().package["resolved"],
+        "https://registry.npmjs.org/a/-/a-1.0.0.tgz"
+    );
+    assert!(actual
+        .inventory
+        .get(path)
+        .unwrap()
+        .package
+        .get("resolved")
+        .is_none());
+    assert_eq!(
+        cached.root().unwrap().edges_out,
+        actual.root().unwrap().edges_out
+    );
+}
+
+#[test]
+fn root_below_store_keeps_dev_dependencies() {
+    let tmp = tempdir().unwrap();
+    let path = "node_modules/.store/root@1.0.0/node_modules/root";
+    package(
+        tmp.path(),
+        path,
+        json!({"name":"root","version":"1.0.0","devDependencies":{"a-dev-dep":"^1.0.0"}}),
+    );
+    let tree = Arborist::new(tmp.path().join(path)).load_actual().unwrap();
+    let root = tree.root().unwrap();
+    assert!(!root.is_in_store());
+    assert_eq!(root.edges_out["a-dev-dep"].kind, EdgeType::Dev);
+}
+
+#[test]
+fn workspace_keeps_root_override_context() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    package(
+        root,
+        "",
+        json!({"name":"root","version":"1.0.0","dependencies":{"foo":"1.0.0"},"overrides":{"bar":"2.0.0"},"workspaces":["./foo"]}),
+    );
+    package(
+        root,
+        "foo",
+        json!({"name":"foo","version":"1.0.0","dependencies":{"bar":"1.0.0"}}),
+    );
+    let arb = Arborist::new(root);
+    let tree = arb.load_actual().unwrap();
+    let foo = &tree.root().unwrap().edges_out["foo"];
+    assert!(foo.workspace());
+    assert_eq!(foo.spec, "file:foo");
+    assert_eq!(tree.root().unwrap().package["overrides"]["bar"], "2.0.0");
+    // Undeclared workspaces synthesized by the linked strategy must
+    // propagate root overrides just like real workspace links.
+    package(
+        root,
+        "",
+        json!({"name":"root","overrides":{"bar":"2.0.0"},"workspaces":["./foo"]}),
+    );
+    let mut tree = arb.load_actual().unwrap();
+    tree.synthesize_workspace_links().unwrap();
+    let bar = &tree.inventory.get("foo").unwrap().edges_out["bar"];
+    assert_eq!(bar.spec, "2.0.0");
+    assert_eq!(bar.raw_spec, "1.0.0");
+}
+
+#[cfg(unix)]
+mod store {
+    use super::*;
+    use modpkg_arborist::{Shrinkwrap, Tree};
+    use std::os::unix::fs::symlink;
+
+    fn location(name: &str) -> String {
+        let version = if name == "leaf" { "2.0.0" } else { "1.0.0" };
+        format!("node_modules/.store/{name}@{version}/node_modules/{name}")
+    }
+    fn link(root: &Path, path: &str, name: &str) {
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        symlink(root.join(location(name)), dest).unwrap();
+    }
+    fn store(root: &Path, name: &str, deps: Value) {
+        let version = if name == "leaf" { "2.0.0" } else { "1.0.0" };
+        let target = location(name);
+        package(
+            root,
+            &target,
+            json!({"name":name,"version":version,"dependencies":deps}),
+        );
+        let parent = target.rsplit_once('/').unwrap().0;
+        for key in deps.as_object().unwrap().keys() {
+            link(root, &format!("{parent}/{key}"), key);
+        }
+    }
+
+    fn assert_overridden(tree: &Tree) {
+        let b = tree.inventory.get(&location("b")).unwrap();
+        let edge = &b.edges_out["leaf"];
+        assert_eq!(tree.edge_error(edge), None);
+        assert!(edge.override_key.is_some());
+        assert_eq!(edge.spec, "2.0.0");
+        assert_eq!(edge.raw_spec, "^1.0.0");
+        let leaf = tree.inventory.get(edge.to.as_ref().unwrap()).unwrap();
+        assert_eq!(leaf.target.as_ref(), Some(&location("leaf")));
+        assert_eq!(
+            tree.inventory
+                .get(leaf.target.as_ref().unwrap())
+                .unwrap()
+                .version
+                .as_deref(),
+            Some("2.0.0")
+        );
+    }
+
+    #[test]
+    fn transitive_override_across_store_links() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        package(
+            root,
+            "",
+            json!({"name":"root","version":"1.0.0","dependencies":{"a":"1.0.0"},"overrides":{"leaf":"2.0.0"}}),
+        );
+        link(root, "node_modules/a", "a");
+        store(root, "a", json!({"b":"1.0.0","c":"1.0.0"}));
+        store(root, "b", json!({"leaf":"^1.0.0","shared":"1.0.0"}));
+        store(root, "c", json!({"d":"1.0.0","shared":"1.0.0"}));
+        store(root, "d", json!({"shared":"1.0.0"}));
+        store(root, "leaf", json!({}));
+        store(root, "shared", json!({}));
+        let tree = Arborist::new(root).load_actual().unwrap();
+        assert_overridden(&tree);
+        for (_, node) in tree.inventory.iter() {
+            for edge in node.edges_out.values() {
+                assert!(tree.edge_valid(edge), "{edge:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn transitive_override_across_file_link_and_hidden_cache() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let manifest = json!({"name":"root","version":"1.0.0","dependencies":{"a":"file:./pkgs/a"},"overrides":{"leaf":"2.0.0"}});
+        package(root, "", manifest.clone());
+        package(
+            root,
+            "pkgs/a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"b":"1.0.0"}}),
+        );
+        store(root, "b", json!({"leaf":"^1.0.0"}));
+        store(root, "leaf", json!({}));
+        symlink("../pkgs/a", root.join("node_modules/a")).unwrap();
+        link(root, "pkgs/a/node_modules/b", "b");
+        let mut packages = json!({"":manifest,"node_modules/a":{"resolved":"pkgs/a","link":true},
+ "pkgs/a":{"version":"1.0.0","dependencies":{"b":"1.0.0"}},
+ "pkgs/a/node_modules/b":{"resolved":location("b"),"link":true},
+ "node_modules/.store/b@1.0.0":{},
+ (location("b")):{"version":"1.0.0","dependencies":{"leaf":"^1.0.0"}},
+ "node_modules/.store/b@1.0.0/node_modules/leaf":{"resolved":location("leaf"),"link":true},
+ "node_modules/.store/leaf@2.0.0":{},
+ (location("leaf")):{"version":"2.0.0","integrity":"sha512-YWJj"}});
+        hidden(root, packages.clone());
+        let tree = Arborist::new(root).load_actual().unwrap();
+        assert_overridden(&tree);
+        assert_eq!(
+            tree.inventory.get(&location("leaf")).unwrap().package["integrity"],
+            "sha512-YWJj"
+        );
+        packages["node_modules/.store/missing@1.0.0"] = json!({});
+        hidden(root, packages);
+        assert_eq!(
+            Shrinkwrap::load_hidden(root, &tree).unwrap_err().code,
+            "ESTALE"
+        );
+    }
+
+    #[test]
+    fn store_ignores_dev_and_loads_optional_sibling() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        package(
+            root,
+            "",
+            json!({"name":"root","version":"1.0.0","dependencies":{"dep":"1.0.0"}}),
+        );
+        link(root, "node_modules/dep", "dep");
+        package(
+            root,
+            &location("dep"),
+            json!({"name":"dep","version":"1.0.0","devDependencies":{"a-dev-dep":"^1.0.0"},"optionalDependencies":{"opt":"^1.0.0"}}),
+        );
+        package(
+            root,
+            "node_modules/.store/dep@1.0.0/node_modules/opt",
+            json!({"name":"opt","version":"1.0.0"}),
+        );
+        let tree = Arborist::new(root).load_actual().unwrap();
+        let dep = tree.inventory.get(&location("dep")).unwrap();
+        assert!(dep.is_in_store());
+        assert!(!dep.edges_out.contains_key("a-dev-dep"));
+        let opt = &dep.edges_out["opt"];
+        assert_eq!(tree.edge_error(opt), None);
+        assert_eq!(
+            tree.inventory.get(opt.to.as_ref().unwrap()).unwrap().name,
+            "opt"
+        );
+    }
+
+    #[test]
+    fn reject_external_sibling() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let external = tempdir().unwrap();
+        package(root, "", json!({"name":"root","dependencies":{"dep":"1"}}));
+        link(root, "node_modules/dep", "dep");
+        package(
+            root,
+            &location("dep"),
+            json!({"name":"dep","version":"1.0.0","dependencies":{"escape":"1"}}),
+        );
+        symlink(
+            external.path(),
+            root.join("node_modules/.store/dep@1.0.0/node_modules/escape"),
+        )
+        .unwrap();
+        assert_eq!(
+            Arborist::new(root).load_actual().unwrap_err().code,
+            "EINVALIDLOCATION"
+        );
+    }
+}
