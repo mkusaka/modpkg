@@ -210,7 +210,7 @@ fn diff_table(dry: bool, long: bool) {
     use output::diff::{Details, Package};
     use std::path::Path;
 
-    let foo = Package {
+    let added = Package {
         name: "foo",
         version: Some("1.0.0"),
         path: Path::new("test/foo"),
@@ -231,7 +231,7 @@ fn diff_table(dry: bool, long: bool) {
     };
     let diff = |json| {
         let mut details = Details::new(dry, long, json);
-        details.add(foo, false);
+        details.add(added, false);
         details.remove(bar);
         details.change(from, to);
         details

@@ -42,6 +42,9 @@ fn completion() {
         let line = format!("mod {command} ");
         let o = cmd(d.path())
             .env("COMP_LINE", &line)
+            .env_remove("npm_config_prefix")
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env_remove("PREFIX")
             .env("COMP_CWORD", "2")
             .env("COMP_POINT", line.len().to_string())
             .args(["completion", "--", "mod", command, ""])

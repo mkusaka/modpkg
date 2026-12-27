@@ -81,7 +81,11 @@ fn case(site: &str) {
         command.arg("--prefix").arg(&global);
     }
     if args[0] == "completion" {
-        command.env("COMP_CWORD", "2");
+        command
+            .env_remove("npm_config_prefix")
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env_remove("PREFIX")
+            .env("COMP_CWORD", "2");
     }
     let result = command.output().unwrap();
     let normalize = |s: &str| {

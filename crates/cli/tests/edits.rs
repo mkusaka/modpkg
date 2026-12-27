@@ -166,6 +166,9 @@ fn complete(root: &Path, cmd: &str) -> Vec<String> {
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)
         .args(["completion", "--", "mod", cmd, ""])
+        .env_remove("npm_config_prefix")
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env_remove("PREFIX")
         .env("COMP_CWORD", "2")
         .output()
         .unwrap();

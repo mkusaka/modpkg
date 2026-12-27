@@ -36,7 +36,9 @@ fn lookup_without_cached_packages() {
     assert_eq!(editor.data()["packages"]["abbrev-link-target"], json!({}));
     assert_eq!(editor.get("package/not/found").unwrap(), json!({}));
     assert_eq!(
-        editor.get("node_modules/old/node_modules/notfound").unwrap(),
+        editor
+            .get("node_modules/old/node_modules/notfound")
+            .unwrap(),
         json!({})
     );
     assert!(editor.data()["packages"].get("package/not/found").is_none());

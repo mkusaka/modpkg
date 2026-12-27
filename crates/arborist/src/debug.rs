@@ -28,10 +28,7 @@ impl Debug {
                         .any(|s| s == "arborist")
                 })
                 || (env("npm_package_name").as_deref() == Some("@npmcli/arborist")
-                    && matches!(
-                        env("npm_lifecycle_event").as_deref(),
-                        Some("test" | "snap")
-                    )));
+                    && matches!(env("npm_lifecycle_event").as_deref(), Some("test" | "snap"))));
         Self { enabled, tty }
     }
 

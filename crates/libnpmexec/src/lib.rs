@@ -267,6 +267,7 @@ pub fn exec_installed(
                         .script_shell
                         .as_deref()
                         .and_then(Path::file_stem)
+                        .and_then(|name| name.to_str())
                         .is_some_and(|shell| shell.eq_ignore_ascii_case("cmd"))
                         && let Some((_, file)) = bins(&pkg).into_iter().find(|(key, _)| key == &bin)
                         && matches!(
