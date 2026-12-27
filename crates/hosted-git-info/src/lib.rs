@@ -63,3 +63,21 @@ impl std::fmt::Display for GitHost {
         f.write_str(&self.render(self.representation, false, false))
     }
 }
+
+/// Translate npm's GitHub SSH lockfile spelling into a public HTTPS remote.
+/// Accept no SSH transport options, alternate authorities or URL escapes.
+/// The caller validates the commit and matches the declared package origin.
+pub fn github_lock_remote(repo: &str) -> Option<String> {
+    let path = repo
+        .strip_prefix("git+ssh://git@github.com/")?
+        .strip_suffix(".git")?;
+    let (owner, project) = path.split_once('/')?;
+    if ![owner, project].iter().all(|s| {
+        !matches!(*s, "" | "." | "..")
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'))
+    }) {
+        return None;
+    }
+    Some(format!("https://github.com/{path}.git"))
+}

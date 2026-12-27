@@ -85,3 +85,61 @@ fn root_link_requires_exact_in_project_workspace_spec() {
         assert!(!arb.path.join("node_modules").exists());
     }
 }
+
+// npm/cli test/arborist/reify.js: workspaces, root as-a-workspace.
+#[cfg(unix)]
+#[test]
+fn root_as_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = Arborist::new(root);
+    let pkg = json!({"name":"workspaces-root-linked","version":"1.0.0","workspaces":[".","a","b"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for (name, manifest) in [
+        (
+            "a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"abbrev":"^1.0.0"}}),
+        ),
+        ("b", json!({"name":"b","version":"1.0.0"})),
+    ] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("package.json"), manifest.to_string()).unwrap();
+    }
+    let abbrev = json!({"version":"1.1.1","license":"ISC","resolved":"https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz","integrity":"sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="});
+    let tree = arb
+        .build_ideal_tree_at(pkg.clone(), None, &[], |edge| {
+            assert_eq!(edge.name, "abbrev");
+            Ok(abbrev.clone())
+        })
+        .unwrap();
+    let lock = tree.lockfile_v3().unwrap();
+    assert_eq!(
+        lock,
+        json!({"name":"workspaces-root-linked","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{
+            "":pkg,
+            "a":{"version":"1.0.0","dependencies":{"abbrev":"^1.0.0"}},
+            "b":{"version":"1.0.0"},
+            "node_modules/a":{"resolved":"a","link":true},
+            "node_modules/b":{"resolved":"b","link":true},
+            "node_modules/workspaces-root-linked":{"resolved":"","link":true},
+            "node_modules/abbrev":abbrev
+        }})
+    );
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    arb.reify(|node, dest| {
+        assert_eq!(node.name, "abbrev");
+        fs::write(
+            dest.join("package.json"),
+            r#"{"name":"abbrev","version":"1.1.1"}"#,
+        )
+        .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        root.join("node_modules/workspaces-root-linked")
+            .canonicalize()
+            .unwrap(),
+        root.canonicalize().unwrap()
+    );
+}

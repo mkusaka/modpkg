@@ -144,11 +144,19 @@ impl Arborist {
             root.load_workspaces(workspaces, &self.path)?;
         }
         let mut applied = std::collections::HashSet::new();
+        let mut root_link = false;
         for edge in root.edges_out.values() {
             if edge.kind != EdgeType::Workspace
                 && !edge.spec.starts_with("file:")
                 && !edge.spec.starts_with("./")
             {
+                continue;
+            }
+            if edge.kind == EdgeType::Workspace
+                && edge.spec == "file:"
+                && edge.name == root.package_name()
+            {
+                root_link = true;
                 continue;
             }
             if is_tarball(&edge.spec) && edge.kind != EdgeType::Workspace {
@@ -176,20 +184,27 @@ impl Arborist {
                     .get(root.package_name())
                     .is_some_and(|request| workspace_root_spec(&target, &request.raw_spec))
             {
-                let location = format!("node_modules/{}", root.package_name());
-                if root.edges_out.contains_key(root.package_name()) {
-                    return Err(Error::new(
-                        "ERESOLVE",
-                        format!("Conflicting root link: {location}"),
-                    ));
-                }
-                super::reify::validate_parents(&location, |key| key == location)?;
-                let mut link = Node::new(&location, root.package.clone())?;
-                link.target = Some(String::new());
-                link.edges_out.clear();
-                locals.add(link);
+                root_link = true;
             }
             locals.add(member);
+            locals.add(link);
+        }
+        if root_link {
+            let location = format!("node_modules/{}", root.package_name());
+            if root
+                .edges_out
+                .get(root.package_name())
+                .is_some_and(|edge| edge.kind != EdgeType::Workspace || edge.spec != "file:")
+            {
+                return Err(Error::new(
+                    "ERESOLVE",
+                    format!("Conflicting root link: {location}"),
+                ));
+            }
+            super::reify::validate_parents(&location, |key| key == location)?;
+            let mut link = Node::new(&location, root.package.clone())?;
+            link.target = Some(String::new());
+            link.edges_out.clear();
             locals.add(link);
         }
         if applied.len() != overlays.len() {

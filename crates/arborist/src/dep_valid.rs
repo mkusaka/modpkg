@@ -115,6 +115,11 @@ impl Tree {
             return false;
         }
         if target.target.as_deref() == Some("") {
+            if edge.kind == crate::EdgeType::Workspace {
+                return edge.from.is_empty()
+                    && edge.spec == "file:"
+                    && source.package_name() == edge.name;
+            }
             return source.is_top()
                 && edge.spec == edge.raw_spec
                 && crate::arborist::local::workspace_root_spec(&source.location, &edge.spec)

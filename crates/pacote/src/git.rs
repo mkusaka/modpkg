@@ -32,13 +32,15 @@ fn origin(spec: &PackageSpec) -> Result<String, String> {
     }
     Ok(url.to_string())
 }
-fn pinned(resolved: &str) -> io::Result<(&str, &str)> {
+fn pinned(resolved: &str) -> io::Result<(String, &str)> {
     let (repo, sha) = resolved
-        .strip_prefix("git+")
-        .and_then(|s| s.split_once('#'))
+        .split_once('#')
         .filter(|(_, sha)| valid_sha(sha))
         .ok_or_else(|| Error::other("EGITCHECKOUT: expected a pinned git dependency"))?;
-    if validate_remote(repo)?.as_str() != repo {
+    let repo = modpkg_hosted_git_info::github_lock_remote(repo)
+        .or_else(|| repo.strip_prefix("git+").map(str::to_owned))
+        .ok_or_else(|| Error::other("EINVALIDGIT: expected a git URL"))?;
+    if validate_remote(&repo)?.as_str() != repo {
         return Err(Error::other("EINVALIDGIT: non-canonical git URL"));
     }
     Ok((repo, sha))
@@ -88,7 +90,7 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
 
 fn fetch(c: &Config, resolved: &str) -> io::Result<(Vec<u8>, Value)> {
     let (repo, sha) = pinned(resolved)?;
-    let data = archive(repo, sha, c.offline())?;
+    let data = archive(&repo, sha, c.offline())?;
     let mut writer = GzEncoder::new(Vec::new(), Compression::default());
     writer.write_all(&data)?;
     let bytes = writer.finish()?;

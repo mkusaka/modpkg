@@ -108,10 +108,32 @@ impl Node {
 impl Node {
     pub(crate) fn load_workspaces(
         &mut self,
-        workspaces: modpkg_map_workspaces::Workspaces,
+        mut workspaces: modpkg_map_workspaces::Workspaces,
         base: &std::path::Path,
     ) -> Result<(), Error> {
+        // A literal "." selects the root manifest. map_virtual uses the
+        // lockfile's empty location whereas the filesystem uses ".".
+        let patterns = &self.package["workspaces"];
+        let include_root = patterns
+            .as_array()
+            .or_else(|| patterns["packages"].as_array())
+            .is_some_and(|list| {
+                list.iter()
+                    .rev()
+                    .find(|item| *item == "." || *item == "!.")
+                    .is_some_and(|item| item == ".")
+            });
+        if include_root && !self.package_name().is_empty() {
+            let name = self.package_name();
+            if workspaces.get(name).is_some_and(|path| path != base) {
+                return Err(Error::new("EDUPLICATEWORKSPACE", name));
+            }
+            workspaces.insert(name.to_owned(), base.to_owned());
+        }
         for (name, path) in workspaces {
+            if path == base && (!include_root || name != self.package_name()) {
+                continue;
+            }
             let relative = path
                 .strip_prefix(base)
                 .map_err(|_| Error::new("EINVALIDLOCATION", path.display().to_string()))?;

@@ -12,6 +12,8 @@ pub(super) fn workspace_paths(root: &Node) -> BTreeSet<String> {
         .values()
         .filter(|edge| edge.kind == EdgeType::Workspace)
         .filter_map(|edge| edge.raw_spec.strip_prefix("file:").map(str::to_string))
+        // Root node_modules participates in the transaction separately.
+        .filter(|location| !location.is_empty())
         .collect()
 }
 

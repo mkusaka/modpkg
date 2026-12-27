@@ -139,3 +139,29 @@ fn reject_links() {
     let result = tarball(&Config::default(), &format!("{url}#{sha}")).unwrap_err();
     assert!(result.to_string().contains("ENOTSUP"), "{result}");
 }
+
+#[test]
+fn github_ssh_lock_requires_exact_origin_and_commit() {
+    let sha = "d04e707a1292928d50163ff7545e45c3e84c5ec3";
+    let request = spec(&format!("github:uNetworking/uWebSockets.js#{sha}"));
+    let lock = format!("git+ssh://git@github.com/uNetworking/uWebSockets.js.git#{sha}");
+    assert!(matches_origin(&request, &lock));
+    assert_eq!(
+        modpkg_hosted_git_info::github_lock_remote(lock.split_once('#').unwrap().0).unwrap(),
+        "https://github.com/uNetworking/uWebSockets.js.git"
+    );
+    for invalid in [
+        lock.replace(sha, "HEAD"),
+        lock.replace(sha, &"a".repeat(40)),
+        lock.replace("github.com", "github.com.invalid"),
+        lock.replace("github.com", "github.com:22"),
+        lock.replace("git@", "user@"),
+        lock.replace("git@", "git:secret@"),
+        lock.replace("uNetworking", "unrelated"),
+        lock.replace("uNetworking", "other/../uNetworking"),
+        lock.replace("uNetworking", "%75Networking"),
+        lock.replace(".git#", ".git?ref=x#"),
+    ] {
+        assert!(!matches_origin(&request, &invalid), "{invalid}");
+    }
+}

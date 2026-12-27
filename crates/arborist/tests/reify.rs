@@ -674,6 +674,31 @@ fn git_lock_requires_declared_origin_and_immutable_commit() {
         ("*", "git+file:///fixture", false),
         ("*", "git+https://example.invalid/some/repo.git", false),
         (
+            "github:uNetworking/uWebSockets.js",
+            "git+ssh://git@github.com/uNetworking/uWebSockets.js.git",
+            true,
+        ),
+        (
+            "github:some/repo",
+            "git+ssh://git@github.com/some/other.git",
+            false,
+        ),
+        (
+            "github:some/repo",
+            "git+ssh://other@github.com/some/repo.git",
+            false,
+        ),
+        (
+            "github:some/repo",
+            "git+ssh://git@github.com:22/some/repo.git",
+            false,
+        ),
+        (
+            "github:some/repo",
+            "git+ssh://git@github.com.invalid/some/repo.git",
+            false,
+        ),
+        (
             "github:some/repo",
             "git+https://github.com/some/repo.git",
             true,
@@ -1055,7 +1080,7 @@ fn patched_registry_install_frozen_replay_and_failure_atomicity() {
     let root = json!({"dependencies":{"a":"^1"},"patchedDependencies":{"a@1.0.0":"patch.diff"}});
     fs::write(p.0.path.join("package.json"), root.to_string()).unwrap();
     let patch = p.0.path.join("patch.diff");
-    let changes="--- a/index.js\n+++ b/index.js\n@@ -1,2 +1,2 @@\n first\n-before\n+after\n--- /dev/null\n+++ b/new/added.js\n@@ -0,0 +1 @@\n+created\n--- a/gone.js\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n";
+    let changes = "--- a/index.js\n+++ b/index.js\n@@ -1,2 +1,2 @@\n first\n-before\n+after\n--- /dev/null\n+++ b/new/added.js\n@@ -0,0 +1 @@\n+created\n--- a/gone.js\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n";
     fs::write(&patch, changes).unwrap();
     let build = || {
         p.0.build_ideal_tree_at(root.clone(), None, &[], |_| {

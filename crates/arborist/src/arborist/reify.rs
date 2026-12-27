@@ -223,7 +223,7 @@ impl Arborist {
             .into_iter()
             .filter_map(|path| lock.packages.shift_remove(&path).map(|meta| (path, meta)))
             .collect();
-        self.validate_lock(&lock, options, &Default::default())?;
+        self.validate_lock(&lock, options, &Default::default(), true)?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
         if let Some(original) = &mut tree.original {
             std::sync::Arc::make_mut(original).packages.extend(orphans);
@@ -251,6 +251,7 @@ impl Arborist {
         lock: &Shrinkwrap,
         options: ReifyOptions,
         overlays: &super::Overlays,
+        frozen: bool,
     ) -> Result<(), Error> {
         let mut paths = std::collections::HashSet::new();
         let mut root = Node::new(
@@ -299,6 +300,11 @@ impl Arborist {
                     "peerDependenciesMeta",
                     "optionalDependencies",
                 ] {
+                    // ci links the workspace on disk but reports the locked
+                    // version. An incremental install still checks for drift.
+                    if frozen && field == "version" && workspaces.contains(location) {
+                        continue;
+                    }
                     if !same_field(meta, &node.package, field) {
                         return Err(Error::new("EUSAGE", format!("Stale {field} in {location}")));
                     }
@@ -350,7 +356,10 @@ impl Arborist {
             }
             if let Some(url) = meta["resolved"].as_str().filter(|s| s.starts_with("git+")) {
                 let local = url.starts_with("git+file:///");
-                if !(local || url.starts_with("git+https://"))
+                let github = url.split_once('#').is_some_and(|(repo, _)| {
+                    modpkg_hosted_git_info::github_lock_remote(repo).is_some()
+                });
+                if !(local || github || url.starts_with("git+https://"))
                     || !url.split_once('#').is_some_and(|(_, sha)| {
                         matches!(sha.len(), 40 | 64) && sha.bytes().all(|c| c.is_ascii_hexdigit())
                     })
@@ -596,7 +605,7 @@ impl Arborist {
                 })
                 .collect(),
         };
-        self.validate_lock(&lock, options, &tree.overlays)?;
+        self.validate_lock(&lock, options, &tree.overlays, false)?;
         self.verify_patches(tree)?;
         Self::validate_graph(tree, false)
     }
@@ -785,7 +794,24 @@ impl Arborist {
         }
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
-        let hidden = tree.hidden_lockfile_for(&flags, &inert)?;
+        let mut hidden = tree.hidden_lockfile_for(&flags, &inert)?;
+        // npm ci reports the virtual version, then records the linked
+        // workspace's actual version in the on-disk installation cache.
+        for task in staged.iter().filter(|task| task.link) {
+            let Some(target) = tree.inventory.nodes[&task.location].target.as_deref() else {
+                continue;
+            };
+            if !workspaces.contains(target) {
+                continue;
+            }
+            if let Some(meta) = hidden["packages"][target].as_object_mut() {
+                if let Some(version) = task.manifest["version"].as_str() {
+                    meta.insert("version".into(), version.into());
+                } else {
+                    meta.shift_remove("version");
+                }
+            }
+        }
         for location in &inert {
             if !location.starts_with("node_modules/")
                 && workspace::split(location, &workspaces).is_none()

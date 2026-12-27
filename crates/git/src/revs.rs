@@ -55,6 +55,19 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Command {
             command.env(key, value);
         }
     }
+    if url.scheme() == "https" {
+        for key in [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "GIT_SSL_CAINFO",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+    }
     command
         .env("HOME", path)
         .env("GIT_CONFIG_GLOBAL", path.join("empty-config"))
