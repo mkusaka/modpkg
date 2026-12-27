@@ -1,6 +1,7 @@
 //! Frozen tarball fetch and extraction subset of pacote/lib/fetcher.js.
 pub mod file;
 pub mod git;
+mod inflight;
 pub mod registry;
 pub mod remote;
 // &[u8] already implements BufRead. Decode verified tarballs directly
@@ -35,6 +36,14 @@ fn cached_tarball(
             return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
         }
         Err(e) if !offline && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
+        Err(e) => return Err(e),
+    }
+    let download = inflight::Download::new(cache, sri);
+    let _guard = download.lock.lock().unwrap_or_else(|e| e.into_inner());
+    // The owner may have completed between the initial miss and lookup.
+    match modpkg_cacache::read(cache, &key) {
+        Ok(data) => return Ok(data),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
         Err(e) => return Err(e),
     }
     let data = fetch()?;

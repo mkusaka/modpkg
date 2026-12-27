@@ -5,6 +5,7 @@ on:
     paths:
       - 'crates/**'
       - 'tools/test-ports*'
+      - 'tools/dynamic-ports.json'
       - 'tools/porting.py'
       - '.github/workflows/ports.yml'
   workflow_dispatch:

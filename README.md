@@ -125,8 +125,13 @@ starting with fixture zero. Use `--baseline path/to/mod` for a previous build.
 Warm trials always use offline mode. To include Bun, append
 `--bun /path/to/bun`. Bun runs `install --no-save` and imports the npm lock
 in memory each time. The harness rejects a new Bun lock or changes to the
-npm lock and checks every extracted fixture after timing. The benchmark
-builds. Run the Rust workflow manually for a stable Cargo release benchmark
+npm lock and checks every extracted fixture after timing. Use `--count 16 --unique 2 --delay-ms 25` to install 16 names from two
+archives. The benchmark compares the npm and mod installation trees and
+counts loopback downloads outside the timing measurements. It rejects
+redundant cold downloads by mod and any warm downloads by mod. On Linux
+and macOS, `--resources` records peak resident memory, CPU time and block
+I/O for each child process. The measurement helper starts outside the timed
+interval. Run the Rust workflow manually for a stable Cargo release benchmark
 after the OS matrix passes.
 
 To exercise real registry interoperability, run the following in an environment
@@ -140,6 +145,14 @@ byte for byte.
 ```sh
 node tools/interop.cjs target/debug/mod "$oracle"
 ```
+
+## Real project builds
+
+The [project workflow](.github/workflows/projects.yml) installs pinned
+checkouts of actions/checkout and lowdb on ephemeral Linux runners.
+It runs the checkout build and both test suites with mod. Only these
+explicitly selected projects run their scripts in this workflow. The full
+corpus below disables scripts.
 
 ## Full installation comparison
 

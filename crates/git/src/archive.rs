@@ -7,16 +7,48 @@ use std::io::{Error, ErrorKind, Read, Result};
 use std::process::Stdio;
 
 pub fn archive(remote: &str, sha: &str, offline: bool) -> Result<Vec<u8>> {
+    let url = remote_url(remote, offline)?;
+    let dir = tempfile::tempdir()?;
+    fetch(dir.path(), &url, sha, true)?;
+    // A tree object avoids the commit-specific global PAX header.
+    let mut child = git(dir.path(), &url)
+        .args([
+            "archive",
+            "--format=tar",
+            "--prefix=package/",
+            &format!("{sha}^{{tree}}"),
+        ])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    const LIMIT: u64 = 1024 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .unwrap()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes);
+    if bytes.len() as u64 > LIMIT || read.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        read?;
+        return Err(Error::other("EGITCHECKOUT: archive too large"));
+    }
+    if !child.wait()?.success() {
+        return Err(Error::other("EGITCHECKOUT: archive failed"));
+    }
+    Ok(bytes)
+}
+
+fn fetch(dir: &std::path::Path, url: &url::Url, sha: &str, bare: bool) -> Result<()> {
     if !valid_sha(sha) {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             "EGITCHECKOUT: full commit SHA required",
         ));
     }
-    let url = remote_url(remote, offline)?;
-    let dir = tempfile::tempdir()?;
     let run = |args: &[&str]| -> Result<Vec<u8>> {
-        let out = git(dir.path(), &url).args(args).output()?;
+        let out = git(dir, url).args(args).output()?;
         if !out.status.success() {
             return Err(Error::other(format!(
                 "EGITCHECKOUT: git {} failed",
@@ -30,7 +62,11 @@ pub fn archive(remote: &str, sha: &str, offline: bool) -> Result<Vec<u8>> {
     } else {
         "--object-format=sha1"
     };
-    run(&["init", "--quiet", "--bare", "--template=", format])?;
+    let mut init = vec!["init", "--quiet", "--template=", format];
+    if bare {
+        init.push("--bare");
+    }
+    run(&init)?;
     run(&[
         "fetch",
         "--quiet",
@@ -64,32 +100,34 @@ pub fn archive(remote: &str, sha: &str, offline: bool) -> Result<Vec<u8>> {
             ));
         }
     }
-    // A tree object avoids the commit-specific global PAX header.
-    let mut child = git(dir.path(), &url)
+    Ok(())
+}
+
+/// Check out a verified commit into an exclusively owned temporary repository.
+/// The parent must already exist. No local templates, hooks, submodules,
+/// replacement objects, or remote-selected branch names are consulted.
+pub fn checkout(
+    remote: &str,
+    sha: &str,
+    parent: &std::path::Path,
+    offline: bool,
+) -> Result<tempfile::TempDir> {
+    let url = remote_url(remote, offline)?;
+    let dir = tempfile::tempdir_in(std::path::absolute(parent)?)?;
+    fetch(dir.path(), &url, sha, false)?;
+    let status = git(dir.path(), &url)
         .args([
-            "archive",
-            "--format=tar",
-            "--prefix=package/",
-            &format!("{sha}^{{tree}}"),
+            "checkout",
+            "--quiet",
+            "--detach",
+            "--no-recurse-submodules",
+            sha,
+            "--",
         ])
-        .stdout(Stdio::piped())
-        .spawn()?;
-    const LIMIT: u64 = 1024 * 1024 * 1024;
-    let mut bytes = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .unwrap()
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes);
-    if bytes.len() as u64 > LIMIT || read.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        read?;
-        return Err(Error::other("EGITCHECKOUT: archive too large"));
+        .stdout(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(Error::other("EGITCHECKOUT: checkout failed"));
     }
-    if !child.wait()?.success() {
-        return Err(Error::other("EGITCHECKOUT: archive failed"));
-    }
-    Ok(bytes)
+    Ok(dir)
 }

@@ -16,7 +16,7 @@ pub use inventory::Inventory;
 pub use node::Node;
 pub use shrinkwrap::Shrinkwrap;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     pub code: &'static str,
     pub message: String,

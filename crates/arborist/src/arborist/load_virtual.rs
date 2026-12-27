@@ -92,6 +92,20 @@ impl Arborist {
 }
 
 impl Tree {
+    /// Recompute outgoing and incoming edges after a batch of direct inventory
+    /// edits. Resolve the graph before propagating root override rules.
+    pub fn reload_edges(&mut self) -> Result<(), Error> {
+        for node in self.inventory.nodes.values_mut() {
+            for edge in node.edges_out.values_mut() {
+                if edge.override_key.is_some() {
+                    edge.reset_override(&node.package);
+                }
+            }
+        }
+        self.resolve_edges();
+        self.apply_overrides()
+    }
+
     pub(crate) fn resolve_edges(&mut self) {
         for node in self.inventory.nodes.values_mut() {
             if self.legacy_peer_deps {

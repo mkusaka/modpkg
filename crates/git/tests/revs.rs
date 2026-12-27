@@ -50,8 +50,13 @@ fn head_and_explicit_latest() {
     assert_eq!(initial.dist_tags["HEAD"], "69.42.0");
     assert_eq!(initial.dist_tags["latest"], "69.42.0");
     git(&["branch", "latest", "version-1.2.3"]);
-    let r = revs(url.as_str(), true).unwrap();
-    assert_eq!(r, revs(url.as_str(), true).unwrap());
+    let mut cache = modpkg_git::RevCache::default();
+    let r = cache.get(url.as_str(), true, true).unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        &r,
+        &cache.get(url.as_str(), true, false).unwrap()
+    ));
+    assert_eq!(*r, revs(url.as_str(), true).unwrap());
     assert_eq!(r.dist_tags["HEAD"], "69.42.0");
     assert_eq!(r.dist_tags["latest"], "1.2.3");
     assert_eq!(r.versions["1.2.3"], r.refs["version-1.2.3"]);
@@ -81,4 +86,31 @@ fn head_and_explicit_latest() {
             assert_eq!(&r.refs[name].sha, sha);
         }
     }
+}
+
+#[test]
+fn cache_skips_second_remote_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("fixture");
+    fs::create_dir(&root).unwrap();
+    let url = Url::from_directory_path(&root).unwrap();
+    let status = Command::new("git")
+        .current_dir(&root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", root.join("no-config"))
+        .args(["init", "--bare", "--template=", "-b", "main"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut cache = modpkg_git::RevCache::default();
+    let first = cache.get(url.as_str(), true, false).unwrap();
+    fs::rename(&root, dir.path().join("hidden")).unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        &first,
+        &cache.get(url.as_str(), true, false).unwrap()
+    ));
+    assert!(cache.get(url.as_str(), true, true).is_err());
 }

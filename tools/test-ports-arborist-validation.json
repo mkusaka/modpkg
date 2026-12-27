@@ -1,0 +1,23 @@
+[
+  ["arborist", "test/dep-valid.js", 12, "basic", "tests/graph_validation.rs::dependency_sources_and_fallback_ranges"],
+  ["arborist", "test/dep-valid.js", 158, "invalid tag name", "tests/graph_validation.rs::invalid_tag_diagnostic"],
+  ["arborist", "test/dep-valid.js", 173, "invalid request all together", "tests/graph_validation.rs::missing_request_diagnostic"],
+  ["arborist", "test/dep-valid.js", 188, "installLinks makes Link nodes invalid", "tests/graph_validation.rs::install_links_except_for_workspaces"],
+  ["arborist", "test/dep-valid.js", 196, "installLinks does not make workspace nodes invalid", "tests/graph_validation.rs::install_links_except_for_workspaces"],
+  ["arborist", "test/inventory.js", 9, "basic operations", "tests/inventory.rs::basic_operations"],
+  ["arborist", "test/edge.js", 1078, "override fallback to local when root missing dependency with from.overrides set", "tests/graph_validation.rs::override_reference_falls_back_to_requesting_manifest"],
+  ["arborist", "test/edge.js", 1127, "edge with overrides should not crash when target has no overrides", "tests/graph_validation.rs::overrides_on_parent_do_not_require_target_overrides"],
+  ["arborist", "test/edge.js", 1215, "satisfiedBy does not check bundling without an applicable override", "tests/graph_validation.rs::no_override_ignores_bundling"],
+  ["arborist", "test/edge.js", 1283, "node bundled by root uses overridden spec", "tests/graph_validation.rs::only_dependency_bundles_use_raw_spec"],
+  ["arborist", "test/edge.js", 1293, "node bundled inside a dependency uses rawSpec", "tests/graph_validation.rs::only_dependency_bundles_use_raw_spec"],
+  ["arborist", "test/node.js", 891, "check if a node is in a node_modules folder or not", "tests/graph_validation.rs::in_node_modules_follows_install_location"],
+  ["arborist", "test/node.js", 1220, "has install script", "tests/graph_validation.rs::has_install_script"],
+  ["arborist", "test/node.js", 1235, "legacy peer dependencies", "tests/graph_validation.rs::legacy_peers_preserve_children_without_edges"],
+  ["arborist", "test/node.js", 1632, "node.satisfies(requested)", "tests/graph_validation.rs::node_satisfies_named_requests"],
+  ["arborist", "test/node.js", 1654, "node.pkgid", "tests/graph_validation.rs::package_identifiers"],
+  ["arborist", "test/edge.js", 859, "override references find the correct root", "tests/graph_validation.rs::override_reference_uses_root_spec"],
+  ["arborist", "test/node.js", 1018, "setting package refreshes deps", "tests/graph_validation.rs::replace_package_refreshes_deps"],
+  ["arborist", "test/node.js", 1409, "reloading named edges skips empty leaves without caching their state", "tests/graph_validation.rs::reload_revisits_formerly_empty_leaves"],
+  ["arborist", "test/node.js", 1432, "reloading traverses dependency-free parents with children", "tests/graph_validation.rs::reload_reaches_children_of_empty_parents"],
+  ["arborist", "test/node.js", 1451, "reloading named edges should refresh edgesIn", "tests/graph_validation.rs::reload_refreshes_incoming_edges_in_nested_cycles"]
+]

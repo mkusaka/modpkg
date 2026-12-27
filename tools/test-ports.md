@@ -69,3 +69,15 @@ The **Upstream test inventory** workflow checks mappings on pushes to main
 that touch crates, inventory tooling or the workflow. It also supports manual
 runs. GitHub Actions displays the per-crate table in the job summary. Unmapped
 sites remain visible and do not fail this workflow.
+
+## Dynamic registrations
+
+[dynamic-ports.json](dynamic-ports.json) lists reviewed concrete titles and
+Rust tests for parameterized leaf sites. Each group pins the crate, path,
+line, exact title expression and upstream commit. Review the entire input
+matrix before adding a group. The checker validates the target functions
+and rejects duplicate titles, stale revisions and changed registrations.
+The JSON report annotates those sites with their cases and reports
+`dynamic_review` separately. These cases never increase the literal count.
+The inventory does not execute upstream JavaScript or infer unreviewed
+parameter combinations.

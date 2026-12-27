@@ -48,7 +48,23 @@ impl Inventory {
         }
     }
 
+    /// Match a snapshot rather than just its primary key. A stale graph
+    /// reference cannot remove the replacement at the same location.
+    pub fn has(&self, node: &Node) -> bool {
+        self.get(&node.location) == Some(node)
+    }
+
+    pub fn delete_node(&mut self, node: &Node) -> Option<Node> {
+        if !self.has(node) {
+            return None;
+        }
+        self.delete(&node.location)
+    }
+
     pub fn add(&mut self, node: Node) {
+        if self.has(&node) {
+            return;
+        }
         self.delete(&node.location);
         for key in Self::INDEXES {
             let value = Self::key(&node, key).map(str::to_owned);

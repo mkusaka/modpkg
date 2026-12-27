@@ -857,22 +857,45 @@ fn lock_only_orphan(workspace: bool, denied: bool, strict: bool, json_output: bo
     }
 }
 
-macro_rules! orphan_case {
-    ($test:ident,$workspace:literal,$denied:literal,$strict:literal) => {
-        #[test]
-        fn $test() {
-            lock_only_orphan($workspace, $denied, $strict, false);
-        }
-    };
+#[test]
+fn ci_orphan_workspace_unreviewed() {
+    lock_only_orphan(true, false, false, false);
 }
-orphan_case!(ci_orphan_workspace_unreviewed, true, false, false);
-orphan_case!(ci_orphan_workspace_unreviewed_strict, true, false, true);
-orphan_case!(ci_orphan_workspace_denied, true, true, false);
-orphan_case!(ci_orphan_workspace_denied_strict, true, true, true);
-orphan_case!(ci_orphan_file_link_unreviewed, false, false, false);
-orphan_case!(ci_orphan_file_link_unreviewed_strict, false, false, true);
-orphan_case!(ci_orphan_file_link_denied, false, true, false);
-orphan_case!(ci_orphan_file_link_denied_strict, false, true, true);
+
+#[test]
+fn ci_orphan_workspace_unreviewed_strict() {
+    lock_only_orphan(true, false, true, false);
+}
+
+#[test]
+fn ci_orphan_workspace_denied() {
+    lock_only_orphan(true, true, false, false);
+}
+
+#[test]
+fn ci_orphan_workspace_denied_strict() {
+    lock_only_orphan(true, true, true, false);
+}
+
+#[test]
+fn ci_orphan_file_link_unreviewed() {
+    lock_only_orphan(false, false, false, false);
+}
+
+#[test]
+fn ci_orphan_file_link_unreviewed_strict() {
+    lock_only_orphan(false, false, true, false);
+}
+
+#[test]
+fn ci_orphan_file_link_denied() {
+    lock_only_orphan(false, true, false, false);
+}
+
+#[test]
+fn ci_orphan_file_link_denied_strict() {
+    lock_only_orphan(false, true, true, false);
+}
 
 #[test]
 fn strict_ci_json_excludes_lock_only_orphan() {

@@ -752,6 +752,7 @@ impl Arborist {
 
     pub fn validate_ideal(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
         let lock = Shrinkwrap {
+            header: Default::default(),
             extra: Default::default(),
             version: 3,
             packages: tree
@@ -1019,6 +1020,19 @@ impl Arborist {
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
         let mut hidden = tree.hidden_lockfile_for(&flags, &inert)?;
+        // npm ci copies the lock header verbatim, even when packages[""]
+        // disagrees. A normal install derives a fresh header from the project.
+        if !incremental {
+            if let Some(lock) = &tree.original {
+                for (key, value) in ["name", "version"].into_iter().zip(&lock.header) {
+                    if let Some(value) = value {
+                        hidden[key] = value.clone().into();
+                    } else if let Some(object) = hidden.as_object_mut() {
+                        object.shift_remove(key);
+                    }
+                }
+            }
+        }
         // npm ci keeps the virtual tree for reporting but records each
         // linked workspace's current manifest in the installation cache.
         for task in staged.iter().filter(|task| task.link) {

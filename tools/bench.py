@@ -6,14 +6,19 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import statistics
 import subprocess
 import tarfile
+import sys
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 
 
 def archive(name):
@@ -31,6 +36,8 @@ def archive(name):
 
 class Server(ThreadingHTTPServer):
     request_queue_size = 128
+    requests = 0
+    guard = threading.Lock()
 
 
 class Registry(BaseHTTPRequestHandler):
@@ -41,6 +48,8 @@ class Registry(BaseHTTPRequestHandler):
         if self.path not in payload:
             self.send_error(404)
             return
+        with self.server.guard:
+            self.server.requests += 1
         body = payload[self.path]
         if args.delay_ms and int(self.path.removeprefix("/fixture-").removesuffix(".tgz")) % args.delay_every == 0:
             time.sleep(args.delay_ms / 1000)
@@ -50,7 +59,7 @@ class Registry(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def trial(command, base, warm):
+def trial(command, base, warm, resources):
     cache = base / "cache"
     if not warm and cache.exists():
         shutil.rmtree(cache)
@@ -66,36 +75,60 @@ def trial(command, base, warm):
     if warm:
         args.append("--offline")
     lock = (base / "package-lock.json").read_bytes()
-    start = time.perf_counter_ns()
-    subprocess.run(args, cwd=base, env=env, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.PIPE, check=True, timeout=180)
-    elapsed = (time.perf_counter_ns() - start) / 1e6
+    before = server.requests
+    if resources:
+        helper = Path(__file__).resolve().with_name("measure-command.py")
+        sample = json.loads(subprocess.check_output([sys.executable, helper, *args],
+                                                    cwd=base, env=env, timeout=190))
+        elapsed = sample.pop("elapsed_ms")
+    else:
+        sample = {}
+        start = time.perf_counter_ns()
+        subprocess.run(args, cwd=base, env=env, stdout=subprocess.DEVNULL,
+                       check=True, timeout=180)
+        elapsed = (time.perf_counter_ns() - start) / 1e6
     if lock != (base / "package-lock.json").read_bytes() or any(
             (base / name).exists() for name in ("bun.lock", "bun.lockb")):
         raise RuntimeError("Benchmark input lock changed")
     for name in deps:
         if (modules / name / "index.js").read_bytes() != b"module.exports = 42\n":
             raise RuntimeError(name)
-    return elapsed
+    if base.name != "bun":
+        tree = snapshot(base)
+        reference = expected.setdefault(warm, tree)
+        if tree != reference:
+            changes = [key for key in reference.keys() | tree.keys() if tree.get(key) != reference.get(key)]
+            raise RuntimeError(f"{base.name} installation differs at {sorted(changes)[:5]}")
+    return elapsed, server.requests - before, sample
 
 
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=Path)
 parser.add_argument("oracle", type=Path)
 parser.add_argument("--bun", type=Path, help="Also compare Bun importing the npm lock")
+parser.add_argument("--resources", action="store_true", help="Collect per-child RSS, CPU and block I/O on Linux or macOS")
 parser.add_argument("--compare-serial", action="store_true")
 parser.add_argument("--count", type=int, default=50)
+parser.add_argument("--unique", type=int, help="Number of distinct archives shared by aliases")
 parser.add_argument("--runs", type=int, default=5)
 parser.add_argument("--delay-every", type=int, default=1, help="Delay every Nth fixture, starting with zero")
 parser.add_argument("--baseline", type=Path, help="Include an earlier mod binary")
 parser.add_argument("--delay-ms", type=int, default=0, help="Loopback response delay per archive")
 args = parser.parse_args()
+if args.resources and sys.platform not in ("linux", "darwin"):
+    parser.error("--resources requires Linux or macOS")
 if args.delay_ms < 0:
     parser.error("delay must be nonnegative")
 if min(args.count, args.runs, args.delay_every) < 1:
     parser.error("counts must be positive")
-deps = {f"fixture-{i}": "1.0.0" for i in range(args.count)}
-payload = {f"/{name}.tgz": archive(name) for name in deps}
+unique = args.count if args.unique is None else args.unique
+if not 1 <= unique <= args.count:
+    parser.error("unique must be between 1 and count")
+targets = {f"fixture-{i}": f"fixture-{i % unique}" for i in range(args.count)}
+deps = {name: "1.0.0" if name == target else f"npm:{target}@1.0.0"
+        for name, target in targets.items()}
+payload = {f"/{name}.tgz": archive(name) for name in set(targets.values())}
+expected = {}
 with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     registry = f"http://127.0.0.1:{server.server_port}"
@@ -105,10 +138,12 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
     manifest = {"name": "bench", "version": "1.0.0", "dependencies": deps}
     packages = {"": manifest}
     for name in deps:
-        path = "/" + name + ".tgz"
+        path = "/" + targets[name] + ".tgz"
         integrity = base64.b64encode(hashlib.sha512(payload[path]).digest()).decode()
         packages["node_modules/" + name] = dict(version="1.0.0", resolved=registry + path,
                                                 integrity="sha512-" + integrity)
+        if targets[name] != name:
+            packages["node_modules/" + name]["name"] = targets[name]
     binary = str(args.binary.resolve())
     cases = [("npm", ["node", str(args.oracle.resolve())]), ("mod", [binary])]
     if args.baseline:
@@ -129,8 +164,13 @@ with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Registry) as
         start = run % len(cases)
         for label, cmd in cases[start:] + cases[:start]:
             for warm in (False, True):
-                samples[label, warm].append(trial(cmd, Path(tmp) / label, warm))
-    for (label, warm), times in samples.items():
+                samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
+    for (label, warm), observations in samples.items():
+        times, requests, resources = zip(*observations)
+        if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
+            raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
-                              delay_every=args.delay_every, median_ms=statistics.median(times), samples_ms=times)))
+                              unique=unique, requests=requests, delay_every=args.delay_every,
+                              resources=resources if args.resources else None,
+                              median_ms=statistics.median(times), samples_ms=times)))
     server.shutdown()

@@ -1,0 +1,60 @@
+[
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/ci.js",
+    "line": 385,
+    "expression": "flag",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "allow-unused-patches",
+        "rust": "tests/ci.rs::rejects_global_and_patch_relaxation_flags"
+      },
+      {
+        "name": "ignore-patch-failures",
+        "rust": "tests/ci.rs::rejects_global_and_patch_relaxation_flags"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/ci.js",
+    "line": 500,
+    "expression": "`${source}, ${policy} orphan, strict=${strict}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "workspace, unreviewed orphan, strict=false",
+        "rust": "tests/ci.rs::ci_orphan_workspace_unreviewed"
+      },
+      {
+        "name": "workspace, unreviewed orphan, strict=true",
+        "rust": "tests/ci.rs::ci_orphan_workspace_unreviewed_strict"
+      },
+      {
+        "name": "workspace, denied orphan, strict=false",
+        "rust": "tests/ci.rs::ci_orphan_workspace_denied"
+      },
+      {
+        "name": "workspace, denied orphan, strict=true",
+        "rust": "tests/ci.rs::ci_orphan_workspace_denied_strict"
+      },
+      {
+        "name": "file link, unreviewed orphan, strict=false",
+        "rust": "tests/ci.rs::ci_orphan_file_link_unreviewed"
+      },
+      {
+        "name": "file link, unreviewed orphan, strict=true",
+        "rust": "tests/ci.rs::ci_orphan_file_link_unreviewed_strict"
+      },
+      {
+        "name": "file link, denied orphan, strict=false",
+        "rust": "tests/ci.rs::ci_orphan_file_link_denied"
+      },
+      {
+        "name": "file link, denied orphan, strict=true",
+        "rust": "tests/ci.rs::ci_orphan_file_link_denied_strict"
+      }
+    ]
+  }
+]

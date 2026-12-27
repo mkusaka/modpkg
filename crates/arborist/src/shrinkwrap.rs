@@ -10,6 +10,7 @@ use std::{fs, io::ErrorKind, path::Path};
 pub struct Shrinkwrap {
     pub version: u64,
     pub(crate) extra: Map<String, Value>,
+    pub(crate) header: [Option<String>; 2],
     pub packages: Map<String, Value>,
 }
 
@@ -183,8 +184,10 @@ impl Shrinkwrap {
                 }
             }
         }
+        let header = ["name", "version"].map(|key| data[key].as_str().map(String::from));
         Ok(Self {
             version,
+            header,
             packages,
             extra,
         })
@@ -290,10 +293,7 @@ impl Shrinkwrap {
                 meta.insert(key.into(), pkg[key].clone());
             }
         }
-        if ["install", "preinstall", "postinstall"]
-            .iter()
-            .any(|key| pkg["scripts"][key].is_string())
-        {
+        if node.has_install_script() {
             meta.insert("hasInstallScript".into(), true.into());
         }
         if flags.extraneous {

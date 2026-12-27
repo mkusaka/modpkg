@@ -38,16 +38,33 @@ def sources(row):
         cursor += int(size) + 1
 
 
+def validate_target(crate, target):
+    path, function = target.split("::")
+    text = (root / "crates" / crate / path).read_text()
+    if not re.search(r"#\[test\]\s+fn\s+" + re.escape(function) + r"\s*\(", text):
+        raise ValueError(f"Missing Rust test: {crate}/{target}")
+
+
+def dynamic_mappings():
+    groups = {}
+    for group in json.loads((tools / "dynamic-ports.json").read_text()):
+        key = tuple(group[k] for k in ("crate", "file", "line", "expression", "revision"))
+        cases = group["cases"]
+        if key in groups or not cases or len({c["name"] for c in cases}) != len(cases):
+            raise ValueError(f"Duplicate or empty dynamic group: {key}")
+        for case in cases:
+            validate_target(group["crate"], case["rust"])
+        groups[key] = cases
+    return groups
+
+
 def mappings():
     ports = {}
     entries = [entry for path in sorted(tools.glob("test-ports*.json"))
                for entry in json.loads(path.read_text())]
     for entry in entries:
         crate, test, line, title, target = entry
-        path, function = target.split("::")
-        text = (root / "crates" / crate / path).read_text()
-        if not re.search(r"#\[test\]\s+fn\s+" + re.escape(function) + r"\s*\(", text):
-            raise ValueError(f"Missing Rust test: {crate}/{target}")
+        validate_target(crate, target)
         key = (crate, test, line, title)
         if key in ports:
             raise ValueError(f"Duplicate mapping: {key}")
@@ -61,6 +78,8 @@ files = json.loads(subprocess.check_output(
     ["node", "--expose-internals", tools / "test-ports.cjs"],
     input=json.dumps([source for row in rows for source in sources(row)]).encode()))
 ports = mappings()
+dynamic = dynamic_mappings()
+reviewed_groups = reviewed_cases = 0
 summary = {}
 for file in files:
     crate = file["crate"]
@@ -73,6 +92,11 @@ for file in files:
             status = "suites"
         elif record["dynamic"]:
             status = "dynamic"
+            cases = dynamic.pop((*key, file["revision"]), None)
+            if cases:
+                record["cases"] = cases
+                reviewed_groups += 1
+                reviewed_cases += len(cases)
         elif key in ports:
             record["rust"] = ports.pop(key)
             status = "mapped"
@@ -80,12 +104,16 @@ for file in files:
             status = "unmapped"
         record["status"] = status
         counts[status] += 1
+if dynamic:
+    raise ValueError(f"Stale dynamic mappings: {list(dynamic)}")
 if ports:
     raise ValueError(f"Stale mappings: {ports}")
 total = {k: sum(row[k] for row in summary.values()) for k in next(iter(summary.values()))}
 if args.json:
-    print(json.dumps(dict(total=total, summary=summary, files=files), indent=2))
+    print(json.dumps(dict(total=total, summary=summary, files=files,
+                          dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases)), indent=2))
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
+    print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
     for crate, counts in [*summary.items(), ("TOTAL", total)]:
         print(f"{crate:28}", *(f"{n:9}" for n in counts.values()))

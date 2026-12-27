@@ -1,0 +1,485 @@
+//! Rust ports from npm/cli workspaces/arborist/test/{node,dep-valid,edge}.js.
+use modpkg_arborist::{Arborist, Flags, Node, Shrinkwrap};
+use serde_json::{json, Value};
+
+fn foo(pkg: Value) -> Node {
+    Node::new("node_modules/foo", pkg).unwrap()
+}
+
+#[test]
+fn dependency_sources_and_fallback_ranges() {
+    let node = foo(json!({}));
+    assert!(node.dep_valid(""));
+    assert!(foo(json!({"version":"1.2.3"})).dep_valid("1.x"));
+    let v2 = foo(json!({"version":"2.2.3"}));
+    assert!(!v2.dep_valid("1.x"));
+    assert!(v2.check_dependency(Some("1.x"), Some("2.x")).unwrap());
+    let mut link = node.clone();
+    link.target = Some("/some/path".into());
+    assert!(link.dep_valid("file:/some/path"));
+    assert!(!link.dep_valid("file:/some/other/path"));
+    assert!(!node.dep_valid("file:/some/path"));
+    assert!(
+        foo(json!({"version":"1.2.3","resolved":"git://host/repo#somebranch"}))
+            .dep_valid("git://host/repo#semver:1.x")
+    );
+    assert!(foo(json!({"name":"bar","version":"1.2.3"})).dep_valid("npm:bar@1.2.3"));
+    let url = "https://registry/abbrev-1.1.1.tgz";
+    assert!(foo(json!({"resolved":url})).dep_valid(url));
+    let git = foo(json!({"resolved":"git+ssh://git@github.com/foo/bar"}));
+    assert!(git.dep_valid("git+ssh://git@github.com/foo/bar.git"));
+    assert!(!git.dep_valid("git+ssh://git@github.com/bar/foo.git"));
+    assert!(!node.dep_valid("git+ssh://git@github.com/bar/foo.git"));
+    let tarball = std::path::absolute("tarball.tgz").unwrap();
+    let path = tarball.to_str().unwrap();
+    assert!(foo(json!({"resolved":format!("file:{path}")})).dep_valid(path));
+    assert!(!foo(json!({"resolved":"file:/path/to/other/tarball.tgz"}))
+        .dep_valid("/path/to/tarball.tgz"));
+    assert!(!link.dep_valid("/path/to/tarball.tgz"));
+    assert!(foo(json!({"_requested":{"saveSpec":"file:tarball.tgz"}})).dep_valid("./tarball.tgz"));
+    assert!(!node.dep_valid("./tarball.tgz"));
+    assert!(
+        foo(json!({"resolved":"https://registry.npmjs.org/foo/foo-1.2.3.tgz"})).dep_valid("latest")
+    );
+    assert!(
+        !foo(json!({"resolved":"git+https://registry.npmjs.org/foo/foo-1.2.3.git"}))
+            .dep_valid("latest")
+    );
+    assert!(!node.dep_valid("latest"));
+}
+
+#[test]
+fn invalid_tag_diagnostic() {
+    let node = Node::new("node_modules/kid", json!({})).unwrap();
+    let spec = "!!@#$%!#@$!";
+    let error = node.check_dependency(Some(spec), None).unwrap_err();
+    assert!(error.message.contains("Invalid tag name"));
+    assert!(error.message.contains(spec));
+    assert!(error.message.contains("kid"));
+    assert!(!node.dep_valid(spec));
+}
+
+#[test]
+fn missing_request_diagnostic() {
+    let node = Node::new("node_modules/kid", json!({})).unwrap();
+    let error = node.check_dependency(None, None).unwrap_err();
+    assert!(error.message.contains("Invalid dependency specifier"));
+    assert!(error.message.contains("kid"));
+}
+
+#[test]
+fn install_links_except_for_workspaces() {
+    let mut child = Node::new("node_modules/kid", json!({})).unwrap();
+    child.target = Some("/some/path".into());
+    assert!(!child.directory_valid("/some/path", true, false));
+    assert!(child.directory_valid("/some/path", true, true));
+    assert!(!child.directory_valid("/another", true, true));
+}
+
+#[test]
+fn node_satisfies_named_requests() {
+    let url = "https://registry.npmjs.org/foo/-/foo-1.2.3.tgz";
+    let mut n = foo(json!({"version":"1.2.3","resolved":url}));
+    for request in ["foo", "foo@1", url] {
+        assert!(n.satisfies(request), "{request}");
+    }
+    for request in [
+        "foo@2",
+        "bar",
+        "https://registry.npmjs.org/foo/-/foo-1.2.5.tgz",
+    ] {
+        assert!(!n.satisfies(request), "{request}");
+    }
+    n.package["resolved"] = json!("git+ssh://git@github.com/org/foo.git#decafbad1100facefaceface");
+    assert!(!n.satisfies(url));
+    assert!(n.satisfies("org/foo"));
+    assert!(n.satisfies("github:org/foo"));
+}
+
+#[test]
+fn package_identifiers() {
+    let mut parent = Node::new("", json!({})).unwrap();
+    parent.name = "path".into();
+    assert_eq!(parent.pkgid(), "path@");
+    parent.package["name"] = json!("parent");
+    assert_eq!(parent.pkgid(), "parent@");
+    assert_eq!(
+        Node::new("", json!({"name":"parent","version":"1.2.3"}))
+            .unwrap()
+            .pkgid(),
+        "parent@1.2.3"
+    );
+    assert_eq!(foo(json!({})).pkgid(), "foo@");
+    assert_eq!(foo(json!({"version":"1.2.3"})).pkgid(), "foo@1.2.3");
+    assert_eq!(
+        foo(json!({"name":"bar","version":"1.2.3"})).pkgid(),
+        "foo@npm:bar@1.2.3"
+    );
+}
+
+#[test]
+fn in_node_modules_follows_install_location() {
+    for (loc, name, expected) in [
+        ("path/to/foo/node_modules/a", "a", Some("path/to/foo")),
+        ("path/to/foo/node_modules/a", "b", Some("path/to/foo")),
+        ("path/to/foo/node_modules/a/b/c", "c", None),
+        (
+            "path/to/foo/node_modules/@c/d",
+            "@a/b/c/d/e",
+            Some("path/to/foo"),
+        ),
+    ] {
+        let node = Node::new(loc, json!({"name":name})).unwrap();
+        assert_eq!(node.in_node_modules(), expected);
+    }
+}
+
+#[test]
+fn has_install_script() {
+    for (pkg, expected) in [
+        (json!({}), false),
+        (json!({"scripts":{"postinstall":"hello"}}), true),
+        (json!({"scripts":{"nothing":"of interest"}}), false),
+        (json!({"hasInstallScript":true}), true),
+        (json!({"scripts":{"install":""}}), false),
+    ] {
+        let n = foo(pkg);
+        assert_eq!(n.has_install_script(), expected);
+        let meta = Shrinkwrap::meta_from_node(&n, Flags::default()).unwrap();
+        assert_eq!(meta.get("hasInstallScript").is_some(), expected);
+    }
+}
+
+#[test]
+fn legacy_peers_preserve_children_without_edges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","peerDependencies":{"foo":"1.x"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":{"":{},"node_modules/foo":{"version":"1.2.3"}}})
+            .to_string(),
+    )
+    .unwrap();
+    let tree = Arborist::new(root)
+        .with_legacy_peer_deps(true)
+        .load_virtual()
+        .unwrap();
+    assert!(tree.root().unwrap().edges_out.is_empty());
+    assert_eq!(
+        tree.inventory
+            .get("node_modules/foo")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("1.2.3")
+    );
+}
+
+fn graph(packages: Value) -> modpkg_arborist::Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn no_override_ignores_bundling() {
+    for overrides in [json!({}), json!({"other":"2.x"})] {
+        let tree =
+            graph(json!({"":{"name":"root","dependencies":{"child":"1.x"},"overrides":overrides}}));
+        let edge = &tree.root().unwrap().edges_out["child"];
+        assert!(edge.override_key.is_none());
+        for version in ["1.0.0", "2.0.0"] {
+            let candidate = Node::new("node_modules/child", json!({"version":version})).unwrap();
+            assert_eq!(tree.satisfied_by(edge, &candidate), version == "1.0.0");
+        }
+    }
+}
+
+#[test]
+fn only_dependency_bundles_use_raw_spec() {
+    for nested in [false, true] {
+        let tree = graph(json!({
+            "":{"name":"root","dependencies":{"a":"1.x"},"overrides":{"bar":"2.x"},"bundleDependencies":["bar"]},
+            "node_modules/a":{"name":"a","version":"1.0.0","dependencies":{"bar":"1.x"},"bundleDependencies":["bar"]}
+        }));
+        let edge = &tree.inventory.get("node_modules/a").unwrap().edges_out["bar"];
+        assert_eq!(edge.spec, "2.x");
+        assert_eq!(edge.raw_spec, "1.x");
+        let location = if nested {
+            "node_modules/a/node_modules/bar"
+        } else {
+            "node_modules/bar"
+        };
+        for version in ["1.0.0", "2.0.0"] {
+            let candidate =
+                Node::new(location, json!({"version":version,"inBundle":true})).unwrap();
+            assert_eq!(
+                tree.satisfied_by(edge, &candidate),
+                nested == (version == "1.0.0"),
+                "{location} {version}"
+            );
+        }
+    }
+}
+
+#[test]
+fn overrides_on_parent_do_not_require_target_overrides() {
+    let tree = graph(json!({
+        "":{"name":"root","version":"1.0.0","dependencies":{"dep":"^1.0.0"},"overrides":{"react":"^18.3.1","react-dom":"^18.3.1"}},
+        "node_modules/dep":{"name":"dep","version":"1.0.0","dependencies":{"some-lib":"*"}}
+    }));
+    assert!(tree.edge_valid(&tree.root().unwrap().edges_out["dep"]));
+}
+
+#[test]
+fn override_reference_falls_back_to_requesting_manifest() {
+    let tree = graph(json!({
+        "":{"dependencies":{"parent":"1"},"overrides":{"foo":"$foo"}},
+        "node_modules/parent":{"version":"1.0.0","dependencies":{"foo":"1.x"},"devDependencies":{"foo":"^1.2.3"}}
+    }));
+    assert_eq!(
+        tree.inventory.get("node_modules/parent").unwrap().edges_out["foo"].spec,
+        "^1.2.3"
+    );
+}
+
+// Dynamic runTest cases in npm/cli workspaces/arborist/test/place-dep.js.
+#[test]
+fn basic_and_overridden_placement() {
+    for overrides in [json!({}), json!({"bar":"2"})] {
+        let mut tree = graph(json!({"":{"dependencies":{"foo":"1"},"overrides":overrides}}));
+        let edge = tree.root().unwrap().edges_out["foo"].clone();
+        let result = tree
+            .place_dep(&edge, &foo(json!({"version":"1.0.0"})))
+            .unwrap();
+        assert_eq!(result, "node_modules/foo");
+        assert!(tree.edge_valid(&tree.root().unwrap().edges_out["foo"]));
+        assert_eq!(tree.inventory.get(&result).unwrap().edges_in.len(), 1);
+    }
+}
+
+#[test]
+fn shared_placement_preserves_incoming_edges() {
+    for (existing, requested, from, nested) in [
+        (None, "1.0.0", "foo", false),
+        (Some("1.0.0"), "1.0.1", "foo", false),
+        (Some("1.0.1"), "1.0.0", "baz", true),
+    ] {
+        let mut packages = json!({
+            "":{"dependencies":{"foo":"1","baz":"1"}},
+            "node_modules/foo":{"version":"1.0.0","dependencies":{"bar":"1"}},
+            "node_modules/baz":{"version":"1.0.0","dependencies":{"bar":"1.0.0"}}
+        });
+        if let Some(version) = existing {
+            packages["node_modules/bar"] = json!({"version":version});
+        }
+        let mut tree = graph(packages);
+        let edge = tree
+            .inventory
+            .get(&format!("node_modules/{from}"))
+            .unwrap()
+            .edges_out["bar"]
+            .clone();
+        let dep = Node::new("node_modules/bar", json!({"version":requested})).unwrap();
+        tree.place_dep(&edge, &dep).unwrap();
+        for name in ["foo", "baz"] {
+            let source = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+            let request = &source.edges_out["bar"];
+            assert!(tree.edge_valid(request));
+            let target = tree.inventory.get(request.to.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                target.location,
+                if nested && name == "baz" {
+                    "node_modules/baz/node_modules/bar"
+                } else {
+                    "node_modules/bar"
+                }
+            );
+            assert_eq!(target.edges_in.len(), if nested { 1 } else { 2 });
+            assert!(target
+                .edges_in
+                .contains(&(source.location.clone(), "bar".into())));
+            assert_eq!(
+                target.version.as_deref(),
+                Some(if nested && name == "foo" {
+                    "1.0.1"
+                } else {
+                    "1.0.0"
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn override_reference_uses_root_spec() {
+    let tree = graph(json!({
+        "":{"name":"root","dependencies":{"foo":"^1.0.0"},"overrides":{"foo":"$foo"}},
+        "node_modules/foo":{"version":"1.2.3","dependencies":{"bar":"1"}},
+        "node_modules/foo/node_modules/bar":{"version":"1.2.3","dependencies":{"foo":"^2.0.0"}}
+    }));
+    let edge = &tree
+        .inventory
+        .get("node_modules/foo/node_modules/bar")
+        .unwrap()
+        .edges_out["foo"];
+    assert_eq!(edge.spec, "^1.0.0");
+    assert!(tree.edge_valid(edge));
+}
+
+#[test]
+fn replace_package_refreshes_deps() {
+    let mut tree =
+        graph(json!({"":{"dependencies":{"a":"1"}},"node_modules/a":{"version":"1.2.3"}}));
+    let valid = |t: &modpkg_arborist::Tree| t.edge_valid(&t.root().unwrap().edges_out["a"]);
+    assert!(valid(&tree));
+    tree.inventory
+        .add(Node::new("", json!({"dependencies":{"a":"2"}})).unwrap());
+    tree.reload_edges().unwrap();
+    assert!(!valid(&tree));
+    tree.inventory
+        .add(Node::new("node_modules/a", json!({"version":"2.3.4"})).unwrap());
+    tree.reload_edges().unwrap();
+    assert!(valid(&tree));
+}
+
+#[test]
+fn reload_revisits_formerly_empty_leaves() {
+    let mut tree = graph(json!({"":{},"node_modules/leaf":{}}));
+    tree.inventory.add(foo(json!({"version":"1.0.0"})));
+    tree.reload_edges().unwrap();
+    assert!(tree
+        .inventory
+        .get("node_modules/leaf")
+        .unwrap()
+        .edges_out
+        .is_empty());
+    tree.inventory
+        .add(Node::new("node_modules/leaf", json!({"dependencies":{"foo":"1"}})).unwrap());
+    tree.reload_edges().unwrap();
+    let request = |tree: &modpkg_arborist::Tree| {
+        tree.inventory.get("node_modules/leaf").unwrap().edges_out["foo"].clone()
+    };
+    assert!(tree.edge_valid(&request(&tree)));
+    tree.inventory.delete("node_modules/foo");
+    tree.reload_edges().unwrap();
+    assert!(request(&tree).missing());
+    tree.inventory.add(foo(json!({"version":"2.0.0"})));
+    tree.reload_edges().unwrap();
+    assert_eq!(request(&tree).to.as_deref(), Some("node_modules/foo"));
+    assert!(!tree.edge_valid(&request(&tree)));
+}
+
+#[test]
+fn reload_reaches_children_of_empty_parents() {
+    for path in [
+        "node_modules/parent/node_modules/child",
+        "node_modules/parent/child",
+    ] {
+        let mut tree =
+            graph(json!({"":{},"node_modules/parent":{},(path):{"dependencies":{"foo":"1"}}}));
+        for present in [false, true, false] {
+            if present {
+                tree.inventory.add(foo(json!({"version":"1.0.0"})));
+            } else {
+                tree.inventory.delete("node_modules/foo");
+            }
+            tree.reload_edges().unwrap();
+            assert!(tree
+                .inventory
+                .get("node_modules/parent")
+                .unwrap()
+                .edges_out
+                .is_empty());
+            assert_eq!(
+                tree.inventory.get(path).unwrap().edges_out["foo"]
+                    .to
+                    .as_deref(),
+                present.then_some("node_modules/foo")
+            );
+        }
+    }
+}
+
+#[test]
+fn reload_refreshes_incoming_edges_in_nested_cycles() {
+    let mut tree = graph(json!({"":{"dependencies":{"x":"1"}}}));
+    let path = [
+        "",
+        "node_modules/x",
+        "node_modules/y",
+        "node_modules/y/node_modules/x",
+        "node_modules/y/node_modules/y",
+        "node_modules/y/node_modules/y/node_modules/x",
+        "node_modules/y/node_modules/y/node_modules/y",
+    ];
+    assert!(tree.root().unwrap().edges_out["x"].missing());
+    for end in 1..path.len() {
+        let name = if end % 2 == 1 { "y" } else { "x" };
+        let version = if matches!(end, 3 | 4) {
+            "2.0.0"
+        } else {
+            "1.0.0"
+        };
+        let spec = if matches!(end, 2 | 3 | 6) { "2" } else { "1" };
+        tree.inventory.add(
+            Node::new(
+                path[end],
+                json!({"version":version,"dependencies":{(name):spec}}),
+            )
+            .unwrap(),
+        );
+        tree.reload_edges().unwrap();
+        for i in 0..=end {
+            let node = tree.inventory.get(path[i]).unwrap();
+            let edge = node.edges_out.values().next().unwrap();
+            assert_eq!(tree.edge_valid(edge), i < end, "{i}/{end}");
+            let expected = if i < end {
+                Some(path[i + 1])
+            } else if end == 1 {
+                None
+            } else {
+                Some(path[end - 1])
+            };
+            assert_eq!(edge.to.as_deref(), expected);
+            if let Some(target) = expected {
+                assert!(tree
+                    .inventory
+                    .get(target)
+                    .unwrap()
+                    .edges_in
+                    .contains(&(node.location.clone(), edge.name.clone())));
+            }
+            for (from, key) in &node.edges_in {
+                assert_eq!(
+                    tree.inventory.get(from).unwrap().edges_out[key]
+                        .to
+                        .as_deref(),
+                    Some(path[i])
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_root_override_restores_original_request() {
+    let root = json!({"dependencies":{"a":"1"}});
+    let mut tree = graph(json!({
+        "":{"dependencies":{"a":"1"},"overrides":{"bar":"2"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"bar":"1"}},
+        "node_modules/bar":{"version":"2.0.0"}
+    }));
+    let request = |tree: &modpkg_arborist::Tree| {
+        tree.inventory.get("node_modules/a").unwrap().edges_out["bar"].clone()
+    };
+    assert!(tree.edge_valid(&request(&tree)));
+    tree.inventory.add(Node::new("", root).unwrap());
+    tree.reload_edges().unwrap();
+    assert_eq!(request(&tree).spec, "1");
+    assert!(!tree.edge_valid(&request(&tree)));
+}

@@ -23,6 +23,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 | 6 Performance | Partial | Complete all 21 investigations below, publish reproducible baseline and outcome, keep compatibility gates green |
 | 7 Extensions | Deferred | Outside the current scope |
 
+## Real projects
+
+[Run 52100813246](https://github.com/mkusaka/modpkg/actions/runs/52100813246)
+on 252d368 built actions/checkout and passed its 128 tests. The lowdb
+checkout passed all 27 tests. Both installed from the pinned locks with
+mod ci --ignore-scripts and ran tests through mod test.
+
 ## CLI backlog
 
 Verify each command against the pinned npm CLI with success and failure
@@ -84,9 +91,33 @@ verified. Use [bench.py](tools/bench.py) for the serial and parallel baseline.
 | PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency |
 | PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles |
 
+### PERF-006 experiment
+
+A Linux development build using Ohm and Node 24.24.0 installed 16 package
+names sharing two archives on a loopback registry with 25 ms response delay.
+The previous 870685c build fetched 8 to 11 archives per cold run. The
+in-process cache fill lock reduced that to two in each of five cold runs.
+The warm runs made zero requests. The comparison used a complete lock header
+so the previous executable could pass tree comparison. The CI fixture also
+checks the missing-header case. Verified cache contents are shared by cache
+root and integrity. Failed downloads are retried by the next caller under its
+own credentials. Independent processes may still download concurrently.
+
+```sh
+python3 tools/bench.py target/debug/mod "$oracle" --count 16 --unique 2 --runs 3 --delay-ms 25 --compare-serial --resources
+```
+
+Three independent cold samples with the header omitted recorded a median
+66.8 ms and 16,715,776 bytes peak RSS for mod, versus 120.9 ms and
+15,888,384 bytes for serial mod. These observations came from a shared
+development machine during compilation. They are not release benchmarks.
+The test gates request counts and output equality, not wall time.
+
 ## Upstream inventory
 
-At 870685c, 1,329 of 4,727 literal leaf declarations were mapped. Another
+The first graph and Git validation batches raise the reviewed literal
+count from 1,329 at 870685c to 1,462 of 4,727. The two dynamic sites in
+CLI ci.js have ten reviewed cases tracked separately. The
 310 dynamic sites, 420 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep

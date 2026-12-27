@@ -3,7 +3,7 @@ use crate::{Edge, EdgeType, Error};
 use indexmap::IndexMap;
 use serde_json::Value;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub errors: Vec<Error>,
     pub name: String,
@@ -163,5 +163,47 @@ impl Node {
             );
         }
         Ok(())
+    }
+}
+
+impl Node {
+    /// Display an installed alias without losing the package's registry name.
+    pub fn pkgid(&self) -> String {
+        let version = self.version.as_deref().unwrap_or_default();
+        let package = self.package_name();
+        if self.location.is_empty() && !package.is_empty() {
+            format!("{package}@{version}")
+        } else if !package.is_empty() && self.name != package {
+            format!("{}@npm:{package}@{version}", self.name)
+        } else {
+            format!("{}@{version}", self.name)
+        }
+    }
+
+    pub fn has_install_script(&self) -> bool {
+        self.package["hasInstallScript"] == true
+            || ["preinstall", "install", "postinstall"]
+                .iter()
+                .any(|event| {
+                    self.package["scripts"][event]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty())
+                })
+    }
+
+    /// Return the package containing this immediate node_modules entry.
+    pub fn in_node_modules(&self) -> Option<&str> {
+        let (base, leaf) = self.location.rsplit_once("/node_modules/").or_else(|| {
+            self.location
+                .strip_prefix("node_modules/")
+                .map(|leaf| ("", leaf))
+        })?;
+        let valid = match leaf.split_once('/') {
+            Some((scope, name)) => {
+                scope.starts_with('@') && !name.is_empty() && !name.contains('/')
+            }
+            None => !leaf.is_empty() && !leaf.starts_with('@'),
+        };
+        valid.then_some(base)
     }
 }

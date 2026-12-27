@@ -1,8 +1,12 @@
 //! Restricted subset of @npmcli/git/lib/{opts,spawn,revs}.js.
-use crate::{Revs, lines_to_revs};
+use crate::{GitError, Revs, lines_to_revs};
 use std::{
     io::{Error, ErrorKind, Result},
     process::{Command, Stdio},
+};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
 };
 use url::Url;
 
@@ -69,6 +73,7 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Command {
         }
     }
     command
+        .arg("--no-replace-objects")
         .env("HOME", path)
         .env("GIT_CONFIG_GLOBAL", path.join("empty-config"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -96,11 +101,91 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Command {
 pub fn revs(remote: &str, offline: bool) -> Result<Revs> {
     let url = remote_url(remote, offline)?;
     let dir = tempfile::tempdir()?;
-    let output = git(dir.path(), &url)
+    let mut command = git(dir.path(), &url);
+    command
         .args(["ls-remote", "--", url.as_str()])
-        .output()?;
-    if !output.status.success() {
-        return Err(Error::other("EGIT: unable to list remote references"));
+        .stderr(Stdio::piped());
+    let stdout = retry(
+        || {
+            let output = command.output()?;
+            Ok(if output.status.success() {
+                Ok(output.stdout)
+            } else {
+                Err(GitError::classify(&String::from_utf8_lossy(&output.stderr)))
+            })
+        },
+        std::thread::sleep,
+    )?;
+    Ok(lines_to_revs(&String::from_utf8_lossy(&stdout)))
+}
+
+fn retry<T>(
+    mut run: impl FnMut() -> Result<std::result::Result<T, GitError>>,
+    mut wait: impl FnMut(Duration),
+) -> Result<T> {
+    let mut attempt = 1;
+    loop {
+        match run()? {
+            Ok(data) => return Ok(data),
+            Err(e) if e.should_retry(attempt) => {
+                wait(Duration::from_secs(if attempt == 1 { 1 } else { 10 }));
+                attempt += 1;
+            }
+            Err(e) => return Err(Error::other(format!("EGIT: {e}"))),
+        }
     }
-    Ok(lines_to_revs(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Keep successful reference lookups private to one install. A forced
+/// refresh updates the same cache, including after local repository edits.
+#[derive(Default)]
+pub struct RevCache {
+    entries: indexmap::IndexMap<Url, (Instant, Arc<Revs>)>,
+}
+impl RevCache {
+    pub fn get(&mut self, remote: &str, offline: bool, refresh: bool) -> Result<Arc<Revs>> {
+        let url = remote_url(remote, offline)?;
+        if !refresh
+            && let Some((when, value)) = self.entries.shift_remove(&url)
+            && when.elapsed() < Duration::from_secs(300)
+        {
+            self.entries.insert(url, (when, Arc::clone(&value)));
+            return Ok(value);
+        }
+        let result = Arc::new(revs(url.as_str(), offline)?);
+        self.entries.shift_remove(&url);
+        if self.entries.len() >= 100 {
+            self.entries.shift_remove_index(0);
+        }
+        self.entries
+            .insert(url, (Instant::now(), Arc::clone(&result)));
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn retry_transient_failures_only() {
+        for failure in [GitError::Unknown, GitError::Pathspec, GitError::Connection] {
+            let mut count = 0;
+            let mut waits = vec![];
+            let result = retry::<()>(
+                || {
+                    count += 1;
+                    Ok(Err(failure))
+                },
+                |delay| waits.push(delay.as_secs()),
+            );
+            assert!(result.is_err());
+            if failure == GitError::Connection {
+                assert_eq!(count, 3);
+                assert_eq!(waits, [1, 10]);
+            } else {
+                assert_eq!(count, 1);
+                assert!(waits.is_empty());
+            }
+        }
+    }
 }

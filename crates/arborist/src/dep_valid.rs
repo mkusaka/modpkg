@@ -48,11 +48,47 @@ fn satisfies(version: Option<&str>, spec: &str) -> bool {
 }
 
 impl Node {
-    pub fn dep_valid(&self, requested: &str) -> bool {
-        let base = Path::new(".");
-        let spec = if requested.is_empty() { "*" } else { requested };
-        resolve(Some(&self.name), spec, base).is_ok_and(|parsed| self.valid_spec(&parsed))
+    /// Check an npm package argument, including the requested install name.
+    pub fn satisfies(&self, request: &str) -> bool {
+        modpkg_npm_package_arg::npa(request, Path::new(".")).is_ok_and(|p| {
+            p.name.as_deref().is_none_or(|name| name == self.name) && self.valid_spec(&p)
+        })
     }
+
+    pub fn dep_valid(&self, requested: &str) -> bool {
+        self.check_dependency(Some(requested), None)
+            .unwrap_or(false)
+    }
+
+    /// Distinguish malformed dependency requests from ordinary nonmatches.
+    /// The caller can attach the returned diagnostic to the requesting node.
+    pub fn check_dependency(
+        &self,
+        requested: Option<&str>,
+        accept: Option<&str>,
+    ) -> Result<bool, crate::Error> {
+        let spec = requested.ok_or_else(|| {
+            crate::Error::new(
+                "EINVALIDSPEC",
+                format!("Invalid dependency specifier for {}", self.name),
+            )
+        })?;
+        let spec = if spec.is_empty() { "*" } else { spec };
+        let parsed = resolve(Some(&self.name), spec, Path::new("."))
+            .map_err(|error| crate::Error::new(error.code, error.message))?;
+        Ok(self.valid_spec(&parsed) || accept.is_some_and(|s| self.dep_valid(s)))
+    }
+
+    /// Directory dependencies under install-links must be copies. Workspace
+    /// members remain links regardless of the project's install-links setting.
+    pub fn directory_valid(&self, target: &str, install_links: bool, workspace: bool) -> bool {
+        if install_links && !workspace {
+            self.target.is_none()
+        } else {
+            self.target.as_deref() == Some(target)
+        }
+    }
+
     fn valid_spec(&self, spec: &PackageSpec) -> bool {
         let resolved = self.package["resolved"].as_str();
         let fetch = spec.fetch_spec.as_deref();
@@ -67,11 +103,25 @@ impl Node {
                 .sub_spec
                 .as_deref()
                 .is_some_and(|sub| self.valid_spec(sub)),
-            Kind::Directory => self
-                .target
-                .as_deref()
-                .is_some_and(|t| Some(t) == spec.raw_spec.strip_prefix("file:")),
-            Kind::File => resolved.is_some() && resolved == spec.save_spec.as_deref(),
+            Kind::Directory => spec
+                .raw_spec
+                .strip_prefix("file:")
+                .is_some_and(|t| self.directory_valid(t, false, false)),
+            Kind::File => {
+                self.target.is_none()
+                    && spec
+                        .save_spec
+                        .as_deref()
+                        .is_some_and(|expected| match resolved {
+                            Some(url) => {
+                                url == expected
+                                    || url.contains('\\') && url.replace('\\', "/") == expected
+                            }
+                            None => {
+                                self.package["_requested"]["saveSpec"].as_str() == Some(expected)
+                            }
+                        })
+            }
             Kind::Git => {
                 let Some(repo) = resolved.and_then(|s| resolve(None, s, Path::new(".")).ok())
                 else {
@@ -188,13 +238,26 @@ impl Tree {
         if edge.kind == crate::EdgeType::Workspace {
             return target.target.as_deref() == edge.spec.strip_prefix("file:");
         }
-        target.dep_valid(&edge.spec)
-            || edge
-                .override_key
-                .as_deref()
-                .is_some_and(|key| target.dep_valid(&edge.raw_spec) && !target.dep_valid(key))
-            || source.package["acceptDependencies"][&edge.name]
-                .as_str()
-                .is_some_and(|alt| target.dep_valid(alt))
+        self.satisfied_by(edge, target)
+    }
+
+    /// Only dependency bundles are immutable archive payloads. A root's own
+    /// bundle declaration must not suppress its project overrides.
+    pub fn satisfied_by(&self, edge: &Edge, target: &Node) -> bool {
+        if target.name != edge.name {
+            return false;
+        }
+        let accept = self
+            .inventory
+            .get(&edge.from)
+            .and_then(|source| source.package["acceptDependencies"][&edge.name].as_str());
+        let satisfies = |spec: &str| target.check_dependency(Some(spec), accept).unwrap_or(false);
+        let Some(key) = edge.override_key.as_deref() else {
+            return satisfies(&edge.spec);
+        };
+        if self.is_archive_member(target) {
+            return satisfies(&edge.raw_spec);
+        }
+        satisfies(&edge.spec) || (satisfies(&edge.raw_spec) && !target.dep_valid(key))
     }
 }
