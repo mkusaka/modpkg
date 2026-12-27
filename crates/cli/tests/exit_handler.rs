@@ -362,3 +362,225 @@ fn no_timings_file_when_disabled() {
     assert!(names.iter().any(|n| n.ends_with("-debug-0.log")));
     assert!(!names.iter().any(|n| n.ends_with("-timing.json")));
 }
+
+use modpkg_cli::update_notifier::{Check, Notification};
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+fn notice_marker(root: &Path) -> PathBuf {
+    root.join(".npm/_update-notifier-last-checked")
+}
+
+fn notification(root: &Path, level: &str) -> Notification {
+    let env = BTreeMap::from([
+        ("HOME".into(), root.join("home").display().to_string()),
+        ("PREFIX".into(), root.join("prefix").display().to_string()),
+    ]);
+    let options = BTreeMap::from([
+        ("cache".into(), root.join(".npm").display().to_string()),
+        ("loglevel".into(), level.to_owned()),
+    ]);
+    let config = modpkg_config::Config::load_from(root, &env, &options, None).unwrap();
+    let check = Check {
+        version: "124.0.0-beta.0",
+        node: "v24.24.0",
+        command: "help",
+        ci: false,
+        argv: &[],
+    };
+    let data = include_str!("fixtures/update-npm.json");
+    check
+        .check(&config, |_| Some(serde_json::from_str(data).unwrap()))
+        .unwrap()
+}
+
+fn ready_notice(root: &Path, level: &str) -> (ExitHandler, String) {
+    let notice = notification(root, level);
+    let expected = notice.message().to_owned();
+    let (tx, rx) = mpsc::channel();
+    assert!(tx.send(Some(notice)).is_ok());
+    let mut handler = ExitHandler::default();
+    handler.options(&["--loglevel".into(), level.into()]);
+    handler.update_check = Some(rx);
+    (handler, expected)
+}
+
+#[test]
+fn notice_at_error_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut handler, expected) = ready_notice(dir.path(), "error");
+    let mut out = Vec::new();
+    assert_eq!(handler.finish_with_notice_output(Ok(()), &mut out), 0);
+    assert_eq!(out, expected.as_bytes());
+    assert!(std::fs::read(notice_marker(dir.path())).unwrap().is_empty());
+}
+
+struct NoticeOutput {
+    marker: PathBuf,
+    bytes: Vec<u8>,
+    broken: bool,
+    flushed: bool,
+}
+
+impl Write for NoticeOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        assert!(!self.marker.exists());
+        self.bytes.extend_from_slice(bytes);
+        if self.broken {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        assert!(!self.marker.exists());
+        assert!(!self.bytes.is_empty());
+        self.flushed = true;
+        Ok(())
+    }
+}
+
+#[test]
+fn drain_before_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut handler, expected) = ready_notice(dir.path(), "error");
+    let mut out = NoticeOutput {
+        marker: notice_marker(dir.path()),
+        bytes: Vec::new(),
+        broken: false,
+        flushed: false,
+    };
+    assert_eq!(handler.finish_with_notice_output(Ok(()), &mut out), 0);
+    assert!(out.flushed);
+    assert_eq!(out.bytes, expected.as_bytes());
+    assert!(out.marker.is_file());
+}
+
+#[test]
+fn broken_notice_preserves_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut handler, expected) = ready_notice(dir.path(), "error");
+    handler.status = 7;
+    let mut out = NoticeOutput {
+        marker: notice_marker(dir.path()),
+        bytes: Vec::new(),
+        broken: true,
+        flushed: false,
+    };
+    assert_eq!(handler.finish_with_notice_output(Ok(()), &mut out), 7);
+    assert_eq!(out.bytes, expected.as_bytes());
+    assert!(!out.flushed);
+    assert!(!out.marker.exists());
+}
+
+#[test]
+fn notice_during_flush() {
+    struct Late {
+        sender: mpsc::Sender<Option<Notification>>,
+        notice: Option<Notification>,
+    }
+
+    impl Write for Late {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            panic!("late notification must not be printed")
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            let _ = self.sender.send(self.notice.take());
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let mut out = Late {
+        sender,
+        notice: Some(notification(dir.path(), "notice")),
+    };
+    let mut handler = ExitHandler::default();
+    handler.options(&["--loglevel=notice".into()]);
+    handler.update_check = Some(receiver);
+    assert_eq!(handler.finish_with_notice_output(Ok(()), &mut out), 0);
+    assert!(out.notice.is_none());
+    assert!(!notice_marker(dir.path()).exists());
+}
+
+#[test]
+fn silent_notice_consumes_throttle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut handler, _) = ready_notice(dir.path(), "silent");
+    assert!(handler.silent);
+    let mut out = Vec::new();
+    assert_eq!(handler.finish_with_notice_output(Ok(()), &mut out), 0);
+    assert!(out.is_empty());
+    assert!(notice_marker(dir.path()).is_file());
+}
+
+#[test]
+fn verbose_notice_record_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut handler, expected) = ready_notice(dir.path(), "verbose");
+    let marker = notice_marker(dir.path());
+    std::fs::create_dir_all(&marker).unwrap();
+    let mut out = Vec::new();
+    assert_eq!(handler.finish_with_notice_output(Ok(()), &mut out), 0);
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.starts_with(&expected));
+    assert!(text.contains("verbose update-notifier could not record notification timestamp"));
+    assert!(marker.is_dir());
+}
+
+// Capture the handler's real stderr without redirecting parallel tests.
+fn command_error(test: &str, command: &str, message: &str, status: Option<i32>) {
+    const CHILD: &str = "MOD_EXIT_HANDLER_TEST_CHILD";
+    if std::env::var(CHILD).as_deref() == Ok(test) {
+        let mut handler = ExitHandler::default();
+        let mut args = vec![command.to_owned(), "--no-timing".into()];
+        if command == "exec" {
+            args.extend(["-c".into(), "exit".into()]);
+        }
+        let end = args.len();
+        handler.configure(&mut args, end).unwrap();
+        if let Some(code) = status {
+            handler.status = code;
+        }
+        let code = handler.finish(Err(message.to_owned()));
+        std::process::exit(code);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .current_dir(dir.path())
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, test)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap().replace("\r\n", "\n");
+    assert_eq!(stderr, format!("mod error {message}\n"));
+    // Only the Rust test harness should write to stdout.
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(!stdout.contains(message));
+    assert!(!stdout.contains("\"error\""));
+}
+
+#[test]
+fn string_error() {
+    command_error("string_error", "root", "foo bar", None);
+}
+
+#[test]
+fn shellout_string_code() {
+    command_error("shellout_string_code", "exec", "banana stand", None);
+}
+
+#[test]
+fn shellout_error_with_zero_status() {
+    command_error(
+        "shellout_error_with_zero_status",
+        "exec",
+        "unexpected command error",
+        Some(0),
+    );
+}

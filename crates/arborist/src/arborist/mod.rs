@@ -12,6 +12,7 @@ pub use build_ideal_tree::IdealPreview;
 mod dedupe;
 mod deps_queue;
 mod ideal_requests;
+pub use ideal_requests::IdealProject;
 mod inflate;
 mod load_actual;
 mod load_virtual;

@@ -226,7 +226,10 @@ fn preview_link_meta_dependencies() {
         .preview_ideal_tree(root.clone(), None, &[], fetch)
         .unwrap();
     assert_eq!(tree.inventory.iter().len(), 5);
-    let owner = tree.inventory.get(&format!("node_modules/{parent}")).unwrap();
+    let owner = tree
+        .inventory
+        .get(&format!("node_modules/{parent}"))
+        .unwrap();
     let edge = &owner.edges_out["linked-dep"];
     assert!(tree.edge_valid(edge));
     assert_eq!(edge.spec, "file:target");

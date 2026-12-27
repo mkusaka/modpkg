@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/utils/is-windows.js", 4, "isGitBashMsystem recognizes Git Bash / MSYS2 shells", "src/utils/is_windows.rs::git_bash_msystems"],
+  ["cli", "test/lib/utils/is-windows.js", 18, "isWindowsShell respects UCRT64 via fresh require", "src/utils/is_windows.rs::windows_shell_selection"],
+  ["cli", "test/lib/utils/reify-finish.js", 83, "post-install reporting tolerates a malformed native manifest", "tests/reify_finish_inventory.rs::malformed_native_manifest"]
+]

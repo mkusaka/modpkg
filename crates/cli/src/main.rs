@@ -58,6 +58,7 @@ mod commands {
 mod utils {
     pub mod cmd_list;
     pub mod exit_handler;
+    pub mod is_windows;
     pub mod key_values;
     pub mod open_url;
     pub mod queryable;

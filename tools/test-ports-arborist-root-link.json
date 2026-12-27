@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 183, "testing-peer-deps package with symlinked root", "tests/ideal_peer_fixtures.rs::symlinked_project_reuses_ideal_tree"]
+]

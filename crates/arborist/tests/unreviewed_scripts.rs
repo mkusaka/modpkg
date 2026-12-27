@@ -142,7 +142,11 @@ fn synthetic_node_gyp() {
     let items = [node("native", json!({})), node("pure-js", json!({}))];
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("binding.gyp"), "{}").unwrap();
-    std::fs::write(dir.path().join("package.json"), items[0]["package"].to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        items[0]["package"].to_string(),
+    )
+    .unwrap();
     let list = collect_with(Some(&items), &Value::Null, Options::default(), |item| {
         let path = (item["name"] == "native").then(|| dir.path());
         modpkg_arborist::install_scripts::get_install_scripts(

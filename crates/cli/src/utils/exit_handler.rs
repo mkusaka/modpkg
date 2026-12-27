@@ -59,14 +59,25 @@ impl ExitHandler {
         self.diagnostics.configure(args, end, &mut self.timers)
     }
     pub fn finish(&mut self, result: Result<(), String>) -> i32 {
+        self.finish_with_notice_output(result, &mut std::io::stderr())
+    }
+    pub fn finish_with_notice_output(
+        &mut self,
+        result: Result<(), String>,
+        stderr: &mut impl std::io::Write,
+    ) -> i32 {
         let pending = self.update_check.take();
+        let checking = pending.is_some();
         modpkg_cli::entry::finish(result, pending, |result, notification| {
             if let Some(notice) = notification {
                 if self.silent {
                     let _ = notice.deliver(&mut std::io::sink());
                 } else {
-                    let _ = notice.deliver(&mut std::io::stderr());
+                    let _ = notice.deliver(stderr);
                 }
+            } else if checking {
+                // Only the notice available before the drain can consume the throttle.
+                let _ = stderr.flush();
             }
             self.finish_command(result)
         })

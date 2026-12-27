@@ -243,3 +243,81 @@ mod global_tests {
         assert_eq!(explicit.install_strategy, Hoisted);
     }
 }
+
+/// The requested entry point may be a symlink to the actual project.
+/// Keep its metadata outside the installable inventory, whose locations
+/// must always be relative to the real project root.
+#[derive(Debug)]
+pub struct IdealProject {
+    path: std::path::PathBuf,
+    realpath: std::path::PathBuf,
+    link: Option<crate::Node>,
+    tree: Tree,
+}
+
+impl IdealProject {
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub fn realpath(&self) -> &std::path::Path {
+        &self.realpath
+    }
+
+    pub fn root_link(&self) -> Option<&crate::Node> {
+        self.link.as_ref()
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+}
+
+impl Arborist {
+    /// Reuse an ideal tree for the same project during one operation.
+    /// As with load_virtual_cached the caller invalidates the slot after
+    /// manifest or configuration changes.
+    pub fn build_ideal_tree_cached<'a>(
+        &self,
+        slot: &'a mut Option<IdealProject>,
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+    ) -> Result<&'a IdealProject, Error> {
+        let io_error = |e: io::Error| Error::new("EIO", e.to_string());
+        let absolute = std::path::absolute(&self.path).map_err(io_error)?;
+        let realpath = absolute.canonicalize().map_err(io_error)?;
+        let path = if absolute.is_symlink() {
+            let invalid = || Error::new("EINVALIDLOCATION", "Invalid project link");
+            let parent = absolute.parent().ok_or_else(invalid)?;
+            let name = absolute.file_name().ok_or_else(invalid)?;
+            parent.canonicalize().map_err(io_error)?.join(name)
+        } else {
+            realpath.clone()
+        };
+        if slot
+            .as_ref()
+            .is_none_or(|old| old.path != path || old.realpath != realpath)
+        {
+            let tree = self.build_ideal_tree_from_disk(&[], fetch)?;
+            let link = if path == realpath {
+                None
+            } else {
+                let location = crate::relpath::relpath(&realpath, &path);
+                let root = tree.root().ok_or_else(|| Error::new("ENOENT", "No root"))?;
+                let mut node = crate::Node::new(&location, root.package.clone())?;
+                node.target = Some(String::new());
+                node.edges_out.clear();
+                let parent = path.parent().expect("link has a parent");
+                let target = crate::relpath::relpath(parent, &realpath);
+                node.package["resolved"] = format!("file:{target}").into();
+                Some(node)
+            };
+            *slot = Some(IdealProject {
+                path,
+                realpath,
+                link,
+                tree,
+            });
+        }
+        Ok(slot.as_ref().expect("initialized ideal tree"))
+    }
+}

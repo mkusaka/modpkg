@@ -370,13 +370,11 @@ fn safe_candidate(value: &str) -> bool {
 
 fn dump_script() -> Result<(), String> {
     use std::io::{self, Write};
-    if cfg!(windows)
-        && !matches!(
-            env::var("MSYSTEM").as_deref(),
-            Ok("MINGW32" | "MINGW64" | "UCRT64" | "CLANG32" | "CLANG64" | "CLANGARM64")
-        )
-        && env::var("TERM").as_deref() != Ok("cygwin")
-    {
+    if crate::utils::is_windows::is_windows_shell(
+        cfg!(windows),
+        env::var("MSYSTEM").ok().as_deref(),
+        env::var("TERM").ok().as_deref(),
+    ) {
         return Err("ENOTSUP: mod completion supported only in MINGW / Git bash on Windows".into());
     }
     // Process substitution can close the pipe after consuming the script.

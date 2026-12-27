@@ -1,5 +1,7 @@
 //! Track node_modules owned by workspaces and nested dependencies under
 //! explicitly linked project folders. Only workspaces participate in ci cleanup.
+#[cfg(test)]
+mod rollback;
 use crate::{EdgeType, Error, Node};
 use std::{
     collections::BTreeSet,
@@ -227,6 +229,14 @@ pub(super) fn check(root: &Path, workspaces: &BTreeSet<String>) -> Result<(), Er
     Ok(())
 }
 
+fn vacant(path: &Path) -> Result<(), Error> {
+    match path.symlink_metadata() {
+        Ok(_) => Err(Error::new("EEXIST", path.display().to_string())),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(io_error(err)),
+    }
+}
+
 struct Swap {
     source: PathBuf,
     current: PathBuf,
@@ -239,9 +249,7 @@ impl Swap {
     fn prepare(stage: &Path, base: &Path, location: &str) -> Result<Self, Error> {
         let dir = base.join(location);
         let backup = dir.join(format!(".modpkg-backup-{}", std::process::id()));
-        if backup.symlink_metadata().is_ok() {
-            return Err(Error::new("EEXIST", backup.display().to_string()));
-        }
+        vacant(&backup)?;
         Ok(Self {
             source: stage.join(location).join("node_modules"),
             current: dir.join("node_modules"),
@@ -257,25 +265,73 @@ impl Swap {
         }
         Ok(())
     }
+    fn validate_stage_parent(&self) -> Result<(), Error> {
+        let parent = self.source.parent().unwrap();
+        if parent.canonicalize().map_err(io_error)? != parent {
+            return Err(invalid(parent));
+        }
+        Ok(())
+    }
+
     fn apply(&mut self) -> Result<(), Error> {
         self.validate()?;
+        let install = directory(&self.source)?;
+        if install {
+            self.validate_stage_parent()?;
+        }
         if directory(&self.current)? {
+            vacant(&self.backup)?;
             fs::rename(&self.current, &self.backup).map_err(io_error)?;
             self.moved_old = true;
         }
-        if directory(&self.source)? {
+        if install {
+            vacant(&self.current)?;
             fs::rename(&self.source, &self.current).map_err(io_error)?;
             self.moved_new = true;
         }
         Ok(())
     }
-    fn rollback(&self) -> Result<(), Error> {
+    fn validate_backup(&self) -> Result<(), Error> {
         self.validate()?;
-        if self.moved_new && directory(&self.current)? {
+        if !directory(&self.backup)? {
+            return Err(Error::new("ENOENT", self.backup.display().to_string()));
+        }
+        Ok(())
+    }
+
+    fn retire_current(&self) -> Result<(), Error> {
+        self.validate()?;
+        if directory(&self.current)? {
+            // Hooks can replace the staging parent or repopulate the old
+            // staging location. Never move files into a changed destination.
+            self.validate_stage_parent()?;
+            vacant(&self.source)?;
             fs::rename(&self.current, &self.source).map_err(io_error)?;
         }
+        Ok(())
+    }
+
+    fn rollback(&self) -> Result<(), String> {
+        let restore = |error: Error| {
+            format!(
+                "Failed to restore {} from {}: {error}",
+                self.current.display(),
+                self.backup.display()
+            )
+        };
+        // Keep the installed tree accessible if its predecessor vanished
+        // or was replaced by a link during a lifecycle hook.
         if self.moved_old {
-            fs::rename(&self.backup, &self.current).map_err(io_error)?;
+            self.validate_backup().map_err(restore)?;
+        }
+        if self.moved_new {
+            self.retire_current().map_err(|error| {
+                format!("Failed to remove {}: {error}", self.current.display())
+            })?;
+        }
+        if self.moved_old {
+            vacant(&self.current).map_err(restore)?;
+            fs::rename(&self.backup, &self.current).map_err(|e| restore(io_error(e)))?;
         }
         Ok(())
     }
@@ -291,11 +347,18 @@ pub(super) fn publish(
 ) -> Result<(), Error> {
     let base = root.canonicalize().map_err(io_error)?;
     check(&base, workspaces)?;
+    if !directory(stage)? {
+        return Err(invalid(stage));
+    }
+    let stage = stage.canonicalize().map_err(io_error)?;
+    if stage == base || !stage.starts_with(&base) {
+        return Err(invalid(&stage));
+    }
     let mut swaps = workspaces
         .iter()
-        .map(|location| Swap::prepare(stage, &base, location))
+        .map(|location| Swap::prepare(&stage, &base, location))
         .collect::<Result<Vec<_>, _>>()?;
-    swaps.push(Swap::prepare(stage, &base, "")?);
+    swaps.push(Swap::prepare(&stage, &base, "")?);
     if let Err(cause) = swaps
         .iter_mut()
         .try_for_each(Swap::apply)
@@ -304,19 +367,23 @@ pub(super) fn publish(
         let mut failures = Vec::new();
         for item in swaps.iter().rev().filter(|s| s.moved_old || s.moved_new) {
             if let Err(e) = item.rollback() {
-                failures.push(format!("{}: {e}", item.backup.display()));
+                failures.push(e);
             }
         }
         if !failures.is_empty() {
             return Err(Error::new(
                 "EREIFYROLLBACK",
-                format!("{cause}; unable to restore {}", failures.join(", ")),
+                format!(
+                    "Failed to restore the previous installation:\n  {}\nCause ({}): {cause}",
+                    failures.join("\n  "),
+                    cause.code
+                ),
             ));
         }
         return Err(cause);
     }
     for item in swaps.iter().filter(|s| s.moved_old) {
-        item.validate()?;
+        item.validate_backup()?;
         fs::remove_dir_all(&item.backup).map_err(io_error)?;
     }
     Ok(())

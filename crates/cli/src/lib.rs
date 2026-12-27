@@ -19,6 +19,8 @@ pub mod log_file;
 pub mod npm;
 #[path = "cli/npx.rs"]
 pub mod npx;
+#[path = "utils/reify_finish.rs"]
+pub mod reify_finish;
 #[path = "utils/timers.rs"]
 pub mod timers;
 

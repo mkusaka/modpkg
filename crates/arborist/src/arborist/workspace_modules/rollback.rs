@@ -1,0 +1,148 @@
+//! Filesystem rollback regressions based on test/arborist/rebuild.js:1226
+//! and :1643. The Rust transaction retires complete node_modules directories,
+//! so failure injection and path checks use those transaction boundaries.
+use super::publish;
+use crate::Error;
+use std::{collections::BTreeSet, fs, path::Path};
+
+fn populate(root: &Path, marker: &str) {
+    let dir = root.join("node_modules");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(marker), marker).unwrap();
+}
+
+fn backup(root: &Path) -> std::path::PathBuf {
+    root.join(format!(".modpkg-backup-{}", std::process::id()))
+}
+
+fn rejected() -> Result<(), Error> {
+    Err(Error::new("ESTRICTALLOWSCRIPTS", "review required"))
+}
+
+fn symlink(target: &Path, path: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, path).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, path).unwrap();
+}
+
+#[test]
+fn cannot_remove_new_link_after_staging_destination_is_recreated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let stage = root.join("stage");
+    let target = root.join("dep");
+    fs::create_dir(&target).unwrap();
+    fs::create_dir_all(stage.join("node_modules")).unwrap();
+    symlink(&target, &stage.join("node_modules/dep"));
+    let err = publish(root, &stage, &BTreeSet::new(), || {
+        assert!(root.join("node_modules/dep").is_symlink());
+        // A rename would replace this empty directory on POSIX.
+        fs::create_dir(stage.join("node_modules")).unwrap();
+        rejected()
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    let prefix = "Failed to restore the previous installation:\n  Failed to remove ";
+    assert!(err.message.starts_with(prefix));
+    let cause = "Cause (ESTRICTALLOWSCRIPTS): review required";
+    assert!(err.message.contains(cause));
+    assert!(root.join("node_modules/dep").is_symlink());
+    assert!(!stage.join("node_modules/dep").exists());
+}
+
+#[test]
+fn reports_every_failed_restore_and_continues_with_other_members() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let stage = root.join("stage");
+    let members = BTreeSet::from(["a".to_owned(), "b".to_owned(), "c".to_owned()]);
+    for name in ["", "a", "b", "c"] {
+        populate(&root.join(name), "old");
+        populate(&stage.join(name), "new");
+    }
+    let err = publish(root, &stage, &members, || {
+        for name in ["a", "b"] {
+            let path = root.join(name);
+            fs::rename(backup(&path), path.join("saved")).unwrap();
+        }
+        rejected()
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    assert_eq!(err.message.matches("\n  Failed to restore ").count(), 2);
+    let cause = "Cause (ESTRICTALLOWSCRIPTS): review required";
+    assert!(err.message.contains(cause));
+    for name in ["a", "b"] {
+        let path = root.join(name);
+        let modules = path.join("node_modules").canonicalize().unwrap();
+        let failure = format!("Failed to restore {} from ", modules.display());
+        assert!(err.message.contains(&failure), "{err}");
+        assert!(path.join("saved/old").is_file());
+        assert!(modules.join("new").is_file());
+    }
+    for name in ["", "c"] {
+        let modules = root.join(name).join("node_modules");
+        assert!(modules.join("old").is_file());
+        assert!(!modules.join("new").exists());
+    }
+}
+
+#[test]
+fn never_restore_a_symlink_as_the_previous_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let stage = root.join("stage");
+    let unrelated = tempfile::tempdir().unwrap();
+    populate(root, "old");
+    populate(&stage, "new");
+    let err = publish(root, &stage, &BTreeSet::new(), || {
+        fs::rename(backup(root), root.join("saved")).unwrap();
+        symlink(unrelated.path(), &backup(root));
+        rejected()
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    assert!(!root.join("node_modules").is_symlink());
+    assert!(root.join("node_modules/new").is_file());
+    assert!(root.join("saved/old").is_file());
+    assert!(backup(root).is_symlink());
+}
+
+#[test]
+fn changed_workspace_stage_cannot_redirect_a_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let stage = root.join("stage");
+    let unrelated = tempfile::tempdir().unwrap();
+    let members = BTreeSet::from(["a".to_owned()]);
+    populate(&root.join("a"), "old");
+    populate(&stage.join("a"), "new");
+    let err = publish(root, &stage, &members, || {
+        fs::remove_dir(stage.join("a")).unwrap();
+        symlink(unrelated.path(), &stage.join("a"));
+        rejected()
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    assert!(!unrelated.path().join("node_modules").exists());
+    assert!(backup(&root.join("a")).join("old").is_file());
+    assert!(root.join("a/node_modules/new").is_file());
+}
+
+#[test]
+fn unexpected_current_directory_survives_a_failed_restore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let stage = root.join("stage");
+    fs::create_dir(&stage).unwrap();
+    populate(root, "old");
+    let err = publish(root, &stage, &BTreeSet::new(), || {
+        fs::create_dir(root.join("node_modules")).unwrap();
+        rejected()
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "EREIFYROLLBACK");
+    assert!(backup(root).join("old").is_file());
+    assert!(!root.join("node_modules/old").exists());
+}

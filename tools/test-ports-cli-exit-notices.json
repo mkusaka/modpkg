@@ -1,0 +1,44 @@
+[
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    378,
+    "update notification - shows even with loglevel error",
+    "tests/exit_handler.rs::notice_at_error_level"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    406,
+    "update notification - drains stderr before recording it",
+    "tests/exit_handler.rs::drain_before_recording"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    449,
+    "update notification - does not record it when stderr fails",
+    "tests/exit_handler.rs::broken_notice_preserves_status"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    476,
+    "update notification - does not record a notification arriving during the flush",
+    "tests/exit_handler.rs::notice_during_flush"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    494,
+    "update notification - silent intentionally consumes the throttle",
+    "tests/exit_handler.rs::silent_notice_consumes_throttle"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    507,
+    "update notification - logs verbose if recording the notification throws",
+    "tests/exit_handler.rs::verbose_notice_record_failure"
+  ]
+]

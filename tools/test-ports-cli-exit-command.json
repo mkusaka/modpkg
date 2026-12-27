@@ -1,0 +1,23 @@
+[
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    365,
+    "throw a string error",
+    "tests/exit_handler.rs::string_error"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    826,
+    "shellout without a numeric error code (something in npm)",
+    "tests/exit_handler.rs::shellout_string_code"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    837,
+    "shellout with code=0 (extra weird?)",
+    "tests/exit_handler.rs::shellout_error_with_zero_status"
+  ]
+]

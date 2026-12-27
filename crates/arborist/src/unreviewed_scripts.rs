@@ -46,9 +46,15 @@ pub fn collect_with<'a>(
     }
     let mut pending = Vec::new();
     for node in inventory.unwrap_or_default() {
-        if ["isProjectRoot", "isWorkspace", "isLink", "inBundle", "inert"]
-            .iter()
-            .any(|field| node[*field] == true)
+        if [
+            "isProjectRoot",
+            "isWorkspace",
+            "isLink",
+            "inBundle",
+            "inert",
+        ]
+        .iter()
+        .any(|field| node[*field] == true)
         {
             continue;
         }

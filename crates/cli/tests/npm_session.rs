@@ -54,7 +54,10 @@ fn basic_loading() {
     assert!(elapsed.strip_suffix("ms").unwrap().parse::<u64>().is_ok());
     assert_eq!(npm.cache().unwrap(), root.join("cache"));
     let flat = npm.flat_options(0).unwrap();
-    assert_eq!(flat["cache"], serde_json::json!(root.join("cache/_cacache")));
+    assert_eq!(
+        flat["cache"],
+        serde_json::json!(root.join("cache/_cacache"))
+    );
     assert_eq!(Npm::LOCKFILE_VERSION, 2);
     let help = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(&npm.config.cwd)

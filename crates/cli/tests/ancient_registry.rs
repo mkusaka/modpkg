@@ -64,7 +64,7 @@ fn missing_ancient_registry_package() {
     assert_eq!(
         WARNINGS.take(),
         vec![
-            json!(["warn","ancient lockfile",notice]),
+            json!(["warn", "ancient lockfile", notice]),
             json!(["warn","ancient lockfile",detail,{"code":"E404","method":"GET"}])
         ]
     );

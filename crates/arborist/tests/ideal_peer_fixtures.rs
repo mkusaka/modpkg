@@ -254,3 +254,46 @@ fn update_preserves_directly_required_older_peer_group() {
         );
     }
 }
+
+#[test]
+fn symlinked_project_reuses_ideal_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("testing-peer-deps");
+    let path = tmp.path().join("testing-peer-deps-link");
+    let pkg = json!({"name":P,"version":"2.0.0","dependencies":{(B):"1",(D):"2"}});
+    fs::create_dir(&real).unwrap();
+    fs::write(real.join("package.json"), pkg.to_string()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("testing-peer-deps", &path).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&real, &path).unwrap();
+
+    let mut slot = None;
+    let first = Arborist::new(&path)
+        .build_ideal_tree_cached(&mut slot, fetch)
+        .unwrap();
+    check(first.tree(), false, false);
+    let link = first.root_link().unwrap();
+    assert_eq!(link.target.as_deref(), Some(""));
+    assert_eq!(link.location, "../testing-peer-deps-link");
+    assert_eq!(link.name, "testing-peer-deps-link");
+    assert_eq!(link.package_name(), P);
+    assert_eq!(link.version.as_deref(), Some("2.0.0"));
+    assert_eq!(link.package["resolved"], "file:testing-peer-deps");
+    assert_eq!(first.realpath(), real.canonicalize().unwrap());
+    assert_eq!(first.path().file_name().unwrap(), "testing-peer-deps-link");
+    let original = std::ptr::from_ref(first.tree());
+
+    let second = Arborist::new(&path)
+        .build_ideal_tree_cached(&mut slot, |e| panic!("unexpected fetch {e:?}"))
+        .unwrap();
+    assert!(std::ptr::eq(original, second.tree()));
+    check(second.tree(), false, false);
+
+    // Selecting the physical path must not retain the previous link wrapper.
+    let physical = Arborist::new(real)
+        .build_ideal_tree_cached(&mut slot, fetch)
+        .unwrap();
+    assert!(physical.root_link().is_none());
+    check(physical.tree(), false, false);
+}
