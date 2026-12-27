@@ -2,6 +2,7 @@ mod bundles;
 pub mod isolated_reifier;
 mod load_peer_set;
 mod rebuild;
+mod workspace_deps;
 mod workspace_modules;
 pub use rebuild::RebuildReport;
 mod build_ideal_tree;
@@ -11,8 +12,8 @@ mod ideal_requests;
 mod inflate;
 mod load_actual;
 mod load_virtual;
-mod lockfile_string;
 pub(crate) mod local;
+mod lockfile_string;
 mod prune;
 mod reify;
 

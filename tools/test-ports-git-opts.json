@@ -1,0 +1,9 @@
+[
+  ["git", "test/opts.js", 23, "defaults", "src/opts.rs::default_options"],
+  ["git", "test/opts.js", 35, "handle case when fs.existsSync throws an error", "src/opts.rs::read_failure"],
+  ["git", "test/opts.js", 56, "handle case when git config does not exist", "src/opts.rs::missing_file"],
+  ["git", "test/opts.js", 75, "does not override when sshCommand is set in env", "src/opts.rs::existing_env"],
+  ["git", "test/opts.js", 90, "as non-root", "src/opts.rs::explicit_environment"],
+  ["git", "test/opts.js", 111, "does not override when sshCommand is set in git config", "src/opts.rs::config_precedence"],
+  ["git", "test/opts.js", 135, "does not override when sshCommand is set in git config", "src/opts.rs::cached_config"]
+]

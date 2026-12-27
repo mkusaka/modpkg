@@ -24,7 +24,10 @@ fn lockfile_version() {
     for (value, text) in [(json!(1.2), "1.2"), (json!("banana"), "banana")] {
         let opts = json!({"lockfileVersion":value});
         let err = Arborist::from_options(".", &opts).unwrap_err();
-        assert_eq!(err.message, format!("Invalid lockfileVersion config: {text}"));
+        assert_eq!(
+            err.message,
+            format!("Invalid lockfileVersion config: {text}")
+        );
     }
 }
 

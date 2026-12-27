@@ -1,0 +1,90 @@
+//! npm/cli workspaces/arborist/test/arborist/index.js
+use modpkg_arborist::{Arborist, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+fn graph(packages: Value) -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+fn check<'a>(set: impl IntoIterator<Item = &'a str>, expected: &[&str]) {
+    assert_eq!(
+        set.into_iter().collect::<BTreeSet<_>>(),
+        expected.iter().copied().collect::<BTreeSet<_>>()
+    );
+}
+
+#[test]
+fn workspace_nodes_and_deps() {
+    let mut packages = json!({
+        "":{"workspaces":["pkgs/*"],"dependencies":{"once":"*"}},
+        "pkgs/a":{"name":"a"},
+        "pkgs/b":{"name":"b","dependencies":{"abbrev":"*"}},
+        "node_modules/a":{"link":true,"resolved":"pkgs/a"},
+        "node_modules/b":{"link":true,"resolved":"pkgs/b"},
+        "node_modules/abbrev":{"version":"1.2.3"},
+        "node_modules/once":{"version":"1.0.0","dependencies":{"wrappy":"*"}},
+        "node_modules/wrappy":{"version":"1.0.0"}
+    });
+    let tree = graph(packages.clone());
+    let nodes = tree.workspace_nodes(tree.root().unwrap(), &["b"], |_, msg| panic!("{msg}"));
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].location, "pkgs/b");
+    check(
+        tree.workspace_dependency_set(&["b"], false, |_, _| {}),
+        &["pkgs/b", "node_modules/abbrev"],
+    );
+    check(
+        tree.workspace_dependency_set(&["b"], true, |_, _| {}),
+        &[
+            "pkgs/b",
+            "node_modules/abbrev",
+            "node_modules/once",
+            "node_modules/wrappy",
+        ],
+    );
+    check(
+        tree.exclude_workspaces_dependency_set(),
+        &["node_modules/once", "node_modules/wrappy"],
+    );
+    packages["pkgs/b"]["dependencies"]["xyz"] = json!("1.2.3");
+    packages["pkgs/a/node_modules/abbrev"] = packages["node_modules/abbrev"].take();
+    packages["node_modules/abbrev"] = json!({"link":true,"resolved":"pkgs/a/node_modules/abbrev"});
+    check(
+        graph(packages.clone()).workspace_dependency_set(&["b"], false, |_, _| {}),
+        &["pkgs/b", "node_modules/abbrev", "pkgs/a/node_modules/abbrev"],
+    );
+    packages["pkgs/b/node_modules/extra"] = json!({"version":"1.2.3"});
+    packages["pkgs/b"]["dependencies"]["foobarbaz"] = json!("1.2.3");
+    packages["pkgs/b/node_modules/foobarbaz"] = json!({"version":"1.2.3"});
+    check(
+        graph(packages).workspace_dependency_set(&["b"], false, |_, _| {}),
+        &[
+            "pkgs/b",
+            "node_modules/abbrev",
+            "pkgs/a/node_modules/abbrev",
+            "pkgs/b/node_modules/extra",
+            "pkgs/b/node_modules/foobarbaz",
+        ],
+    );
+}
+
+#[test]
+fn exclude_set_keeps_shared_metadeps() {
+    let tree = graph(json!({
+        "":{"workspaces":["pkgs/*"],"dependencies":{"foo":"","fritzy":""}},
+        "pkgs/a":{"name":"a","dependencies":{"baz":""}},
+        "pkgs/b":{"name":"b","dependencies":{"fritzy":""}},
+        "node_modules/a":{"link":true,"resolved":"pkgs/a"},
+        "node_modules/b":{"link":true,"resolved":"pkgs/b"},
+        "node_modules/foo":{"version":"0.1.1","dependencies":{"bar":"","asdf":""}},
+        "node_modules/bar":{"version":"0.2.0"},
+        "node_modules/baz":{"version":"9.2.0"},
+        "node_modules/fritzy":{"version":"2.2.9","optionalDependencies":{"isaacs":""}}
+    }));
+    check(
+        tree.exclude_workspaces_dependency_set(),
+        &["node_modules/foo", "node_modules/bar", "node_modules/fritzy"],
+    );
+}

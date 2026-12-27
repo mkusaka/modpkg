@@ -42,7 +42,11 @@ fn check(tree: &Tree) {
         }
     }
     for (name, target, resolved) in [
-        ("symlink", "abbrev-link-target", "file:../abbrev-link-target"),
+        (
+            "symlink",
+            "abbrev-link-target",
+            "file:../abbrev-link-target",
+        ),
         ("symlink-in-tree", "node_modules/abbrev", "file:abbrev"),
     ] {
         let loc = format!("node_modules/{name}");

@@ -34,7 +34,11 @@ fn debug(view: &Printable<'_>) -> Value {
 }
 
 fn keys(map: &Value) -> Vec<&str> {
-    map.as_object().unwrap().keys().map(String::as_str).collect()
+    map.as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
 }
 
 #[test]
@@ -94,7 +98,8 @@ fn variations() {
     }));
     for loc in ["node_modules/a", "node_modules/b"] {
         let mut node = tree.inventory.get(loc).unwrap().clone();
-        node.errors.push(Error::new("ERR", "not included in output"));
+        node.errors
+            .push(Error::new("ERR", "not included in output"));
         tree.inventory.add(node);
     }
     let mut view = initial(&tree, ROOT);

@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/index.js", 29, "workspace nodes and deps", "tests/workspace_deps.rs::workspace_nodes_and_deps"],
+  ["arborist", "test/arborist/index.js", 127, "excludeSet includes nonworkspace metadeps", "tests/workspace_deps.rs::exclude_set_keeps_shared_metadeps"]
+]

@@ -1,0 +1,58 @@
+[
+  [
+    "cli",
+    "test/lib/utils/timers.js",
+    25,
+    "logs timing events",
+    "tests/timers.rs::logs_timing_events"
+  ],
+  [
+    "cli",
+    "test/lib/utils/timers.js",
+    36,
+    "finish unstarted timer",
+    "tests/timers.rs::finish_unstarted_timer"
+  ],
+  [
+    "cli",
+    "test/lib/utils/timers.js",
+    42,
+    "writes file",
+    "tests/timers.rs::writes_file"
+  ],
+  [
+    "cli",
+    "test/lib/utils/timers.js",
+    60,
+    "fails to write file",
+    "tests/timers.rs::failed_write"
+  ],
+  [
+    "cli",
+    "test/lib/utils/timers.js",
+    70,
+    "no dir and no file",
+    "tests/timers.rs::no_directory_or_file"
+  ],
+  [
+    "cli",
+    "test/lib/cli/exit-handler.js",
+    689,
+    "unfinished timers",
+    "tests/exit_handler.rs::unfinished_timers"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    313,
+    "writes timings file",
+    "tests/exit_handler.rs::writes_timings_file"
+  ],
+  [
+    "cli",
+    "test/lib/npm.js",
+    338,
+    "does not write timings file with timers:false",
+    "tests/exit_handler.rs::no_timings_file_when_disabled"
+  ]
+]

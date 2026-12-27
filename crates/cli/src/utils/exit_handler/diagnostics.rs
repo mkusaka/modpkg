@@ -3,46 +3,37 @@
 use super::error_message;
 #[path = "log_file.rs"]
 mod log_file;
-use serde_json::{Value, json};
+use modpkg_cli::timers::Timers;
+use serde_json::json;
 use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
+#[derive(Default)]
 pub(super) struct Diagnostics {
-    started: Instant,
-    loaded: u64,
     command: Option<String>,
     directory: Option<PathBuf>,
     timing: bool,
     retention: Option<usize>,
     info: bool,
-}
-impl Default for Diagnostics {
-    fn default() -> Self {
-        Self {
-            started: Instant::now(),
-            loaded: 0,
-            command: None,
-            directory: None,
-            timing: false,
-            retention: None,
-            info: false,
-        }
-    }
+    silly: bool,
 }
 impl Diagnostics {
-    fn elapsed(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
-    }
-
-    pub(super) fn configure(&mut self, args: &mut Vec<String>, end: usize) -> Result<(), String> {
+    pub(super) fn configure(
+        &mut self,
+        args: &mut Vec<String>,
+        end: usize,
+        timers: &mut Timers,
+    ) -> Result<(), String> {
         let mut directory = None;
         let mut cache = None;
         let mut dirs = Vec::new();
-        let mut i = 1;
+        // The library can finish a timed load without dispatching a command.
+        let has_command = args.first().is_some_and(|arg| !arg.starts_with('-'));
+        let mut i = usize::from(has_command);
         while i < end {
             let (flag, value) = args[i]
                 .split_once('=')
@@ -86,7 +77,9 @@ impl Diagnostics {
                     continue;
                 }
                 "--loglevel" => {
-                    self.info = matches!(take(), Some("silly" | "verbose" | "info"));
+                    let level = take();
+                    self.info = matches!(level, Some("silly" | "verbose" | "info"));
+                    self.silly = level == Some("silly");
                     continue;
                 }
                 "--call" | "-c" | "--package" | "--registry" | "--script-shell" | "-w"
@@ -117,16 +110,23 @@ impl Diagnostics {
             self.directory = Some(std::path::absolute(dir).map_err(|e| e.to_string())?);
             self.command = args
                 .first()
+                .filter(|s| has_command && !s.is_empty())
                 .filter(|s| s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))
                 .cloned();
-            self.loaded = self.elapsed();
+            if self.timing {
+                timers.start_from_origin("npm:load");
+                timers.end("npm:load", |_, _| {});
+                if let Some(command) = &self.command {
+                    timers.start(&format!("command:{command}"));
+                }
+            }
         }
         Ok(())
     }
 
-    pub(super) fn finish(&self, code: i32, error: Option<&str>, silent: bool) {
+    pub(super) fn finish(&self, code: i32, error: Option<&str>, silent: bool, mut timers: Timers) {
         let log = |level: &str, text: &str| {
-            if !silent && (level != "info" || self.info) {
+            if !silent && (level != "info" || self.info) && (level != "silly" || self.silly) {
                 eprintln!("mod {level} {}", error_message::terminal(text));
             }
         };
@@ -201,26 +201,18 @@ impl Diagnostics {
             }
         }
         if self.timing {
-            let total = self.elapsed();
-            let mut timers = json!({"npm:load":self.loaded,"npm":total});
-            let mut unfinished = json!({});
-            if let Some(command) = &self.command {
-                let key = format!("command:{command}");
-                if error.is_none() {
-                    timers[key] = Value::from(total.saturating_sub(self.loaded));
-                } else {
-                    unfinished[key] = json!([self.loaded, total]);
-                }
+            if error.is_none()
+                && let Some(command) = &self.command
+            {
+                timers.end(&format!("command:{command}"), log);
             }
-            let data = json!({"metadata":{"command":self.command.iter().collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION"),"logfiles":logfiles},"timers":timers,"unfinishedTimers":unfinished});
+            let metadata = json!({
+                "command": self.command.iter().collect::<Vec<_>>(),
+                "version": env!("CARGO_PKG_VERSION"),
+                "logfiles": logfiles,
+            });
             let path = dir.join(format!("{prefix}-timing.json"));
-            match write(&path, data.to_string().as_bytes()) {
-                Ok(()) => log(
-                    "info",
-                    &format!("timing Timing info written to: {}", path.display()),
-                ),
-                Err(e) => log("warn", &format!("timing could not write timing file: {e}")),
-            }
+            timers.finish(metadata, Some(&path), write, log);
         }
     }
 }

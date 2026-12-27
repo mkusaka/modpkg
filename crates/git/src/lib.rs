@@ -1,5 +1,6 @@
 //! Native port of @npmcli/git reference discovery. See LICENSE.
 mod lines_to_revs;
+pub mod opts;
 mod revs;
 mod which;
 pub use lines_to_revs::{RevDoc, Revs, lines_to_revs, valid_sha};

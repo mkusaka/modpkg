@@ -294,3 +294,71 @@ fn failed_log_writes() {
         "{out:?}"
     );
 }
+
+fn timed_handler(root: &std::path::Path, enabled: bool) -> ExitHandler {
+    let mut handler = ExitHandler::default();
+    let mut args = vec![
+        format!("--timing={enabled}"),
+        "--logs-dir".to_owned(),
+        root.display().to_string(),
+    ];
+    let end = args.len();
+    handler.configure(&mut args, end).unwrap();
+    assert!(args.is_empty());
+    handler
+}
+
+#[test]
+fn unfinished_timers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut handler = timed_handler(dir.path(), true);
+    handler.timers.start("foo");
+    handler.timers.start("bar");
+    assert_eq!(handler.finish(Ok(())), 0);
+    let data: Value = serde_json::from_str(&file(dir.path(), "-timing.json")).unwrap();
+    assert_eq!(data["metadata"]["command"], json!([]));
+    assert_eq!(data["metadata"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(data["metadata"]["logfiles"][0].is_string());
+    assert!(data["timers"]["npm"].is_number());
+    for name in ["foo", "bar"] {
+        let span = data["unfinishedTimers"][name].as_array().unwrap();
+        assert_eq!(span.len(), 2);
+        assert!(span.iter().all(Value::is_number));
+        assert_eq!(span[1], data["timers"]["npm"]);
+    }
+}
+
+#[test]
+fn writes_timings_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut handler = timed_handler(dir.path(), true);
+    handler.timers.start("foo");
+    handler.timers.end("foo", |_, _| {});
+    handler.timers.start("bar");
+    assert_eq!(handler.finish(Ok(())), 0);
+    let data: Value = serde_json::from_str(&file(dir.path(), "-timing.json")).unwrap();
+    assert_eq!(data["metadata"]["command"], json!([]));
+    assert!(data["metadata"]["version"].is_string());
+    assert!(data["metadata"]["logfiles"][0].is_string());
+    for name in ["npm:load", "foo"] {
+        assert!(data["timers"][name].is_number());
+    }
+    let span = data["unfinishedTimers"]["bar"].as_array().unwrap();
+    assert_eq!(span.len(), 2);
+    assert!(span.iter().all(Value::is_number));
+}
+
+#[test]
+fn no_timings_file_when_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut handler = timed_handler(dir.path(), false);
+    assert_eq!(handler.finish(Ok(())), 0);
+    let entries = std::fs::read_dir(dir.path()).unwrap();
+    let names = entries.map(|entry| {
+        let entry = entry.unwrap();
+        entry.file_name().to_string_lossy().into_owned()
+    });
+    let names = names.collect::<Vec<_>>();
+    assert!(names.iter().any(|n| n.ends_with("-debug-0.log")));
+    assert!(!names.iter().any(|n| n.ends_with("-timing.json")));
+}

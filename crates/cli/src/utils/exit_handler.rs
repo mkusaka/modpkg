@@ -43,6 +43,7 @@ pub struct ExitHandler {
     pub versions: bool,
     pub written: bool,
     diagnostics: diagnostics::Diagnostics,
+    pub timers: modpkg_cli::timers::Timers,
     pub status: i32,
     shellout: bool,
 }
@@ -52,9 +53,9 @@ impl ExitHandler {
         self.shellout = args
             .first()
             .is_some_and(|s| matches!(s.as_str(), "exec" | "x" | "explore"));
-        self.diagnostics.configure(args, end)
+        self.diagnostics.configure(args, end, &mut self.timers)
     }
-    pub fn finish(&self, result: Result<(), String>) -> i32 {
+    pub fn finish(&mut self, result: Result<(), String>) -> i32 {
         let error = result.err();
         let code = if let Some(message) = &error {
             self.report(message);
@@ -66,7 +67,9 @@ impl ExitHandler {
             }
             self.status
         };
-        self.diagnostics.finish(code, error.as_deref(), self.silent);
+        let timers = std::mem::take(&mut self.timers);
+        self.diagnostics
+            .finish(code, error.as_deref(), self.silent, timers);
         code
     }
     pub fn options(&mut self, args: &[String]) {

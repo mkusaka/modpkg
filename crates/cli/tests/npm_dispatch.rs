@@ -122,5 +122,8 @@ fn command_with_workspaces_support() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.lines().any(|line| line.trim() == "test a"), "{stdout}");
+    assert!(
+        stdout.lines().any(|line| line.trim() == "test a"),
+        "{stdout}"
+    );
 }
