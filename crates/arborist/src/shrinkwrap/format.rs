@@ -49,6 +49,7 @@ static ENGLISH: std::sync::LazyLock<icu_collator::CollatorBorrowed<'static>> =
 fn sort(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(sort),
+        Value::Object(map) if map.len() < 2 => map.values_mut().for_each(sort),
         Value::Object(map) => {
             let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
             // Use one comparator throughout the object, including mixed
@@ -72,12 +73,40 @@ fn sort(value: &mut Value) {
                         }
                     })
             });
+            // Rebuild the ordered object once, without growing and rehashing
+            // the complete package table through each intermediate capacity.
+            *map = serde_json::Map::with_capacity(entries.len());
             for (key, mut item) in entries {
                 sort(&mut item);
                 map.insert(key, item);
             }
         }
         _ => (),
+    }
+}
+
+impl super::InstallReference<'_> {
+    /// A byte-preserving no-op never needs to copy or sort the candidate.
+    /// V1 migration synthesizes records, so compare that format with the
+    /// original JSON instead of treating migrated records as input metadata.
+    pub fn render_if_changed(&self, data: Value) -> Result<Option<String>, Error> {
+        if self.original.version == 1 {
+            let text = Shrinkwrap::render(&data, self.bytes)?;
+            return Ok((text.as_bytes() != self.bytes).then_some(text));
+        }
+        if let (Some(input), Some(output)) = (self.fields.as_object(), data.as_object()) {
+            if output.len() == input.len() + 1
+                && input
+                    .iter()
+                    .all(|(key, value)| output.get(key) == Some(value))
+                && data["packages"].as_object() == Some(&self.original.packages)
+            {
+                return Ok(None);
+            }
+        }
+        let text =
+            std::str::from_utf8(self.bytes).map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
+        Shrinkwrap::render_changed(data, text).map(Some)
     }
 }
 
@@ -93,9 +122,14 @@ impl Shrinkwrap {
         {
             return Ok(text.to_owned());
         }
+        Self::render_changed(data.clone(), text)
+    }
+
+    fn render_changed(data: Value, text: &str) -> Result<String, Error> {
+        let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
         let indent = Self::detect_indent(stripped).unwrap_or("  ");
         let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-        Self::stringify(data, indent, newline, stripped.len() != text.len())
+        Self::stringify_owned(data, indent, newline, stripped.len() != text.len())
     }
 
     pub(super) fn detect_indent(text: &str) -> Option<&str> {
@@ -112,13 +146,25 @@ impl Shrinkwrap {
         newline: &str,
         bom: bool,
     ) -> Result<String, Error> {
-        let mut ordered = data.clone();
+        Self::stringify_owned(data.clone(), indent, newline, bom)
+    }
+
+    fn stringify_owned(
+        mut ordered: Value,
+        indent: &str,
+        newline: &str,
+        bom: bool,
+    ) -> Result<String, Error> {
         sort(&mut ordered);
         if indent.is_empty() {
             return serde_json::to_string(&ordered).map_err(|e| Error::new("EJSON", e.to_string()));
         }
-        let pretty = serde_json::to_string_pretty(&ordered)
+        let mut pretty = serde_json::to_string_pretty(&ordered)
             .map_err(|e| Error::new("EJSON", e.to_string()))?;
+        if !bom && indent == "  " && newline == "\n" {
+            pretty.push('\n');
+            return Ok(pretty);
+        }
         let mut rendered = String::with_capacity(pretty.len() + 1);
         if bom {
             rendered.push('\u{feff}');

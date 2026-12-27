@@ -1,8 +1,9 @@
 //! Local and named registry --diff specs from npm/cli lib/commands/diff.js.
 use modpkg_libnpmdiff::{Options, RegistryTarball, diff_with_registry};
+mod specs;
 pub fn diff(args: &[String]) -> Result<(), String> {
     let mut opts = Options::default();
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
     let mut registry_args = vec![];
     let mut specs = Vec::new();
     let mut no_prefix = false;
@@ -19,6 +20,9 @@ pub fn diff(args: &[String]) -> Result<(), String> {
             "--diff-text" | "-a" => opts.text = true,
             "--color" | "--color=true" | "--color=always" => opts.color = true,
             "--no-color" | "--color=false" => opts.color = false,
+            "-g" | "--global" | "--global=true" | "--location=global" => {
+                registry_args.push("--global".into())
+            }
             "--offline" | "--prefer-offline" | "--prefer-online" => registry_args.push(arg.clone()),
             s if s.starts_with('-') => {
                 let (key, value) = match s.split_once('=') {
@@ -34,7 +38,8 @@ pub fn diff(args: &[String]) -> Result<(), String> {
                     return Err("EUSAGE: missing diff option value".into());
                 }
                 match key {
-                    "--registry"
+                    "--prefix"
+                    | "--registry"
                     | "--cache"
                     | "--before"
                     | "--min-release-age"
@@ -66,19 +71,33 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         opts.src_prefix.clear();
         opts.dst_prefix.clear()
     }
-    match specs.len() {
-        1 => specs.push(".".into()),
-        2 => (),
-        3.. => return Err("EUSAGE: Can't use more than two --diff arguments.".into()),
-        _ => return Err("EUSAGE: expected one or two --diff options".into()),
+    if specs.len() > 2 {
+        return Err("EUSAGE: Can't use more than two --diff arguments.".into());
     }
     let (config, _) = super::config::parse_options(&registry_args)?;
-    for (_, root) in selection.targets {
-        let text = diff_with_registry(&specs, &root, &opts, |name, request| {
+    for (workspace, mut root) in selection.targets {
+        if config.get("global") == Some("true") {
+            if workspace.is_some() {
+                return Err("Workspaces not supported for global packages".into());
+            }
+            root = std::path::PathBuf::from(config.get("prefix").ok_or("Missing global prefix")?);
+            if !cfg!(windows) {
+                root.push("lib");
+            }
+        }
+        let pair = specs::retrieve(&specs, &root, config.get("tag").unwrap_or("latest"))?;
+        let text = diff_with_registry(&pair, &root, &opts, |name, request| {
             let mut fetcher =
                 modpkg_pacote::registry::RegistryFetcher::new(&config, name, request, None)?
                     .with_full_metadata();
-            let version = fetcher.manifest()?["version"]
+            let manifest = fetcher.manifest().map_err(|error| {
+                if error.starts_with("E404:") {
+                    format!("E404: 404 Not Found - {name}")
+                } else {
+                    error
+                }
+            })?;
+            let version = manifest["version"]
                 .as_str()
                 .ok_or("Missing version")?
                 .to_owned();

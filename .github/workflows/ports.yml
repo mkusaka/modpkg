@@ -34,3 +34,8 @@ jobs:
           python3 tools/test-ports.py --upstream "$RUNNER_TEMP/upstream" | tee -a "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: Validate SBOM snapshots against the pinned npm schemas
+        run: |
+          python3 -m venv "$RUNNER_TEMP/schema-venv"
+          "$RUNNER_TEMP/schema-venv/bin/python" -m pip install 'jsonschema[format-nongpl]==4.26.0'
+          "$RUNNER_TEMP/schema-venv/bin/python" tools/test-ports-sbom.py --upstream "$RUNNER_TEMP/upstream"

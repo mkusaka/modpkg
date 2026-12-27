@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 367, "bundle deps example 1, complete:true", "tests/ideal_bundles.rs::complete_tree_with_and_without_save_bundle"]
+]

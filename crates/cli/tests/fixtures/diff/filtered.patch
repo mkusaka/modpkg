@@ -1,0 +1,14 @@
+diff --git a/a.js b/a.js
+index v0.1.0..v1.0.0 100644
+--- a/a.js
++++ b/a.js
+@@ -1,1 +1,1 @@
+-const a = "a@0.1.0"
++const a = "a@1.0.0"
+diff --git a/b.js b/b.js
+index v0.1.0..v1.0.0 100644
+--- a/b.js
++++ b/b.js
+@@ -1,1 +1,1 @@
+-const b = "b@0.1.0"
++const b = "b@1.0.0"

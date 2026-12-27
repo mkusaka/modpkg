@@ -15,6 +15,31 @@ impl Arborist {
         self.virtual_with_manifest(lock)
     }
 
+    /// Use the same bytes for strict validation, virtual loading and the
+    /// eventual save decision. No snapshot is shared across installs.
+    pub fn load_install_snapshot<'a>(
+        &self,
+        bytes: &'a [u8],
+    ) -> Result<(Tree, crate::shrinkwrap::InstallReference<'a>), Error> {
+        let (lock, fields) = Shrinkwrap::parse_at(&self.path, bytes)?;
+        lock.validate_install_format()?;
+        let tree = self.virtual_with_manifest(lock)?;
+        let original = tree
+            .original
+            .clone()
+            .expect("virtual tree retains its lock");
+        let reference = crate::shrinkwrap::InstallReference {
+            bytes,
+            fields: if original.version == 1 {
+                Value::Null
+            } else {
+                fields
+            },
+            original,
+        };
+        Ok((tree, reference))
+    }
+
     fn virtual_with_manifest(&self, lock: Shrinkwrap) -> Result<Tree, Error> {
         let manifest = fs::read(self.path.join("package.json"))
             .ok()

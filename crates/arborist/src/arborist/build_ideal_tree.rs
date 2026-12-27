@@ -69,6 +69,7 @@ impl Arborist {
         let workspaces = super::workspace_modules::workspace_paths(&root_node);
         inventory.add(root_node);
         if let Some(locked) = lock {
+            let previous_bundle = locked.project_bundle_members()?;
             for (loc, node) in locked.inventory.iter() {
                 if loc.is_empty() {
                     continue;
@@ -108,6 +109,13 @@ impl Arborist {
                 }
                 let mut retained = node.clone();
                 retained.requested_optional_peer = false;
+                if previous_bundle.contains(loc) {
+                    retained
+                        .package
+                        .as_object_mut()
+                        .unwrap()
+                        .shift_remove("inBundle");
+                }
                 for edge in retained.edges_out.values_mut() {
                     edge.reset_override(&retained.package);
                 }
@@ -455,6 +463,13 @@ impl Arborist {
             }
         }
         self.resolve_patches(&mut tree)?;
+        for location in tree.project_bundle_members()? {
+            tree.inventory
+                .nodes
+                .get_mut(location.as_str())
+                .unwrap()
+                .package["inBundle"] = true.into();
+        }
         tree.validate_bundles()?;
         Ok(tree)
     }

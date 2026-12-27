@@ -68,12 +68,26 @@ fn save_section<'a>(root: &Value, name: &str, requested: Option<&'a str>) -> &'a
         .unwrap_or("dependencies")
 }
 
-fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>) {
+fn save_type(flag: &str) -> Option<(&'static str, &'static str)> {
+    match flag {
+        "-D" | "--save-dev" | "--no-save-dev" => Some(("save-dev", "devDependencies")),
+        "-P" | "--save-prod" | "--no-save-prod" => Some(("save-prod", "dependencies")),
+        "-O" | "--save-optional" | "--no-save-optional" => {
+            Some(("save-optional", "optionalDependencies"))
+        }
+        "--save-peer" | "--no-save-peer" => Some(("save-peer", "peerDependencies")),
+        _ => None,
+    }
+}
+
+fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>, bundle: bool) {
     let section = save_section(root, name, requested);
     for key in SAVE_PRIORITY {
         if key == section
-            || (key == "devDependencies" && section == "peerDependencies")
-            || (key == "peerDependencies" && section == "devDependencies")
+            || (key == "devDependencies"
+                && matches!(section, "peerDependencies" | "optionalDependencies"))
+            || (matches!(key, "peerDependencies" | "optionalDependencies")
+                && section == "devDependencies")
         {
             continue;
         }
@@ -86,6 +100,29 @@ fn save_dep(root: &mut Value, name: &str, value: Value, requested: Option<&str>)
     }
     root[section][name] = value;
     root[section].as_object_mut().unwrap().sort_keys();
+    if bundle && section != "peerDependencies" {
+        let mut names: Vec<String> = match root
+            .get("bundleDependencies")
+            .unwrap_or(&root["bundledDependencies"])
+        {
+            Value::Array(values) => values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            Value::Bool(true) => root["dependencies"]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.keys().cloned())
+                .collect(),
+            Value::Object(map) => map.keys().cloned().collect(),
+            _ => Vec::new(),
+        };
+        names.push(name.to_owned());
+        names.sort();
+        names.dedup();
+        root["bundleDependencies"] = names.into();
+    }
 }
 
 // npm update defaults to saving only the lock. Explicit --save also
@@ -168,6 +205,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut specs = Vec::new();
     let mut lock_only = false;
     let mut requested = None;
+    let mut save_flag = None;
+    let mut bundle = None;
     let mut save = None;
     let mut exact = false;
     let selection = super::workspaces::select_implicit(args)?;
@@ -176,14 +215,39 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     if let Some(root) = &selection.workspace_prefix {
         std::env::set_current_dir(root).map_err(|e| e.to_string())?;
     }
-    let mut it = selection.args.iter();
+    let mut it = selection.args.iter().peekable();
     while let Some(a) = it.next() {
+        let (flag, value) = a
+            .split_once('=')
+            .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
+        let save_boolean = |it: &mut std::iter::Peekable<std::slice::Iter<'_, String>>| {
+            let enabled = match value {
+                Some(v) => v != "false",
+                None => it
+                    .next_if(|arg| matches!(arg.as_str(), "true" | "false"))
+                    .is_none_or(|v| v == "true"),
+            };
+            enabled != flag.starts_with("--no-")
+        };
+        if matches!(flag, "--save-bundle" | "--no-save-bundle" | "-B") {
+            bundle = Some(save_boolean(&mut it));
+            continue;
+        }
+        if let Some((key, section)) = save_type(flag) {
+            // npm config checks exclusivity even for explicitly disabled flags.
+            if let Some(previous) = save_flag
+                && key != previous
+            {
+                return Err(format!(
+                    "EUSAGE: --{key} cannot be provided when using --{previous}"
+                ));
+            }
+            save_flag = Some(key);
+            requested = save_boolean(&mut it).then_some(section);
+            continue;
+        }
         match a.as_str() {
             "--package-lock-only" => lock_only = true,
-            "-D" | "--save-dev" => requested = Some("devDependencies"),
-            "-P" | "--save-prod" => requested = Some("dependencies"),
-            "-O" | "--save-optional" => requested = Some("optionalDependencies"),
-            "--save-peer" => requested = Some("peerDependencies"),
             "--no-save" => save = Some(false),
             "-S" | "--save" => save = Some(true),
             "-E" | "--save-exact" => exact = true,
@@ -234,6 +298,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     let cfg = config(&flags)?;
+    let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
     warn_update_depth(cmd, &cfg);
     let lock_version = cfg
         .get("lockfile-version")
@@ -295,10 +360,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     };
-    let lock = if previous.is_some() {
-        Some(arb.load_virtual_for_install().map_err(|e| e.to_string())?)
-    } else {
-        None
+    let (lock, reference) = match previous.as_deref() {
+        Some(bytes) => {
+            let (tree, source) = arb
+                .load_install_snapshot(bytes)
+                .map_err(|e| e.to_string())?;
+            (Some(tree), Some(source))
+        }
+        None => (None, None),
     };
     if cfg.get("allow-directory") == Some("none") {
         arb = arb.with_locked_directories(lock.as_ref());
@@ -339,6 +408,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
         };
         let mut root = pkg.content.clone();
         let original = root.clone();
+        let mut optional_copies = Vec::new();
         for section in sections {
             if let Some(v) = root.get(section)
                 && !v.is_object()
@@ -392,7 +462,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                         .ok_or("Missing package name")?
                         .to_owned(),
                 );
-                save_dep(&mut root, &name, arg.raw_spec.into(), requested);
+                save_dep(&mut root, &name, arg.raw_spec.into(), requested, bundle);
                 selected.insert((location.clone(), name.clone()), manifest);
                 updates.push(name);
                 continue;
@@ -406,7 +476,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     .as_str()
                     .ok_or("Missing name in tarball")?
                     .to_owned();
-                save_dep(&mut root, &name, manifest["resolved"].clone(), requested);
+                save_dep(
+                    &mut root,
+                    &name,
+                    manifest["resolved"].clone(),
+                    requested,
+                    bundle,
+                );
                 selected.insert((location.clone(), name.clone()), manifest);
                 updates.push(name);
                 continue;
@@ -450,6 +526,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                     name,
                     format!("file:{relative}").into(),
                     requested,
+                    bundle,
                 );
                 continue;
             }
@@ -483,7 +560,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                             .or_else(|| previous.raw_spec.strip_prefix("./"))
                         && !path.is_empty()
                     {
-                        save_dep(&mut root, name, format!("file:{path}").into(), requested);
+                        save_dep(
+                            &mut root,
+                            name,
+                            format!("file:{path}").into(),
+                            requested,
+                            bundle,
+                        );
                     }
                     continue;
                 }
@@ -500,6 +583,17 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             }
             if cmd == "uninstall" {
                 arb = arb.with_removal(&name);
+                if let Some(names) = root
+                    .get_mut("bundleDependencies")
+                    .and_then(Value::as_array_mut)
+                {
+                    names.retain(|entry| entry != &name);
+                    if names.is_empty() {
+                        root.as_object_mut()
+                            .unwrap()
+                            .shift_remove("bundleDependencies");
+                    }
+                }
                 for section in sections {
                     if let Some(map) = root.get_mut(section).and_then(Value::as_object_mut) {
                         map.shift_remove(&name);
@@ -564,7 +658,23 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 if let Some(real) = manifest["name"].as_str().filter(|real| *real != name) {
                     save = format!("npm:{real}@{save}");
                 }
-                save_dep(&mut root, &name, save.into(), requested);
+                // npm records the initial request separately from its
+                // final narrowed range for optional and dev+peer overlaps.
+                let section = save_section(&root, &name, requested);
+                let raw = if arg.kind == Kind::Tag {
+                    version
+                } else {
+                    &arg.raw_spec
+                };
+                if section == "optionalDependencies" {
+                    let copy = if inherited { &save } else { raw };
+                    optional_copies.push((name.clone(), copy.to_owned()));
+                } else if section == "peerDependencies"
+                    && root["devDependencies"].get(&name).is_some()
+                {
+                    root["devDependencies"][&name] = raw.into();
+                }
+                save_dep(&mut root, &name, save.into(), requested, bundle);
                 if location.is_empty()
                     && requested == Some("peerDependencies")
                     && root["peerDependenciesMeta"][&name]["optional"] == true
@@ -578,8 +688,14 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 updates.push(name);
             }
         }
+        let mut tree_manifest = root.clone();
+        for (name, spec) in optional_copies {
+            // Compatibility copy for older npm versions. Only the lock
+            // carries this field, never the saved package.json.
+            tree_manifest["dependencies"][name] = spec.into();
+        }
         if location.is_empty() {
-            project_manifest = root.clone();
+            project_manifest = tree_manifest;
             // npm applies the explicit peer policy to the installation and
             // lock, but its manifest writer only updates dependency sections.
             if requested == Some("peerDependencies")
@@ -589,7 +705,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
             }
         } else {
             arb = arb
-                .with_workspace_manifest(&dir, root.clone())
+                .with_workspace_manifest(&dir, tree_manifest)
                 .map_err(|e| e.to_string())?;
         }
         if save_update {
@@ -717,18 +833,24 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
                 cfg.get("omit-lockfile-registry-resolved") == Some("true"),
             )
             .map_err(|e| e.to_string())?;
-        let reference = match previous.as_ref() {
-            Some(bytes) => bytes,
-            None if fresh => b"{}".as_slice(),
-            None => &fs::read("package.json").map_err(|e| e.to_string())?,
-        };
-        let serialized =
-            modpkg_arborist::Shrinkwrap::render(&resolved, reference).map_err(|e| e.to_string())?;
-        if previous.as_deref() == Some(serialized.as_bytes()) {
-            None
+        let serialized = if let Some(source) = reference {
+            source
+                .render_if_changed(resolved)
+                .map_err(|e| e.to_string())?
         } else {
-            Some(stage("package-lock.json", &serialized)?)
-        }
+            let template = if fresh {
+                b"{}".as_slice()
+            } else {
+                &fs::read("package.json").map_err(|e| e.to_string())?
+            };
+            Some(
+                modpkg_arborist::Shrinkwrap::render(&resolved, template)
+                    .map_err(|e| e.to_string())?,
+            )
+        };
+        serialized
+            .map(|text| stage("package-lock.json", &text))
+            .transpose()?
     };
 
     let mut staged = Vec::new();

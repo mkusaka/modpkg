@@ -31,7 +31,10 @@ impl Subject {
                 hosted.as_ref().map(|h| h.render("shortcut", false, true)),
                 hosted.as_ref().map(|h| h.render("shortcut", false, false)),
             )
-        } else if first.starts_with("file:") || first.starts_with('/') {
+        } else if first.starts_with("file:")
+            || Path::new(first).is_absolute()
+            || first.starts_with('/')
+        {
             (Some(first.to_string()), Some(first.to_string()))
         } else if let Some((name, v)) = sources.iter().find_map(|s| version_from_tgz(s)) {
             let pin = format!("{name}@{v}");
@@ -207,10 +210,13 @@ mod tests {
             Value::Object(o) => o.values_mut().for_each(expand),
             Value::String(s) if s.contains("<cwd>") => {
                 let cwd = std::env::current_dir().unwrap();
-                *s = s.replace("<cwd>", &cwd.to_string_lossy());
-                if cfg!(windows) {
-                    *s = s.replace('/', "\\");
+                // A diagnostic may contain a portable policy spec and an
+                // absolute native path. Expand only the absolute path.
+                for suffix in ["project/local.tgz", "project", "pkg.tgz", "local"] {
+                    let native = cwd.join(suffix.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    *s = s.replace(&format!("<cwd>/{suffix}"), &native.to_string_lossy());
                 }
+                assert!(!s.contains("<cwd>"));
             }
             _ => (),
         }

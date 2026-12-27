@@ -1,0 +1,19 @@
+[
+  ["cli", "test/lib/utils/sbom-spdx.js", 106, "single node - application package type", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 112, "single node - with single license", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 120, "single node - with license object", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 134, "single node - with legacy licenses array (single)", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 150, "single node - with legacy licenses array (multiple)", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 170, "single node - with legacy licenses array (string entries)", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 181, "single node - with license expression", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 189, "single node - with description", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 197, "single node - with distribution url", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 204, "single node - with homepage", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 212, "single node - with integrity", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 219, "single node - from git url", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 226, "git url with special chars is encoded into the vcs_url qualifier", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 237, "single node - linked", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 244, "node - with deps", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 259, "node - with duplicate deps", "src/commands/sbom/upstream.rs::upstream_spdx"],
+  ["cli", "test/lib/utils/sbom-spdx.js", 270, "node - with duplicate edges to same dep", "src/commands/sbom/upstream.rs::upstream_spdx"]
+]

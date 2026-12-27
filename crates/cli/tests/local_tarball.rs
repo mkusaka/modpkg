@@ -128,7 +128,15 @@ fn no_save_and_section_changes() {
         let pkg: Value =
             serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
         assert_eq!(pkg[key]["@test/foo"], "file:vendor/test-foo-1.2.3.tgz");
-        assert_eq!(pkg.as_object().unwrap().len(), 3);
+        // npm 12.2.3 preserves the optional declaration on a subsequent
+        // --save-dev. An explicit --save-prod clears both declarations.
+        let mut expected = json!({"name":"app","version":"1.0.0"});
+        if option == "-D" {
+            expected["optionalDependencies"] =
+                json!({"@test/foo":"file:vendor/test-foo-1.2.3.tgz"});
+        }
+        expected[key] = json!({"@test/foo":"file:vendor/test-foo-1.2.3.tgz"});
+        assert_eq!(pkg, expected, "{option}");
     }
     run(root, &["clean-install", "--offline"], true);
 }

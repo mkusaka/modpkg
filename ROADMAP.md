@@ -224,15 +224,36 @@ npm, with 100 cold and zero warm requests. Median time increased from
 builds produced cold times ranging from 998 to 4,532 ms. Recheck release
 builds on an idle machine before drawing timing conclusions.
 
+### PERF-013 lockfile parsing
+
+Within one install, retain the original lockfile bytes and compare the
+rendered package table with the immutable input tree. A counting allocator
+on a 5,000-package synthetic v3 lock measured 100,063 allocations before
+and zero after for unchanged rendering. Changed rendering dropped from
+230,153 to 15,029 allocations. The equivalent v2 figures were 190,088 to
+zero and 440,208 to 30,034. These figures cover the renderer only.
+
+Five alternating Linux Ohm development runs of install --package-lock-only
+--offline --ignore-scripts before and after input reuse, before the final
+sorting optimization, retained the original lock bytes for semantic-release
+and its GitHub plugin. Median peak RSS fell from 35,888 to 33,324 KiB and
+34,928 to 32,428 KiB respectively. Median time moved in opposite directions,
+from 1,057 to 1,813 ms and 1,682 to 1,383 ms. Timing remains inconclusive.
+
 ## Upstream inventory
 
 After the script policy, release age, peer and registry command batches the reviewed
-literal count is 2,861 of 4,727, leaving 1,866 unmapped.
+literal count is 2,948 of 4,727, leaving 1,779 unmapped.
 Eight dynamic sites have 46 reviewed cases tracked separately. The
 310 dynamic sites, 419 suites and 35 files without recognized registrations
 require separate accounting. A mapping is a reviewed correspondence, not a
 count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
+
+The inventory workflow separately validates 26 CycloneDX and 16 SPDX
+snapshots against the pinned schemas. The Rust tests preserve the native
+producer identity. The two schema validations run in Python and do not
+count as Rust ports.
 
 Run these commands from the repository root for the current inventory.
 The JSON report includes individual cases and the Rust tests that cover them.

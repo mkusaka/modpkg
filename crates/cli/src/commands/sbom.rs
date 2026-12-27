@@ -51,6 +51,9 @@ fn public_url(raw: &str) -> Option<String> {
         url.set_password(None).ok()?;
         url.set_username("").ok()?;
     }
+    if url.query().is_none() && !raw.contains('@') && !raw.contains(char::is_control) {
+        return Some(raw.to_owned());
+    }
     url.set_query(None);
     Some(url.to_string())
 }
@@ -62,6 +65,16 @@ fn license(value: &Value) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+fn package_url(mut purl: String, resolved: Option<&str>) -> String {
+    if let Some(url) = resolved
+        && npa(url, Path::new(".")).is_ok_and(|spec| spec.kind == Kind::Git)
+    {
+        purl.push_str("?vcs_url=");
+        purl.extend(url::form_urlencoded::byte_serialize(url.as_bytes()));
+    }
+    purl
+}
+
 fn item<'a>(node: &'a Node, flags: Flags, location: &'a str) -> Result<Item<'a>, String> {
     let pkg = &node.package;
     let name = node.package_name();
@@ -70,14 +83,11 @@ fn item<'a>(node: &'a Node, flags: Flags, location: &'a str) -> Result<Item<'a>,
         .as_deref()
         .ok_or_else(|| format!("EINVALIDPURLTYPE: missing version for {name}"))?;
     let spec = resolve(Some(name), version, Path::new(".")).map_err(|e| e.to_string())?;
-    let mut purl = to_purl(&spec, None).map_err(|e| e.to_string())?;
     let resolved = pkg["resolved"].as_str().and_then(public_url);
-    if let Some(ref url) = resolved
-        && npa(url, Path::new(".")).is_ok_and(|spec| spec.kind == Kind::Git)
-    {
-        purl.push_str("?vcs_url=");
-        purl.extend(url::form_urlencoded::byte_serialize(url.as_bytes()));
-    }
+    let purl = package_url(
+        to_purl(&spec, None).map_err(|e| e.to_string())?,
+        resolved.as_deref(),
+    );
     let license = license(&pkg["license"]).map(str::to_owned).or_else(|| {
         let values = pkg["licenses"]
             .as_array()?
@@ -309,3 +319,6 @@ pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
     println!("{value:#}");
     Ok(())
 }
+
+#[cfg(test)]
+mod upstream;

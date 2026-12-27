@@ -132,6 +132,40 @@ impl Tree {
             })
     }
 
+    // A root bundle includes the hoisted dependencies of each selected
+    // package. Unlike archive members these retain registry metadata.
+    pub(super) fn project_bundle_members(&self) -> Result<HashSet<String>, Error> {
+        let mut reached = HashSet::new();
+        if let Some(root) = self.root() {
+            let mut queue: Vec<_> = names(&root.package)?
+                .iter()
+                .filter_map(|name| root.edges_out.get(name)?.to.clone())
+                .collect();
+            let mut seen = HashSet::new();
+            while let Some(location) = queue.pop() {
+                if !seen.insert(location.clone()) {
+                    continue;
+                }
+                let package = &self.inventory.nodes[&location];
+                if !package.is_top() && package.target.is_none() && !self.is_archive_member(package)
+                {
+                    reached.insert(location);
+                }
+                if let Some(target) = &package.target {
+                    queue.push(target.clone());
+                }
+                queue.extend(
+                    package
+                        .edges_out
+                        .values()
+                        .filter(|e| e.kind != crate::EdgeType::Dev)
+                        .filter_map(|e| e.to.clone()),
+                );
+            }
+        }
+        Ok(reached)
+    }
+
     // A lockfile cannot make an arbitrary package a bundle member by setting
     // inBundle. It must be reachable from one of the archive's selected roots.
     pub(super) fn validate_bundles(&self) -> Result<(), Error> {
@@ -184,32 +218,7 @@ impl Tree {
                 }
             }
         }
-        if let Some(root) = self.root() {
-            let mut queue: Vec<_> = names(&root.package)?
-                .iter()
-                .filter_map(|name| root.edges_out.get(name)?.to.clone())
-                .collect();
-            let mut seen = HashSet::new();
-            while let Some(location) = queue.pop() {
-                if !seen.insert(location.clone()) {
-                    continue;
-                }
-                let package = &self.inventory.nodes[&location];
-                if package.package["inBundle"] == true && !self.is_archive_member(package) {
-                    reached.insert(location);
-                }
-                if let Some(target) = &package.target {
-                    queue.push(target.clone());
-                }
-                queue.extend(
-                    package
-                        .edges_out
-                        .values()
-                        .filter(|e| e.kind != crate::EdgeType::Dev)
-                        .filter_map(|e| e.to.clone()),
-                );
-            }
-        }
+        reached.extend(self.project_bundle_members()?);
         for (loc, node) in self.inventory.iter() {
             if node.package["inBundle"] == true && !reached.contains(loc) {
                 return Err(invalid(loc));

@@ -16,6 +16,15 @@ pub struct Shrinkwrap {
     pub packages: Map<String, Value>,
 }
 
+/// One install's input. The original package table already belongs to the
+/// virtual tree. Keep only the remaining top-level fields beside it so that
+/// comparisons need neither a second disk read nor a second JSON document.
+pub struct InstallReference<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) fields: Value,
+    pub(crate) original: std::sync::Arc<Shrinkwrap>,
+}
+
 impl Shrinkwrap {
     pub(crate) fn validate_install_format(&self) -> Result<(), Error> {
         if self.version == 4
@@ -123,9 +132,14 @@ impl Shrinkwrap {
             ),
             _ => Error::new("EIO", err.to_string()),
         })?;
-        let lock = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-            .map_err(|err| Error::new("EJSONPARSE", err.to_string()))?;
-        let mut parsed = Self::from_json(lock)?;
+        Self::parse_at(root, &bytes).map(|(lock, _)| lock)
+    }
+
+    pub(crate) fn parse_at(root: &Path, bytes: &[u8]) -> Result<(Self, Value), Error> {
+        let mut fields =
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+                .map_err(|err| Error::new("EJSONPARSE", err.to_string()))?;
+        let mut parsed = Self::take_packages(&mut fields)?;
         if parsed.version == 1 {
             if let Some(pkg) = fs::read(root.join("package.json"))
                 .ok()
@@ -139,10 +153,14 @@ impl Shrinkwrap {
                 legacy::hydrate_links(root, &mut node, &mut parsed.packages)?;
             }
         }
-        Ok(parsed)
+        Ok((parsed, fields))
     }
 
     pub fn from_json(mut data: Value) -> Result<Self, Error> {
+        Self::take_packages(&mut data)
+    }
+
+    fn take_packages(data: &mut Value) -> Result<Self, Error> {
         let version = match data.get("lockfileVersion") {
             None if data["dependencies"].is_object() => 1,
             Some(v) => v
@@ -157,7 +175,7 @@ impl Shrinkwrap {
             ));
         }
         let packages = if version == 1 && data["packages"].is_null() {
-            legacy::migrate(&data)?
+            legacy::migrate(data)?
         } else if let Some(Value::Object(map)) = data
             .as_object_mut()
             .and_then(|o| o.shift_remove("packages"))
@@ -166,16 +184,16 @@ impl Shrinkwrap {
         } else {
             return Err(Error::new("EINVALIDLOCK", "expected a packages object"));
         };
-        let mut extra = data.as_object().unwrap().clone();
-        for field in [
-            "name",
-            "version",
-            "lockfileVersion",
-            "dependencies",
-            "requires",
-            "packages",
-        ] {
-            extra.shift_remove(field);
+        // A v2 dependency table can be as large as packages. Avoid cloning
+        // it just to remove it from the metadata map immediately afterwards.
+        let mut extra = Map::new();
+        for (key, value) in data.as_object().unwrap() {
+            if !matches!(
+                key.as_str(),
+                "name" | "version" | "lockfileVersion" | "dependencies" | "requires" | "packages"
+            ) {
+                extra.insert(key.clone(), value.clone());
+            }
         }
         // A header may outlive the corresponding root manifest field.
         // Shrinkwrap.commit preserves it when writing the hidden lockfile.

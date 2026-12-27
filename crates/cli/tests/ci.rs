@@ -1871,3 +1871,227 @@ fn bare_add_preserves_existing_alias_and_local_directory() {
     assert_eq!(lock["packages"]["node_modules/tool"]["version"], "1.2.3");
     assert_eq!(lock["packages"]["node_modules/local"]["link"], true);
 }
+
+#[test]
+fn mutually_exclusive_save_flags_fail_before_editing() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let pkg = fs::read(root.join("package.json")).unwrap();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let flags = [
+        ("-D", "save-dev"),
+        ("-P", "save-prod"),
+        ("--save-peer", "save-peer"),
+        ("--save-optional=false", "save-optional"),
+    ];
+    for (first, a) in flags {
+        for (second, b) in flags {
+            if a == b {
+                continue;
+            }
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args([
+                    "install",
+                    "abbrev",
+                    "--offline",
+                    "--ignore-scripts",
+                    first,
+                    second,
+                ])
+                .output()
+                .unwrap();
+            assert!(!out.status.success());
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .contains(&format!("--{b} cannot be provided when using --{a}")),
+                "{out:?}"
+            );
+            assert_eq!(fs::read(root.join("package.json")).unwrap(), pkg);
+            assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+        }
+    }
+}
+
+#[test]
+fn coexisting_dev_optional_and_peer_save_types() {
+    for (old, flags, expected, copy) in [
+        (
+            "devDependencies",
+            vec!["-O"],
+            json!({"devDependencies":{"abbrev":"^1.0.0"},"optionalDependencies":{"abbrev":"^1.1.1"}}),
+            Some("*"),
+        ),
+        (
+            "optionalDependencies",
+            vec!["-D", "--save-dev"],
+            json!({"optionalDependencies":{"abbrev":"^1.0.0"},"devDependencies":{"abbrev":"^1.1.1"}}),
+            None,
+        ),
+        (
+            "devDependencies",
+            vec!["--save-peer"],
+            json!({"devDependencies":{"abbrev":"*"},"peerDependencies":{"abbrev":"^1.1.1"}}),
+            None,
+        ),
+        (
+            "optionalDependencies",
+            vec!["--save-dev", "false"],
+            json!({"optionalDependencies":{"abbrev":"^1.1.1"}}),
+            Some("^1.1.1"),
+        ),
+        (
+            "dependencies",
+            vec!["-D", "--no-save-dev"],
+            json!({"dependencies":{"abbrev":"^1.1.1"}}),
+            None,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            json!({(old):{"abbrev":"^1.0.0"}}).to_string(),
+        )
+        .unwrap();
+        seed_peer_packument(
+            root,
+            "abbrev",
+            &[cached_package(root, "abbrev", json!({"version":"1.1.1"}))],
+        );
+        let mut args = vec![
+            "install",
+            "abbrev",
+            "--no-audit",
+            "--registry=https://registry.npmjs.org/",
+        ];
+        args.extend(flags);
+        invoke(root, &args);
+        assert_eq!(read(root, "package.json"), expected);
+        let mut metadata = expected.clone();
+        if let Some(copy) = copy {
+            metadata["dependencies"]["abbrev"] = copy.into();
+        }
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"][""], metadata);
+        let installed = &lock["packages"]["node_modules/abbrev"];
+        assert_eq!(
+            installed["dev"] == true,
+            expected.get("devDependencies").is_some()
+        );
+        assert_eq!(
+            installed["optional"] == true,
+            expected.get("optionalDependencies").is_some()
+                && expected.get("devDependencies").is_none()
+        );
+        invoke(root, &["ci", "--no-audit"]);
+        assert_eq!(read(root, "package-lock.json"), lock);
+    }
+}
+
+#[test]
+fn save_bundle_marks_hoisted_dependencies_and_uninstall_clears_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"dependencies":{"leaf":"1"}}"#,
+    )
+    .unwrap();
+    for (name, manifest) in [
+        (
+            "parent",
+            json!({"version":"1.0.0","dependencies":{"leaf":"1"}}),
+        ),
+        ("leaf", json!({"version":"1.0.0"})),
+    ] {
+        seed_peer_packument(root, name, &[cached_package(root, name, manifest)]);
+    }
+    let registry = "--registry=https://registry.npmjs.org/";
+    invoke(root, &["install", "-B", "parent", "--no-audit", registry]);
+    assert_eq!(
+        read(root, "package.json")["bundleDependencies"],
+        json!(["parent"])
+    );
+    let lock = read(root, "package-lock.json");
+    assert_eq!(
+        lock["packages"][""]["bundleDependencies"],
+        json!(["parent"])
+    );
+    for location in ["node_modules/parent", "node_modules/leaf"] {
+        assert_eq!(lock["packages"][location]["inBundle"], true);
+        assert!(lock["packages"][location]["integrity"].is_string());
+        assert!(root.join(location).join("package.json").is_file());
+    }
+    invoke(root, &["ci", "--no-audit", registry]);
+    assert_eq!(read(root, "package-lock.json"), lock);
+    assert!(root.join("node_modules/leaf/package.json").is_file());
+    invoke(root, &["uninstall", "parent", "--no-audit", registry]);
+    let lock = read(root, "package-lock.json");
+    assert!(
+        lock["packages"]["node_modules/leaf"]
+            .get("inBundle")
+            .is_none()
+    );
+    assert!(root.join("node_modules/leaf/package.json").is_file());
+    assert!(
+        read(root, "package.json")
+            .get("bundleDependencies")
+            .is_none()
+    );
+    assert!(!root.join("node_modules/parent").exists());
+}
+
+#[test]
+fn save_bundle_sorts_deduplicates_and_skips_peer_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for name in ["foo", "bar", "peer"] {
+        seed_peer_packument(
+            root,
+            name,
+            &[cached_package(root, name, json!({"version":"1.0.0"}))],
+        );
+    }
+    let registry = "--registry=https://registry.npmjs.org/";
+    invoke(
+        root,
+        &[
+            "install",
+            "--save-bundle",
+            "-D",
+            "foo",
+            "bar",
+            "foo",
+            "--no-audit",
+            registry,
+        ],
+    );
+    invoke(
+        root,
+        &[
+            "install",
+            "--save-bundle",
+            "--save-peer",
+            "peer",
+            "--no-audit",
+            registry,
+        ],
+    );
+    assert_eq!(
+        read(root, "package.json")["bundleDependencies"],
+        json!(["bar", "foo"])
+    );
+    let lock = read(root, "package-lock.json");
+    for location in ["node_modules/foo", "node_modules/bar"] {
+        assert_eq!(lock["packages"][location]["inBundle"], true);
+        assert_eq!(lock["packages"][location]["dev"], true);
+    }
+    assert!(
+        lock["packages"]["node_modules/peer"]
+            .get("inBundle")
+            .is_none()
+    );
+    assert_eq!(lock["packages"]["node_modules/peer"]["peer"], true);
+}

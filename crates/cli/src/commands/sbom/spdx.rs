@@ -27,7 +27,9 @@ pub(super) fn output(report: &Report) -> Value {
         report.uuid
     );
     let mut packages: Vec<_> = report.items.iter().map(package).collect();
-    packages[0]["primaryPackagePurpose"] = report.package_type.to_ascii_uppercase().into();
+    if !report.package_type.is_empty() {
+        packages[0]["primaryPackagePurpose"] = report.package_type.to_ascii_uppercase().into();
+    }
     let mut relationships = vec![
         json!({"spdxElementId":"SPDXRef-DOCUMENT","relatedSpdxElement":id,"relationshipType":"DESCRIBES"}),
     ];
