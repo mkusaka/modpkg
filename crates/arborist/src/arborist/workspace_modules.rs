@@ -325,9 +325,8 @@ impl Swap {
             self.validate_backup().map_err(restore)?;
         }
         if self.moved_new {
-            self.retire_current().map_err(|error| {
-                format!("Failed to remove {}: {error}", self.current.display())
-            })?;
+            self.retire_current()
+                .map_err(|error| format!("Failed to remove {}: {error}", self.current.display()))?;
         }
         if self.moved_old {
             vacant(&self.current).map_err(restore)?;

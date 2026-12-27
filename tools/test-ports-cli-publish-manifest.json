@@ -1,0 +1,9 @@
+[
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    864,
+    "manifest",
+    "tests/publish_upstream.rs::prepared_registry_manifest"
+  ]
+]

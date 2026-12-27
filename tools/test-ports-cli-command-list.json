@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/docs.js", 13, "command list", "src/utils/cmd_list.rs::documented_command_list"]
+]

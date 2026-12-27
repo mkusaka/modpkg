@@ -1,6 +1,7 @@
 //! Queue of pending dependency requests from lib/arborist/build-ideal-tree.js.
 //! The caller supplies registry manifests. Ordinary dependency and simple peer placement
 //! is supported; reject unimplemented policies before returning a tree.
+mod legacy_peers;
 mod preview;
 use crate::{Arborist, Edge, Error, Flags, Inventory, Node, Tree};
 use serde_json::Value;
@@ -77,11 +78,24 @@ impl Arborist {
         root: Value,
         lock: Option<&Tree>,
         update_names: &[String],
-        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
     ) -> Result<IdealPreview, Error> {
         type Extract = fn(&Node, &std::path::Path) -> Result<(), Error>;
-        self.plan_ideal_tree(root, lock, update_names, fetch, None::<Extract>)
-            .and_then(IdealPreview::with_metadata_links)
+        let legacy = !self.legacy_peer_deps
+            && lock
+                .and_then(|tree| tree.original.as_ref())
+                .is_some_and(|lock| lock.version == 1);
+        let mut peers = legacy_peers::Supplement::default();
+        let collect = |edge: &Edge| {
+            let pkg = fetch(edge)?;
+            if legacy {
+                peers.record(&pkg);
+            }
+            Ok(pkg)
+        };
+        let mut tree = self.plan_ideal_tree(root, lock, update_names, collect, None::<Extract>)?;
+        peers.apply(&mut tree)?;
+        IdealPreview::with_metadata_links(tree)
     }
 
     fn plan_ideal_tree(

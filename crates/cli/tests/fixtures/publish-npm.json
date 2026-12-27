@@ -1,0 +1,68 @@
+{
+  "version": "12.2.3",
+  "name": "npm",
+  "description": "a package manager for JavaScript",
+  "workspaces": [
+    "workspaces/*"
+  ],
+  "files": [
+    "bin/",
+    "lib/",
+    "index.js",
+    "docs/content/",
+    "docs/output/",
+    "man/"
+  ],
+  "keywords": [
+    "install",
+    "modules",
+    "package manager",
+    "package.json"
+  ],
+  "homepage": "https://docs.npmjs.com/",
+  "author": "GitHub Inc.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/npm/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/npm/cli/issues"
+  },
+  "main": "./index.js",
+  "bin": {
+    "npm": "bin/npm-cli.js",
+    "npx": "bin/npx-cli.js"
+  },
+  "exports": {
+    ".": [
+      {
+        "default": "./index.js"
+      },
+      "./index.js"
+    ],
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "example-lib": "1.0.0"
+  },
+  "bundleDependencies": [],
+  "devDependencies": {
+    "example-test": "1.0.0"
+  },
+  "scripts": {
+    "test": "echo fixture"
+  },
+  "tap": {
+    "coverage": true
+  },
+  "templateOSS": {
+    "publish": true
+  },
+  "license": "Artistic-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "contributors": [
+    "Example Contributor"
+  ]
+}

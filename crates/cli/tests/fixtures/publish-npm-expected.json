@@ -1,0 +1,47 @@
+{
+  "version": "{VERSION}",
+  "name": "npm",
+  "description": "a package manager for JavaScript",
+  "files": [
+    "bin/",
+    "lib/",
+    "index.js",
+    "docs/content/",
+    "docs/output/",
+    "man/"
+  ],
+  "keywords": [
+    "install",
+    "modules",
+    "package manager",
+    "package.json"
+  ],
+  "homepage": "https://docs.npmjs.com/",
+  "author": {
+    "name": "GitHub Inc."
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/npm/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/npm/cli/issues"
+  },
+  "main": "./index.js",
+  "bin": {
+    "npm": "bin/npm-cli.js",
+    "npx": "bin/npx-cli.js"
+  },
+  "exports": {
+    ".": [
+      {
+        "default": "./index.js"
+      },
+      "./index.js"
+    ],
+    "./package.json": "./package.json"
+  },
+  "license": "Artistic-2.0",
+  "readmeFilename": "README.md",
+  "_id": "npm@{VERSION}"
+}

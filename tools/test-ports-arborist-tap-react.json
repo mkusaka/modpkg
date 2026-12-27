@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 210, "tap vs react15 with legacy lockfile", "tests/ideal_tap_react.rs::tap_react_legacy"]
+]

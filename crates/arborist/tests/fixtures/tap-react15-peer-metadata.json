@@ -1,0 +1,98 @@
+{
+  "@babel/plugin-proposal-object-rest-spread": {
+    "name": "@babel/plugin-proposal-object-rest-spread",
+    "version": "7.7.7",
+    "resolved": "https://registry.npmjs.org/@babel/plugin-proposal-object-rest-spread/-/plugin-proposal-object-rest-spread-7.7.7.tgz",
+    "integrity": "sha512-3qp9I8lelgzNedI3hrhkvhaEYree6+WHnyA/q4Dza9z7iEIs1eyhWyJnetk3jJ69RT0AT4G0UhEGwyGFJ7GUuQ==",
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "@babel/plugin-syntax-jsx": {
+    "name": "@babel/plugin-syntax-jsx",
+    "version": "7.7.4",
+    "resolved": "https://registry.npmjs.org/@babel/plugin-syntax-jsx/-/plugin-syntax-jsx-7.7.4.tgz",
+    "integrity": "sha512-wuy6fiMe9y7HeZBWXYCGt2RGxZOj0BImZ9EyXJVnVGBKO/Br592rbR3rtIQn0eQhAk9vqaKP5n8tVqEFBQMfLg==",
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "@babel/plugin-syntax-object-rest-spread": {
+    "name": "@babel/plugin-syntax-object-rest-spread",
+    "version": "7.7.4",
+    "resolved": "https://registry.npmjs.org/@babel/plugin-syntax-object-rest-spread/-/plugin-syntax-object-rest-spread-7.7.4.tgz",
+    "integrity": "sha512-mObR+r+KZq0XhRVS2BrBKBpr5jqrqzlPvS9C9vuOf5ilSwzloAl7RPWLrgKdWS6IreaVrjHxTjtyqFiOisaCwg==",
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "@babel/plugin-transform-destructuring": {
+    "name": "@babel/plugin-transform-destructuring",
+    "version": "7.7.4",
+    "resolved": "https://registry.npmjs.org/@babel/plugin-transform-destructuring/-/plugin-transform-destructuring-7.7.4.tgz",
+    "integrity": "sha512-4jFMXI1Cu2aXbcXXl8Lr6YubCn6Oc7k9lLsu8v61TZh+1jny2BWmdtvY9zSUlLdGUvcy9DMAWyZEOqjsbeg/wA==",
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "@babel/plugin-transform-react-jsx": {
+    "name": "@babel/plugin-transform-react-jsx",
+    "version": "7.7.7",
+    "resolved": "https://registry.npmjs.org/@babel/plugin-transform-react-jsx/-/plugin-transform-react-jsx-7.7.7.tgz",
+    "integrity": "sha512-SlPjWPbva2+7/ZJbGcoqjl4LsQaLpKEzxW9hcxU7675s24JmdotJOSJ4cgAbV82W3FcZpHIGmRZIlUL8ayMvjw==",
+    "peerDependencies": {
+      "@babel/core": "^7.0.0-0"
+    }
+  },
+  "auto-bind": {
+    "name": "auto-bind",
+    "version": "3.0.0",
+    "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-3.0.0.tgz",
+    "integrity": "sha512-v0A231a/lfOo6kxQtmEkdBfTApvC21aJYukA8pkKnoTvVqh3Wmm7/Rwy4GBCHTTHVoLVA5qsBDDvf1XY1nIV2g==",
+    "peerDependencies": {
+      "@types/react": ">=16.8.0"
+    },
+    "peerDependenciesMeta": {
+      "@types/react": {
+        "optional": true
+      }
+    }
+  },
+  "ink": {
+    "name": "ink",
+    "version": "2.6.0",
+    "resolved": "https://registry.npmjs.org/ink/-/ink-2.6.0.tgz",
+    "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
+    "peerDependencies": {
+      "@types/react": ">=16.8.0",
+      "react": ">=16.8.0"
+    }
+  },
+  "react-reconciler": {
+    "name": "react-reconciler",
+    "version": "0.24.0",
+    "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
+    "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw==",
+    "peerDependencies": {
+      "react": "^16.0.0"
+    }
+  },
+  "treport": {
+    "name": "treport",
+    "version": "1.0.1",
+    "resolved": "https://registry.npmjs.org/treport/-/treport-1.0.1.tgz",
+    "integrity": "sha512-JbmV0whGV0kcr4Mlzc95FtcFWOIltMthYcF5h/E+i6Nd0hh+vI7ZYxr9S3DR19LXFOtlDPHSd7rGvs+KCWAuzg==",
+    "peerDependencies": {
+      "react": "^16.8.6"
+    }
+  },
+  "ts-node": {
+    "name": "ts-node",
+    "version": "8.5.4",
+    "resolved": "https://registry.npmjs.org/ts-node/-/ts-node-8.5.4.tgz",
+    "integrity": "sha512-izbVCRV68EasEPQ8MSIGBNK9dc/4sYJJKYA+IarMQct1RtEot6Xp0bXuClsbUSnKpg50ho+aOAx8en5c+y4OFw==",
+    "peerDependencies": {
+      "typescript": ">=2.0"
+    }
+  }
+}

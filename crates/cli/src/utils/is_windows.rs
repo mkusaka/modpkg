@@ -17,7 +17,12 @@ mod tests {
     #[test]
     fn git_bash_msystems() {
         for name in [
-            "MINGW64", "MINGW32", "UCRT64", "CLANG64", "CLANG32", "CLANGARM64",
+            "MINGW64",
+            "MINGW32",
+            "UCRT64",
+            "CLANG64",
+            "CLANG32",
+            "CLANGARM64",
         ] {
             assert!(is_git_bash_msystem(Some(name)));
         }

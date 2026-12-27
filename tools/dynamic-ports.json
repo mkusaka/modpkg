@@ -5075,5 +5075,22 @@
         "rust": "tests/rebuild_queue_ports.rs::payload_ancestry_uses_components"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/publish.js",
+    "line": 157,
+    "expression": "`dry-run with allow-directory=${allowDirectory}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "dry-run with allow-directory=none",
+        "rust": "tests/publish_upstream.rs::dry_run_without_auth"
+      },
+      {
+        "name": "dry-run with allow-directory=root",
+        "rust": "tests/publish_upstream.rs::dry_run_without_auth"
+      }
+    ]
   }
 ]

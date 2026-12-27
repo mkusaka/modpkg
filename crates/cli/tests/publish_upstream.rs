@@ -652,3 +652,82 @@ fn preview_uses_publish_config_registry_and_warns_on_unknown_keys() {
     );
     assert!(log.contains(&format!("Publishing to {}", override_registry.1)));
 }
+
+// npm/cli test/lib/commands/publish.js:864. Keep npm's stable package fields
+// and snapshot. Substitute small values for the ten changing metadata fields.
+#[test]
+fn prepared_registry_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let fixture = include_str!("fixtures/publish-npm.json");
+    let pkg: Value = serde_json::from_str(fixture).unwrap();
+    write(root, &pkg);
+    fs::write(root.join("README.md"), "Package documentation").unwrap();
+    fs::create_dir(root.join("bin")).unwrap();
+    for bin in ["npm-cli.js", "npx-cli.js"] {
+        fs::write(root.join("bin").join(bin), "").unwrap();
+    }
+    let args = ["--tag", "latest", "--ignore-scripts"];
+    let (_, _, requests) = Mock::new().run(root, &args, fresh(), true);
+    assert_eq!(requests[1].0, "PUT /npm");
+    let version = pkg["version"].as_str().unwrap();
+    let mut manifest = requests[1].1["versions"][version].clone();
+    assert_eq!(manifest["readme"], "Package documentation");
+    assert_eq!(
+        manifest["contributors"],
+        json!([{"name":"Example Contributor"}])
+    );
+    let fields = manifest.as_object_mut().unwrap();
+    for name in [
+        "contributors",
+        "bundleDependencies",
+        "dependencies",
+        "devDependencies",
+        "templateOSS",
+        "scripts",
+        "tap",
+        "readme",
+        "engines",
+        "workspaces",
+    ] {
+        let value = fields.shift_remove(name).unwrap();
+        if !matches!(name, "readme" | "contributors") {
+            assert_eq!(value, pkg[name], "{name}");
+        }
+    }
+    // Remove only the transport fields added after npm's mocked libpub call.
+    for key in ["gitHead", "dist", "_nodeVersion", "_npmVersion"] {
+        fields.shift_remove(key);
+    }
+    assert_eq!(manifest["_id"], format!("npm@{version}"));
+    assert_eq!(manifest["version"], version);
+    manifest["_id"] = "npm@{VERSION}".into();
+    manifest["version"] = "{VERSION}".into();
+    let snapshot = include_str!("fixtures/publish-npm-expected.json");
+    assert_eq!(manifest, serde_json::from_str::<Value>(snapshot).unwrap());
+    let original = fs::read(root.join("package.json")).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&original).unwrap(), pkg);
+}
+
+#[test]
+fn registry_metadata_comes_from_packed_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut pkg = package("1.0.0");
+    pkg["scripts"]["postpack"] = "node replace.js".into();
+    write(root, &pkg);
+    fs::write(root.join("README.md"), "Packed contents").unwrap();
+    fs::write(root.join("AUTHORS"), "# Comment\nPacked Author\n").unwrap();
+    fs::write(
+        root.join("replace.js"),
+        "for (const f of ['README.md','AUTHORS']) require('fs').writeFileSync(f,'Changed')",
+    )
+    .unwrap();
+    let (_, _, requests) = Mock::new().run(root, &[], fresh(), true);
+    for file in ["README.md", "AUTHORS"] {
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), "Changed");
+    }
+    let manifest = &requests[1].1["versions"]["1.0.0"];
+    assert_eq!(manifest["readme"], "Packed contents");
+    assert_eq!(manifest["contributors"], json!([{"name":"Packed Author"}]));
+}

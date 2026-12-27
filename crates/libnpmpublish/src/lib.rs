@@ -258,6 +258,7 @@ fn publish_package(
         if confirmed != target {
             return Err("EMANIFESTMISMATCH: package name changed during packing".into());
         }
+        prepare_directory_metadata(&mut archive)?;
         if let Some(repository) = metadata.content.get("repository") {
             archive.manifest["repository"] = repository.clone();
         }
@@ -274,6 +275,55 @@ fn publish_package(
         access,
         contents: archive.contents,
     })
+}
+
+/// Mirror package-json's prepare step without mixing files from after postpack
+/// into the registry document. Leave the tarball and upload policy unchanged.
+fn prepare_directory_metadata(archive: &mut Archive) -> Result<(), String> {
+    if !archive.manifest["author"].is_null() || archive.manifest["contributors"].is_array() {
+        let mut pkg = PackageJson::from_content(archive.manifest.clone())?;
+        pkg.normalize_steps(&["normalizeData"], None)?;
+        for key in ["author", "contributors"] {
+            if let Some(value) = pkg.content.get(key) {
+                archive.manifest[key] = value.clone();
+            }
+        }
+    }
+    let mut files = archive.contents["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file["path"].as_str())
+        .collect::<Vec<_>>();
+    files.sort_unstable();
+    if archive.manifest["contributors"].is_null()
+        && files.contains(&"AUTHORS")
+        && let Some(text) = archive.packed_text("AUTHORS").map_err(|e| e.to_string())?
+    {
+        archive.manifest["contributors"] = Value::Array(
+            text.lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.starts_with('#'))
+                .map(|name| json!({"name":name}))
+                .collect(),
+        );
+    }
+    if archive.manifest["readme"].as_str().is_none_or(str::is_empty)
+        && let Some(name) = files
+            .iter()
+            .find(|file| {
+                matches!(
+                    file.to_ascii_lowercase().as_str(),
+                    "readme.md" | "readme.markdown" | "readme.mdown" | "readme.mkd"
+                )
+            })
+            .or_else(|| files.iter().find(|file| file.eq_ignore_ascii_case("readme")))
+        && let Some(text) = archive.packed_text(name).map_err(|e| e.to_string())?
+    {
+        archive.manifest["readme"] = text.into();
+        archive.manifest["readmeFilename"] = (*name).into();
+    }
+    Ok(())
 }
 
 /// Only the explicit command-line registry can receive bytes. Neither scoped

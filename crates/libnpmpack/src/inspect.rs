@@ -93,3 +93,28 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
         manifest,
     ))
 }
+
+impl crate::Archive {
+    /// Read a root-level text file from the bytes being published. A postpack
+    /// hook may already have replaced or removed the original file.
+    pub fn packed_text(&self, name: &str) -> io::Result<Option<String>> {
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', ':']) {
+            return Err(Error::other("expected a package root filename"));
+        }
+        let wanted = format!("package/{name}");
+        let decoder = GzDecoder::new(self.data.as_slice()).take(1024 * 1024 * 1024);
+        for entry in tar::Archive::new(decoder).entries()? {
+            let mut entry = entry?;
+            if entry.path_bytes().as_ref() != wanted.as_bytes() {
+                continue;
+            }
+            if !entry.header().entry_type().is_file() || entry.size() > 16 * 1024 * 1024 {
+                return Ok(None);
+            }
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes)?;
+            return Ok(String::from_utf8(bytes).ok());
+        }
+        Ok(None)
+    }
+}

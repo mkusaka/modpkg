@@ -401,6 +401,33 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Snapshot of commands and aliases in pinned npm/cli lib/utils/cmd-list.js.
+    #[test]
+    fn documented_command_list() {
+        let snapshot = include_str!("../../tests/fixtures/command-list.tsv");
+        let rows = snapshot
+            .lines()
+            .map(|line| line.split_once('\t').unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(NAMES, rows.as_slice());
+        for &(name, target) in &rows {
+            assert_eq!(deref(name), Some(target));
+            assert_eq!(deref(target), Some(target));
+            for end in 1..name.len() {
+                let prefix = &name[..end];
+                let mut matches = rows.iter().filter(|(n, _)| n.starts_with(prefix));
+                let exact = rows.iter().find(|(n, _)| *n == prefix);
+                let first = matches.next().unwrap();
+                let unique = matches.next().is_none().then_some(first);
+                let expected = exact.or(unique).map(|(_, value)| *value);
+                assert_eq!(deref(prefix), expected, "{prefix}");
+            }
+        }
+        assert_eq!(deref("installTest"), Some("install-test"));
+        assert_eq!(deref(""), None);
+    }
+
     #[test]
     fn aliases_and_typos() {
         for name in ["thisisnotacommand", "", "birthday"] {
