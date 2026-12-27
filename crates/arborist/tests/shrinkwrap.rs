@@ -337,3 +337,62 @@ fn preserve_header_version_without_inventing_manifest_version() {
             .unwrap();
     assert_eq!(updated.lockfile().unwrap()["version"], "4.0.0");
 }
+
+// npm/cli test/shrinkwrap.js, "save meta lockfile into node_modules directory".
+#[test]
+fn no_modules_created_for_empty_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"badsave","version":"1.0.0"});
+    let lock = json!({"name":"badsave","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":pkg}});
+    std::fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    std::fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let modules = root.join("node_modules");
+    let arb = Arborist::new(root);
+    for incremental in [false, true] {
+        let install = || {
+            if incremental {
+                arb.reify_incremental(arb.frozen_tree().unwrap(), Default::default(), |_, _| {
+                    panic!("unexpected extraction")
+                })
+                .unwrap();
+            } else {
+                arb.reify(|_, _| panic!("unexpected extraction")).unwrap();
+            }
+        };
+        install();
+        assert!(!modules.exists());
+        std::fs::create_dir(&modules).unwrap();
+        install();
+        let hidden: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(modules.join(".package-lock.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            hidden,
+            json!({"name":"badsave","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{}})
+        );
+        std::fs::remove_dir_all(&modules).unwrap();
+    }
+}
+
+#[test]
+fn all_dev_omitted_on_clean_checkout_creates_no_modules() {
+    use modpkg_arborist::{Flags, ReifyOptions};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"dev-only","devDependencies":{"dev":"1"}});
+    let lock = json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/dev":{"version":"1.0.0","dev":true}}});
+    std::fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    std::fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let arb = Arborist::new(root);
+    let opts = ReifyOptions {
+        omit: Flags {
+            dev: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    arb.reify_with_options(opts, |_, _| panic!("unexpected extraction"))
+        .unwrap();
+    assert!(!root.join("node_modules").exists());
+}

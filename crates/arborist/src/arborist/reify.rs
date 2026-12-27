@@ -205,6 +205,23 @@ impl Arborist {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }
         }
+        // npm can retain explicitly extraneous descendants of packages
+        // removed from the lock. They have no parent to resolve them from.
+        let mut orphans = Vec::new();
+        for (path, meta) in &lock.packages {
+            if meta["extraneous"] == true
+                && path.starts_with("node_modules/")
+                && path
+                    .match_indices("/node_modules/")
+                    .any(|(i, _)| !lock.packages.contains_key(&path[..i]))
+            {
+                validate_parents(path, |_| true)?;
+                orphans.push(path.clone());
+            }
+        }
+        for path in orphans {
+            lock.packages.shift_remove(&path);
+        }
         self.validate_lock(&lock, options, &Default::default())?;
         let mut tree = self.read_virtual(lock, Some(pkg))?;
         if self.legacy_peer_deps {
@@ -621,6 +638,18 @@ impl Arborist {
         let mut inert = tree.inert_with_flags(options, &flags)?;
         self.root_script(&tree, "preinstall", options)?;
         if incremental && inert.is_empty() && self.unchanged(&tree, options) {
+            // A manually created empty directory may have no cached tree.
+            // Keep unrelated files in place and create only the cache.
+            let modules = self.path.join("node_modules");
+            if tree.inventory.iter().len() == 1
+                && modules
+                    .join(".package-lock.json")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            {
+                let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
+                Tree::write_hidden(&tree.hidden_lockfile()?, &modules, &reference)?;
+            }
             self.finish_install(&tree, options)?;
             return Ok((tree, true));
         }
@@ -800,7 +829,19 @@ impl Arborist {
                 super::local::link_directory(location, target, &stage.0, false)?;
             }
         }
-        if tree.inventory.iter().len() > 1 {
+        // npm saves the hidden lock only if node_modules exists. Avoid
+        // publishing the empty staging directory on a dependency-free CI.
+        if tree.inventory.iter().len() == 1
+            && self
+                .path
+                .join("node_modules")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            self.finish_install(&tree, options)?;
+            return Ok((tree, false));
+        }
+        {
             let reference = if creating_manifest {
                 b"{}".to_vec()
             } else {

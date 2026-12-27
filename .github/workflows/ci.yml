@@ -31,6 +31,13 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Compare complete npm and mod installations including hidden locks
+        if: runner.os == 'Linux'
+        run: |
+          oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
+          python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2
+          python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --production
       - name: Compare frozen install plans on the npm CLI monorepo
         if: runner.os == 'Linux'
         run: |

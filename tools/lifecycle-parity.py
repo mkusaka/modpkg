@@ -1,0 +1,117 @@
+"""Check script-enabled npm ci and mod ci against a generated local tarball (Python 3.11+)."""
+import argparse
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+ROOT = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"]
+DEP = ["preinstall", "install", "postinstall"]
+VERIFY = ["preverify", "verify", "postverify"]
+PROBE = r"""
+const fs = require('node:fs')
+const path = require('node:path')
+const e = process.env
+const row = {
+  name: e.npm_package_name,
+  version: e.npm_package_version,
+  event: e.npm_lifecycle_event,
+  script: e.npm_lifecycle_script,
+  command: e.npm_command,
+  manifest: path.relative(process.cwd(), e.npm_package_json),
+  prefix: path.relative(e.INIT_CWD, e.npm_config_local_prefix),
+}
+const line = JSON.stringify(row) + '\n'
+fs.appendFileSync('events.jsonl', line)
+fs.appendFileSync(path.join(e.INIT_CWD, 'order.jsonl'), line)
+"""
+BIN = r"""#!/usr/bin/env node
+require('node:fs').appendFileSync('bin.log', process.env.npm_lifecycle_event + '\n')
+"""
+
+
+def setup(root, allow):
+    root.mkdir()
+    dep = {"name": "hook-dep", "version": "1.0.0", "bin": {"hook-bin": "bin.cjs"},
+           "scripts": {event: "node probe.cjs" for event in DEP}}
+    with tarfile.open(root / "hook-dep.tgz", "w:gz") as tar:
+        for name, source in [("package.json", json.dumps(dep)), ("probe.cjs", PROBE), ("bin.cjs", BIN)]:
+            data = source.encode()
+            info = tarfile.TarInfo("package/" + name)
+            info.size = len(data)
+            info.mode = 0o755 if name == "bin.cjs" else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    scripts = {event: "node probe.cjs" for event in ROOT + VERIFY}
+    for key in ["install", "verify"]:
+        scripts[key] += " && hook-bin"
+    project = {"name": "hook-app", "version": "2.0.0", "scripts": scripts,
+               "dependencies": {"hook-dep": "file:hook-dep.tgz"},
+               "allowScripts": {"file:hook-dep.tgz": allow}}
+    (root / "package.json").write_text(json.dumps(project))
+    (root / "probe.cjs").write_text(PROBE)
+
+
+def check(base, npm, mod, allow):
+    oracle, native = base / "npm", base / "mod"
+    setup(oracle, allow)
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "ComSpec", "PATHEXT") if k in os.environ}
+    env.update(HOME=str(base), PREFIX=str(base), npm_config_offline="true",
+               npm_config_update_notifier="false", npm_config_audit="false", npm_config_fund="false")
+
+    def run(cwd, command, *args):
+        result = subprocess.run([*command, *args], cwd=cwd, env=dict(env, npm_config_cache=str(base / (cwd.name + "-cache"))),
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise RuntimeError(f"{cwd.name} {args} exited {result.returncode}: {result.stdout}{result.stderr}")
+
+    run(oracle, npm, "install", "--package-lock-only", "--ignore-scripts", "--offline")
+    shutil.copytree(oracle, native)
+    lock = (oracle / "package-lock.json").read_bytes()
+    traces = []
+    for cwd, command in [(oracle, npm), (native, [mod])]:
+        run(cwd, command, "ci", "--offline", "--no-audit", "--no-fund")
+        run(cwd, command, "run", "verify")
+        if (cwd / "package-lock.json").read_bytes() != lock:
+            raise ValueError(f"{cwd.name} changed package-lock.json")
+        traces.append([json.loads(line) for line in (cwd / "order.jsonl").read_text().splitlines()])
+    expected = [("hook-app", "preinstall")]
+    if allow:
+        expected.extend(("hook-dep", event) for event in DEP)
+    expected.extend(("hook-app", event) for event in ROOT[1:] + VERIFY)
+    if [(r["name"], r["event"]) for r in traces[0]] != expected:
+        raise ValueError(f"Unexpected npm hook order: {traces[0]}")
+    if traces[0] != traces[1]:
+        for i, pair in enumerate(zip(*traces)):
+            if pair[0] != pair[1]:
+                raise ValueError(f"Hook {i} differs: {pair}")
+        raise ValueError(f"Different hook counts: {list(map(len, traces))}")
+    if (oracle / "bin.log").read_text().splitlines() != ["install", "verify"]:
+        raise ValueError("Expected the dependency bin during install and run")
+    for file in ("events.jsonl", "bin.log", "order.jsonl"):
+        if (oracle / file).read_bytes() != (native / file).read_bytes():
+            raise ValueError(f"Different root script output: {file}")
+    left, right = snapshot(oracle), snapshot(native)
+    differences = [key for key in sorted(left.keys() | right.keys()) if left.get(key) != right.get(key)]
+    if differences:
+        raise ValueError(f"Different installation entries: {differences}")
+    print(f"allowScripts={allow}: {len(expected)} hooks, {len(left)} matching installation entries")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mod", type=Path)
+    parser.add_argument("npm", type=Path, help="Path to the pinned npm-cli.js")
+    args = parser.parse_args()
+    for allow in [True, False]:
+        with tempfile.TemporaryDirectory() as temp:
+            check(Path(temp), ["node", args.npm.resolve()], args.mod.resolve(), allow)
+
+
+if __name__ == "__main__":
+    main()

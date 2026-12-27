@@ -25,7 +25,7 @@ impl Arborist {
             return None;
         }
         let hidden = modules.join(".package-lock.json");
-        // npm omits the hidden lock for empty trees. Preserve unrelated files
+        // An existing empty tree may lack a hidden lock. Preserve unrelated files
         // only when the actual inventory is also empty and no bin links remain.
         if ideal.inventory.iter().len() == 1
             && hidden
