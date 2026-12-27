@@ -1,0 +1,5 @@
+[
+  ["arborist", "test/shrinkwrap.js", 306, "omitLockfileRegistryResolved", "tests/legacy_sources.rs::registry_and_remote_share_a_tarball"],
+  ["arborist", "test/shrinkwrap.js", 318, "omitLockfileRegistryResolved: false", "tests/legacy_sources.rs::registry_and_remote_share_a_tarball"],
+  ["arborist", "test/shrinkwrap.js", 328, "metaFromNode default", "tests/legacy_sources.rs::registry_and_remote_share_a_tarball"]
+]

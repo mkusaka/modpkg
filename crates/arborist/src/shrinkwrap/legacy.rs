@@ -1,6 +1,24 @@
 //! v1 loadAll/fixDependencies and v2 buildLegacyLockfile from lib/shrinkwrap.js.
 use crate::{can_place_dep::child_location, Error, Tree};
+use modpkg_npm_package_arg::{resolve, Kind};
 use serde_json::{json, Map, Value};
+use std::path::Path;
+
+// lib/version-from-tgz.js. Registry-style URLs identify the package
+// independently of the installation slot. Other URLs need a matching base.
+fn remote_version<'a>(slot: &str, source: &'a str) -> Option<(String, &'a str)> {
+    if source
+        .rsplit_once("/-/")
+        .is_some_and(|(_, file)| !file.contains('/'))
+    {
+        return crate::script_allowed::version_from_tgz(source);
+    }
+    let base = source.rsplit('/').next()?.strip_suffix(".tgz")?;
+    let name = slot.rsplit('/').next()?;
+    let version = base.strip_prefix(name)?.strip_prefix('-')?;
+    modpkg_node_semver::SemVer::parse(version).ok()?;
+    Some((slot.to_owned(), version))
+}
 
 pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
     let mut packages = Map::new();
@@ -28,6 +46,19 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             meta.shift_remove("dependencies");
             if let Some(bundled) = meta.shift_remove("bundled") {
                 meta.insert("inBundle".into(), bundled);
+            }
+            if let Some(url) = dep["version"]
+                .as_str()
+                .filter(|v| v.starts_with("https://") || v.starts_with("http://"))
+            {
+                meta.shift_remove("version");
+                meta.insert("resolved".into(), url.into());
+                if let Some((real, version)) = remote_version(name, url) {
+                    meta.insert("version".into(), version.into());
+                    if &real != name {
+                        meta.insert("name".into(), real.into());
+                    }
+                }
             }
             if let Some(alias) = dep["version"].as_str().and_then(|v| v.strip_prefix("npm:")) {
                 let (real, version) = alias
@@ -167,7 +198,22 @@ impl Tree {
             if let Some(target) = &node.target {
                 legacy["version"] = format!("file:{target}").into();
             } else {
-                if node.name != node.package_name() {
+                // buildLegacyLockfile selects the nearest incoming declaration.
+                // A direct tarball stores its URL in version even if its path
+                // also looks like a registry distribution URL.
+                let request = node
+                    .edges_in
+                    .iter()
+                    .min_by_key(|(from, _)| (from.matches("node_modules/").count(), from))
+                    .and_then(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
+                    .and_then(|edge| resolve(Some(&edge.name), &edge.spec, Path::new(".")).ok());
+                let remote = request
+                    .as_ref()
+                    .filter(|r| r.kind == Kind::Remote)
+                    .and_then(|r| r.save_spec.as_deref());
+                if let Some(url) = remote {
+                    legacy["version"] = url.into();
+                } else if node.name != node.package_name() {
                     let version = node
                         .version
                         .as_deref()
@@ -176,8 +222,12 @@ impl Tree {
                 } else if let Some(v) = meta.get("version") {
                     legacy["version"] = v.clone();
                 }
+                if remote.is_none() {
+                    if let Some(resolved) = meta.get("resolved") {
+                        legacy["resolved"] = resolved.clone();
+                    }
+                }
                 for key in [
-                    "resolved",
                     "integrity",
                     "dev",
                     "optional",
