@@ -198,3 +198,41 @@ pub(super) fn clean(root: &Path, workspaces: &BTreeSet<String>) -> Result<(), Er
     }
     Ok(())
 }
+
+/// npm installs in place, so files written by the hook into a freshly
+/// cleaned node_modules survive. Never import packages, links or lock data.
+pub(super) fn preserve_preinstall_files(
+    root: &Path,
+    stage: &Path,
+    workspaces: &BTreeSet<String>,
+) -> Result<(), Error> {
+    check(root, workspaces)?;
+    for location in std::iter::once("").chain(workspaces.iter().map(String::as_str)) {
+        let modules = root.join(location).join("node_modules");
+        if !directory(&modules)? {
+            continue;
+        }
+        let destination = stage.join(location).join("node_modules");
+        for entry in fs::read_dir(modules).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let name = entry.file_name();
+            if name.eq_ignore_ascii_case(std::ffi::OsStr::new(".package-lock.json"))
+                || !entry.file_type().map_err(io_error)?.is_file()
+            {
+                continue;
+            }
+            fs::create_dir_all(&destination).map_err(io_error)?;
+            let path = destination.join(name);
+            if path.symlink_metadata().is_ok() {
+                continue;
+            }
+            let mut source = fs::File::open(entry.path()).map_err(io_error)?;
+            let mut target = fs::File::create_new(path).map_err(io_error)?;
+            io::copy(&mut source, &mut target).map_err(io_error)?;
+            target
+                .set_permissions(source.metadata().map_err(io_error)?.permissions())
+                .map_err(io_error)?;
+        }
+    }
+    Ok(())
+}

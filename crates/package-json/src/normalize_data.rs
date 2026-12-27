@@ -1,0 +1,317 @@
+//! @npmcli/package-json/lib/normalize-data.js and license.js.
+use modpkg_hosted_git_info::from_url;
+use serde_json::{Map, Value, json};
+use url::Url;
+type Fields = Map<String, Value>;
+
+fn present(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(s) => !s.is_empty(),
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        _ => true,
+    }
+}
+
+fn description(readme: &str) -> String {
+    readme
+        .trim()
+        .lines()
+        .skip_while(|line| line.trim().is_empty() || line.trim().starts_with('#'))
+        .take_while(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .into()
+}
+
+fn person(value: &Value) -> Value {
+    let raw = value.as_str().map(str::to_owned).unwrap_or_else(|| {
+        let mut text = value["name"].as_str().unwrap_or_default().to_owned();
+        if let Some(email) = value["email"].as_str().or_else(|| value["mail"].as_str()) {
+            text.push_str(&format!(" <{email}>"));
+        }
+        if let Some(url) = value["url"].as_str().or_else(|| value["web"].as_str()) {
+            text.push_str(&format!(" ({url})"));
+        }
+        text
+    });
+    let mut parsed = json!({});
+    let name = raw.split(['(', '<']).next().unwrap_or_default().trim();
+    if !name.is_empty() {
+        parsed["name"] = name.into();
+    }
+    for (key, open, close) in [("email", '<', '>'), ("url", '(', ')')] {
+        if let Some((_, after)) = raw.split_once(open)
+            && let Some((value, _)) = after.split_once(close)
+            && !value.is_empty()
+        {
+            parsed[key] = value.into();
+        }
+    }
+    parsed
+}
+
+fn valid_license(license: &str) -> bool {
+    if matches!(license, "UNLICENSED" | "UNLICENCED")
+        || ["SEE LICENSE IN ", "SEE LICENCE IN "]
+            .iter()
+            .any(|prefix| license.strip_prefix(prefix).is_some_and(|s| !s.is_empty()))
+    {
+        return true;
+    }
+    !license.contains("LicenseRef-")
+        && !license.contains("DocumentRef-")
+        && spdx::Expression::parse(&license.replace(" or ", " OR ").replace(" and ", " AND "))
+            .is_ok()
+}
+
+fn email(s: &str) -> bool {
+    matches!((s.find('@'),s.rfind('.')),(Some(a),Some(b)) if a<b)
+}
+
+fn bugs(data: &mut Fields, from_repo: Option<String>, mut changes: Option<&mut Vec<String>>) {
+    let Some(input) = data.get("bugs").filter(|v| present(v)) else {
+        if let Some(url) = from_repo {
+            data.insert("bugs".into(), json!({"url":url}));
+        }
+        return;
+    };
+    let mut result = Fields::new();
+    if let Some(s) = input.as_str() {
+        if email(s) {
+            result.insert("email".into(), input.clone());
+        } else if Url::parse(s).is_ok() {
+            result.insert("url".into(), input.clone());
+        } else {
+            change!(
+                changes,
+                "Bug string field must be url, email, or {{email,url}}"
+            );
+        }
+    } else if let Some(map) = input.as_object() {
+        let mut url = map.get("url");
+        for (key, value) in map {
+            if matches!(key.as_str(), "web" | "name") {
+                change!(changes, "bugs['{key}'] should probably be bugs['url'].");
+                url = Some(value);
+            }
+        }
+        if let Some(value) = url.filter(|v| present(v)) {
+            if value.as_str().is_some_and(|s| Url::parse(s).is_ok()) {
+                result.insert("url".into(), value.clone());
+            } else {
+                change!(changes, "bugs.url field must be a string url. Deleted.");
+            }
+        }
+        if let Some(value) = map.get("email").filter(|v| present(v)) {
+            if value.as_str().is_some_and(email) {
+                result.insert("email".into(), value.clone());
+            } else {
+                change!(changes, "bugs.email field must be a string email. Deleted.");
+            }
+        }
+    }
+    if result.is_empty() {
+        data.shift_remove("bugs");
+        change!(
+            changes,
+            "Normalized value of bugs field is an empty object. Deleted."
+        );
+    } else {
+        data.insert("bugs".into(), result.into());
+    }
+}
+
+fn keywords(raw: &str) -> Vec<String> {
+    // npm splits only on a comma followed by whitespace.
+    let mut result = vec![];
+    let mut last = 0;
+    for (index, _) in raw.match_indices(',') {
+        let tail = &raw[index + 1..];
+        if tail.starts_with(char::is_whitespace) {
+            result.push(raw[last..index].to_string());
+            last = raw.len() - tail.trim_start().len();
+        }
+    }
+    result.push(raw[last..].into());
+    result
+}
+
+fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
+    let Some(value) = data.get(key).filter(|v| present(v)) else {
+        return;
+    };
+    let Some(items) = value.as_array() else {
+        data.shift_remove(key);
+        let message = match key {
+            "files" => "Invalid 'files' member",
+            "keywords" => "keywords should be an array of strings",
+            _ => "Invalid 'bundleDependencies' list. Must be array of package names",
+        };
+        change!(changes, "{message}");
+        return;
+    };
+    let mut valid = Vec::new();
+    let mut deps = vec![];
+    for item in items {
+        if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
+            valid.push(item.clone());
+            if key == "bundleDependencies"
+                && !data
+                    .get("dependencies")
+                    .is_some_and(|d| d.get(name).is_some())
+                && !deps.contains(&name)
+            {
+                change!(changes, "Non-dependency in bundleDependencies: {name}");
+                deps.push(name);
+            }
+        } else {
+            let display = item
+                .as_str()
+                .map_or_else(|| item.to_string(), str::to_owned);
+            match key {
+                "files" => {
+                    change!(changes, "Invalid filename in 'files' list: {display}");
+                }
+                "keywords" => {
+                    change!(changes, "keywords should be an array of strings");
+                }
+                _ => {
+                    change!(changes, "Invalid bundleDependencies member: {display}");
+                }
+            }
+        }
+    }
+    if !deps.is_empty() {
+        let missing: Vec<_> = deps.into_iter().map(str::to_owned).collect();
+        if let Some(map) = data
+            .entry("dependencies")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+        {
+            for name in missing {
+                map.insert(name, "*".into());
+            }
+        }
+    }
+    data.insert(key.into(), Value::Array(valid));
+}
+
+pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<String>>) {
+    const MISSING: &str = "ERROR: No README data found!";
+    if data
+        .get("description")
+        .is_some_and(|v| present(v) && !v.is_string())
+    {
+        change!(changes, "'description' field should be a string");
+        data.shift_remove("description");
+    }
+    if !data.get("description").is_some_and(present)
+        && let Some(readme) = data
+            .get("readme")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != MISSING)
+    {
+        data.insert("description".into(), description(readme).into());
+    }
+    if !data.get("description").is_some_and(present) {
+        change!(changes, "No description");
+    }
+    if data.get("modules").is_some_and(present) {
+        data.shift_remove("modules");
+        change!(changes, "modules field is deprecated");
+    }
+    list(data, "files", changes.as_deref_mut());
+    if let Some(man) = data.get_mut("man").filter(|v| v.is_string() && present(v)) {
+        *man = json!([man]);
+    }
+    let hosted = data
+        .get("repository")
+        .and_then(|repo| repo["url"].as_str())
+        .and_then(from_url);
+    bugs(
+        data,
+        hosted.as_ref().and_then(|host| host.bugs()),
+        changes.as_deref_mut(),
+    );
+    if let Some(raw) = data.get("keywords").and_then(Value::as_str) {
+        data.insert("keywords".into(), json!(keywords(raw)));
+    }
+    list(data, "keywords", changes.as_deref_mut());
+    if !data.get("bundleDependencies").is_some_and(present)
+        && data.get("bundledDependencies").is_some_and(present)
+        && let Some(items) = data.shift_remove("bundledDependencies")
+    {
+        data.insert("bundleDependencies".into(), items);
+    }
+    list(data, "bundleDependencies", changes.as_deref_mut());
+    if !data.get("homepage").is_some_and(present)
+        && let Some(host) = hosted
+    {
+        data.insert("homepage".into(), host.docs().into());
+    }
+    if let Some(value) = data.get_mut("homepage").filter(|v| present(v)) {
+        if let Some(page) = value.as_str() {
+            if Url::parse(page).is_err() {
+                *value = format!("http://{page}").into();
+            }
+        } else {
+            change!(changes, "homepage field must be a string url. Deleted.");
+            data.shift_remove("homepage");
+        }
+    }
+    if !data.get("readme").is_some_and(present) {
+        data.insert("readme".into(), MISSING.into());
+        change!(changes, "No README data");
+    }
+    match ["license", "licence"]
+        .iter()
+        .filter_map(|k| data.get(*k))
+        .find(|v| present(v))
+    {
+        None => {
+            change!(changes, "No license field.");
+        }
+        Some(v) if !v.as_str().is_some_and(valid_license) => {
+            change!(changes, "license should be a valid SPDX license expression");
+        }
+        _ => (),
+    }
+    if let Some(value) = data.get_mut("author").filter(|v| present(v)) {
+        *value = person(value);
+    }
+    for key in ["maintainers", "contributors"] {
+        if let Some(people) = data.get_mut(key).and_then(Value::as_array_mut) {
+            for value in people {
+                *value = person(value);
+            }
+        }
+    }
+    for (key, suggestion) in TYPOS {
+        if data.contains_key(*key) {
+            change!(changes, "{key} should probably be {suggestion}.");
+        }
+    }
+}
+const TYPOS: &[(&str, &str)] = &[
+    ("dependancies", "dependencies"),
+    ("dependecies", "dependencies"),
+    ("depdenencies", "dependencies"),
+    ("devEependencies", "devDependencies"),
+    ("depends", "dependencies"),
+    ("dev-dependencies", "devDependencies"),
+    ("devDependences", "devDependencies"),
+    ("devDepenencies", "devDependencies"),
+    ("devdependencies", "devDependencies"),
+    ("repostitory", "repository"),
+    ("repo", "repository"),
+    ("prefereGlobal", "preferGlobal"),
+    ("hompage", "homepage"),
+    ("hampage", "homepage"),
+    ("autohr", "author"),
+    ("autor", "author"),
+    ("contributers", "contributors"),
+    ("publicationConfig", "publishConfig"),
+    ("script", "scripts"),
+];

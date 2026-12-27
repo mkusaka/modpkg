@@ -11,6 +11,7 @@ use std::{
 };
 
 mod normalize;
+mod prepare;
 mod sort;
 mod update_dependencies;
 pub use update_dependencies::update_dependencies;

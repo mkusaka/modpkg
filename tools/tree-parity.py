@@ -44,6 +44,15 @@ def snapshot(root):
     return entries
 
 
+def tree_digest(entries):
+    """Hash the sorted path, lstat mode and content hash or literal link target."""
+    digest = hashlib.sha256()
+    for name in sorted(entries):
+        record = json.dumps([name, *entries[name]], separators=(",", ":"), ensure_ascii=True)
+        digest.update(record.encode("ascii") + b"\n")
+    return digest.hexdigest()
+
+
 def lock_difference(oracle, native, key):
     left, right = (root / key for root in (oracle, native))
     if not all(path.is_file() and not path.is_symlink() for path in (left, right)):
@@ -124,14 +133,18 @@ def compare(args, project):
                 folder = args.diffs / repo
                 folder.mkdir(parents=True, exist_ok=True)
                 for tree in (oracle, native):
-                    if (tree / HIDDEN).is_file():
-                        shutil.copyfile(tree / HIDDEN, folder / (tree.parent.name + ".json"))
+                    for key, suffix in ((HIDDEN, ".json"), ("package-lock.json", "-public.json")):
+                        lock = tree / key
+                        if lock.is_file() and not lock.is_symlink():
+                            shutil.copyfile(lock, folder / (tree.parent.name + suffix))
                 (folder / "diff.json").write_text(json.dumps({
                     k: [expected.get(k), actual.get(k)] for k in changes}, indent=2))
             details = {key: lock_difference(oracle, native, key)
                        for key in ("package-lock.json", HIDDEN) if key in changes}
             raise ValueError(f"{len(changes)} differences: {changes[:8]} {details}")
-        return {"entries": len(expected), "hidden_sha256": expected.get(HIDDEN, (None, None))[1]}
+        return {"entries": len(expected), "tree_sha256": tree_digest(expected),
+                "public_sha256": expected["package-lock.json"][1],
+                "hidden_sha256": expected.get(HIDDEN, (None, None))[1]}
 
 
 def main():

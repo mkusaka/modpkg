@@ -1,0 +1,13 @@
+[
+  ["arborist", "test/node.js", 3570, "dev dependency with dev omit", "tests/omit.rs::dev_optional_and_peer_match_their_own_omit_flags"],
+  ["arborist", "test/node.js", 3582, "optional dependency with optional omit", "tests/omit.rs::dev_optional_and_peer_match_their_own_omit_flags"],
+  ["arborist", "test/node.js", 3594, "peer dependency with peer omit", "tests/omit.rs::dev_optional_and_peer_match_their_own_omit_flags"],
+  ["arborist", "test/node.js", 3606, "devOptional dependency", "tests/omit.rs::shared_dev_optional_requires_both_flags"],
+  ["arborist", "test/node.js", 3619, "regular dependency", "tests/omit.rs::regular_dependencies_and_empty_omit"],
+  ["arborist", "test/node.js", 3629, "empty omit set", "tests/omit.rs::regular_dependencies_and_empty_omit"],
+  ["arborist", "test/arborist/rebuild.js", 112, "do not run scripts if ignoreScripts=true", "tests/rebuild_policy.rs::ignored_bundle_scripts_with_and_without_bin_links"],
+  ["arborist", "test/arborist/rebuild.js", 260, "do nothing if ignoreScripts=true and binLinks=false", "tests/rebuild_policy.rs::ignored_bundle_scripts_with_and_without_bin_links"],
+  ["arborist", "test/arborist/rebuild.js", 121, "bundled deps cannot be allowlisted: gate blocks their scripts", "tests/rebuild_policy.rs::bundled_script_cannot_be_allowlisted"],
+  ["arborist", "test/arborist/rebuild.js", 136, "allowScripts deny entry skips the build set entry for that node", "tests/rebuild_policy.rs::script_deny_does_not_exclude_allowed_sibling"],
+  ["arborist", "test/arborist/rebuild.js", 317, "do not blow up if package.json is borked", "tests/rebuild_policy.rs::missing_nested_bundle_manifest_is_skipped"]
+]

@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/rebuild.js", 699, "strict mode rejects an unreviewed synthetic node-gyp install", "tests/rebuild_strict.rs::synthetic_node_gyp_install_needs_review"],
+  ["arborist", "test/arborist/rebuild.js", 1277, "non-strict node-gyp rebuild keeps npm 12 default denial", "tests/rebuild_strict.rs::synthetic_node_gyp_install_needs_review"],
+  ["arborist", "test/arborist/rebuild.js", 1393, "strict mode does not reject a registry dependency with only prepare", "tests/rebuild_strict.rs::prepare_only_registry_dependency_needs_no_review"],
+  ["arborist", "test/arborist/rebuild.js", 1695, "strict rebuild links bins from packages without scripts", "tests/rebuild_strict.rs::strict_rebuild_preserves_bin_links"]
+]

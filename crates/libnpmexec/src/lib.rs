@@ -1,4 +1,6 @@
 //! Local execution paths from npm/cli workspaces/libnpmexec. See LICENSE.
+mod local;
+mod run_script;
 use modpkg_bin_links::bins;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
@@ -34,7 +36,7 @@ fn installed(root: &Path, raw: &str) -> Result<(PathBuf, Value), String> {
         let modules = dir.join("node_modules");
         let path = modules.join(name);
         if path.join("package.json").is_file() {
-            let pkg = PackageJson::load(&path)?.content;
+            let pkg = local::manifest(&path)?;
             if pkg["name"] == name
                 && (spec.raw_spec == "*"
                     || pkg["version"]
@@ -67,9 +69,7 @@ fn local_bin(modules: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn resolve_bin(root: &Path, cmd: &str, implicit: bool) -> Result<PathBuf, String> {
-    if let Some(bin) = root
-        .ancestors()
-        .find_map(|dir| local_bin(&dir.join("node_modules"), cmd))
+    if let Some(bin) = local::local_file_exists(root, cmd, root.ancestors().last().unwrap_or(root))
     {
         return Ok(bin);
     }
@@ -83,19 +83,6 @@ fn resolve_bin(root: &Path, cmd: &str, implicit: bool) -> Result<PathBuf, String
     Err(format!("ENOENT: local executable not found for {cmd}"))
 }
 
-fn quoted(path: &Path) -> Result<String, String> {
-    let path = path.to_str().ok_or("EINVALIDCOMMAND: invalid UTF-8 path")?;
-    #[cfg(windows)]
-    {
-        if path.contains(['"', '%', '!']) || path.chars().any(char::is_control) {
-            return Err("EINVALIDCOMMAND: invalid executable name for cmd.exe".into());
-        }
-        Ok(format!("\"{path}\""))
-    }
-    #[cfg(not(windows))]
-    Ok(format!("'{}'", path.replace('\'', "'\\''")))
-}
-
 pub fn exec(
     root: &Path,
     cwd: &Path,
@@ -106,7 +93,7 @@ pub fn exec(
     exec_with_options(root, RunOptions::new(cwd, "npx"), packages, call, args)
 }
 
-fn self_bin(root: &Path, pkg: &Value, command: &str) -> Result<Option<String>, String> {
+fn self_bin(root: &Path, pkg: &Value, command: &str) -> Result<Option<PathBuf>, String> {
     let Some((_, file)) = bins(pkg).into_iter().find(|(name, _)| name == command) else {
         return Ok(None);
     };
@@ -114,15 +101,7 @@ fn self_bin(root: &Path, pkg: &Value, command: &str) -> Result<Option<String>, S
     if !file.starts_with(root.canonicalize().map_err(|e| e.to_string())?) || !file.is_file() {
         return Err("Invalid project executable path".into());
     }
-    let path = quoted(&file)?;
-    if matches!(
-        file.extension().and_then(|s| s.to_str()),
-        Some("js" | "cjs" | "mjs")
-    ) {
-        Ok(Some(format!("node {path}")))
-    } else {
-        Ok(Some(path))
-    }
+    Ok(Some(file))
 }
 
 pub fn exec_with_options(
@@ -132,18 +111,27 @@ pub fn exec_with_options(
     call: Option<&str>,
     args: &[String],
 ) -> Result<i32, String> {
-    let pkg = PackageJson::load(root)
-        .map(|mut p| {
-            let _ = p.normalize();
-            p.content
-        })
-        .unwrap_or_default();
-    opts.env
-        .entry("npm_command".into())
-        .or_insert_with(|| "exec".into());
-    opts.inherit = true;
+    let pkg = local::manifest(root).unwrap_or_default();
+    run_script::defaults(&mut opts);
+    let mut directories = vec![];
+    let mut shims = None;
     for package in packages {
-        installed(root, package)?;
+        if let Some(dir) = local::path(root, package) {
+            let local = local::Directory::open(dir)?;
+            if call.is_some() {
+                if shims.is_none() {
+                    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+                    opts.bin_paths.insert(0, tmp.path().to_owned());
+                    shims = Some(tmp);
+                }
+                if let Some(tmp) = &shims {
+                    local.expose(tmp.path())?;
+                }
+            }
+            directories.push(local);
+        } else {
+            installed(root, package)?;
+        }
     }
     opts.cmd = Some(match (call, args) {
         (Some(command), []) if !command.is_empty() => command.to_owned(),
@@ -152,9 +140,27 @@ pub fn exec_with_options(
             if packages.is_empty()
                 && let Some(local) = self_bin(root, &pkg, command)?
             {
-                local
+                run_script::command(&local, true, &mut opts)?
+            } else if packages.is_empty()
+                && let Some(dir) = local::path(root, command)
+            {
+                let local = local::Directory::open(dir)?;
+                let bin = get_bin_from_manifest(&local.pkg)?;
+                let path = local
+                    .command(&bin)?
+                    .ok_or("could not determine executable to run")?;
+                run_script::command(&path, true, &mut opts)?
+            } else if let Some(cmd) = directories
+                .iter()
+                .find_map(|local| local.command(command).transpose())
+            {
+                run_script::command(&cmd?, true, &mut opts)?
             } else {
-                quoted(&resolve_bin(root, command, packages.is_empty())?)?
+                run_script::command(
+                    &resolve_bin(root, command, packages.is_empty())?,
+                    false,
+                    &mut opts,
+                )?
             }
         }
         _ => {
@@ -172,13 +178,18 @@ pub fn exec_with_options(
 /// against a remote package in response to a nonzero exit or shell error.
 pub fn needs_install(root: &Path, packages: &[String], args: &[String]) -> bool {
     if !packages.is_empty() {
-        return packages.iter().any(|p| installed(root, p).is_err());
+        return packages
+            .iter()
+            .any(|p| local::path(root, p).is_none() && installed(root, p).is_err());
     }
     let Some(cmd) = args.first() else {
         return false;
     };
-    let project = PackageJson::load(root)
-        .is_ok_and(|pkg| bins(&pkg.content).iter().any(|(name, _)| name == cmd));
+    if local::path(root, cmd).is_some() {
+        return false;
+    }
+    let project =
+        local::manifest(root).is_ok_and(|pkg| bins(&pkg).iter().any(|(name, _)| name == cmd));
     !project && resolve_bin(root, cmd, true).is_err()
 }
 
@@ -192,6 +203,7 @@ pub fn exec_installed(
     call: Option<&str>,
     args: &[String],
 ) -> Result<i32, String> {
+    run_script::defaults(&mut opts);
     let modules = prefix.join("node_modules");
     opts.bin_paths.insert(0, modules.join(".bin"));
     opts.cmd = Some(match (call, args) {
@@ -219,16 +231,19 @@ pub fn exec_installed(
                     {
                         return Err("EINVALIDCOMMAND: unexpected executable target".into());
                     }
-                    target = Some(quoted(&shim)?);
+                    target = Some(shim);
                     break;
                 }
             }
             opts.args = tail.to_vec();
-            target.ok_or("No requested package provides this executable")?
+            run_script::command(
+                &target.ok_or("No requested package provides this executable")?,
+                false,
+                &mut opts,
+            )?
         }
         _ => return Err("EUSAGE: expected command or --call".into()),
     });
-    opts.inherit = true;
     let pkg = PackageJson::load(root)
         .map(|p| p.content)
         .unwrap_or_default();

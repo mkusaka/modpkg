@@ -34,6 +34,8 @@ macro_rules! change {
     };
 }
 
+#[path = "normalize_data.rs"]
+mod normalize_data;
 fn normalize_bin(
     data: &mut Value,
     root: Option<&Path>,
@@ -227,29 +229,58 @@ fn valid_name(name: &str) -> bool {
         )
 }
 
-fn repository(data: &mut Value) {
+fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
     if let Some(first) = data["repositories"].as_array().and_then(|v| v.first()) {
+        let previous = if data["repository"].is_object() {
+            "[object Object]"
+        } else {
+            "undefined"
+        };
+        change!(
+            changes,
+            r#""repository" was set to the first entry in "repositories" ({previous})"#
+        );
         data["repository"] = first.clone()
     }
     if let Some(url) = data["repository"].as_str().filter(|v| !v.is_empty()) {
+        change!(
+            changes,
+            r#""repository" was changed from a string to an object"#
+        );
         data["repository"] = json!({"type":"git","url":url})
     }
     if let Some(host) = data["repository"]["url"].as_str().and_then(from_url) {
-        data["repository"]["url"] = if host.representation == "shortcut" {
+        let rendered = if host.representation == "shortcut" {
             host.render("https", false, false)
         } else {
             host.to_string()
+        };
+        if data["repository"]["url"] != rendered {
+            change!(
+                changes,
+                r#""repository.url" was normalized to "{rendered}""#
+            );
+            data["repository"]["url"] = rendered.into();
         }
-        .into()
     }
 }
 
-fn dependencies(data: &mut Map<String, Value>) {
+fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>) {
     for kind in ["dependencies", "devDependencies", "optionalDependencies"] {
         let Some(deps) = data.get_mut(kind) else {
             continue;
         };
+        if deps.is_array() {
+            change!(
+                changes,
+                r#""{kind}" was converted from an array into an object"#
+            );
+        }
         if let Some(s) = deps.as_str() {
+            change!(
+                changes,
+                r#""{kind}" was converted from a string into an object"#
+            );
             *deps = Value::Array(
                 s.split(|c: char| c == ',' || c.is_whitespace())
                     .filter(|s| !s.is_empty())
@@ -275,19 +306,79 @@ fn dependencies(data: &mut Map<String, Value>) {
             continue;
         }
         let Some(map) = deps.as_object_mut() else {
+            change!(changes, r#"Removed invalid "{kind}""#);
             data.shift_remove(kind);
             continue;
         };
-        map.retain(|_, v| v.is_string());
-        for v in map.values_mut() {
-            if let Some(host) = v.as_str().and_then(from_url) {
-                *v = host.to_string().into()
+        map.retain(|key, v| {
+            let Some(raw) = v.as_str() else {
+                change!(changes, r#"Removed invalid "{kind}.{key}""#);
+                return false;
+            };
+            if let Some(host) = from_url(raw)
+                && host.to_string() != raw
+            {
+                change!(changes, r#"Normalized git reference to "{kind}.{key}""#);
+                *v = host.to_string().into();
             }
-        }
+            true
+        });
         if map.is_empty() {
             data.shift_remove(kind);
         }
     }
+}
+
+fn fix_name(
+    next: &mut Value,
+    strict: bool,
+    allow_legacy_case: bool,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
+    let name = match &next["name"] {
+        Value::String(s) if strict => s,
+        Value::String(s) => s.trim(),
+        Value::Null | Value::Bool(false) if !strict => "",
+        _ => return Err("name field must be a string.".into()),
+    };
+    if !valid_name(name) || (strict && !allow_legacy_case && name != name.to_lowercase()) {
+        return Err(format!("Invalid name: {name:?}"));
+    }
+    if !strict && next["name"].as_str().is_none_or(str::is_empty) {
+        change!(
+            changes,
+            r#"Missing "name" field was set to an empty string"#
+        );
+    } else if next["name"] != name {
+        change!(changes, r#"Whitespace was trimmed from "name""#);
+    }
+    next["name"] = name.into();
+    Ok(())
+}
+fn fix_version(
+    next: &mut Value,
+    strict: bool,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
+    let version = match &next["version"] {
+        Value::Null | Value::Bool(false) => String::new(),
+        Value::String(s) if s.is_empty() => String::new(),
+        Value::String(s) => SemVer::parse_with(
+            s,
+            Options {
+                loose: !strict,
+                ..Default::default()
+            },
+        )
+        .map_err(|_| format!("Invalid version: {s:?}"))?
+        .to_string(),
+        v => return Err(format!("Invalid version: {v}")),
+    };
+    if !version.is_empty() && next["version"] != version {
+        change!(changes, r#""version" was cleaned and set to "{version}""#);
+    }
+    next["version"] = version.into();
+    Ok(())
 }
 
 impl PackageJson {
@@ -310,6 +401,13 @@ impl PackageJson {
         mut changes: Option<&mut Vec<String>>,
     ) -> Result<(), String> {
         let has = |name: &str| steps.contains(&name);
+        if has("normalizeData") {
+            if !self.content.is_object() {
+                return Err("Can not normalize without content".into());
+            }
+            fix_name(&mut self.content, false, false, changes.as_deref_mut())?;
+            fix_version(&mut self.content, false, changes.as_deref_mut())?;
+        }
         let data = self
             .content
             .as_object_mut()
@@ -386,6 +484,12 @@ impl PackageJson {
             );
             data.insert("funding".into(), json!({"url":url}));
         }
+        if has("normalizeData") {
+            repository(&mut self.content, changes.as_deref_mut());
+            let fields = self.content.as_object_mut().unwrap();
+            dependencies(fields, changes.as_deref_mut());
+            normalize_data::normalize_data(fields, changes.as_deref_mut());
+        }
         if has("bin") || has("binDir") || has("binRefs") {
             let root = self.filename.parent().filter(|_| has("binDir"));
             normalize_bin(&mut self.content, root, changes)?;
@@ -394,40 +498,30 @@ impl PackageJson {
     }
 
     pub fn fix(&mut self) -> Result<(), String> {
+        self.fix_with(false, false)
+    }
+    pub fn fix_with(&mut self, strict: bool, allow_legacy_case: bool) -> Result<(), String> {
+        self.fix_with_changes(strict, allow_legacy_case, None)
+    }
+
+    pub fn fix_with_changes(
+        &mut self,
+        strict: bool,
+        allow_legacy_case: bool,
+        mut changes: Option<&mut Vec<String>>,
+    ) -> Result<(), String> {
         let mut next = self.content.clone();
         if !next.is_object() {
             return Err("Can not normalize without content".into());
         }
-        normalize_bin(&mut next, None, None)?;
-        let name = match &next["name"] {
-            Value::String(s) => s.trim(),
-            Value::Null | Value::Bool(false) => "",
-            _ => return Err("name field must be a string.".into()),
-        };
-        if !valid_name(name) {
-            return Err(format!("Invalid name: {name:?}"));
-        }
-        next["name"] = name.into();
-        let version = match &next["version"] {
-            Value::Null | Value::Bool(false) => String::new(),
-            Value::String(s) if s.is_empty() => String::new(),
-            Value::String(s) => SemVer::parse_with(
-                s,
-                Options {
-                    loose: true,
-                    ..Default::default()
-                },
-            )
-            .map_err(|_| format!("Invalid version: {s:?}"))?
-            .to_string(),
-            v => return Err(format!("Invalid version: {v}")),
-        };
-        next["version"] = version.into();
-        repository(&mut next);
+        fix_name(&mut next, strict, allow_legacy_case, changes.as_deref_mut())?;
+        fix_version(&mut next, strict, changes.as_deref_mut())?;
         let data = next.as_object_mut().unwrap();
-        bundles(data, None);
-        scripts(data, true, None);
-        dependencies(data);
+        bundles(data, changes.as_deref_mut());
+        scripts(data, true, changes.as_deref_mut());
+        repository(&mut next, changes.as_deref_mut());
+        dependencies(next.as_object_mut().unwrap(), changes.as_deref_mut());
+        normalize_bin(&mut next, None, changes)?;
         self.content = next;
         Ok(())
     }

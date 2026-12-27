@@ -19,6 +19,11 @@ PROBE = r"""
 const fs = require('node:fs')
 const path = require('node:path')
 const e = process.env
+if (e.npm_command === 'ci' && e.npm_package_name === 'hook-app' && e.npm_lifecycle_event === 'preinstall') {
+  if (fs.existsSync('node_modules/old')) throw new Error('stale file at preinstall')
+  fs.mkdirSync('node_modules', { recursive: true })
+  fs.writeFileSync('node_modules/.preinstalled', 'ready')
+}
 const row = {
   name: e.npm_package_name,
   version: e.npm_package_version,
@@ -76,7 +81,12 @@ def check(base, npm, mod, allow, action):
     lock = (oracle / "package-lock.json").read_bytes()
     traces = []
     for cwd, command in [(oracle, npm), (native, [mod])]:
+        if action == "ci":
+            (cwd / "node_modules").mkdir(exist_ok=True)
+            (cwd / "node_modules/old").write_text("stale")
         run(cwd, command, action, "--offline", "--no-audit", "--no-fund")
+        if action == "ci" and (cwd / "node_modules/.preinstalled").read_bytes() != b"ready":
+            raise ValueError(f"{cwd.name} discarded preinstall output")
         if action == "install":
             run(cwd, command, action, "--offline", "--no-audit", "--no-fund")
         run(cwd, command, "run", "verify")

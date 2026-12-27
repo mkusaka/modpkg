@@ -149,7 +149,9 @@ full set on manual dispatch. The **Full installation comparison** workflow
 also runs the full set in four shards when the list, comparator or that
 workflow changes. Each shard runs `ci`, `install` and `ci --omit=dev` on
 separate fresh copies of each pinned archive. Each result includes the
-command, omission policy, hidden lock digest and entry count. A lock mismatch
+command, omission policy, entry count and SHA-256 digests for both locks
+and the complete comparison. The tree digest covers sorted JSON lines of
+relative paths, file modes and content hashes or literal link targets. A lock mismatch
 reports changed package keys or the first differing byte when the package
 tables compare equal.
 

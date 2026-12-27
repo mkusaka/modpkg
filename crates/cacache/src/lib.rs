@@ -42,10 +42,52 @@ fn publish(cache: &Path, hash: &Hash, data: &[u8]) -> Result<()> {
     crate::util::check_parent(cache, &path, true)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(data)?;
-    match tmp.persist(&path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => hash.check_data(&fs::read(path)?),
+    // Close the staging handle before publishing. In particular, Windows
+    // can deny replacing a target while another writer still has it open.
+    // Identical puts need only one publication, including across processes.
+    match tmp.into_temp_path().persist_noclobber(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if publication_conflict(&e.error, &path) => {
+            // The caller already verified data against this exact address.
+            // Compare bytes before accepting a competing publication.
+            if same_content(&path, data)? {
+                return Ok(());
+            }
+            // Preserve bulk writes' ability to repair corrupt cache hits.
+            match e.path.persist(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if publication_conflict(&e.error, &path) && same_content(&path, data)? => {
+                    Ok(())
+                }
+                Err(e) => Err(e.error),
+            }
+        }
         Err(e) => Err(e.error),
+    }
+}
+
+fn publication_conflict(error: &std::io::Error, path: &Path) -> bool {
+    (error.kind() == ErrorKind::AlreadyExists
+        || cfg!(windows) && error.kind() == ErrorKind::PermissionDenied)
+        && path.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
+fn same_content(path: &Path, mut data: &[u8]) -> Result<bool> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    if file.metadata()?.len() != data.len() as u64 {
+        return Ok(false);
+    }
+    let mut buffer = [0u8; 16384];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            return Ok(data.is_empty());
+        }
+        let Some(rest) = data.strip_prefix(&buffer[..n]) else {
+            return Ok(false);
+        };
+        data = rest;
     }
 }
 #[cfg(test)]

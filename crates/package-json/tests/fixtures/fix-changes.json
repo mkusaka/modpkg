@@ -1,0 +1,74 @@
+{
+  "binRefs array": [
+    "\"bin\" was converted to an object"
+  ],
+  "binRefs empty bin name": [
+    "removed invalid \"bin[/]\"",
+    "empty \"bin\" was removed"
+  ],
+  "binRefs no bin target": [
+    "removed invalid \"bin[test-package]\"",
+    "empty \"bin\" was removed"
+  ],
+  "binRefs scoped name": [
+    "\"bin\" was converted to an object",
+    "\"bin[@npmcli/test-package]\" was renamed to \"bin[test-package]\"",
+    "\"bin[test-package]\" script name @npmcli/test-package was invalid and removed"
+  ],
+  "bundleDependencies null": [
+    "\"bundleDependencies\" was removed"
+  ],
+  "fixDependencies array dependencies": [
+    "\"dependencies\" was converted from an array into an object"
+  ],
+  "fixDependencies false dependencies": [
+    "Removed invalid \"dependencies\""
+  ],
+  "fixDependencies git dependency": [
+    "Normalized git reference to \"dependencies.npm\""
+  ],
+  "fixDependencies non-string dependency": [
+    "Removed invalid \"dependencies.npm\""
+  ],
+  "fixDependencies string dependencies": [
+    "\"dependencies\" was converted from a string into an object"
+  ],
+  "fixName step allows uppercase in package name": [],
+  "fixName step warning for builtin module name": [],
+  "fixNameField scoped package name with whitespace": [
+    "Whitespace was trimmed from \"name\""
+  ],
+  "fixNameField unscoped package name with whitespace": [
+    "Whitespace was trimmed from \"name\""
+  ],
+  "fixRepositoryField full": [
+    "\"repository\" was changed from a string to an object",
+    "\"repository.url\" was normalized to \"git+https://github.com/npm/cli.git\""
+  ],
+  "fixRepositoryField object no url": [],
+  "fixRepositoryField repositories array": [
+    "\"repository\" was set to the first entry in \"repositories\" ([object Object])",
+    "\"repository\" was changed from a string to an object"
+  ],
+  "fixRepositoryField shortcut": [
+    "\"repository\" was changed from a string to an object",
+    "\"repository.url\" was normalized to \"git+https://github.com/npm/cli.git\""
+  ],
+  "fixVersionField none": [],
+  "fixVersionField unclean": [
+    "\"version\" was cleaned and set to \"1.0.0\""
+  ],
+  "scriptpath falsy scripts": [
+    "Removed invalid \"scripts\""
+  ],
+  "scriptpath no scripts": [],
+  "scriptpath non-object script entry": [
+    "Invalid scripts.\"test\" was removed"
+  ],
+  "scriptpath non-object scripts": [
+    "Removed invalid \"scripts\""
+  ],
+  "scriptpath strips node_modules/.bin": [
+    "scripts entry \"test\" was fixed to remove node_modules/.bin reference"
+  ]
+}

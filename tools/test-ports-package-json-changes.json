@@ -1,0 +1,4 @@
+[
+  ["package-json", "test/fix-name.js", 40, "missing name field throws error", "tests/changes.rs::strict_name_and_version"],
+  ["package-json", "test/normalize.js", 448, "with opts", "tests/changes.rs::normalization_changes"]
+]

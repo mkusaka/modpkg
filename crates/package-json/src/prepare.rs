@@ -1,0 +1,286 @@
+//! Filesystem-backed prepare steps from @npmcli/package-json/lib/normalize.js.
+//! Only read package metadata. Do not evaluate index.js or execute lifecycle scripts.
+use crate::{PackageJson, parse};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
+use walkdir::WalkDir;
+
+const SYNC: &[&str] = &[
+    "_attributes",
+    "_id",
+    "bundledDependencies",
+    "bundleDependencies",
+    "overrides",
+    "scriptpath",
+    "normalizeData",
+];
+
+fn local(root: &Path, path: &Path) -> Option<PathBuf> {
+    let mut current = root.to_owned();
+    for component in path.components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(name) => current.push(name),
+            _ => return None,
+        }
+        if current.symlink_metadata().ok()?.is_symlink() {
+            return None;
+        }
+    }
+    Some(current)
+}
+
+fn read(root: &Path, path: &str) -> Option<String> {
+    let path = local(root, Path::new(path))?;
+    if !path.is_file() {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn relative(value: &str) -> String {
+    let mut parts = Vec::new();
+    for part in value.split(['/', '\\', ':']) {
+        match part {
+            "" | "." => (),
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+fn comment(text: &str) -> Option<Value> {
+    let mut lines = text.lines();
+    let first = lines.find_map(|line| {
+        line.strip_prefix("/**package")
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    })?;
+    let mut body = String::new();
+    for line in std::iter::once(first).chain(lines) {
+        if let Some(last) = line.strip_suffix("**/") {
+            body.push_str(last);
+            return parse(&body).ok();
+        }
+        body.push_str(line.trim_start().strip_prefix('*').unwrap_or(line));
+        body.push('\n');
+    }
+    None
+}
+
+// Do not copy arbitrary file contents into metadata via a malformed HEAD.
+fn revision(raw: &str) -> Option<String> {
+    let value = raw.trim();
+    (!value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| value.into())
+}
+
+fn head(root: &Path, boundary: &Path) -> Option<String> {
+    for dir in root.ancestors().take_while(|d| d.starts_with(boundary)) {
+        let Some(git) = local(dir, Path::new(".git")) else {
+            continue;
+        };
+        let raw = read(&git, "HEAD")?;
+        let Some(reference) = raw.trim().strip_prefix("ref: ") else {
+            return revision(&raw);
+        };
+        if !reference.starts_with("refs/")
+            && (reference.contains(['/', '\\', ':']) || reference.eq_ignore_ascii_case("config"))
+        {
+            return None;
+        }
+        if let Some(value) = read(&git, reference).filter(|s| !s.is_empty()) {
+            return revision(value.trim_start_matches("ref: "));
+        }
+        return read(&git, "packed-refs")?.lines().find_map(|line| {
+            let (sha, key) = line.split_once(' ')?;
+            (key.trim() == reference
+                && sha.len() == 40
+                && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| sha.into())
+        });
+    }
+    None
+}
+
+fn manual_pages(root: &Path, data: &mut Value) {
+    let mut pages = Vec::new();
+    if let Some(value) = data.get("man") {
+        for name in value
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
+            .iter()
+            .filter_map(Value::as_str)
+        {
+            let path = relative(name);
+            if !path.is_empty() {
+                pages.push(path);
+            }
+        }
+    } else if let Some(raw) = data["directories"]["man"].as_str() {
+        let dir = relative(raw);
+        if !dir.is_empty()
+            && let Some(path) = local(root, Path::new(&dir)).filter(|p| p.is_dir())
+        {
+            for file in WalkDir::new(path)
+                .sort_by_file_name()
+                .into_iter()
+                .filter_entry(|entry| {
+                    entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
+                })
+                .flatten()
+            {
+                if file.file_type().is_file()
+                    && file
+                        .path()
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
+                    && let Ok(path) = file.path().strip_prefix(root)
+                {
+                    pages.push(path.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    if pages.is_empty() {
+        data.as_object_mut().unwrap().shift_remove("man");
+    } else {
+        data["man"] = json!(pages);
+    }
+}
+
+fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
+    let main = match &data["main"] {
+        Value::Null | Value::Bool(false) => "index.js",
+        Value::String(s) if s.is_empty() => "index.js",
+        Value::String(s) => s,
+        _ => return Err(r#"The "main" attribute must be of type string."#.into()),
+    };
+    if data.get("types").is_none() && data.get("typings").is_none() {
+        let path = Path::new(main).with_extension("d.ts");
+        if local(root, &path).is_some_and(|p| p.is_file()) {
+            data["types"] = format!("./{}", relative(&path.to_string_lossy())).into();
+        }
+    }
+    Ok(())
+}
+
+impl PackageJson {
+    /// Limit Git metadata discovery to the current package by default.
+    pub fn prepare(dir: &Path) -> Result<Self, String> {
+        Self::prepare_in(dir, dir, &mut Vec::new())
+    }
+    pub fn prepare_in(
+        dir: &Path,
+        boundary: &Path,
+        warnings: &mut Vec<String>,
+    ) -> Result<Self, String> {
+        let root = dir
+            .canonicalize()
+            .map_err(|e| format!("Could not read package.json: {e}"))?;
+        let boundary = boundary.canonicalize().map_err(|e| e.to_string())?;
+        if !root.starts_with(&boundary) {
+            return Err("Package outside project".into());
+        }
+        if root.join("package.json").is_symlink() {
+            return Err("Refusing symlinked package.json".into());
+        }
+        let mut pkg = match Self::load(&root) {
+            Ok(pkg) => pkg,
+            Err(error) if error.starts_with("ENOENT:") => {
+                let value = read(&root, "index.js")
+                    .and_then(|text| comment(&text))
+                    .ok_or(error)?;
+                let mut pkg = Self::create(&root);
+                pkg.content = value;
+                pkg
+            }
+            Err(error) => return Err(error),
+        };
+        if pkg.content["bundleDependencies"] == false {
+            pkg.content
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("bundleDependencies");
+        }
+        let readme_needed = pkg.content["readme"].as_str().is_none_or(str::is_empty);
+        pkg.normalize_steps(SYNC, None)?;
+        let data = &mut pkg.content;
+        let mut files = fs::read_dir(&root)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect::<Vec<_>>();
+        files.sort();
+        if data["scripts"]["install"].is_null()
+            && data["scripts"]["preinstall"].is_null()
+            && data["gypfile"] != false
+            && files
+                .iter()
+                .any(|name| !name.starts_with('.') && name.ends_with(".gyp"))
+        {
+            data["scripts"]["install"] = "node-gyp rebuild".into();
+            data["gypfile"] = true.into();
+        }
+        if data["contributors"].is_null()
+            && let Some(authors) = read(&root, "AUTHORS")
+        {
+            let authors = authors
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.starts_with('#'))
+                .map(|s| json!({"name":s}))
+                .collect();
+            data["contributors"] = Value::Array(authors);
+        }
+        if readme_needed
+            && let Some(name) = files
+                .iter()
+                .find(|s| {
+                    matches!(
+                        s.to_ascii_lowercase().as_str(),
+                        "readme.md" | "readme.markdown" | "readme.mdown" | "readme.mkd"
+                    )
+                })
+                .or_else(|| files.iter().find(|s| s.eq_ignore_ascii_case("readme")))
+            && let Some(text) = read(&root, name)
+        {
+            data["readme"] = text.into();
+            data["readmeFilename"] = name.clone().into();
+        }
+        manual_pages(&root, data);
+        let original = data["directories"]["bin"].as_str().map(str::to_owned);
+        if let Some(ref raw) = original {
+            data["directories"]["bin"] = relative(raw).into();
+        }
+        pkg.normalize_steps(&["binDir"], None)?;
+        let data = &mut pkg.content;
+        if let Some(raw) = original {
+            data["directories"]["bin"] = raw.into();
+        }
+        if data["gitHead"].is_null()
+            && let Some(sha) = head(&root, &boundary).filter(|s| !s.is_empty())
+        {
+            data["gitHead"] = sha.into();
+        }
+        fill_types(&root, data)?;
+        if let Some(bins) = data["bin"].as_object() {
+            for target in bins.values().filter_map(Value::as_str) {
+                if !local(&root, Path::new(target)).is_some_and(|p| p.is_file()) {
+                    warnings.push(format!("No bin file found at {target}"));
+                }
+            }
+        }
+        if pkg.original.is_none() {
+            pkg.filename.clear();
+        }
+        Ok(pkg)
+    }
+}

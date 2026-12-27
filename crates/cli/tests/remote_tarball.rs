@@ -259,3 +259,56 @@ fn omitted_registry_url_uses_the_lock_digest_for_the_exact_version() {
         }
     }
 }
+
+// npm/cli test/lib/commands/install.js:481. No lockfile or warmed cache:
+// both the packument and its tarball must be accepted by the registry path.
+#[test]
+fn registry_resolution_with_remote_disabled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bytes = named_archive(root, "abbrev");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}/npm/", listener.local_addr().unwrap());
+    fs::write(
+        root.join(".npmrc"),
+        format!("registry={origin}\nfetch-retries=0\nfetch-timeout=3000\n"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"@npmcli/test-package","version":"1.0.0","dependencies":{"abbrev":"^1.0.0"}})
+            .to_string(),
+    )
+    .unwrap();
+    let metadata = json!({"name":"abbrev","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{
+        "name":"abbrev","version":"1.0.0","dist":{"tarball":format!("{origin}abbrev/-/abbrev-1.0.0.tgz"),"integrity":from_data(&bytes,"sha512").unwrap().to_string()}
+    }}});
+    let server = std::thread::spawn(move || {
+        serve(
+            listener.try_clone().unwrap(),
+            "/npm/abbrev",
+            metadata.to_string().into_bytes(),
+        )
+        .join()
+        .unwrap();
+        serve(listener, "/npm/abbrev/-/abbrev-1.0.0.tgz", bytes)
+            .join()
+            .unwrap();
+    });
+    run(
+        root,
+        &[
+            "install",
+            "--allow-remote=none",
+            "--no-audit",
+            "--ignore-scripts",
+        ],
+        true,
+    );
+    let installed: Value =
+        serde_json::from_slice(&fs::read(root.join("node_modules/abbrev/package.json")).unwrap())
+            .unwrap();
+    assert_eq!(installed["name"], "abbrev");
+    assert_eq!(installed["version"], "1.0.0");
+    server.join().unwrap();
+}

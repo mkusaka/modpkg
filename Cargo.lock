@@ -717,6 +717,7 @@ dependencies = [
  "modpkg-package-json",
  "modpkg-run-script",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -868,7 +869,9 @@ dependencies = [
  "modpkg-node-semver",
  "serde",
  "serde_json",
+ "spdx",
  "tempfile",
+ "url",
  "walkdir",
 ]
 

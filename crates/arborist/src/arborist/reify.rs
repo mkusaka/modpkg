@@ -772,7 +772,7 @@ impl Arborist {
         // The root preinstall hook must see a clean tree. When there is
         // no such hook, keep the old installation until integrity checks
         // have succeeded and the staged tree can be published.
-        if self.clean_before_scripts
+        let clean_before_preinstall = self.clean_before_scripts
             && !incremental
             && !options.ignore_scripts
             && options.run_root_scripts
@@ -780,8 +780,8 @@ impl Arborist {
                 root.package["scripts"]["preinstall"]
                     .as_str()
                     .is_some_and(|s| !s.is_empty())
-            })
-        {
+            });
+        if clean_before_preinstall {
             workspace::clean(&self.path, &workspaces)?;
         }
         self.root_script(&tree, "preinstall", options)?;
@@ -1026,6 +1026,9 @@ impl Arborist {
             }
             self.finish_install(&tree, options)
         };
+        if clean_before_preinstall {
+            workspace::preserve_preinstall_files(&self.path, &stage.0, &workspaces)?;
+        }
         // Linked lifecycle scripts run against the proposed root and workspace
         // directories. On failure, restore every previous directory together.
         if !workspaces.is_empty() {

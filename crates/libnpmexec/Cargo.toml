@@ -18,3 +18,4 @@ modpkg-node-semver = { path = "../node-semver" }
 serde_json = { version = "1", features = ["preserve_order"] }
 modpkg-bin-links = { path = "../bin-links" }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }
+tempfile = "3"

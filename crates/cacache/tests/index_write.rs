@@ -33,7 +33,14 @@ fn insertion_header_and_metadata() {
     );
     assert_eq!(
         result.as_object_mut().unwrap().remove("path"),
-        Some(json!(cache.join("content-v2/sha512/75/e6/9d6de79f")))
+        Some(json!(
+            cache
+                .join("content-v2")
+                .join("sha512")
+                .join("75")
+                .join("e6")
+                .join("9d6de79f")
+        ))
     );
     assert!(result["time"].as_u64().unwrap() > 0);
     assert_eq!(result, serde_json::from_str::<Value>(body).unwrap());
@@ -118,7 +125,7 @@ fn hit_with_display_only_integrity() {
     let item = info(cache, "whatever").unwrap().unwrap();
     assert_eq!(
         item,
-        json!({"key":"whatever","integrity":"whatnot-deadbeef","time":12345,"size":5,"metadata":"omgsometa","path":cache.join("content-v2/whatnot/75/e6/9d6de79f")})
+        json!({"key":"whatever","integrity":"whatnot-deadbeef","time":12345,"size":5,"metadata":"omgsometa","path":cache.join("content-v2").join("whatnot").join("75").join("e6").join("9d6de79f")})
     );
     assert!(read_entry(cache, &item).is_err());
 }

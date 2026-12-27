@@ -1,0 +1,311 @@
+//! Dynamic test/prepare.js fixtures from @npmcli/package-json v8.0.0.
+use modpkg_package_json::PackageJson;
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+fn write(root: &Path, file: &str, value: &str) {
+    let path = root.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, value).unwrap();
+}
+fn prepare(root: &Path, input: Value) -> Value {
+    write(root, "package.json", &input.to_string());
+    PackageJson::prepare(root).unwrap().content
+}
+
+#[test]
+fn errors_and_internal_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (input, error) in [
+        (json!({"version":"not semver"}), "Invalid version"),
+        (
+            json!({"main":["this is not a thing"]}),
+            "must be of type string",
+        ),
+    ] {
+        write(root, "package.json", &input.to_string());
+        assert!(PackageJson::prepare(root).unwrap_err().contains(error));
+    }
+    let value = prepare(
+        root,
+        json!({"name":"underscore","version":"1.2.3","_lodash":true}),
+    );
+    assert!(value.get("_lodash").is_none());
+    assert_eq!(value["_id"], "underscore@1.2.3");
+}
+#[test]
+fn bin() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "bin/echo", "metadata only");
+    for input in [json!({"key":{},"n":123}), json!({})] {
+        assert!(prepare(root, json!({"bin":input})).get("bin").is_none());
+    }
+    for input in ["./bin/echo", "../../../../../bin/echo"] {
+        assert_eq!(
+            prepare(root, json!({"name":"bin-test","bin":input}))["bin"],
+            json!({"bin-test":"bin/echo"})
+        );
+    }
+    for prefix in ["./bin", "../../../../../bin"] {
+        assert_eq!(
+            prepare(root, json!({"directories":{"bin":prefix}}))["bin"],
+            json!({"echo":"bin/echo"})
+        );
+    }
+    for (input, target) in [(r"bin\echo", "bin/echo"), ("./.bin/echo", ".bin/echo")] {
+        assert_eq!(
+            prepare(
+                root,
+                json!({"directories":{"bin":"./bin"},"bin":{"echo":input}})
+            )["bin"],
+            json!({"echo":target})
+        );
+    }
+    write(
+        root,
+        "package.json",
+        r#"{"name":"bin-test","bin":"./bin/missing"}"#,
+    );
+    let mut warnings = vec![];
+    let pkg = PackageJson::prepare_in(root, root, &mut warnings).unwrap();
+    assert_eq!(pkg.content["bin"], json!({"bin-test":"bin/missing"}));
+    assert_eq!(warnings, ["No bin file found at bin/missing"]);
+}
+#[test]
+fn man() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "man/man1/test.1", "test");
+    write(root, "man/skipped.txt", "test");
+    write(root, ".man/man1/test.1", "test");
+    for path in ["./man", "../../../../../man", r"..\..\man", "./.man"] {
+        let value = prepare(root, json!({"directories":{"man":path}}));
+        let page = if path == "./.man" {
+            ".man/man1/test.1"
+        } else {
+            "man/man1/test.1"
+        };
+        assert_eq!(value["man"], json!([page]));
+    }
+    for invalid in [json!(123), json!([])] {
+        assert!(prepare(root, json!({"man":invalid})).get("man").is_none());
+    }
+    assert_eq!(
+        prepare(root, json!({"man":"./man/test.1"}))["man"],
+        json!(["man/test.1"])
+    );
+    assert_eq!(
+        prepare(
+            root,
+            json!({"directories":{"man":"./man"},"man":"../../test.2"})
+        )["man"],
+        json!(["test.2"])
+    );
+}
+
+#[test]
+fn bundles_and_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert_eq!(
+        prepare(
+            root,
+            json!({"bundleDependencies":true,"dependencies":{"a":"*"}})
+        )["bundleDependencies"],
+        json!(["a"])
+    );
+    for invalid in [json!(null), json!(false)] {
+        assert!(
+            prepare(root, json!({"bundleDependencies":invalid}))
+                .get("bundleDependencies")
+                .is_none()
+        );
+    }
+    let value = prepare(root, json!({"bundledDependencies":["a","b","c"]}));
+    assert_eq!(value["bundleDependencies"], json!(["a", "b", "c"]));
+    assert!(value.get("bundledDependencies").is_none());
+    for invalid in [json!(null), json!("abc"), json!({}), json!([])] {
+        assert!(
+            prepare(root, json!({"overrides":invalid}))
+                .get("overrides")
+                .is_none()
+        );
+    }
+    assert_eq!(
+        prepare(root, json!({"overrides":{"foo":"1.0.0"}}))["overrides"],
+        json!({"foo":"1.0.0"})
+    );
+}
+
+#[test]
+fn gyp_and_authors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "build.gyp", "");
+    write(root, "AUTHORS", "# ignored\nname from authors file\n");
+    for hook in ["install", "preinstall"] {
+        let value = prepare(
+            root,
+            json!({"scripts":{hook:"existing script"},"contributors":"exists"}),
+        );
+        assert_eq!(value["scripts"], json!({hook:"existing script"}));
+        assert_eq!(value["contributors"], "exists");
+    }
+    let value = prepare(root, json!({}));
+    assert_eq!(
+        value["contributors"],
+        json!([{"name":"name from authors file"}])
+    );
+    assert_eq!(value["scripts"], json!({"install":"node-gyp rebuild"}));
+    assert_eq!(value["gypfile"], true);
+}
+
+#[test]
+fn readme() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for directory in [false, true] {
+        if directory {
+            fs::create_dir(root.join("README.md")).unwrap();
+        }
+        let value = prepare(root, json!({}));
+        assert!(value["readme"].as_str().unwrap().contains("No README"));
+    }
+    fs::remove_dir(root.join("README.md")).unwrap();
+    write(root, "README.txt", "txt file");
+    write(root, "README", "no extension");
+    assert_eq!(prepare(root, json!({}))["readme"], "no extension");
+    write(root, "README.md", "readme file");
+    assert_eq!(prepare(root, json!({}))["readme"], "readme file");
+    assert_eq!(
+        prepare(root, json!({"readme":"existing"}))["readme"],
+        "existing"
+    );
+}
+
+#[test]
+fn git_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, ".git/HEAD", "testgitref");
+    assert_eq!(prepare(root, json!({}))["gitHead"], "testgitref");
+    write(root, ".git/HEAD", "ref: testgitref");
+    for bad in ["", "not sure what this is"] {
+        write(root, ".git/packed-refs", bad);
+        assert!(prepare(root, json!({})).get("gitHead").is_none());
+    }
+    let sha = "a".repeat(40);
+    write(root, ".git/packed-refs", &format!("{sha} testgitref"));
+    assert_eq!(prepare(root, json!({}))["gitHead"], sha);
+    write(root, ".git/testgitref", "filegitref");
+    assert_eq!(prepare(root, json!({}))["gitHead"], "filegitref");
+    let sub = root.join("child");
+    write(&sub, "package.json", "{}");
+    assert_eq!(
+        PackageJson::prepare_in(&sub, root, &mut vec![])
+            .unwrap()
+            .content["gitHead"],
+        "filegitref"
+    );
+    assert!(
+        PackageJson::prepare(&sub)
+            .unwrap()
+            .content
+            .get("gitHead")
+            .is_none()
+    );
+    write(root, ".git/HEAD", "ref: ../package.json");
+    assert!(prepare(root, json!({})).get("gitHead").is_none());
+}
+
+#[test]
+fn types() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert!(prepare(root, json!({})).get("types").is_none());
+    write(root, "index.d.ts", "");
+    assert_eq!(prepare(root, json!({}))["types"], "./index.d.ts");
+    for base in ["custom-path", "lib/custom-path"] {
+        write(root, &format!("{base}.d.ts"), "");
+        assert_eq!(
+            prepare(root, json!({"main":format!("./{base}.js")}))["types"],
+            format!("./{base}.d.ts")
+        );
+    }
+    assert_eq!(
+        prepare(root, json!({"types":"existing"}))["types"],
+        "existing"
+    );
+}
+
+#[test]
+fn index_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for index in [None, Some("no comments here"), Some("/**package\n{\n}")] {
+        if let Some(text) = index {
+            write(root, "index.js", text);
+        }
+        assert!(PackageJson::prepare(root).unwrap_err().contains("ENOENT"));
+    }
+    write(root, ".git/HEAD", "testgitref");
+    write(
+        root,
+        "index.js",
+        r#"throw new Error("must not execute")
+/**package
+{"name":"from-index","version":"1.0.0","description":"Package that is just an index.js"}
+**/"#,
+    );
+    let mut pkg = PackageJson::prepare(root).unwrap();
+    assert_eq!(
+        pkg.content,
+        json!({"_id":"from-index@1.0.0","name":"from-index","version":"1.0.0","description":"Package that is just an index.js","readme":"ERROR: No README data found!","gitHead":"testgitref"})
+    );
+    assert!(
+        pkg.save()
+            .unwrap_err()
+            .to_string()
+            .contains("No package.json")
+    );
+}
+
+#[test]
+fn single_line_metadata_and_invalid_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "index.js", r#"/**package {"name":"one-line"} **/"#);
+    write(root, ".git/HEAD", "ref: config");
+    write(root, ".git/config", "synthetic");
+    let pkg = PackageJson::prepare(root).unwrap();
+    assert_eq!(pkg.content["name"], "one-line");
+    assert!(pkg.content.get("gitHead").is_none());
+    write(root, ".git/HEAD", "ref: refs/heads/branch");
+    write(root, ".git/refs/heads/branch", "unexpected\ncontent");
+    assert!(
+        PackageJson::prepare(root)
+            .unwrap()
+            .content
+            .get("gitHead")
+            .is_none()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symlinked_metadata() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("pkg");
+    fs::create_dir(&root).unwrap();
+    write(dir.path(), "elsewhere", "not in package");
+    for target in ["AUTHORS", "README.md", "index.d.ts"] {
+        symlink(dir.path().join("elsewhere"), root.join(target)).unwrap();
+    }
+    let value = prepare(&root, json!({}));
+    assert_eq!(value["readme"], "ERROR: No README data found!");
+    assert!(value.get("contributors").is_none());
+    assert!(value.get("types").is_none());
+}

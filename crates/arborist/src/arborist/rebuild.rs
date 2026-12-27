@@ -257,6 +257,15 @@ impl Arborist {
                 return Err(Error::new("EINVALIDLOCATION", location));
             }
             if let Some(error) = node.errors.first() {
+                // A bundled directory may have been trimmed after extraction.
+                // Without its manifest there are no bins or scripts to rebuild.
+                if error.code == "ENOENT"
+                    && location.contains("/node_modules/")
+                    && bundled.contains(location)
+                    && path.symlink_metadata().is_ok_and(|m| m.is_dir())
+                {
+                    continue;
+                }
                 return Err(error.clone());
             }
             let mut metadata = Value::Null;

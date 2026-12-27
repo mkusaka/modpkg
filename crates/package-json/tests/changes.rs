@@ -200,3 +200,167 @@ fn normalization_changes() {
     }
     assert_eq!(tested, snapshots.as_object().unwrap().len());
 }
+
+#[test]
+fn strict_name_and_version() {
+    let fix = |value, legacy| {
+        let mut pkg = PackageJson::from_content(value).unwrap();
+        pkg.fix_with(true, legacy)?;
+        Ok::<Value, String>(pkg.content)
+    };
+    for input in [
+        json!({"version":"1.0.0"}),
+        json!({"name":["@npmcli/test-package"]}),
+    ] {
+        assert!(
+            fix(input, true)
+                .unwrap_err()
+                .contains("name field must be a string")
+        );
+    }
+    assert!(
+        fix(json!({"name":"@npmcli/Test-Package"}), false)
+            .unwrap_err()
+            .contains("Invalid name")
+    );
+    assert!(
+        fix(json!({"name":"@npmcli/test-package "}), false)
+            .unwrap_err()
+            .contains("Invalid name")
+    );
+    assert_eq!(
+        fix(json!({"name":"@NPMCLI/Test-Package"}), true).unwrap()["name"],
+        "@NPMCLI/Test-Package"
+    );
+    assert!(
+        fix(json!({"name":"pkg","version":"v1.0.0-00"}), false)
+            .unwrap_err()
+            .contains("Invalid version")
+    );
+}
+
+// test/fix.js runs each input with and without change tracking.
+#[test]
+fn fix_changes() {
+    let snapshots: Value = serde_json::from_str(include_str!("fixtures/fix-changes.json")).unwrap();
+    let mut count = 0;
+    for (name, patch) in [
+        ("binRefs array", json!({"bin":["@npmcli/test-package"]})),
+        ("binRefs empty bin name", json!({"bin":{"/":"test-slash"}})),
+        ("binRefs no bin target", json!({"bin":{"test-package":"/"}})),
+        ("binRefs scoped name", json!({"bin":"@npmcli/test-package"})),
+        (
+            "bundleDependencies null",
+            json!({"bundleDependencies":null}),
+        ),
+        (
+            "fixDependencies array dependencies",
+            json!({"dependencies":["npm@1.0.0",true]}),
+        ),
+        (
+            "fixDependencies false dependencies",
+            json!({"dependencies":false}),
+        ),
+        (
+            "fixDependencies git dependency",
+            json!({"dependencies":{"npm":"github/npm"}}),
+        ),
+        (
+            "fixDependencies non-string dependency",
+            json!({"dependencies":{"npm":true}}),
+        ),
+        (
+            "fixDependencies string dependencies",
+            json!({"dependencies":"npm@1.0.0"}),
+        ),
+        (
+            "fixName step allows uppercase in package name",
+            json!({"name":"@NPMCLI/Test-Package"}),
+        ),
+        (
+            "fixName step warning for builtin module name",
+            json!({"name":"fs"}),
+        ),
+        (
+            "fixNameField scoped package name with whitespace",
+            json!({"name":"@npmcli/test-package "}),
+        ),
+        (
+            "fixNameField unscoped package name with whitespace",
+            json!({"name":"npmcli-test-package "}),
+        ),
+        (
+            "fixRepositoryField full",
+            json!({"repository":"https://github.com/npm/cli"}),
+        ),
+        (
+            "fixRepositoryField object no url",
+            json!({"repository":{"shortcut":"github/npm"}}),
+        ),
+        (
+            "fixRepositoryField repositories array",
+            json!({"repositories":["github.com/npm/cli"]}),
+        ),
+        (
+            "fixRepositoryField shortcut",
+            json!({"repository":"npm/cli"}),
+        ),
+        ("fixVersionField none", json!({})),
+        ("fixVersionField unclean", json!({"version":"v1.0.0"})),
+        ("scriptpath falsy scripts", json!({"scripts":0})),
+        ("scriptpath no scripts", json!({})),
+        (
+            "scriptpath non-object script entry",
+            json!({"scripts":{"test":["asdf"]}}),
+        ),
+        (
+            "scriptpath non-object scripts",
+            json!({"scripts":"@npmcli/test-package"}),
+        ),
+        (
+            "scriptpath strips node_modules/.bin",
+            json!({"scripts":{"test":"./node_modules/.bin/test-script"}}),
+        ),
+    ] {
+        let mut original = json!({"name":"@npmcli/test-package","version":"1.0.0","scripts":{},"repository":{"type":"git","url":"git+https://github.com/npm/cli.git"}});
+        let fields = original.as_object_mut().unwrap();
+        if name == "fixVersionField none" {
+            fields.shift_remove("version");
+        }
+        if name == "scriptpath no scripts" {
+            fields.shift_remove("scripts");
+        }
+        fields.extend(patch.as_object().unwrap().clone());
+        let mut pkg = PackageJson::from_content(original.clone()).unwrap();
+        let mut changes = vec![];
+        let strict = name.starts_with("fixName step");
+        pkg.fix_with_changes(strict, strict, Some(&mut changes))
+            .unwrap();
+        assert_eq!(json!(changes), snapshots[name], "{name}");
+        let expected = pkg.content;
+        pkg.content = original;
+        pkg.fix_with(strict, strict).unwrap();
+        assert_eq!(pkg.content, expected, "{name}");
+        match name {
+            "fixVersionField none" => assert_eq!(expected["version"], ""),
+            "binRefs array" | "binRefs scoped name" => assert_eq!(
+                expected["bin"],
+                json!({"test-package":"@npmcli/test-package"})
+            ),
+            "scriptpath strips node_modules/.bin" => {
+                assert_eq!(expected["scripts"], json!({"test":"test-script"}))
+            }
+            "scriptpath non-object script entry" => assert_eq!(expected["scripts"], json!({})),
+            "scriptpath no scripts"
+            | "scriptpath non-object scripts"
+            | "scriptpath falsy scripts" => assert!(expected.get("scripts").is_none()),
+            "bundleDependencies null" => assert!(expected.get("bundleDependencies").is_none()),
+            "binRefs empty bin name" | "binRefs no bin target" => {
+                assert!(expected.get("bin").is_none())
+            }
+            _ => (),
+        }
+        count += 1;
+    }
+    assert_eq!(count, snapshots.as_object().unwrap().len());
+}

@@ -316,3 +316,44 @@ fn bulk_verification_algorithm_is_independent_of_destination() {
             .is_none()
     );
 }
+
+#[test]
+fn duplicate_bulk_put_preserves_open_object_and_repairs_corrupt_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let data = vec![42; 32769];
+    let digest = put(cache, KEY, &data, Default::default()).unwrap();
+    let item = index::info(cache, KEY).unwrap().unwrap();
+    let path = item["path"].as_str().unwrap();
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Allow concurrent readers but explicitly deny replacement.
+        options.share_mode(1);
+    }
+    let reader = options.open(path).unwrap();
+    assert_eq!(
+        put(cache, "second", &data, Default::default()).unwrap(),
+        digest
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            reader.metadata().unwrap().ino(),
+            fs::metadata(path).unwrap().ino()
+        );
+    }
+    drop(reader);
+    let mut corrupt = data.clone();
+    corrupt[32768] ^= 1;
+    fs::write(path, corrupt).unwrap();
+    assert_eq!(
+        index::get(cache, KEY).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    put(cache, KEY, &data, Default::default()).unwrap();
+    assert_eq!(index::get(cache, "second").unwrap(), data);
+}

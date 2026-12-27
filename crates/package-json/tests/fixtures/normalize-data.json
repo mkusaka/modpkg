@@ -1,0 +1,914 @@
+[
+  {
+    "name": "fixDescriptionField non string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": true,
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED"
+    },
+    "expected": {
+      "description": "test fixture package"
+    },
+    "absent": [],
+    "changes": [
+      "'description' field should be a string"
+    ]
+  },
+  {
+    "name": "fixDescriptionField no description and no readme",
+    "input": {
+      "name": "@npmcli/test",
+      "version": "0.0.0",
+      "license": "UNLICENSED"
+    },
+    "expected": {},
+    "absent": [
+      "description"
+    ],
+    "changes": [
+      "No description",
+      "No README data"
+    ]
+  },
+  {
+    "name": "fixDescriptionField summarizes readme",
+    "input": {
+      "name": "@npmcli/test",
+      "version": "0.0.0",
+      "readme": "# test package\ntest fixture readme\nsecond line\n\nthird line",
+      "license": "UNLICENSED"
+    },
+    "expected": {
+      "description": "test fixture readme second line"
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixModulesField",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "modules": true
+    },
+    "expected": {},
+    "absent": [
+      "modules"
+    ],
+    "changes": [
+      "modules field is deprecated"
+    ]
+  },
+  {
+    "name": "fixFilesField non array",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "files": "./index.js"
+    },
+    "expected": {},
+    "absent": [
+      "files"
+    ],
+    "changes": [
+      "Invalid 'files' member"
+    ]
+  },
+  {
+    "name": "fixFilesField invalid entry",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "files": [
+        null,
+        true,
+        "./index.js"
+      ]
+    },
+    "expected": {
+      "files": [
+        "./index.js"
+      ]
+    },
+    "absent": [],
+    "changes": [
+      "Invalid filename in 'files' list: null",
+      "Invalid filename in 'files' list: true"
+    ]
+  },
+  {
+    "name": "fixManfield string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "man": "./man"
+    },
+    "expected": {
+      "man": [
+        "./man"
+      ]
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixBugsField no bugs with repository with url",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "repository": {
+        "url": "git+https://github.com/npm/package-json.git"
+      }
+    },
+    "expected": {
+      "bugs": {
+        "url": "https://github.com/npm/package-json/issues"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixBugsField non string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {}
+    },
+    "expected": {},
+    "absent": [
+      "bugs"
+    ],
+    "changes": [
+      "Normalized value of bugs field is an empty object. Deleted."
+    ]
+  },
+  {
+    "name": "fixBugsField string email",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": "support@npmjs.org"
+    },
+    "expected": {
+      "bugs": {
+        "email": "support@npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixBugsField string url",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": "https://npmjs.org"
+    },
+    "expected": {
+      "bugs": {
+        "url": "https://npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixBugsField string other",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": "something else"
+    },
+    "expected": {},
+    "absent": [
+      "bugs"
+    ],
+    "changes": [
+      "Bug string field must be url, email, or {email,url}",
+      "Normalized value of bugs field is an empty object. Deleted."
+    ]
+  },
+  {
+    "name": "fixBugsField bugsTypos",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {
+        "web": "https://npmjs.org"
+      }
+    },
+    "expected": {
+      "bugs": {
+        "url": "https://npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": [
+      "bugs['web'] should probably be bugs['url']."
+    ]
+  },
+  {
+    "name": "fixBugsField object valid url",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {
+        "url": "https://npmjs.org"
+      }
+    },
+    "expected": {
+      "bugs": {
+        "url": "https://npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixBugsField object invalid url string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {
+        "url": "homepage"
+      }
+    },
+    "expected": {},
+    "absent": [
+      "bugs"
+    ],
+    "changes": [
+      "bugs.url field must be a string url. Deleted.",
+      "Normalized value of bugs field is an empty object. Deleted."
+    ]
+  },
+  {
+    "name": "fixBugsField object invalid url other",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {
+        "url": {}
+      }
+    },
+    "expected": {},
+    "absent": [
+      "bugs"
+    ],
+    "changes": [
+      "bugs.url field must be a string url. Deleted.",
+      "Normalized value of bugs field is an empty object. Deleted."
+    ]
+  },
+  {
+    "name": "fixBugsField object email",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {
+        "email": "support@npmjs.org"
+      }
+    },
+    "expected": {
+      "bugs": {
+        "email": "support@npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixBugsField object non email",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {
+        "email": "support"
+      }
+    },
+    "expected": {},
+    "absent": [
+      "bugs"
+    ],
+    "changes": [
+      "bugs.email field must be a string email. Deleted.",
+      "Normalized value of bugs field is an empty object. Deleted."
+    ]
+  },
+  {
+    "name": "fixBugsField object non-string email",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bugs": {
+        "email": {}
+      }
+    },
+    "expected": {},
+    "absent": [
+      "bugs"
+    ],
+    "changes": [
+      "bugs.email field must be a string email. Deleted.",
+      "Normalized value of bugs field is an empty object. Deleted."
+    ]
+  },
+  {
+    "name": "fixBugsField repository w/ no bugs template",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "repository": {
+        "url": "https://git.sr.ht/example/repo.git"
+      }
+    },
+    "expected": {},
+    "absent": [
+      "bugs"
+    ],
+    "changes": [
+      "\"repository.url\" was normalized to \"https://git.sr.ht/example/repo\""
+    ]
+  },
+  {
+    "name": "fixKeywordsField splits string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "keywords": "a, b, c"
+    },
+    "expected": {
+      "keywords": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixKeywordsField non array",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "keywords": {}
+    },
+    "expected": {},
+    "absent": [
+      "keywords"
+    ],
+    "changes": [
+      "keywords should be an array of strings"
+    ]
+  },
+  {
+    "name": "fixKeywordsField filters non strings",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "keywords": [
+        "a",
+        100,
+        "c"
+      ]
+    },
+    "expected": {
+      "keywords": [
+        "a",
+        "c"
+      ]
+    },
+    "absent": [],
+    "changes": [
+      "keywords should be an array of strings"
+    ]
+  },
+  {
+    "name": "fixBundleDependenciesField bundledDependencies",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "dependencies": {
+        "@npm/test": "*"
+      },
+      "bundledDependencies": [
+        "@npm/test"
+      ]
+    },
+    "expected": {
+      "bundleDependencies": [
+        "@npm/test"
+      ]
+    },
+    "absent": [
+      "bundledDependencies"
+    ],
+    "changes": []
+  },
+  {
+    "name": "fixBundleDependenciesField non array",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bundleDependencies": "@npm/test"
+    },
+    "expected": {},
+    "absent": [
+      "bundleDependencies"
+    ],
+    "changes": [
+      "Invalid 'bundleDependencies' list. Must be array of package names"
+    ]
+  },
+  {
+    "name": "fixBundleDependenciesField filters non strings",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "dependencies": {
+        "@npm/test": "*"
+      },
+      "bundleDependencies": [
+        "@npm/test",
+        100
+      ]
+    },
+    "expected": {
+      "bundleDependencies": [
+        "@npm/test"
+      ]
+    },
+    "absent": [],
+    "changes": [
+      "Invalid bundleDependencies member: 100"
+    ]
+  },
+  {
+    "name": "fixBundleDependenciesField non-dependency",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "bundleDependencies": [
+        "@npm/test"
+      ]
+    },
+    "expected": {
+      "bundleDependencies": [
+        "@npm/test"
+      ]
+    },
+    "absent": [],
+    "changes": [
+      "Non-dependency in bundleDependencies: @npm/test"
+    ]
+  },
+  {
+    "name": "fixHomepageField no homepage with repository with url",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "repository": {
+        "url": "git+https://github.com/npm/package-json.git"
+      }
+    },
+    "expected": {
+      "homepage": "https://github.com/npm/package-json#readme"
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixHomepageField non string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "homepage": true
+    },
+    "expected": {},
+    "absent": [
+      "homepage"
+    ],
+    "changes": [
+      "homepage field must be a string url. Deleted."
+    ]
+  },
+  {
+    "name": "fixHomepageField no protocol",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "homepage": "npmjs.org"
+    },
+    "expected": {
+      "homepage": "http://npmjs.org"
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixHomepageField repository w/ no docs template",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "repository": {
+        "url": "https://git.sr.ht/example/repo.git"
+      }
+    },
+    "expected": {},
+    "absent": [
+      "docs"
+    ],
+    "changes": [
+      "\"repository.url\" was normalized to \"https://git.sr.ht/example/repo\""
+    ]
+  },
+  {
+    "name": "fixHomepageField non hosted repository",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "repository": {
+        "url": "https://npmjs.org"
+      }
+    },
+    "expected": {},
+    "absent": [
+      "docs"
+    ],
+    "changes": []
+  },
+  {
+    "name": "fixReadmeField no readme",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "license": "UNLICENSED"
+    },
+    "expected": {
+      "readme": "ERROR: No README data found!"
+    },
+    "absent": [],
+    "changes": [
+      "No README data"
+    ]
+  },
+  {
+    "name": "fixLicenseField missing",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package"
+    },
+    "expected": {},
+    "absent": [
+      "license"
+    ],
+    "changes": [
+      "No license field."
+    ]
+  },
+  {
+    "name": "fixLicenseField non string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": 100
+    },
+    "expected": {
+      "license": 100
+    },
+    "absent": [],
+    "changes": [
+      "license should be a valid SPDX license expression"
+    ]
+  },
+  {
+    "name": "fixLicenseField invalid",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "BESPOKE LICENSE"
+    },
+    "expected": {
+      "license": "BESPOKE LICENSE"
+    },
+    "absent": [],
+    "changes": [
+      "license should be a valid SPDX license expression"
+    ]
+  },
+  {
+    "name": "fixLicenseField SPDX",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "MIT"
+    },
+    "expected": {
+      "license": "MIT"
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixLicenseField file ref",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "SEE LICENSE IN LICENSE.TXT"
+    },
+    "expected": {
+      "license": "SEE LICENSE IN LICENSE.TXT"
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixLicenseField SPDX LEFT and RIGHT",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "MIT or ISC"
+    },
+    "expected": {
+      "license": "MIT or ISC"
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixPeople author string",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "author": "npm"
+    },
+    "expected": {
+      "author": {
+        "name": "npm"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixPeople author no name",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "author": {
+        "url": "https://npmjs.org"
+      }
+    },
+    "expected": {
+      "author": {
+        "url": "https://npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixPeople author name url and email",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "author": {
+        "name": "npm",
+        "url": "https://npmjs.org",
+        "email": "support@npmjs.org"
+      }
+    },
+    "expected": {
+      "author": {
+        "name": "npm",
+        "url": "https://npmjs.org",
+        "email": "support@npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixPeople author web and mail",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "author": {
+        "name": "npm",
+        "web": "https://npmjs.org",
+        "mail": "support@npmjs.org"
+      }
+    },
+    "expected": {
+      "author": {
+        "name": "npm",
+        "url": "https://npmjs.org",
+        "email": "support@npmjs.org"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixPeople author only name",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "author": {
+        "name": "npm"
+      }
+    },
+    "expected": {
+      "author": {
+        "name": "npm"
+      }
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixPeople maintainers",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "maintainers": [
+        "npm"
+      ]
+    },
+    "expected": {
+      "maintainers": [
+        {
+          "name": "npm"
+        }
+      ]
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixPeople contributors",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "contributors": [
+        "npm"
+      ]
+    },
+    "expected": {
+      "contributors": [
+        {
+          "name": "npm"
+        }
+      ]
+    },
+    "absent": [],
+    "changes": []
+  },
+  {
+    "name": "fixTypos top level",
+    "input": {
+      "name": "@npmcli/test",
+      "description": "test fixture",
+      "version": "0.0.0",
+      "readme": "test fixture package",
+      "license": "UNLICENSED",
+      "script": {
+        "lint": "npm run lint"
+      }
+    },
+    "expected": {
+      "script": {
+        "lint": "npm run lint"
+      }
+    },
+    "absent": [],
+    "changes": [
+      "script should probably be scripts."
+    ]
+  }
+]

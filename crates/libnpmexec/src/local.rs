@@ -1,0 +1,123 @@
+//! Local packages and bin discovery, corresponding to lib/file-exists.js
+//! and lib/index.js. All directory packages are explicit user inputs.
+use super::{bins, local_bin, self_bin};
+use modpkg_npm_package_arg::{Kind, npa};
+use modpkg_package_json::PackageJson;
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub(super) fn local_file_exists(dir: &Path, name: &str, root: &Path) -> Option<PathBuf> {
+    for ancestor in dir.ancestors() {
+        if let Some(file) = local_bin(&ancestor.join("node_modules"), name) {
+            return Some(file);
+        }
+        if ancestor == root {
+            break;
+        }
+    }
+    None
+}
+
+pub(super) fn path(root: &Path, raw: &str) -> Option<PathBuf> {
+    if raw == "file:" {
+        return None;
+    }
+    let spec = npa(raw, root).ok()?;
+    if spec.kind != Kind::Directory || spec.name.is_some() {
+        return None;
+    }
+    spec.fetch_spec.map(PathBuf::from)
+}
+
+pub(super) fn manifest(dir: &Path) -> Result<Value, String> {
+    let mut package = PackageJson::load(dir)?;
+    package.normalize()?;
+    Ok(package.content)
+}
+
+pub(super) struct Directory {
+    pub root: PathBuf,
+    pub pkg: Value,
+}
+
+impl Directory {
+    pub fn open(dir: PathBuf) -> Result<Self, String> {
+        if !dir
+            .join("package.json")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file())
+        {
+            return Err(
+                "ENOENT: expected a regular package.json in the requested directory".into(),
+            );
+        }
+        let pkg = manifest(&dir)?;
+        Ok(Self { root: dir, pkg })
+    }
+
+    pub fn command(&self, name: &str) -> Result<Option<PathBuf>, String> {
+        self_bin(&self.root, &self.pkg, name)
+    }
+
+    /// Only --call needs shell-visible names. Create temporary wrappers
+    /// outside the source and do not chmod, rewrite or link source files.
+    pub fn expose(&self, dir: &Path) -> Result<(), String> {
+        for (name, file) in bins(&self.pkg) {
+            if !self.root.join(file).is_file() {
+                continue;
+            }
+            let Some(cmd) = self.command(&name)? else {
+                continue;
+            };
+            let cmd = super::run_script::command(
+                &cmd,
+                true,
+                &mut modpkg_run_script::RunOptions::default(),
+            )?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let shim = dir.join(name);
+                if shim.exists() {
+                    continue;
+                }
+                fs::write(&shim, format!("#!/bin/sh\nexec {cmd} \"$@\"\n"))
+                    .map_err(|e| e.to_string())?;
+                fs::set_permissions(shim, fs::Permissions::from_mode(0o700))
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(windows)]
+            {
+                let shim = dir.join(format!("{name}.cmd"));
+                if !shim.exists() {
+                    fs::write(shim, format!("@echo off\r\n{cmd} %*\r\n"))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn missing_root_and_bounded_walk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("b/c");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(
+            local_file_exists(&dir, "nonexistent-libnpmexec-test-bin", Path::new("a")).is_none()
+        );
+        let bin = root.join("node_modules/.bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("foo"), "").unwrap();
+        assert_eq!(local_file_exists(&dir, "foo", root), Some(bin.join("foo")));
+        assert!(local_file_exists(&dir, "foo", &root.join("b")).is_none());
+    }
+}

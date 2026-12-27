@@ -4,3 +4,6 @@
 
 # These snapshots compare serialized manifest bytes, including the final newline.
 /crates/package-json/tests/fixtures/*.json text eol=lf
+
+# The CLI diff snapshot compares the exact bytes emitted by Rust.
+/crates/cli/tests/fixtures/diff-options.txt text eol=lf

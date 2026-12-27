@@ -19,7 +19,7 @@ fn fixture() -> tempfile::TempDir {
     temp
 }
 
-fn failure(root: &Path, args: &[&str], message: &str) {
+fn failure(root: &Path, args: &[&str], message: &str) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)
         .args(["ci", "--offline", "--ignore-scripts"])
@@ -35,6 +35,7 @@ fn failure(root: &Path, args: &[&str], message: &str) {
         fs::read_to_string(root.join("node_modules/test-file")).unwrap(),
         "should not be removed"
     );
+    String::from_utf8(out.stderr).unwrap()
 }
 
 #[test]
@@ -46,7 +47,11 @@ fn missing_lock_or_changed_dependency_keeps_modules() {
         r#"{"dependencies":{"notabbrev":"1.0.0"}}"#,
     )
     .unwrap();
-    failure(root, &[], "Missing: notabbrev@1.0.0 from lock file");
+    let error = failure(root, &[], "Missing: notabbrev@1.0.0 from lock file");
+    assert!(
+        error.contains("EUSAGE") && error.contains("in sync"),
+        "{error}"
+    );
     fs::write(
         root.join("package.json"),
         r#"{"dependencies":{"abbrev":"2.0.0"}}"#,
@@ -303,6 +308,10 @@ fn dirty_workspaces(nested: bool, filtered: bool) {
                 "1.1.1"
             );
             assert!(!root.join(&paths[1].0).join("dirty").exists());
+            assert_eq!(
+                fs::read_to_string(root.join(&paths[1].0).join("test")).unwrap(),
+                "test file"
+            );
             assert_eq!(
                 fs::read_to_string(root.join("package-lock.json")).unwrap(),
                 bytes
@@ -809,6 +818,10 @@ fn strict_ci_json_excludes_lock_only_orphan() {
         read(root, "node_modules/abbrev/package.json")["version"],
         "1.0.0"
     );
+    assert_eq!(
+        fs::read_to_string(root.join("node_modules/abbrev/test")).unwrap(),
+        "test file"
+    );
     assert!(!root.join(orphan).exists());
     assert_eq!(
         fs::read_to_string(root.join("package-lock.json")).unwrap(),
@@ -826,7 +839,7 @@ fn strict_ci_rejects_gyp_discovered_after_extraction() {
         root.join("check.cjs"),
         r#"const fs = require('node:fs')
 if (fs.existsSync('node_modules/test-file')) process.exit(7)
-fs.writeFileSync('events', 'preinstall')
+fs.appendFileSync('events', 'preinstall')
 "#,
     )
     .unwrap();

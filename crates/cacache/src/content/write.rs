@@ -62,9 +62,9 @@ pub(crate) fn write_stream_observed(
     let result = stream.finish(expected, size)?;
     let path = content_path(cache, result.integrity.preferred());
     crate::util::check_parent(cache, &path, true)?;
-    match staged.persist_noclobber(&path) {
+    match staged.into_temp_path().persist_noclobber(&path) {
         Ok(_) => {}
-        Err(err) if err.error.kind() == ErrorKind::AlreadyExists => {
+        Err(err) if crate::publication_conflict(&err.error, &path) => {
             // A competing writer must have published verified content.
             result
                 .integrity
