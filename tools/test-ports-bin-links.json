@@ -1,0 +1,13 @@
+[
+  ["bin-links", "test/check-bin.js", 11, "windows", "src/link_gently.rs::windows_conflict_checks"],
+  ["bin-links", "test/fix-bin.js", 30, "failure to read means not a windows hash bang file", "src/fix_bin.rs::failed_read"],
+  ["bin-links", "test/fix-bin.js", 57, "failure to close is ignored", "src/fix_bin.rs::failed_close"],
+  ["bin-links", "test/fix-bin.js", 87, "custom exec mode", "src/fix_bin.rs::custom_exec_mode"],
+  ["bin-links", "test/fix-bin.js", 98, "skip chmod if file already has exec permissions", "src/fix_bin.rs::skip_chmod"],
+  ["bin-links", "test/fix-bin.js", 118, "custom exec mode in windows", "src/fix_bin.rs::custom_exec_mode"],
+  ["bin-links", "test/link-gently.js", 112, "handles link errors", "src/link_gently.rs::link_errors"],
+  ["bin-links", "test/link-gently.js", 154, "racey race", "src/link_gently.rs::destination_race"],
+  ["bin-links", "test/shim-bin.js", 85, "eperm on stat", "src/link_gently.rs::shim_stat_errors"],
+  ["bin-links", "test/shim-bin.js", 114, "strange enoent from read-cmd-shim", "src/link_gently.rs::shim_disappears_during_read"],
+  ["bin-links", "test/shim-bin.js", 163, "unknown error from read-cmd-shim", "src/link_gently.rs::unknown_shim_read_error"]
+]

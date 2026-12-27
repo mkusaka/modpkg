@@ -20,9 +20,19 @@ fn relative(dir: &Path, src: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
+fn link_stat(result: io::Result<fs::Metadata>) -> io::Result<Option<fs::Metadata>> {
+    match result {
+        Ok(st) => Ok(Some(st)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(13) => Ok(None), // ENOENT or EACCES, not EPERM
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(unix)]
 pub fn link_gently(pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Result<bool> {
     let target = relative(dest.parent().expect("bin target"), src);
-    if let Ok(st) = fs::symlink_metadata(dest) {
+    let mut replace = force;
+    if let Some(st) = link_stat(fs::symlink_metadata(dest))? {
         if st.is_symlink() && fs::read_link(dest)? == target {
             return Ok(false);
         }
@@ -38,9 +48,27 @@ pub fn link_gently(pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Resu
             ));
         }
         fs::remove_file(dest)?;
+        replace = true;
     }
-    std::os::unix::fs::symlink(target, dest)?;
+    create_link(&target, dest, replace)?;
     Ok(true)
+}
+
+#[cfg(unix)]
+fn create_link(target: &Path, dest: &Path, replace: bool) -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    match symlink(target, dest) {
+        Err(e) if replace && e.kind() == io::ErrorKind::AlreadyExists => {
+            // Another writer appeared between lstat and symlink. Never
+            // recursively remove a directory in the executable path.
+            match fs::remove_file(dest) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            symlink(target, dest)
+        }
+        result => result,
+    }
 }
 
 #[cfg(windows)]
@@ -64,16 +92,28 @@ pub fn link_gently(_pkg: &Path, src: &Path, dest: &Path, force: bool) -> io::Res
 
 #[cfg(any(windows, test))]
 fn shim_matches(file: &Path, expected: &str) -> io::Result<Option<bool>> {
-    let metadata = match std::fs::symlink_metadata(file) {
-        Ok(metadata) => metadata,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
-    };
-    Ok(Some(
-        metadata.is_file()
-            && metadata.len() == expected.len() as u64
-            && std::fs::read(file)? == expected.as_bytes(),
-    ))
+    inspect_shim(expected, std::fs::symlink_metadata(file), || {
+        std::fs::read(file)
+    })
+}
+
+#[cfg(any(windows, test))]
+fn inspect_shim(
+    expected: &str,
+    metadata: io::Result<std::fs::Metadata>,
+    read: impl FnOnce() -> io::Result<Vec<u8>>,
+) -> io::Result<Option<bool>> {
+    let result = metadata.and_then(|m| {
+        if !m.is_file() || m.len() != expected.len() as u64 {
+            return Ok(false);
+        }
+        Ok(read()? == expected.as_bytes())
+    });
+    match result {
+        Ok(same) => Ok(Some(same)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -100,6 +140,12 @@ fn install_shims(files: &[PathBuf], target: &str, force: bool) -> io::Result<()>
     for (file, script) in pending {
         let mut temp = tempfile::NamedTempFile::new_in(file.parent().expect("bin target"))?;
         temp.write_all(script.as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            temp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
         if force {
             temp.persist(file)?;
         } else {
@@ -212,6 +258,133 @@ mod tests {
                 ErrorKind::AlreadyExists
             );
             assert!(!files[0].exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn link_errors() {
+        use std::io::Error;
+        for code in [2, 13] {
+            assert!(
+                super::link_stat(Err(Error::from_raw_os_error(code)))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let err = super::link_stat(Err(Error::from_raw_os_error(1))).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn destination_race() {
+        let root = tempfile::tempdir().unwrap();
+        let link = root.path().join("racecar");
+        let target = std::path::Path::new("pkg/hello.js");
+        // Deterministically inject the competing link between stat and creation.
+        assert!(
+            super::link_stat(fs::symlink_metadata(&link))
+                .unwrap()
+                .is_none()
+        );
+        std::os::unix::fs::symlink("other", &link).unwrap();
+        assert_eq!(
+            super::create_link(target, &link, false).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+        super::create_link(target, &link, true).unwrap();
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        // Two callers sharing one bin-links operation never clobber each other.
+        let mut links = crate::BinLinks::default();
+        let pkg = serde_json::json!({"bin":{"racecar":"hello.js"}});
+        for name in ["pkg", "otherpkg"] {
+            let dir = root.path().join("node_modules").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("hello.js"), "#!/bin/sh\n").unwrap();
+            let result = links.link(&dir, &pkg, false, false, true).unwrap();
+            assert_eq!(result.is_empty(), name == "otherpkg");
+        }
+        assert_eq!(
+            fs::read_link(root.path().join("node_modules/.bin/racecar")).unwrap(),
+            std::path::Path::new("../pkg/hello.js")
+        );
+    }
+
+    #[test]
+    fn windows_conflict_checks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["foo", "foo.cmd", "foo.ps1"].map(|name| tmp.path().join(name));
+        let target = r"node_modules\foo";
+        install_shims(&paths, target, false).unwrap();
+        install_shims(&paths, target, false).unwrap();
+        assert_eq!(
+            install_shims(&paths, r"node_modules\bar", false)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::AlreadyExists
+        );
+        fs::write(&paths[0], "not a shim").unwrap();
+        assert_eq!(
+            install_shims(&paths, target, false).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+        fs::remove_file(&paths[0]).unwrap();
+        fs::create_dir(&paths[0]).unwrap();
+        assert_eq!(
+            install_shims(&paths, target, false).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+    }
+
+    #[test]
+    fn shim_stat_errors() {
+        let err = super::inspect_shim(
+            "hello",
+            Err(std::io::Error::from_raw_os_error(1)),
+            || panic!(),
+        )
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(1));
+    }
+
+    #[test]
+    fn shim_disappears_during_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["hello", "hello.cmd", "hello.ps1"].map(|name| tmp.path().join(name));
+        let target = r"..\pkg\hello.js";
+        install_shims(&paths, target, false).unwrap();
+        for (path, script) in paths.iter().zip(scripts(target)) {
+            let stat = fs::symlink_metadata(path);
+            fs::remove_file(path).unwrap();
+            assert_eq!(
+                super::inspect_shim(&script, stat, || fs::read(path)).unwrap(),
+                None
+            );
+        }
+        install_shims(&paths, target, false).unwrap();
+        for path in paths {
+            assert!(path.is_file());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_ne!(path.metadata().unwrap().permissions().mode() & 0o100, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_shim_read_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["hello", "hello.cmd", "hello.ps1"].map(|name| tmp.path().join(name));
+        let target = r"..\pkg\hello.js";
+        install_shims(&paths, target, false).unwrap();
+        for (path, script) in paths.iter().zip(scripts(target)) {
+            let error = super::inspect_shim(&script, fs::symlink_metadata(path), || {
+                Err(std::io::Error::other("ELDERGAWDS"))
+            })
+            .unwrap_err();
+            assert_eq!(error.to_string(), "ELDERGAWDS");
         }
     }
 }
