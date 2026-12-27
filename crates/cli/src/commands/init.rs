@@ -36,21 +36,8 @@ Use `mod install <pkg>` afterwards to install a package and save it as a depende
 
 Press ^C at any time to quit.");
     }
-    let mut pkg = modpkg_init_package_json::prepare(dir, cfg, !yes, ask)?;
-    let text = pkg.render()?;
-    if !yes {
-        println!("About to write to {}:\n\n{text}", pkg.filename.display());
-        let response = ask("Is this OK?", "yes")?;
-        if !response.is_empty() && !response.to_ascii_lowercase().starts_with('y') {
-            println!("Aborted.");
-            return Ok(false);
-        }
-    }
-    pkg.save().map_err(|e| e.to_string())?;
-    if yes && !silent {
-        println!("Wrote to {}:\n\n{text}", pkg.filename.display())
-    }
-    Ok(true)
+    let pkg = modpkg_init_package_json::prepare(dir, cfg, !yes, ask)?;
+    Ok(modpkg_init_package_json::finish(pkg, yes, silent, ask, io::stdout())?.is_some())
 }
 
 fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> {

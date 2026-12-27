@@ -1,0 +1,443 @@
+{
+  "fixtures": {
+    "7": {
+      "node_modules": {"a": {"name": "a", "version": "1.0.0"}, "b": {"name": "b", "version": "^2.0.0"}},
+      "package.json": {"name": "project", "dependencies": {"a": "^1.0.0", "b": "^1.0.0"}, "peerDependencies": {"c": "1.0.0"}}
+    },
+    "36": {
+      "node_modules": {
+        "a": {"name": "a", "version": "1.0.0"},
+        "b": {"name": "b", "version": "^2.0.0", "dependencies": {"a": "1.0.0"}}
+      },
+      "package.json": {"name": "project", "dependencies": {"a": "^1.0.0", "b": "^1.0.0"}}
+    },
+    "65": {
+      "node_modules": {
+        "a": {"name": "a", "version": "1.0.0"},
+        "b": {"name": "b", "version": "^2.0.0"},
+        "c": {"symlink": "../c"}
+      },
+      "c": {"package.json": {"name": "c", "version": "1.0.0"}},
+      "package.json": {"name": "project", "workspaces": ["c"], "dependencies": {"a": "^1.0.0", "b": "^1.0.0"}}
+    },
+    "139": {
+      "node_modules": {"a": {"symlink": "../a"}},
+      "a": {"package.json": {"name": "a", "version": "1.0.0"}},
+      "package.json": {"name": "project", "dependencies": {"a": "file:./a"}}
+    },
+    "199": {
+      "node_modules": {
+        "nopt": {"symlink": ".store/nopt-hash/node_modules/nopt"},
+        ".store": {
+          "nopt-hash": {
+            "node_modules": {
+              "nopt": {"package.json": {"name": "nopt", "version": "7.2.1", "dependencies": {"abbrev": "^2.0.0"}}},
+              "abbrev": {"symlink": "../../abbrev-hash/node_modules/abbrev"}
+            }
+          },
+          "abbrev-hash": {"node_modules": {"abbrev": {"package.json": {"name": "abbrev", "version": "2.0.0"}}}}
+        }
+      },
+      "package.json": {"name": "project", "version": "1.0.0", "dependencies": {"nopt": "^7.0.0"}}
+    },
+    "218": {"node_modules": {"lorem": {"package.json": {"name": "lorem", "version": "2.0.0"}}}},
+    "240": {"package.json": {"name": "project", "dependencies": {"a": "^1.0.0"}}},
+    "257": {
+      "package.json": {"name": "project", "dependencies": {"a": "^1.0.0"}},
+      "package-lock.json": {
+        "name": "project",
+        "lockfileVersion": 3,
+        "requires": true,
+        "packages": {
+          "": {"dependencies": {"a": "^1.0.0"}},
+          "node_modules/a": {
+            "version": "1.2.3",
+            "resolved": "https://dummy.npmjs.org/a/-/a-1.2.3.tgz",
+            "integrity": "sha512-dummy",
+            "engines": {"node": ">=14.17"}
+          }
+        }
+      }
+    },
+    "295": {
+      "package.json": {"name": "root", "workspaces": ["packages/*"]},
+      "package-lock.json": {
+        "name": "root",
+        "lockfileVersion": 3,
+        "requires": true,
+        "packages": {
+          "": {"name": "root", "workspaces": ["packages/*"]},
+          "node_modules/a": {"resolved": "packages/a", "link": true},
+          "packages/a": {"name": "a", "version": "1.0.0"}
+        }
+      },
+      "packages": {"a": {"package.json": {"name": "a", "version": "1.0.0"}}}
+    },
+    "339": {
+      "package.json": {"name": "root", "workspaces": ["packages/*"]},
+      "packages": {"a": {"package.json": {"name": "a", "version": "1.0.0"}}}
+    },
+    "401": {
+      "node_modules": {"a": {"name": "a", "version": "1.0.0"}},
+      "package.json": {"name": "project", "dependencies": {"a": "^1.0.0"}}
+    },
+    "471": {
+      "node_modules": {"a": {"name": "a", "version": "1.0.0"}},
+      "package.json": {"name": "project", "dependencies": {"a": "^1.0.0", "b": "^1.0.0"}}
+    },
+    "493": {
+      "package.json": {"name": "root", "version": "1.0.0", "workspaces": ["packages/*"]},
+      "packages": {
+        "a": {"package.json": {"name": "a", "version": "1.0.0"}},
+        "b": {"package.json": {"name": "b", "version": "1.0.0"}}
+      }
+    }
+  },
+  "cases": {
+    "7": {
+      "fixture": "7",
+      "args": ["query", ":root, :root > *"],
+      "expected": [
+        {
+          "name": "project",
+          "dependencies": {"a": "^1.0.0", "b": "^1.0.0"},
+          "peerDependencies": {"c": "1.0.0"},
+          "pkgid": "project@",
+          "location": "",
+          "path": "{CWD}/prefix",
+          "realpath": "{CWD}/prefix",
+          "resolved": null,
+          "from": [],
+          "to": ["node_modules/a", "node_modules/b"],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        },
+        {
+          "pkgid": "a@",
+          "location": "node_modules/a",
+          "path": "{CWD}/prefix/node_modules/a",
+          "realpath": "{CWD}/prefix/node_modules/a",
+          "resolved": null,
+          "from": [""],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        },
+        {
+          "pkgid": "b@",
+          "location": "node_modules/b",
+          "path": "{CWD}/prefix/node_modules/b",
+          "realpath": "{CWD}/prefix/node_modules/b",
+          "resolved": null,
+          "from": [""],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "36": {
+      "fixture": "36",
+      "args": ["query", "*"],
+      "expected": [
+        {
+          "name": "project",
+          "dependencies": {"a": "^1.0.0", "b": "^1.0.0"},
+          "pkgid": "project@",
+          "location": "",
+          "path": "{CWD}/prefix",
+          "realpath": "{CWD}/prefix",
+          "resolved": null,
+          "from": [],
+          "to": ["node_modules/a", "node_modules/b"],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        },
+        {
+          "pkgid": "a@",
+          "location": "node_modules/a",
+          "path": "{CWD}/prefix/node_modules/a",
+          "realpath": "{CWD}/prefix/node_modules/a",
+          "resolved": null,
+          "from": [""],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        },
+        {
+          "pkgid": "b@",
+          "location": "node_modules/b",
+          "path": "{CWD}/prefix/node_modules/b",
+          "realpath": "{CWD}/prefix/node_modules/b",
+          "resolved": null,
+          "from": [""],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "65": {
+      "fixture": "65",
+      "args": ["query", ":scope", "--workspace=c"],
+      "expected": [
+        {
+          "name": "c",
+          "version": "1.0.0",
+          "_id": "c@1.0.0",
+          "pkgid": "c@1.0.0",
+          "location": "c",
+          "path": "{CWD}/prefix/c",
+          "realpath": "{CWD}/prefix/c",
+          "resolved": null,
+          "from": [],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "102": {
+      "fixture": "65",
+      "args": ["query", ":scope", "--include-workspace-root", "--workspace=c"],
+      "expected": [
+        {
+          "name": "project",
+          "workspaces": ["c"],
+          "dependencies": {"a": "^1.0.0", "b": "^1.0.0"},
+          "pkgid": "project@",
+          "location": "",
+          "path": "{CWD}/prefix",
+          "realpath": "{CWD}/prefix",
+          "resolved": null,
+          "from": [],
+          "to": ["node_modules/c", "node_modules/a", "node_modules/b"],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        },
+        {
+          "name": "c",
+          "version": "1.0.0",
+          "_id": "c@1.0.0",
+          "pkgid": "c@1.0.0",
+          "location": "c",
+          "path": "{CWD}/prefix/c",
+          "realpath": "{CWD}/prefix/c",
+          "resolved": null,
+          "from": [],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "139": {
+      "fixture": "139",
+      "args": ["query", "[name=a]"],
+      "expected": [
+        {
+          "name": "a",
+          "version": "1.0.0",
+          "_id": "a@1.0.0",
+          "pkgid": "a@1.0.0",
+          "location": "a",
+          "path": "{CWD}/prefix/a",
+          "realpath": "{CWD}/prefix/a",
+          "resolved": null,
+          "from": [],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "199": {"fixture": "199", "args": ["query", ":root > *"]},
+    "208": {"fixture": "199", "args": ["query", ":root *"]},
+    "218": {
+      "fixture": "218",
+      "args": ["query", "[name=lorem]", "--global"],
+      "expected": [
+        {
+          "name": "lorem",
+          "version": "2.0.0",
+          "_id": "lorem@2.0.0",
+          "pkgid": "lorem@2.0.0",
+          "location": "node_modules/lorem",
+          "path": "{CWD}/global/node_modules/lorem",
+          "realpath": "{CWD}/global/node_modules/lorem",
+          "resolved": null,
+          "from": [""],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "240": {"fixture": "240", "args": ["query", ":root, :root > *", "--package-lock-only"], "error": "EUSAGE"},
+    "257": {
+      "fixture": "257",
+      "args": ["query", "*", "--package-lock-only"],
+      "expected": [
+        {
+          "name": "project",
+          "dependencies": {"a": "^1.0.0"},
+          "pkgid": "project@",
+          "location": "",
+          "path": "{CWD}/prefix",
+          "realpath": "{CWD}/prefix",
+          "resolved": null,
+          "from": [],
+          "to": ["node_modules/a"],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        },
+        {
+          "version": "1.2.3",
+          "resolved": "https://dummy.npmjs.org/a/-/a-1.2.3.tgz",
+          "integrity": "sha512-dummy",
+          "engines": {"node": ">=14.17"},
+          "name": "a",
+          "_id": "a@1.2.3",
+          "pkgid": "a@1.2.3",
+          "location": "node_modules/a",
+          "path": "{CWD}/prefix/node_modules/a",
+          "realpath": "{CWD}/prefix/node_modules/a",
+          "from": [""],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "295": {
+      "fixture": "295",
+      "args": ["query", "*", "--package-lock-only", "--workspace=a"],
+      "expected": [
+        {
+          "name": "root",
+          "workspaces": ["packages/*"],
+          "pkgid": "root@",
+          "location": "",
+          "path": "{CWD}/prefix",
+          "realpath": "{CWD}/prefix",
+          "resolved": null,
+          "from": [],
+          "to": ["node_modules/a"],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        },
+        {
+          "name": "a",
+          "version": "1.0.0",
+          "_id": "a@1.0.0",
+          "pkgid": "a@1.0.0",
+          "location": "packages/a",
+          "path": "{CWD}/prefix/packages/a",
+          "realpath": "{CWD}/prefix/packages/a",
+          "resolved": null,
+          "from": [],
+          "to": [],
+          "dev": false,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {}
+        }
+      ]
+    },
+    "339": {"fixture": "339", "args": ["query", "*", "--package-lock-only", "--workspace=a"], "error": "EUSAGE"},
+    "363": {"fixture": "339", "args": ["query", "*", "--workspace=a"], "expected": []},
+    "401": {
+      "fixture": "401",
+      "args": ["query", "#a", "--no-expect-results"],
+      "warn": "query Expected no results, got 1",
+      "count": 1
+    },
+    "411": {"fixture": "401", "args": ["query", "#b", "--no-expect-results"], "count": 0},
+    "420": {"fixture": "401", "args": ["query", "#a", "--expect-results"], "count": 1},
+    "429": {
+      "fixture": "401",
+      "args": ["query", "#b", "--expect-results"],
+      "warn": "query Expected results, got 0",
+      "count": 0
+    },
+    "439": {"fixture": "401", "args": ["query", "#a", "--expect-result-count=1"], "count": 1},
+    "448": {
+      "fixture": "401",
+      "args": ["query", "#b", "--expect-result-count=1"],
+      "warn": "query Expected 1 result, got 0",
+      "count": 0
+    },
+    "458": {
+      "fixture": "401",
+      "args": ["query", "#b", "--expect-result-count=3"],
+      "warn": "query Expected 3 results, got 0",
+      "count": 0
+    },
+    "471": {
+      "fixture": "471",
+      "args": ["query", ":missing"],
+      "expected": [
+        {
+          "name": "b",
+          "version": "^1.0.0",
+          "_id": "b@^1.0.0",
+          "pkgid": "b@^1.0.0",
+          "path": null,
+          "realpath": null,
+          "resolved": null,
+          "from": [""],
+          "to": [],
+          "dev": true,
+          "inBundle": false,
+          "deduped": false,
+          "overridden": false,
+          "queryContext": {"missing": true}
+        }
+      ]
+    },
+    "493": {"fixture": "493", "args": ["query", ":root > *", "--install-strategy=linked"]}
+  }
+}

@@ -1,0 +1,7 @@
+[
+  ["init-package-json", "test/basic.js", 10, "the basics", "tests/default_input.rs::basic_prompts"],
+  ["init-package-json", "test/basic.js", 32, "no config", "tests/default_input.rs::basic_prompts"],
+  ["init-package-json", "test/basic.js", 53, "no save", "tests/default_input.rs::basic_prompts"],
+  ["init-package-json", "test/scope.js", 8, "the scope", "tests/default_input.rs::scoped_prompts"],
+  ["init-package-json", "test/silent.js", 8, "silent: true", "tests/default_input.rs::silent_save"]
+]

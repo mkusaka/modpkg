@@ -10,6 +10,7 @@ pub struct Options {
     pub preid: String,
     pub script_shell: Option<PathBuf>,
     pub ignore_scripts: bool,
+    pub silent: bool,
     pub allow_same_version: bool,
     pub git_tag_version: bool,
     pub commit_hooks: bool,
@@ -22,12 +23,23 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
+        let mut options = Self::npm_defaults();
+        options.git_tag_version = false;
+        options
+    }
+}
+
+impl Options {
+    /// Request the upstream library defaults, including Git commits and tags.
+    /// CLI callers keep Git writes opt-in with Options::default().
+    pub fn npm_defaults() -> Self {
         Self {
             preid: String::new(),
             script_shell: None,
             ignore_scripts: false,
+            silent: false,
             allow_same_version: false,
-            git_tag_version: false,
+            git_tag_version: true,
             commit_hooks: true,
             force: false,
             sign_git_tag: false,
@@ -112,6 +124,11 @@ fn update(
         }
         let mut options = RunOptions::new(root, event);
         options.inherit = true;
+        if opts.silent {
+            options
+                .env
+                .insert("npm_config_loglevel".into(), "silent".into());
+        }
         options.script_shell.clone_from(&opts.script_shell);
         options.env.insert("npm_command".into(), "version".into());
         options.env.insert("npm_old_version".into(), old.clone());

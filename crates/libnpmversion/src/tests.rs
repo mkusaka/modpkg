@@ -40,6 +40,7 @@ fn preloaded_package() {
     pkg.content = json!({"name":"package set in options"});
     let opts = Options {
         preid: "rc".into(),
+        silent: false,
         tag_version_prefix: "=".into(),
         commit_hooks: false,
         allow_same_version: true,
@@ -459,4 +460,51 @@ fn missing_or_ignored_lock() {
             true,
         );
     }
+}
+
+#[test]
+fn npm_defaults() {
+    let opts = Options::npm_defaults();
+    assert!(!opts.allow_same_version);
+    assert!(opts.commit_hooks);
+    assert!(!opts.force);
+    assert!(opts.git_tag_version);
+    assert!(!opts.ignore_scripts);
+    assert_eq!(opts.message, "v%s");
+    assert!(opts.preid.is_empty());
+    assert!(opts.script_shell.is_none());
+    assert!(!opts.sign_git_commit);
+    assert!(!opts.sign_git_tag);
+    assert_eq!(opts.tag_version_prefix, "v");
+    assert!(!Options::default().git_tag_version);
+    let release = Release::new(true, false, None);
+    release.bump("from-git", Ok("1.2.3"), opts, false);
+}
+
+#[test]
+fn silent_same_version() {
+    let release = Release::new(false, false, Some("3.2.1"));
+    release.bump(
+        "=v3.2.1",
+        Ok("3.2.1"),
+        Options {
+            silent: true,
+            allow_same_version: true,
+            ..Options::npm_defaults()
+        },
+        false,
+    );
+}
+
+#[test]
+fn explicit_newlines() {
+    let tmp = Temp::new();
+    let mut pkg = PackageJson::create(&tmp.0);
+    pkg.content = json!({"a":1,"b":[2,3]});
+    let path = tmp.0.join("x");
+    fs::write(&path, pkg.render_with_format("\t", "XYZ\n").unwrap()).unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "{XYZ\n\t\"a\": 1,XYZ\n\t\"b\": [XYZ\n\t\t2,XYZ\n\t\t3XYZ\n\t]XYZ\n}XYZ\n"
+    );
 }

@@ -1,5 +1,5 @@
 //! Restricted subset of @npmcli/git/lib/{opts,spawn,revs}.js.
-use crate::{GitError, Revs, lines_to_revs};
+use crate::{GitFailure, Revs, lines_to_revs};
 use std::{
     io::{Error, ErrorKind, Result},
     process::{Command, Stdio},
@@ -111,7 +111,7 @@ pub fn revs(remote: &str, offline: bool) -> Result<Revs> {
             Ok(if output.status.success() {
                 Ok(output.stdout)
             } else {
-                Err(GitError::classify(&String::from_utf8_lossy(&output.stderr)))
+                Err(GitFailure::new(&command, output))
             })
         },
         std::thread::sleep,
@@ -120,18 +120,18 @@ pub fn revs(remote: &str, offline: bool) -> Result<Revs> {
 }
 
 fn retry<T>(
-    mut run: impl FnMut() -> Result<std::result::Result<T, GitError>>,
+    mut run: impl FnMut() -> Result<std::result::Result<T, GitFailure>>,
     mut wait: impl FnMut(Duration),
 ) -> Result<T> {
     let mut attempt = 1;
     loop {
         match run()? {
             Ok(data) => return Ok(data),
-            Err(e) if e.should_retry(attempt) => {
+            Err(e) if e.kind.should_retry(attempt) => {
                 wait(Duration::from_secs(if attempt == 1 { 1 } else { 10 }));
                 attempt += 1;
             }
-            Err(e) => return Err(Error::other(format!("EGIT: {e}"))),
+            Err(e) => return Err(Error::other(e)),
         }
     }
 }
@@ -166,6 +166,7 @@ impl RevCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::GitError;
     #[test]
     fn retry_transient_failures_only() {
         for failure in [GitError::Unknown, GitError::Pathspec, GitError::Connection] {
@@ -174,11 +175,28 @@ mod tests {
             let result = retry::<()>(
                 || {
                     count += 1;
-                    Ok(Err(failure))
+                    Ok(Err(GitFailure {
+                        kind: failure,
+                        command: "git".into(),
+                        args: vec![],
+                        output: std::process::Output {
+                            status: std::process::ExitStatus::default(),
+                            stdout: vec![],
+                            stderr: vec![],
+                        },
+                    }))
                 },
                 |delay| waits.push(delay.as_secs()),
             );
-            assert!(result.is_err());
+            let err = result.unwrap_err();
+            assert_eq!(
+                err.get_ref()
+                    .unwrap()
+                    .downcast_ref::<GitFailure>()
+                    .unwrap()
+                    .kind,
+                failure
+            );
             if failure == GitError::Connection {
                 assert_eq!(count, 3);
                 assert_eq!(waits, [1, 10]);

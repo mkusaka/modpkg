@@ -193,15 +193,7 @@ pub fn prepare(
     interactive: bool,
     mut ask: impl FnMut(&str, &str) -> Result<String, String>,
 ) -> Result<PackageJson, String> {
-    let file = dir.join("package.json");
-    if file.is_symlink() {
-        return Err("Refusing to update a symlinked manifest".into());
-    }
-    let mut pkg = if file.try_exists().map_err(|e| e.to_string())? {
-        PackageJson::load(dir)?
-    } else {
-        PackageJson::create(dir)
-    };
+    let mut pkg = load(dir)?;
     let old = pkg.content.clone();
     let data = &mut pkg.content;
     default_input(dir, cfg, data)?;
@@ -268,6 +260,54 @@ pub fn prepare(
             return Err("Invalid package name".into());
         }
     }
+    finalize(dir, pkg, &old)
+}
+
+fn load(dir: &Path) -> Result<PackageJson, String> {
+    let file = dir.join("package.json");
+    if file.is_symlink() {
+        return Err("Refusing to update a symlinked manifest".into());
+    }
+    let pkg = if file.try_exists().map_err(|e| e.to_string())? {
+        PackageJson::load(dir)?
+    } else {
+        PackageJson::create(dir)
+    };
+    Ok(pkg)
+}
+
+/// A native input provider receives the directory basename and current
+/// manifest. Only non-null answers replace existing properties. Config values
+/// are supplied explicitly by the caller and never copied from the environment.
+pub fn prepare_with_input(
+    dir: &Path,
+    input: impl FnOnce(&str, &Value) -> Result<Value, String>,
+) -> Result<PackageJson, String> {
+    let mut pkg = load(dir)?;
+    let basename = dir
+        .file_name()
+        .and_then(|v| v.to_str())
+        .ok_or("Invalid package directory")?;
+    let old = pkg.content.clone();
+    let answers = input(basename, &old)?;
+    for (key, value) in answers.as_object().ok_or("Expected a package object")? {
+        if !value.is_null() {
+            pkg.content[key] = value.clone();
+        }
+    }
+    for field in ["author", "license"] {
+        if answers[field].is_null() {
+            pkg.content
+                .as_object_mut()
+                .ok_or("Expected a package object")?
+                .shift_remove(field);
+        }
+    }
+    finalize(dir, pkg, &old)
+}
+
+fn finalize(dir: &Path, mut pkg: PackageJson, old: &Value) -> Result<PackageJson, String> {
+    let data = &mut pkg.content;
     if data["version"]
         .as_str()
         .and_then(modpkg_node_semver::valid)
@@ -315,4 +355,30 @@ pub fn prepare(
         }
     }
     Ok(pkg)
+}
+
+/// Confirm and persist a prepared manifest. A declined prompt leaves the
+/// project untouched, including when there was already a package.json.
+pub fn finish(
+    mut pkg: PackageJson,
+    yes: bool,
+    silent: bool,
+    mut ask: impl FnMut(&str, &str) -> Result<String, String>,
+    mut out: impl std::io::Write,
+) -> Result<Option<Value>, String> {
+    let msg = format!("{}:\n\n{}", pkg.filename.display(), pkg.render()?);
+    if !yes {
+        writeln!(out, "About to write to {msg}").map_err(|e| e.to_string())?;
+        out.flush().map_err(|e| e.to_string())?;
+        let response = ask("Is this OK?", "yes")?;
+        if !response.is_empty() && !response.to_ascii_lowercase().starts_with('y') {
+            writeln!(out, "Aborted.").map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+    }
+    pkg.save().map_err(|e| e.to_string())?;
+    if yes && !silent {
+        writeln!(out, "Wrote to {msg}").map_err(|e| e.to_string())?;
+    }
+    Ok(Some(pkg.content))
 }

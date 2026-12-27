@@ -149,6 +149,11 @@ impl PackageJson {
 
     pub fn render(&self) -> Result<String, String> {
         let (indent, newline) = format(self.original.as_deref().unwrap_or_default());
+        self.render_with_format(indent, newline)
+    }
+
+    /// Render using explicit indent and newline metadata as in npm's write-json.
+    pub fn render_with_format(&self, indent: &str, newline: &str) -> Result<String, String> {
         let data = if indent.is_empty() {
             self.content.to_string()
         } else {

@@ -15,8 +15,26 @@ fn io_error(e: io::Error) -> String {
 }
 
 fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<String, String> {
+    if spec.is_empty() {
+        return Err("EUSAGE: Usage: mod install -g <package>".into());
+    }
     let arg = npa(spec, Path::new(".")).map_err(|e| e.to_string())?;
     let (name, request, file) = match arg.kind {
+        Kind::Directory => {
+            if cfg.get("allow-directory") == Some("none") {
+                return Err("EALLOWDIRECTORY".into());
+            }
+            let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
+            let package = modpkg_package_json::PackageJson::load(source)?;
+            super::run_script::engines::check(&package.content, cfg, false, false)?;
+            return super::link::place(
+                source,
+                &base.join("node_modules"),
+                true,
+                cfg.get("bin-links") != Some("false"),
+                dry,
+            );
+        }
         Kind::File => {
             if cfg.get("allow-file") == Some("none") {
                 return Err("EALLOWFILE".into());
@@ -104,6 +122,9 @@ fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<Strin
             extract,
         )
         .map_err(|e| e.to_string())?;
+    if let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}")) {
+        super::run_script::engines::check(&pkg.package, cfg, false, name == "npm")?;
+    }
     let options = super::ci::options(cfg, false);
     if dry {
         arb.validate_ideal(&ideal, options)

@@ -201,7 +201,12 @@ fn run() -> Result<(), String> {
         }
         [a, rest @ ..] if matches!(a.as_str(), "whoami") => commands::whoami::whoami(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "query") => commands::query::query(rest, json)?,
+        [a, rest @ ..] if a == "query" => {
+            let code = commands::query::query(rest, json)?;
+            if code != 0 {
+                std::process::exit(code)
+            }
+        }
         [a, rest @ ..] if matches!(a.as_str(), "prefix" | "root") => {
             commands::prefix::display(rest, a == "root")?
         }

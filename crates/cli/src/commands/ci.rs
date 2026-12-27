@@ -42,6 +42,7 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
                     | "omit-lockfile-registry-resolved"
                     | "bin-links"
                     | "foreground-scripts"
+                    | "engine-strict"
                     | "force"
                     | "ignore-scripts"
                     | "offline"
@@ -389,11 +390,7 @@ fn reify_selected(
         modpkg_package_json::PackageJson::load(Path::new("."))?.content
     };
     if command == "ci" {
-        super::run_script::check_dev_engines(
-            &root,
-            cfg.get("force") == Some("true"),
-            cfg.get("loglevel") == Some("silent"),
-        )?;
+        super::run_script::engines::check(&root, cfg, true, false)?;
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();
@@ -407,6 +404,8 @@ fn reify_selected(
     }
     if ideal.is_some() && cfg.get("allow-directory") == Some("none") {
         arb = arb.with_locked_directories(ideal.as_ref());
+    } else if ideal.is_some() && cfg.get("allow-directory") == Some("root") {
+        arb = arb.with_root_directories(ideal.as_ref());
     }
     if let Some(scope) = scope.filter(|scope| scope.filtered()) {
         let tree = arb.load_virtual_for_install().map_err(|e| e.to_string())?;

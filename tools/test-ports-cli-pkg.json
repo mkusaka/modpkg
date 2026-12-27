@@ -1,0 +1,19 @@
+[
+  ["cli", "test/lib/commands/pkg.js", 12, "no args", "tests/pkg_upstream.rs::invalid_usage"],
+  ["cli", "test/lib/commands/pkg.js", 92, "multiple arg", "tests/pkg_upstream.rs::fields"],
+  ["cli", "test/lib/commands/pkg.js", 110, "multiple arg with only one arg existing", "tests/pkg_upstream.rs::fields"],
+  ["cli", "test/lib/commands/pkg.js", 127, "multiple arg with empty value", "tests/pkg_upstream.rs::fields"],
+  ["cli", "test/lib/commands/pkg.js", 167, "array field", "tests/pkg_upstream.rs::arrays"],
+  ["cli", "test/lib/commands/pkg.js", 189, "array item", "tests/pkg_upstream.rs::arrays"],
+  ["cli", "test/lib/commands/pkg.js", 211, "json no args", "tests/pkg_upstream.rs::json_fields"],
+  ["cli", "test/lib/commands/pkg.js", 231, "json with args", "tests/pkg_upstream.rs::json_fields"],
+  ["cli", "test/lib/commands/pkg.js", 281, "set no args", "tests/pkg_upstream.rs::invalid_usage"],
+  ["cli", "test/lib/commands/pkg.js", 294, "set missing value", "tests/pkg_upstream.rs::invalid_usage"],
+  ["cli", "test/lib/commands/pkg.js", 307, "set missing key", "tests/pkg_upstream.rs::invalid_usage"],
+  ["cli", "test/lib/commands/pkg.js", 420, "delete no args", "tests/pkg_upstream.rs::invalid_usage"],
+  ["cli", "test/lib/commands/pkg.js", 433, "delete invalid key", "tests/pkg_upstream.rs::invalid_usage"],
+  ["cli", "test/lib/commands/pkg.js", 446, "delete single field", "tests/pkg_upstream.rs::delete_one"],
+  ["cli", "test/lib/commands/pkg.js", 615, "multiple args", "tests/pkg_upstream.rs::workspace"],
+  ["cli", "test/lib/commands/pkg.js", 625, "single arg", "tests/pkg_upstream.rs::workspace"],
+  ["cli", "test/lib/commands/pkg.js", 636, "fix", "tests/pkg_upstream.rs::fix"]
+]

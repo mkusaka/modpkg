@@ -80,3 +80,65 @@ fn optional_directory_is_skipped_when_blocked() {
     );
     assert!(lock["packages"].get("node_modules/dir-dep").is_none());
 }
+
+#[test]
+fn allow_root_only_for_project_workspaces_and_locked_links() {
+    for (workspace, section) in [
+        (false, "dependencies"),
+        (false, "optionalDependencies"),
+        (true, "dependencies"),
+    ] {
+        let tmp = project("dependencies");
+        let root = tmp.path();
+        if workspace {
+            fs::write(
+                root.join("package.json"),
+                r#"{"name":"root","workspaces":["dir-dep"]}"#,
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("dir-dep/package.json"),
+            json!({"name":"dir-dep","version":"1.0.0",(section):{"child":"file:./child"}})
+                .to_string(),
+        )
+        .unwrap();
+        fs::create_dir(root.join("dir-dep/child")).unwrap();
+        fs::write(
+            root.join("dir-dep/child/package.json"),
+            r#"{"name":"child","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let lock = root.join("package-lock.json");
+        let run_policy = |option: &str| run(&tmp, &["install", "--package-lock-only", option]);
+        let output = run_policy("--allow-directory=root");
+        if !workspace && section == "dependencies" {
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("EALLOWDIRECTORY: Fetching non-root"),
+                "{output:?}"
+            );
+            assert!(!lock.exists());
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            let data: serde_json::Value =
+                serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
+            assert_eq!(
+                data["packages"].get("node_modules/child").is_some(),
+                workspace
+            );
+        }
+        let all = run_policy("--allow-directory=all");
+        assert!(all.status.success(), "{all:?}");
+        let bytes = fs::read(&lock).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            data["packages"]["node_modules/child"]["resolved"],
+            "dir-dep/child"
+        );
+        let replay = run_policy("--allow-directory=root");
+        assert!(replay.status.success(), "{replay:?}");
+        assert_eq!(fs::read(&lock).unwrap(), bytes);
+    }
+}

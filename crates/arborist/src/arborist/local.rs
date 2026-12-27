@@ -24,6 +24,7 @@ impl Arborist {
     /// With allow-directory=none npm still reuses matching links already
     /// resolved in the lock. New directory targets must not be loaded.
     pub fn with_locked_directories(mut self, lock: Option<&crate::Tree>) -> Self {
+        self.allow_root_directories = false;
         self.locked_directories = Some(
             lock.into_iter()
                 .flat_map(|tree| tree.inventory.iter())
@@ -33,10 +34,27 @@ impl Arborist {
         self
     }
 
-    pub(super) fn directory_blocked(&self, edge: &crate::Edge) -> bool {
+    /// Root manifests and declared workspaces may request new directory
+    /// links. Other packages may only reuse an identical locked target.
+    pub fn with_root_directories(self, lock: Option<&crate::Tree>) -> Self {
+        let mut arb = self.with_locked_directories(lock);
+        arb.allow_root_directories = true;
+        arb
+    }
+
+    pub(super) fn directory_blocked(&self, edge: &crate::Edge, root: &Node) -> bool {
         let Some(locked) = &self.locked_directories else {
             return false;
         };
+        if self.allow_root_directories
+            && (edge.from.is_empty()
+                || root.edges_out.values().any(|member| {
+                    member.workspace()
+                        && member.spec.strip_prefix("file:") == Some(edge.from.as_str())
+                }))
+        {
+            return false;
+        }
         let target = if edge.kind == EdgeType::Workspace && edge.spec == "file:" {
             String::new()
         } else if let Some(target) = directory_request(&edge.from, &edge.spec) {
@@ -189,7 +207,7 @@ impl Arborist {
                 self.validate_tarball(&edge.spec)?;
                 continue;
             }
-            if self.directory_blocked(edge) {
+            if self.directory_blocked(edge, root) {
                 if edge.optional() {
                     continue;
                 }
@@ -301,13 +319,17 @@ impl Arborist {
                         format!("Conflicting root declaration: {loc}"),
                     ));
                 }
-                if self.directory_blocked(&edge) {
+                if self.directory_blocked(&edge, root) {
                     if edge.optional() {
                         continue;
                     }
                     return Err(Error::new(
                         "EALLOWDIRECTORY",
-                        r#"Fetching packages of type "directory" have been disabled"#,
+                        if self.allow_root_directories {
+                            r#"Fetching non-root packages of type "directory" have been disabled"#
+                        } else {
+                            r#"Fetching packages of type "directory" have been disabled"#
+                        },
                     ));
                 }
                 if locals.get(&target).is_none() {

@@ -1,0 +1,11 @@
+[
+  ["cli", "test/lib/commands/install.js", 244, "should not self-install package if prefix is the same as CWD", "tests/edits.rs::self_install_and_empty_global"],
+  ["cli", "test/lib/commands/install.js", 263, "should not install invalid global package name", "tests/edits.rs::self_install_and_empty_global"],
+  ["cli", "test/lib/commands/install.js", 276, "npm i -g npm engines check success", "tests/edits.rs::global_npm_engine_check"],
+  ["cli", "test/lib/commands/install.js", 299, "npm i -g npm engines check failure", "tests/edits.rs::global_npm_engine_check"],
+  ["cli", "test/lib/commands/install.js", 332, "npm i -g npm engines check failure forced override", "tests/edits.rs::global_npm_engine_check"],
+  ["cli", "test/lib/commands/install.js", 1289, "should show devEngines doesnt break engines", "tests/edits.rs::global_directory_ignores_dev_engines"],
+  ["cli", "test/lib/commands/install.js", 1313, "should not utilize engines in root if devEngines is provided", "tests/edits.rs::local_engine_precedence"],
+  ["cli", "test/lib/commands/install.js", 1340, "should utilize engines in root if devEngines is not provided", "tests/edits.rs::local_engine_precedence"],
+  ["cli", "test/lib/commands/install.js", 1360, "should show devEngines has no effect on global package install", "tests/edits.rs::global_directory_ignores_dev_engines"]
+]

@@ -1,8 +1,8 @@
 //! QuerySelectorItem and query execution from npm/cli lib/commands/query.js.
-use modpkg_arborist::{Arborist, Shrinkwrap, Tree};
+use modpkg_arborist::{Arborist, EdgeType, Shrinkwrap, Tree};
 use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 // load-virtual.js reads live package data for local links. Only enumerate
 // workspaces found on disk under the project. Lockfile keys never become paths.
@@ -10,7 +10,8 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink() {
         return Err("EINVALIDLOCATION: symlinked project metadata".into());
     }
-    let mut lock = Shrinkwrap::load(root).map_err(|e| e.to_string())?;
+    let mut lock = Shrinkwrap::load(root)
+        .map_err(|_| "EUSAGE: A package-lock.json file is required in package-lock-only mode")?;
     let manifest = PackageJson::load(root).ok().map(|pkg| pkg.content);
     if let Some(pkg) = &manifest
         && pkg.get("workspaces").is_some()
@@ -37,15 +38,46 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     Arborist::load_from_shrinkwrap(lock, manifest).map_err(|e| e.to_string())
 }
 
-pub fn query(args: &[String], _json: bool) -> Result<(), String> {
+// Global installations belong to a synthetic root. Populate its direct edges
+// before matching selectors so descendants and incoming links agree.
+fn global_edges(tree: &mut Tree) -> Result<(), String> {
+    let mut deps = json!({});
+    for (location, node) in tree.inventory.iter() {
+        if location.strip_prefix("node_modules/") == Some(&node.name) {
+            deps[&node.name] = json!("*");
+        }
+    }
+    let pkg = json!({"dependencies":deps});
+    tree.inventory
+        .add(modpkg_arborist::Node::new("", pkg).map_err(|e| e.to_string())?);
+    tree.reload_edges().map_err(|e| e.to_string())
+}
+
+pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
     let selection = super::workspaces::select_implicit(args)?;
     let mut frozen = false;
+    let mut strategy = None;
+    let mut global = false;
+    let mut prefix = None;
     let mut expected = None;
     let mut count = None;
     let mut selector = None;
     let mut args = selection.args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--install-strategy" => {
+                strategy = Some(
+                    args.next()
+                        .ok_or("EUSAGE: missing install strategy")?
+                        .as_str(),
+                )
+            }
+            s if s.starts_with("--install-strategy=") => {
+                strategy = s.split_once('=').map(|(_, v)| v)
+            }
+            "--global" | "-g" | "--location=global" => global = true,
+            "--prefix" => prefix = Some(args.next().ok_or("EUSAGE: missing prefix")?.as_str()),
+            s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
             "--package-lock-only" | "--package-lock-only=true" => frozen = true,
             "--expect-results" | "--expect-results=true" => expected = Some(true),
             "--no-expect-results" | "--expect-results=false" => expected = Some(false),
@@ -68,21 +100,53 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
     }
     let selector = selector.ok_or("EUSAGE: query <selector>")?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let root = if let Some(root) = &selection.workspace_prefix {
+    let config = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
+    let root = if global {
+        if selection.workspace_prefix.is_some() {
+            return Err("EUSAGE: Workspaces not supported for global packages".into());
+        }
+        let prefix = cwd.join(
+            prefix
+                .or_else(|| config.get("prefix"))
+                .ok_or("EUSAGE: missing global prefix")?,
+        );
+        if cfg!(windows) {
+            prefix
+        } else {
+            prefix.join("lib")
+        }
+    } else if let Some(root) = &selection.workspace_prefix {
         root.clone()
     } else if frozen && cwd.join("package-lock.json").is_file() {
         cwd
     } else {
         super::prefix::local_prefix()?
     };
-    let tree = if frozen {
+    let mut tree = if frozen {
         virtual_tree(&root)?
     } else {
         Arborist::new(&root)
-            .load_actual()
+            .load_actual_force()
             .map_err(|e| e.to_string())?
     };
-    let mut seen = HashSet::new();
+    if global {
+        global_edges(&mut tree)?;
+    } else if !frozen && strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
+        tree.synthesize_workspace_links()
+            .map_err(|e| e.to_string())?;
+    }
+    // load-virtual resolves links after all regular packages. Reloading
+    // live workspace manifests moves their outgoing edges to the end.
+    let links: HashMap<_, _> = tree
+        .inventory
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, node))| node.target.as_deref().map(|target| (target, i)))
+        .collect();
+    let workspace_root = tree
+        .root()
+        .is_some_and(|n| n.package.get("workspaces").is_some());
+    let mut seen = HashMap::<String, (usize, u8)>::new();
     let mut values = vec![];
     for (workspace, path) in &selection.targets {
         let scope = if workspace.is_none() {
@@ -93,6 +157,19 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
                 .to_string_lossy()
                 .replace('\\', "/")
         };
+        // Selection requires a workspace edge with an installed target.
+        // A workspace existing only on disk is not part of the queried tree.
+        if !scope.is_empty()
+            && !tree.root().is_some_and(|root| {
+                root.edges_out
+                    .values()
+                    .filter(|edge| edge.kind == modpkg_arborist::EdgeType::Workspace)
+                    .filter_map(|edge| edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)))
+                    .any(|link| link.target.as_deref() == Some(scope.as_str()))
+            })
+        {
+            continue;
+        }
         for result in tree
             .query_selector_all(selector, &scope)
             .map_err(|e| e.to_string())?
@@ -104,34 +181,96 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
                 .and_then(|t| tree.inventory.get(t))
                 .unwrap_or(node);
             let real = &n.location;
-            let mut item = n.package.clone();
+            let mut item = if frozen || result.missing {
+                n.package.clone()
+            } else {
+                let mut pkg = PackageJson::create(&root);
+                pkg.content = n.package.clone();
+                pkg.normalize_steps(&["funding", "bin"], None)?;
+                pkg.content
+            };
             let id = format!(
                 "{}@{}",
                 n.package_name(),
                 n.version.as_deref().unwrap_or_default()
             );
-            item["_id"] = json!(id);
+            if n.version.is_some() && !n.package_name().is_empty() {
+                item["_id"] = json!(id);
+            }
+            if n.errors.iter().any(|e| e.code == "ENOENT") {
+                item.as_object_mut().unwrap().shift_remove("name");
+            }
             item["pkgid"] = if !real.is_empty() && n.name != n.package_name() {
                 json!(format!("{}@npm:{id}", n.name))
             } else {
                 json!(id)
             };
             if !result.missing {
-                item["location"] = json!(real);
-                item["path"] = json!(if real.is_empty() {
+                let logical = if n.is_in_store() {
+                    &node.location
+                } else {
+                    real
+                };
+                item["location"] = json!(logical);
+                item["path"] = json!(if logical.is_empty() {
+                    root.clone()
+                } else {
+                    root.join(logical)
+                });
+                item["realpath"] = json!(if real.is_empty() {
                     root.clone()
                 } else {
                     root.join(real)
                 });
             } else {
                 item["path"] = Value::Null;
+                item["realpath"] = Value::Null;
             }
-            item["realpath"] = item["path"].clone();
             item["resolved"] = n.package["resolved"].clone();
-            item["from"] = json!(n.edges_in.iter().map(|(p, _)| p).collect::<Vec<_>>());
+            let mut incoming = n
+                .edges_in
+                .iter()
+                .map(|(p, _)| p.as_str())
+                .collect::<Vec<_>>();
+            if frozen {
+                incoming.sort_by_key(|p| links.get(p));
+            } else {
+                // loadActual reads children by directory before the workspace
+                // pass, which reloads the root edges ahead of workspace edges.
+                incoming.sort_unstable();
+                incoming.sort_by_key(|p| {
+                    if p.is_empty() {
+                        return if workspace_root {
+                            (2, 0, false)
+                        } else {
+                            (0, 0, false)
+                        };
+                    }
+                    if let Some(name) = p.strip_prefix("node_modules/") {
+                        return (
+                            1,
+                            name.matches("/node_modules/").count(),
+                            name.starts_with('@'),
+                        );
+                    }
+                    (3, 0, false)
+                });
+            }
+            item["from"] = json!(incoming);
+            // npm's loadDeps inserts workspace edges first, then ordinary
+            // peers, optional peers, production, optional and dev edges.
+            let mut outgoing = n.edges_out.values().collect::<Vec<_>>();
+            outgoing.sort_by_key(|edge| match edge.kind {
+                EdgeType::Workspace => 0,
+                EdgeType::Peer => 1,
+                EdgeType::PeerOptional => 2,
+                EdgeType::Prod => 3,
+                EdgeType::Optional => 4,
+                EdgeType::Dev => 5,
+            });
             item["to"] = json!(
-                n.edges_out
-                    .values()
+                outgoing
+                    .into_iter()
                     .filter_map(|edge| edge.to.as_ref())
                     .collect::<Vec<_>>()
             );
@@ -149,18 +288,40 @@ pub fn query(args: &[String], _json: bool) -> Result<(), String> {
             } else {
                 real.clone()
             };
-            // Preserve the first logical position of each physical target.
-            if seen.insert(key) {
+            // Prefer the direct logical location, then a canonical store
+            // node, then an internal consumer link. Preserve traversal order.
+            let rank = if !node.location.contains("node_modules/.store/") {
+                2
+            } else if node.target.is_none() {
+                1
+            } else {
+                0
+            };
+            if let Some((index, best)) = seen.get_mut(&key) {
+                if rank > *best {
+                    values[*index] = item;
+                    *best = rank;
+                }
+            } else {
+                seen.insert(key, (values.len(), rank));
                 values.push(item);
             }
         }
     }
     println!("{}", serde_json::to_string_pretty(&values).unwrap());
-    if expected == Some(values.is_empty()) || count.is_some_and(|n| n != values.len()) {
-        return Err(format!(
-            "EQUERYRESULTS: unexpected result count: {}",
-            values.len()
-        ));
+    let actual = values.len();
+    if let Some(count) = count
+        && expected.is_none()
+        && count != actual
+    {
+        let plural = if count == 1 { "" } else { "s" };
+        eprintln!("mod warn query Expected {count} result{plural}, got {actual}");
+        return Ok(1);
     }
-    Ok(())
+    if expected == Some(values.is_empty()) {
+        let no = if actual == 0 { "" } else { "no " };
+        eprintln!("mod warn query Expected {no}results, got {actual}");
+        return Ok(1);
+    }
+    Ok(0)
 }

@@ -253,11 +253,7 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     } else {
         modpkg_package_json::PackageJson::load(&project)?.content
     };
-    super::run_script::check_dev_engines(
-        &project_manifest,
-        cfg.get("force") == Some("true"),
-        cfg.get("loglevel") == Some("silent"),
-    )?;
+    super::run_script::engines::check(&project_manifest, &cfg, true, false)?;
     let members = if project_manifest.get("workspaces").is_some() {
         modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
             .map_err(|e| e.to_string())?
@@ -283,6 +279,8 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
     };
     if cfg.get("allow-directory") == Some("none") {
         arb = arb.with_locked_directories(lock.as_ref());
+    } else if cfg.get("allow-directory") == Some("root") {
+        arb = arb.with_root_directories(lock.as_ref());
     }
     let mut updates = Vec::new();
     let mut selected = std::collections::HashMap::new();

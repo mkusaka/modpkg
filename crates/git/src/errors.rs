@@ -46,3 +46,35 @@ impl std::fmt::Display for GitError {
     }
 }
 impl std::error::Error for GitError {}
+
+/// A failed invocation. Retain the raw process data for programmatic inspection,
+/// but do not include arguments, URLs or stderr in diagnostic output.
+pub struct GitFailure {
+    pub kind: GitError,
+    pub command: std::ffi::OsString,
+    pub args: Vec<std::ffi::OsString>,
+    pub output: std::process::Output,
+}
+
+impl GitFailure {
+    pub fn new(command: &std::process::Command, output: std::process::Output) -> Self {
+        Self {
+            kind: GitError::classify(&String::from_utf8_lossy(&output.stderr)),
+            command: command.get_program().to_owned(),
+            args: command.get_args().map(ToOwned::to_owned).collect(),
+            output,
+        }
+    }
+}
+
+impl std::fmt::Display for GitFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EGIT: {}", self.kind)
+    }
+}
+impl std::fmt::Debug for GitFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+impl std::error::Error for GitFailure {}

@@ -1,0 +1,197 @@
+//! npm/git v8 test/clone.js and test/spawn.js. All repositories are local.
+//! Commands use argument vectors on every OS, so neither cmd nor sh interprets
+//! spaces. Gitlinks are constructed without executing a submodule checkout.
+use modpkg_git::{checkout, revs, valid_sha};
+use std::{fs, path::Path, process::Command};
+use url::Url;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_CONFIG_GLOBAL", dir.join("no-user-config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("LC_ALL", "C")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .args([
+            "--no-replace-objects",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "core.autocrlf=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?} {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+fn init(dir: &Path) {
+    let line = git(dir, &["init", "--template=", "-b", "main"]);
+    assert!(
+        line.starts_with("Initialized empty Git repository in "),
+        "{line}"
+    );
+    assert!(
+        line.replace('\\', "/").ends_with(&format!(
+            "/{}/.git/",
+            dir.file_name().unwrap().to_string_lossy()
+        )),
+        "{line}"
+    );
+    assert!(dir.join(".git/HEAD").is_file());
+}
+#[test]
+fn setup_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    init(tmp.path());
+}
+
+fn commit(dir: &Path, name: &str, contents: &str) {
+    fs::write(dir.join(name), contents).unwrap();
+    git(dir, &["add", "--", name]);
+    git(dir, &["commit", "-m", name]);
+}
+
+fn history(root: &Path) -> String {
+    commit(root, "foo", "bar");
+    git(root, &["tag", "-a", "asdf", "-m", "asdf"]);
+    commit(root, "bar", "foo");
+    git(root, &["tag", "quux"]);
+    commit(root, "bob", "obo");
+    commit(root, "pull-file", "a humble request that you pull");
+    git(root, &["update-ref", "refs/pull/1/head", "HEAD"]);
+    commit(root, "rando-ref", "some rando ref");
+    git(root, &["update-ref", "refs/rando/file", "HEAD"]);
+    commit(root, "other-file", "file some other bits");
+    git(root, &["tag", "-am", "version 1.2.3", "version-1.2.3"]);
+    git(root, &["tag", "-am", "too big", "699007199254740992.0.0"]);
+    commit(root, "gleep", "glorp");
+    git(root, &["tag", "-am", "head version", "69.42.0"]);
+    let parent = git(root, &["rev-parse", "HEAD^"]);
+    assert!(valid_sha(&parent));
+    let refs = revs(Url::from_directory_path(root).unwrap().as_str(), true).unwrap();
+    assert_eq!(refs.versions["1.2.3"].sha, parent);
+    assert_eq!(refs.versions["69.42.0"].sha, refs.refs["HEAD"].sha);
+    assert_eq!(refs.refs["pull/1"].kind, "pull");
+    assert_eq!(refs.refs["refs/rando/file"].kind, "other");
+    assert_eq!(refs.refs["quux"].kind, "tag");
+    assert_eq!(refs.refs["asdf"].kind, "tag");
+    parent
+}
+#[test]
+fn create_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init(root);
+    let sha = history(root);
+    let stage = tempfile::tempdir().unwrap();
+    let url = Url::from_directory_path(root).unwrap();
+    let dir = checkout(url.as_str(), &sha, stage.path(), true).unwrap();
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), sha);
+    assert!(!dir.path().join("gleep").exists());
+}
+#[test]
+fn submodule_fixture() {
+    let sub = tempfile::tempdir().unwrap();
+    init(sub.path());
+    commit(sub.path(), "file", "data");
+    let sub_sha = git(sub.path(), &["rev-parse", "HEAD"]);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    init(dir);
+    commit(dir, "file", "data");
+    let url = Url::from_directory_path(sub.path()).unwrap();
+    fs::write(
+        dir.join(".gitmodules"),
+        format!("[submodule \"fooblz\"]\n path = fooblz\n url = {url}\n"),
+    )
+    .unwrap();
+    git(dir, &["add", ".gitmodules"]);
+    git(
+        dir,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000",
+            &sub_sha,
+            "fooblz",
+        ],
+    );
+    git(dir, &["commit", "-m", "add submodule"]);
+    let sha = history(dir);
+    let stage = tempfile::tempdir().unwrap();
+    let remote = Url::from_directory_path(dir).unwrap();
+    let err = checkout(remote.as_str(), &sha, stage.path(), true).unwrap_err();
+    assert!(err.to_string().starts_with("ENOTSUP"));
+    assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn spaces_in_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("regular repo");
+    fs::create_dir(&dir).unwrap();
+    init(&dir);
+    commit(&dir, "hello world", "ok");
+    let remote = Url::from_directory_path(dir.join(".git")).unwrap();
+    let refs = revs(remote.as_str(), true).unwrap();
+    let target = tmp.path().join("clone with spaces");
+    fs::create_dir(&target).unwrap();
+    let result = checkout(remote.as_str(), &refs.refs["HEAD"].sha, &target, true).unwrap();
+    let clone = Url::from_directory_path(result.path()).unwrap();
+    let actual = revs(clone.as_str(), true).unwrap();
+    assert!(refs.shas.keys().eq(actual.shas.keys()));
+    assert_eq!(fs::read(result.path().join("hello world")).unwrap(), b"ok");
+}
+
+// The upstream test substitutes a Node helper that writes stderr and exits 1.
+// Construct the same process output directly without running a script.
+#[test]
+fn spawn_errors() {
+    use modpkg_git::{GitError, GitFailure};
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+    for (stderr, kind, message) in [
+        (
+            "error: pathspec 'foo' did not match any file(s) known to git",
+            GitError::Pathspec,
+            "The git reference could not be found",
+        ),
+        (
+            "error: something really bad happened to git",
+            GitError::Unknown,
+            "An unknown git error occurred",
+        ),
+    ] {
+        let mut command = Command::new("git");
+        command.args(["checkout", "foo"]);
+        let output = std::process::Output {
+            #[cfg(unix)]
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            #[cfg(windows)]
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: vec![],
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        let failure = GitFailure::new(&command, output);
+        assert_eq!(failure.kind, kind);
+        assert_eq!(failure.command, "git");
+        assert_eq!(failure.args, ["checkout", "foo"]);
+        assert_eq!(failure.output.status.code(), Some(1));
+        #[cfg(unix)]
+        assert!(failure.output.status.signal().is_none());
+        assert!(failure.output.stdout.is_empty());
+        assert_eq!(failure.output.stderr, stderr.as_bytes());
+        assert_eq!(failure.kind.to_string(), message);
+        assert_eq!(failure.to_string(), format!("EGIT: {message}"));
+        assert_eq!(format!("{failure:?}"), format!("EGIT: {message}"));
+    }
+}

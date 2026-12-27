@@ -1,0 +1,9 @@
+[
+  ["git", "test/clone.js", 31, "create repo", "tests/clone.rs::create_repo"],
+  ["git", "test/clone.js", 103, "create a repo with a submodule", "tests/clone.rs::submodule_fixture"],
+  ["git", "test/clone.js", 254, "cloning to folder with spaces with cmd as the shell on windows", "tests/clone.rs::spaces_in_checkout"],
+  ["git", "test/clone.js", 263, "cloning to folder with spaces with cmd as the shell not on windows", "tests/clone.rs::spaces_in_checkout"],
+  ["git", "test/spawn.js", 16, "setup repo", "tests/clone.rs::setup_repo"],
+  ["git", "test/spawn.js", 102, "missing pathspec", "tests/clone.rs::spawn_errors"],
+  ["git", "test/spawn.js", 126, "unknown git error", "tests/clone.rs::spawn_errors"]
+]

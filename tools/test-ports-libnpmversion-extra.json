@@ -1,0 +1,5 @@
+[
+  ["libnpmversion", "test/index.js", 18, "all the defaults", "src/tests.rs::npm_defaults"],
+  ["libnpmversion", "test/version.js", 333, "same version, is allowed (silent mode)", "src/tests.rs::silent_same_version"],
+  ["libnpmversion", "test/write-json.js", 25, "string tap indent, CRLF line breaks", "src/tests.rs::explicit_newlines"]
+]

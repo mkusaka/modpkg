@@ -245,7 +245,10 @@ impl Arborist {
                     // A hoisted transitive peer cannot nest its provider.
                     continue;
                 }
-                if directory && edge.optional() && self.directory_blocked(&edge) {
+                if directory
+                    && edge.optional()
+                    && self.directory_blocked(&edge, &tree.inventory.nodes[""])
+                {
                     continue;
                 }
                 if edge.kind == crate::EdgeType::Workspace || directory {

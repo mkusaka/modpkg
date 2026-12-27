@@ -7,6 +7,6 @@ mod archive;
 pub use archive::{archive, checkout};
 mod errors;
 mod local;
-pub use errors::GitError;
+pub use errors::{GitError, GitFailure};
 pub use local::{find, is_clean, is_git};
 pub use revs::RevCache;

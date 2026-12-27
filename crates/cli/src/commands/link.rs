@@ -27,7 +27,7 @@ pub(super) fn directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| e.to_string())
 }
 
-fn place(
+pub(super) fn place(
     source: &Path,
     modules: &Path,
     global: bool,

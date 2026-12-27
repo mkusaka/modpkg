@@ -308,3 +308,84 @@ fn npm_config_defaults() {
         assert_eq!(result.content, expected, "{source}");
     }
 }
+
+// Native equivalent of test/fixtures/basic.fixture.js. The input provider
+// receives only explicitly supplied configuration, never a user's npmrc.
+fn basic_input(config: Value, name: &str, answer: &str) -> Option<Value> {
+    let fixture = Fixture::new("test");
+    let mut prompts = vec![];
+    let mut ask = |label: &str, default: &str| -> Result<String, String> {
+        prompts.push((label.to_string(), default.to_string()));
+        Ok(match label {
+            "name" => name,
+            "description" => "description",
+            "Is this OK?" => answer,
+            _ => panic!("unexpected prompt"),
+        }
+        .to_owned())
+    };
+    let pkg=modpkg_init_package_json::prepare_with_input(&fixture.root,|basename,old|{
+        assert_eq!(old,&json!({}));
+        Ok(json!({"name":ask("name",basename)?,"version":"1.2.5","description":ask("description","")?,
+            "author":"npmbot <n@p.m> (http://npm.im)","scripts":{"test":"make test"},"main":"main.js",
+            "config":config,"package":old}))
+    }).unwrap();
+    let mut output = Vec::new();
+    let result = modpkg_init_package_json::finish(pkg, false, false, ask, &mut output).unwrap();
+    assert_eq!(
+        json!(prompts),
+        json!([
+            ["name", "test"],
+            ["description", ""],
+            ["Is this OK?", "yes"]
+        ])
+    );
+    let file = fixture.root.join("package.json");
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.starts_with("About to write to "));
+    if answer == "no" {
+        assert!(output.contains("Aborted."));
+        assert_eq!(
+            fs::metadata(file).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    } else {
+        let expected = json!({"name":name,"version":"1.2.5","description":"description","author":"npmbot <n@p.m> (http://npm.im)","scripts":{"test":"make test"},"main":"main.js","config":config,"package":{}});
+        assert_eq!(result.as_ref(), Some(&expected));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap(),
+            expected
+        );
+    }
+    result
+}
+#[test]
+fn basic_prompts() {
+    assert!(basic_input(json!({"foo":"bar"}), "the-name", "yes").is_some());
+    assert!(basic_input(json!({}), "the-name", "yes").is_some());
+    assert!(basic_input(json!({"foo":"bar"}), "the-name", "no").is_none());
+}
+#[test]
+fn scoped_prompts() {
+    assert!(basic_input(json!({"scope":"@foo"}), "@foo/test", "yes").is_some());
+}
+#[test]
+fn silent_save() {
+    let fixture = Fixture::new("test");
+    let pkg = prepare(&fixture.root, &fixture.config(&[], &[]), false, |_, _| {
+        panic!("unexpected prompt")
+    })
+    .unwrap();
+    let mut output = Vec::new();
+    let data = modpkg_init_package_json::finish(
+        pkg,
+        true,
+        true,
+        |_, _| panic!("unexpected prompt"),
+        &mut output,
+    )
+    .unwrap();
+    assert!(output.is_empty());
+    assert!(data.is_some());
+    assert!(fixture.root.join("package.json").is_file());
+}

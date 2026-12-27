@@ -1,0 +1,21 @@
+[
+  ["cli", "test/lib/commands/query.js", 7, "simple query", "tests/query_upstream.rs::query_7_simple_query"],
+  ["cli", "test/lib/commands/query.js", 36, "recursive tree", "tests/query_upstream.rs::query_36_recursive_tree"],
+  ["cli", "test/lib/commands/query.js", 65, "workspace query", "tests/query_upstream.rs::query_65_workspace_query"],
+  ["cli", "test/lib/commands/query.js", 102, "include-workspace-root", "tests/query_upstream.rs::query_102_include_workspace_root"],
+  ["cli", "test/lib/commands/query.js", 139, "linked node", "tests/query_upstream.rs::query_139_linked_node"],
+  ["cli", "test/lib/commands/query.js", 199, ":root > * reports the logical link location", "tests/query_upstream.rs::query_199_root_reports_the_logical_link_location"],
+  ["cli", "test/lib/commands/query.js", 208, ":root * keeps direct deps logical and transitive deps canonical", "tests/query_upstream.rs::query_208_root_keeps_direct_deps_logical_and_transitive_deps_canonical"],
+  ["cli", "test/lib/commands/query.js", 218, "global", "tests/query_upstream.rs::query_218_global"],
+  ["cli", "test/lib/commands/query.js", 240, "no package lock", "tests/query_upstream.rs::query_240_no_package_lock"],
+  ["cli", "test/lib/commands/query.js", 257, "with package lock", "tests/query_upstream.rs::query_257_with_package_lock"],
+  ["cli", "test/lib/commands/query.js", 339, "no package lock and workspace", "tests/query_upstream.rs::query_339_no_package_lock_and_workspace"],
+  ["cli", "test/lib/commands/query.js", 363, "missing workspace in tree", "tests/query_upstream.rs::query_363_missing_workspace_in_tree"],
+  ["cli", "test/lib/commands/query.js", 401, "false, has entries", "tests/query_upstream.rs::query_401_false_has_entries"],
+  ["cli", "test/lib/commands/query.js", 411, "false, no entries", "tests/query_upstream.rs::query_411_false_no_entries"],
+  ["cli", "test/lib/commands/query.js", 429, "true, no entries", "tests/query_upstream.rs::query_429_true_no_entries"],
+  ["cli", "test/lib/commands/query.js", 439, "count, matches", "tests/query_upstream.rs::query_439_count_matches"],
+  ["cli", "test/lib/commands/query.js", 448, "count 1, does not match", "tests/query_upstream.rs::query_448_count_1_does_not_match"],
+  ["cli", "test/lib/commands/query.js", 458, "count 3, does not match", "tests/query_upstream.rs::query_458_count_3_does_not_match"],
+  ["cli", "test/lib/commands/query.js", 493, "linked strategy surfaces undeclared workspaces", "tests/query_upstream.rs::query_493_linked_strategy_surfaces_undeclared_workspaces"]
+]

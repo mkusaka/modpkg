@@ -45,7 +45,7 @@ fn load_fs_node(location: &str, dir: &Path) -> Result<Node, Error> {
 
 // Shrinkwrap.add in npm/cli decorates an existing filesystem node with
 // matching registry metadata. It never adds missing dependencies from disk.
-fn decorate_actual(root: &Path, tree: &mut Tree) {
+fn decorate_actual(root: &Path, tree: &mut Tree, force_actual: bool) {
     if !root
         .join("package-lock.json")
         .symlink_metadata()
@@ -92,10 +92,13 @@ fn decorate_actual(root: &Path, tree: &mut Tree) {
         if !matches("resolved", resolved.as_deref()) || !matches("integrity", integrity) {
             continue;
         }
-        for (field, value) in [("resolved", resolved.as_deref()), ("integrity", integrity)] {
-            if let Some(value) = value {
-                node.package[field] = value.into();
-            }
+        if let Some(url) = resolved {
+            node.package["resolved"] = url.into();
+        }
+        // Query's forceActual path reports the installed manifest plus a
+        // resolved URL. Lock-only integrity is not an enumerable manifest field.
+        if let Some(value) = integrity.filter(|_| !force_actual) {
+            node.package["integrity"] = value.into();
         }
     }
 }
@@ -258,7 +261,7 @@ impl Arborist {
             }
             tree.original = Some(std::sync::Arc::new(lock));
         } else {
-            decorate_actual(&root, &mut tree);
+            decorate_actual(&root, &mut tree, force_actual);
         }
         Ok(tree)
     }

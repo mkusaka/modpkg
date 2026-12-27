@@ -1,4 +1,4 @@
-//! Port of npm/cli test/lib/commands/{update,uninstall}.js. All fixtures are disposable.
+//! Port of npm/cli test/lib/commands/{install,update,uninstall}.js. All fixtures are disposable.
 use serde_json::json;
 use std::{
     fs,
@@ -202,10 +202,16 @@ fn update_completion_lists_installed_packages() {
 }
 
 fn registry(root: &Path, name: &str) {
+    seed_registry(root, name, None);
+}
+fn seed_registry(root: &Path, name: &str, engine: Option<&str>) {
     let mut packument = json!({"name":name,"dist-tags":{"latest":"1.1.0"},"versions":{}});
     for version in ["1.0.0", "1.1.0"] {
         let src = root.join("src").join(name).join(version);
         let mut pkg = json!({"name":name,"version":version});
+        if let Some(range) = engine {
+            pkg["engines"] = json!({"node":range});
+        }
         if name == "canvas" {
             pkg["scripts"] = json!({"postinstall":"node hook.js"});
         }
@@ -374,4 +380,120 @@ fn global_removal_leaves_an_unrelated_link_and_project_intact() {
     );
     assert!(link.is_symlink());
     assert!(other.join("package.json").is_file());
+}
+
+fn global_modules(prefix: &Path) -> std::path::PathBuf {
+    if cfg!(windows) {
+        prefix.join("node_modules")
+    } else {
+        prefix.join("lib/node_modules")
+    }
+}
+
+#[test]
+fn self_install_and_empty_global() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"project","version":"1.0.0"});
+    manifest(root, pkg.clone());
+    run(root, &["install"], true);
+    assert_eq!(read(root, "package.json"), pkg);
+    assert!(!root.join("node_modules/project").exists());
+    let out = run(
+        root,
+        &[
+            "install",
+            "-g",
+            "--prefix",
+            root.join("global").to_str().unwrap(),
+            "",
+        ],
+        false,
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage:"));
+}
+
+#[test]
+fn local_engine_precedence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut pkg = json!({"name":"alpha","engines":{"node":"0.0.1"}});
+    manifest(root, pkg.clone());
+    let check = |warn: &str, absent: &str| {
+        let out = run(root, &["install"], true);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(warn), "{err}");
+        assert!(!err.contains(absent), "{err}");
+    };
+    check("warn EBADENGINE", "EBADDEVENGINES");
+    let out = run(root, &["install", "--engine-strict"], false);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+    pkg["devEngines"] = json!({"runtime":{"name":"node","version":"0.0.1","onFail":"warn"}});
+    manifest(root, pkg);
+    check("warn EBADDEVENGINES", "EBADENGINE");
+}
+
+#[test]
+fn global_directory_ignores_dev_engines() {
+    for has_engines in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let source = if has_engines {
+            root.join("alpha")
+        } else {
+            root.to_owned()
+        };
+        let mut pkg = json!({"name":"alpha","version":"1.0.0","devEngines":{"runtime":{"name":"node","version":"0.0.1"}}});
+        if has_engines {
+            pkg["engines"] = json!({"node":"1.0.0"});
+            manifest(root, json!({"name":"project"}));
+        }
+        manifest(&source, pkg);
+        let spec = if has_engines { "./alpha" } else { "." };
+        let out = run(
+            root,
+            &["install", "-g", "--prefix", prefix.to_str().unwrap(), spec],
+            true,
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.contains("warn EBADENGINE"), has_engines, "{err}");
+        assert!(!err.contains("EBADDEVENGINES"));
+        assert_eq!(
+            global_modules(&prefix)
+                .join("alpha")
+                .canonicalize()
+                .unwrap(),
+            source.canonicalize().unwrap()
+        );
+    }
+}
+
+#[test]
+fn global_npm_engine_check() {
+    for (range, force, ok) in [
+        (">1", false, true),
+        ("~1", false, false),
+        ("~1", true, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        seed_registry(root, "npm", Some(range));
+        let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap(), "npm"];
+        if force {
+            args.push("--force");
+        }
+        let out = run(root, &args, ok);
+        if !ok {
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"),
+                "{out:?}"
+            );
+        }
+        assert_eq!(
+            global_modules(&prefix).join("npm/package.json").exists(),
+            ok
+        );
+    }
 }
