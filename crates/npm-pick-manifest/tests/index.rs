@@ -459,3 +459,41 @@ for (const [pack, wanted, actual] of JSON.parse(process.argv[2])) {
         assert!(status.success());
     }
 }
+
+// npm-normalize-package-bin v6.0.0 enumerates numeric keys before
+// resolving basename collisions. The cleaned object is enumerated again.
+#[test]
+fn numeric_bin_keys_and_manifest_field_order_survive_selection() {
+    let mut pack = versions(&["1.0.0"]);
+    pack["name"] = json!("example");
+    pack["versions"]["1.0.0"] = json!({
+        "name":"example",
+        "bin":{"z":"z", "nested/2":"alias", "2":"raw", "10":"ten", "01":"leading"},
+        "version":"1.0.0",
+        "description":"after bin"
+    });
+    let picked = pick_manifest(&pack, "*", &Options::default()).unwrap();
+    let expected = json!({
+        "name":"example",
+        "bin":{"2":"alias","10":"ten","z":"z","01":"leading"},
+        "version":"1.0.0",
+        "description":"after bin"
+    });
+    assert_eq!(picked.to_string(), expected.to_string());
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let script = r#"
+const pick = require('node:module').createRequire(process.argv[1])('npm-pick-manifest')
+const assert = require('node:assert/strict')
+const [pack, expected] = JSON.parse(process.argv[2])
+assert.equal(JSON.stringify(pick(pack, '*')), JSON.stringify(expected))
+"#;
+        let status = std::process::Command::new("node")
+            .arg("-e")
+            .arg(script)
+            .arg(oracle)
+            .arg(json!([pack, picked]).to_string())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}

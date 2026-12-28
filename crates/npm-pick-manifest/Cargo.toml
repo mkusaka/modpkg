@@ -6,6 +6,7 @@ license = "ISC"
 publish = false
 
 [dependencies]
+modpkg-npm-normalize-package-bin = { path = "../npm-normalize-package-bin" }
 modpkg-npm-install-checks = { path = "../npm-install-checks" }
 modpkg-node-semver = { path = "../node-semver" }
 modpkg-npm-package-arg = { path = "../npm-package-arg" }

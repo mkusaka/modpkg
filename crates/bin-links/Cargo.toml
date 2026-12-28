@@ -11,6 +11,7 @@ repository = "https://github.com/npm/bin-links"
 revision = "v7.0.1"
 
 [dependencies]
+modpkg-npm-normalize-package-bin = { path = "../npm-normalize-package-bin" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 tempfile = "3"

@@ -1,0 +1,14 @@
+[package]
+name = "modpkg-npm-normalize-package-bin"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+publish = false
+
+[package.metadata.upstream]
+name = "npm-normalize-package-bin"
+repository = "https://github.com/npm/npm-normalize-package-bin"
+revision = "v6.0.0"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

@@ -1265,6 +1265,7 @@ dependencies = [
 name = "modpkg-bin-links"
 version = "0.1.0"
 dependencies = [
+ "modpkg-npm-normalize-package-bin",
  "serde_json",
  "tempfile",
 ]
@@ -1498,6 +1499,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "modpkg-npm-normalize-package-bin"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "modpkg-npm-package-arg"
 version = "0.1.0"
 dependencies = [
@@ -1531,6 +1539,7 @@ dependencies = [
  "chrono",
  "modpkg-node-semver",
  "modpkg-npm-install-checks",
+ "modpkg-npm-normalize-package-bin",
  "modpkg-npm-package-arg",
  "serde_json",
 ]

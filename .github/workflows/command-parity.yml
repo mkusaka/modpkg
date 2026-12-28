@@ -52,6 +52,8 @@ on:
       - 'crates/cli/tests/view.rs'
       - 'crates/cli/tests/cache_file_policy.rs'
       - 'crates/npm-pick-manifest/**'
+      - 'crates/npm-normalize-package-bin/**'
+      - 'crates/bin-links/src/normalize.rs'
       - 'crates/cli/src/commands/pkg.rs'
       - 'crates/cli/src/commands/pkg/**'
       - 'crates/cli/src/commands/prefix.rs'
@@ -140,6 +142,12 @@ jobs:
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli --test cache_file_policy root_permission_still
+      - name: Compare package executable normalization with pinned npm
+        if: ${{ !cancelled() }}
+        run: |
+          MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            cargo test --locked -p modpkg-npm-normalize-package-bin --test upstream
+          cargo test --locked -p modpkg-bin-links --lib normalize::tests
       - name: Compare deprecation markers with the pinned manifest selector
         if: ${{ !cancelled() }}
         run: |

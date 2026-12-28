@@ -103,57 +103,6 @@ fn deprecated(m: &Value) -> bool {
         Value::Null => false,
     }
 }
-fn normalize_bin(m: &mut Value) {
-    let Some(obj) = m.as_object_mut() else { return };
-    let mut clean = Map::new();
-    let mut add = |key: &str, path: &str| {
-        let base = key
-            .trim_end_matches(['/', '\\', ':'])
-            .rsplit(['/', '\\', ':'])
-            .next()
-            .unwrap_or("");
-        if matches!(base, "" | "." | "..") {
-            return;
-        }
-        let mut parts = vec![];
-        for part in path.split(['/', '\\']) {
-            match part {
-                "" | "." => {}
-                ".." => {
-                    parts.pop();
-                }
-                p => parts.push(p),
-            }
-        }
-        if !parts.is_empty() {
-            clean.insert(base.into(), parts.join("/").into());
-        }
-    };
-    match obj.remove("bin") {
-        Some(Value::String(path)) => {
-            if let Some(name) = obj.get("name").and_then(Value::as_str) {
-                add(name, &path)
-            }
-        }
-        Some(Value::Array(paths)) => {
-            for path in paths.iter().filter_map(Value::as_str) {
-                add(path, path)
-            }
-        }
-        Some(Value::Object(bins)) => {
-            for (k, v) in bins {
-                if let Some(path) = v.as_str() {
-                    add(&k, path)
-                }
-            }
-        }
-        _ => {}
-    }
-    if !clean.is_empty() {
-        obj.insert("bin".into(), Value::Object(clean));
-    }
-}
-
 const LOOSE: ParseOptions = ParseOptions {
     loose: true,
     include_prerelease: false,
@@ -358,7 +307,7 @@ pub fn pick_manifest_with_key(
     options: &Options,
 ) -> Result<(String, Value), Error> {
     let (key, mut picked) = pick(packument, wanted, options)?;
-    normalize_bin(&mut picked);
+    modpkg_npm_normalize_package_bin::normalize(&mut picked);
     let policy = &packument["policyRestrictions"];
     if let Some(version) = picked["version"].as_str()
         && !policy["versions"][version].is_null()

@@ -3,30 +3,12 @@ use crate::Platform;
 use serde_json::Value;
 use std::path::PathBuf;
 
-// Object.keys enumerates array indices before other strings. The largest
-// u32 is not an index, so it also serves as the stable non-index sort key.
-fn index(key: &str) -> u32 {
-    if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
-        return u32::MAX;
-    }
-    key.parse().unwrap_or(u32::MAX)
-}
-
 pub fn bins(pkg: &Value) -> Vec<(String, PathBuf)> {
     bins_for(pkg, Platform::native())
 }
 
 pub(crate) fn bins_for(pkg: &Value, platform: Platform) -> Vec<(String, PathBuf)> {
-    let mut bins = Vec::<(String, PathBuf)>::new();
-    let mut insert = |key: &str, value: &str| {
-        let name = key
-            .trim_end_matches(['/', '\\', ':'])
-            .rsplit(['/', '\\', ':'])
-            .next()
-            .unwrap_or_default();
-        if matches!(name, "" | "." | ".." | "__proto__") {
-            return;
-        }
+    modpkg_npm_normalize_package_bin::entries(pkg, platform.is_windows(), |value| {
         let mut path = PathBuf::new();
         for part in value.split(['/', '\\']) {
             match part {
@@ -34,57 +16,12 @@ pub(crate) fn bins_for(pkg: &Value, platform: Platform) -> Vec<(String, PathBuf)
                 ".." => {
                     path.pop();
                 }
-                _ if part.contains(':') && platform.is_windows() => return,
+                _ if part.contains(':') && platform.is_windows() => return None,
                 _ => path.push(part),
             }
         }
-        if path.as_os_str().is_empty() {
-            return;
-        }
-        if let Some((_, target)) = bins.iter_mut().find(|(k, _)| k == name) {
-            *target = path;
-        } else {
-            bins.push((name.to_owned(), path));
-        }
-    };
-    match &pkg["bin"] {
-        Value::String(v) => {
-            if let Some(key) = pkg["name"].as_str() {
-                insert(key, v);
-            }
-        }
-        Value::Object(o) => {
-            // Sort before basename collisions, then enumerate the clean
-            // object again below. A later alias may replace a numeric key.
-            let mut entries: Vec<_> = o.iter().collect();
-            entries.sort_by_key(|(key, _)| index(key));
-            for (key, value) in entries {
-                if let Some(value) = value.as_str() {
-                    insert(key, value);
-                }
-            }
-        }
-        Value::Array(a) => {
-            let mut entries = Vec::<(&str, &str)>::new();
-            for value in a.iter().filter_map(Value::as_str) {
-                let separator = |c| c == '/' || (platform.is_windows() && c == '\\');
-                let basename = value.trim_end_matches(separator);
-                let key = basename.rsplit(separator).next().unwrap_or_default();
-                if let Some((_, target)) = entries.iter_mut().find(|(name, _)| *name == key) {
-                    *target = value;
-                } else {
-                    entries.push((key, value));
-                }
-            }
-            entries.sort_by_key(|(key, _)| index(key));
-            for (key, value) in entries {
-                insert(key, value);
-            }
-        }
-        _ => (),
-    }
-    bins.sort_by_key(|(key, _)| index(key));
-    bins
+        (!path.as_os_str().is_empty()).then_some(path)
+    })
 }
 
 #[cfg(test)]
