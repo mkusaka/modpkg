@@ -20,6 +20,10 @@ jobs:
         with:
           node-version: '24.24.0'
           package-manager-cache: false
+      - name: Test paired replay and independent evaluation inputs
+        run: |
+          python3 tools/test-bench-project.py
+          python3 tools/test-release-optimizations.py
       - name: Install packaged BOLT from the runner's Ubuntu archives
         run: |
           set -euo pipefail
@@ -44,5 +48,7 @@ jobs:
           exit 1
       - name: Prepare the pinned installation reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
-      - name: Verify ELF inputs and compare the rewritten binary
-        run: python3 tools/release-bolt.py "$BOLT_ROOT" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Verify ELF inputs and compare held-out installations
+        run: |
+          python3 tools/release-bolt.py "$BOLT_ROOT" \
+            "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --seed-projects

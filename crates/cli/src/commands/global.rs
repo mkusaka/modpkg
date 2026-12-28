@@ -466,11 +466,13 @@ fn plan_removal(
         return Err("EINVALIDLOCATION: unexpected symlink".into());
     }
     // A no-argument uninstall may unlink this project, never an unrelated target.
-    if path.is_symlink() {
-        let project = local.ok_or("EINVALIDLOCATION: unexpected symlink")?;
-        if fs::canonicalize(&path).map_err(io_error)?
-            != fs::canonicalize(project).map_err(io_error)?
-        {
+    // With an explicit name the link itself is the requested entry.
+    // Keep its lexical path for bin ownership checks and retirement.
+    if let Some(project) = local
+        && path.is_symlink()
+    {
+        let expected = fs::canonicalize(project).map_err(io_error)?;
+        if fs::canonicalize(&path).map_err(io_error)? != expected {
             return Err("EINVALIDLOCATION: unrelated global link".into());
         }
     }
@@ -694,9 +696,7 @@ fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, 
             let node = tree.inventory.get(&top).ok_or("Missing global package")?;
             let mut repairs = std::collections::BTreeSet::new();
             for edge in node.edges_out.values() {
-                if edge.prod()
-                    && matches!(tree.edge_error(edge), Some("MISSING" | "INVALID"))
-                {
+                if edge.prod() && matches!(tree.edge_error(edge), Some("MISSING" | "INVALID")) {
                     repairs.insert(edge.name.clone());
                 }
             }

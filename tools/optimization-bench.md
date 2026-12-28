@@ -171,6 +171,23 @@ npm in its own block. The native builds did not alternate with each
 other on that project. These results justify further trials on other
 projects and architectures before enabling PGO by default.
 
+[Paired Linux evaluation on eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570623/job/161702794542)
+used Rust 1.100.1 and LLVM 23.1.5. Only lowdb and the synthetic unscoped
+fixture trained PGO. The binary shrank from 25,374,992 to 24,425,880 bytes.
+
+| Evaluation workload | Trials | Base ms | PGO ms | Base KiB | PGO KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Scoped fixture, cold | 5 | 37.81 | 35.83 | 17,252 | 12,512 |
+| Scoped fixture, offline | 5 | 23.24 | 21.67 | 14,712 | 12,572 |
+| actions/checkout, offline | 6 | 491.97 | 478.73 | 30,520 | 26,692 |
+
+These columns show separate medians. Every checkout matched all 16,734
+entries of the npm 12.2.3 reference, including the hidden lockfile.
+The paired checkout elapsed differences were −14.04, −15.66, −11.20,
++24.36, −13.58 and −12.55 ms in order. Their median was −13.07 ms.
+Peak RSS was lower on every pair, with a median difference of −3,862 KiB.
+The outlying slower pair and single host limit the conclusion to this run.
+
 ### Earlier development profile
 
 Instrument the CLI crate alone for a quick runtime check. Dependencies
@@ -215,8 +232,14 @@ It fails if the tools, ELF sections, cold or offline profiles, merged
 data or rewritten binary are missing. No executable is published.
 
 ```sh
-python3 tools/release-bolt.py /usr/lib/llvm-20 "$oracle"
+python3 tools/release-bolt.py /usr/lib/llvm-20 "$oracle" --seed-projects
 ```
+
+With `--seed-projects`, the runner seeds the same pinned projects as PGO,
+checks lowdb with the regular binary and then compares both native
+executables against npm on the held-out checkout. Project replay runs
+offline. Only the synthetic training fixture contributes BOLT profiles.
+Omit this flag for a synthetic-only run.
 
 The two release builds share dependencies. Only the second CLI link
 retains relocation records. A five-package comparison checks that input

@@ -60,11 +60,24 @@ passed. [The macOS installation sample](https://github.com/mkusaka/modpkg/action
 matched three projects, nine conditions, 82,572 entries, nine public locks
 and seven present hidden locks. Two pairs omitted the hidden file.
 
-The next command comparison checks complete named help and usage output,
-including aliases and nested actions. The earlier test compared only
-the text before the native guidance section. The npm oracle is also
-enabled for workspace inspection and outdated checks on Windows and
-macOS and for ESM declaration inference on Linux.
+[Command parity at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570628/job/161702796369)
+checked complete usage and help for 68 commands, 56 aliases and 11
+subcommands, including exit codes, stderr and final newlines after
+substituting the CLI name. The seven workspace boolean cases matched
+npm. Six install and six update profiles matched manifests and both
+lockfiles. [All three project jobs](https://github.com/mkusaka/modpkg/actions/runs/52287570600)
+passed on that revision.
+
+[Linux release comparison at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570623/job/161702794542)
+measured six paired offline installs of actions/checkout with scripts
+disabled. Baseline and PGO medians were 491.97 and 478.73 ms. The
+median paired change was -13.07 ms and -3,862 KiB of peak RSS. This
+host lacked BOLT, so this result applies only to PGO.
+
+The inventory now reconstructs the three Windows shim skip branches
+from the pinned shell list, arguments and full-path exceptions. The
+seven unavailable-shell labels, four Cygwin exclusions and eight
+name-only exclusions are conditional. They do not count as test passes.
 
 [macOS at 44833f9a](https://github.com/mkusaka/modpkg/actions/runs/52276357722/job/161665491016)
 passed 4,581 Nextest cases and both mapped compile-fail examples. This

@@ -133,7 +133,10 @@ fn upstream_markdown_search() {
     assert!(!long.contains("that does have exec as well"));
     let color = run(&["--long", "--color=always", "help-search"]);
     assert!(color.contains("\x1b[34mhelp-search\x1b[39m"));
-    assert_eq!(run(&["metadata"]).trim(), "No matches in help for: metadata");
+    assert_eq!(
+        run(&["metadata"]).trim(),
+        "No matches in help for: metadata"
+    );
 
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let script = r#"

@@ -628,3 +628,45 @@ fn current_global_parent_refreshes_only_unsatisfied_direct_edges_by_name() {
         check(Some(Path::new(&oracle)));
     }
 }
+
+#[test]
+fn global_uninstall_reports_only_the_link_and_preserves_its_target() {
+    let check = |oracle: Option<&Path>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let target = root.join("project");
+        let child = target.join("node_modules/wrappy");
+        let link = modules(root).join("once");
+        write_package(
+            &target,
+            &json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}}),
+        );
+        write_package(&child, &json!({"name":"wrappy","version":"1.0.2"}));
+        fs::write(target.join("local"), "keep").unwrap();
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&target, &link).unwrap();
+
+        for preview in [true, false] {
+            let mut args = vec!["uninstall", "once", "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &json!([]), &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["removed"], 1, "{report}");
+            assert_eq!(report["remove"][0]["name"], "once");
+            assert_eq!(link.is_symlink(), preview);
+            assert_eq!(fs::read_to_string(target.join("local")).unwrap(), "keep");
+            assert_eq!(version(&target), "1.4.0");
+            assert_eq!(version(&child), "1.0.2");
+        }
+    };
+    check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        check(Some(Path::new(&oracle)));
+    }
+}

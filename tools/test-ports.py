@@ -322,6 +322,41 @@ def check_lock_inputs(file, cases, pending):
         raise ValueError("Lock inventory differs from pinned TAP snapshots")
 
 
+def check_shim_skips(row):
+    # Reconstruct TAP registrations without executing upstream shell probes.
+    # A missing shell skips its entire plan. The other two branches describe
+    # independent cases for shells that are available.
+    source = next(sources({**row, "upstream_tests": [row["file"]]}))["source"]
+    programs = source.split("const shells = Object.entries({", 1)[1].split("}).map", 1)[0]
+    shells = []
+    for line in programs.strip().splitlines():
+        key, value = line.split(":", 1)
+        name = key.strip().strip("'")
+        shells.append(name + " bash" if "bash.exe" in value else name)
+    plan = source.split("const tests = [", 1)[1].split("\n  ]", 1)[0]
+    commands = [line for line in plan.splitlines() if "{ bin:" in line]
+    if not commands or len(commands) != len(plan.strip().splitlines()):
+        raise ValueError("Review Windows shim argument matrix")
+    if row["line"] == 321:
+        if "`${testName} - ${skip.reason}`" not in source:
+            raise ValueError("Review Windows shim availability reasons")
+        expected = [f"{name} - {{reason}}" for name in shells]
+    elif row["line"] == 331:
+        cwd = [line for line in commands if re.search(
+            r"bin: 'npm', params: \[['`]test|bin: 'npx', params: \[['`]\.", line)]
+        expected = [row["name"]] * len(cwd)
+    elif row["line"] == 333:
+        allowed = source.split("fullPath && ![", 1)[1].split("].includes(name)", 1)[0]
+        full_path = re.findall(r"'([^']+)'", allowed)
+        expected = [f"{name} runs the shim by name only"
+                    for name in shells if name not in full_path
+                    for line in commands if "fullPath: true" in line]
+    else:
+        raise ValueError("Review new Windows shim skip site")
+    if expected != row["titles"]:
+        raise ValueError(f"Windows shim skip matrix differs at {row['line']}: {expected}")
+
+
 def pending_dynamic():
     # Preserve repeated TAP skip labels in source order. A shell availability
     # check and its inner skip branches cannot all execute on the same run.
@@ -332,6 +367,8 @@ def pending_dynamic():
         if (key in result or not isinstance(titles, list) or not titles
                 or not all(isinstance(title, str) and title.strip() for title in titles)):
             raise ValueError(f"Invalid pending dynamic record: {key}")
+        if row["file"] == "test/bin/windows-shims.js" and row["kind"] == "skip":
+            check_shim_skips(row)
         condition = row.get("condition")
         anchors = row.get("sources")
         if anchors is not None:

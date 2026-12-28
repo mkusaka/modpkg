@@ -40,6 +40,11 @@ def compare(work, args):
 
     report(rustc=capture("rustc", "-vV"))
     base = build("base")
+    if args.seed_projects:
+        args.projects = driver["seed_projects"](work, args.oracle)
+        # Check the seed independently with the stock binary. Keep this
+        # project and the checkout oracle out of the instrumentation run.
+        driver["project"](base, args, "typicode/lowdb", 1)
     driver["bolt"](work, base, build, args)
     profiles = sorted(work.glob("cli.fdata*"))
     merged = (work / "merged.fdata").stat().st_size
@@ -54,7 +59,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="Packaged /usr/lib/llvm-N directory")
     parser.add_argument("oracle", type=Path)
-    parser.add_argument("--projects", type=Path, help="Optional pre-seeded offline projects")
+    projects = parser.add_mutually_exclusive_group()
+    projects.add_argument("--projects", type=Path, help="Optional pre-seeded offline projects")
+    projects.add_argument("--seed-projects", action="store_true",
+                          help="Seed pinned project caches before offline evaluation")
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=5)
     args = parser.parse_args()
     if sys.platform != "linux" or platform.machine() != "x86_64":

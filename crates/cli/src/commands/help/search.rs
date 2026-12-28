@@ -132,7 +132,10 @@ pub(super) fn documents() -> io::Result<Vec<(String, String)>> {
     Ok(super::COMMANDS
         .iter()
         .map(|(name, usage, description)| {
-            (name.to_string(), format!("mod {name} {usage}\n{description}"))
+            (
+                name.to_string(),
+                format!("mod {name} {usage}\n{description}"),
+            )
         })
         .collect())
 }

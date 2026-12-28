@@ -61,7 +61,10 @@ cargo test --workspace --locked --doc
   absolute `--prefix`. Existing packages and bin collisions are rejected.
   Use `mod update -g <name>` for a single registry package or `mod update -g`
   to scan the prefix for installed packages, skipping links and aliases. Each replacement
-  is staged before the previous installation is retired. Aliases during removal and linked package removal are unsupported.
+  is staged before the previous installation is retired.
+  Named global removals retire a matching package link without walking its
+  target. Inferred removal requires the link to point to the current project.
+  Removal of aliases is unsupported.
 - Inspect advisories with `mod audit`. Preview repairs with `mod audit fix --dry-run`.
   Repairs require an in-range version, unchanged outgoing dependency requirements
   and a second advisory check. Use `--package-lock-only` to skip reinstallation.
