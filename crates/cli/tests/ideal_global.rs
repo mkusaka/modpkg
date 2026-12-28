@@ -670,3 +670,53 @@ fn global_uninstall_reports_only_the_link_and_preserves_its_target() {
         check(Some(Path::new(&oracle)));
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_install_and_update_reports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = modules(root).join("abbrev");
+    // The registry fixture uses the first version as the latest tag.
+    let registry = json!([
+        {"name":"abbrev","version":"1.1.1"},
+        {"name":"abbrev","version":"1.0.0"}
+    ]);
+    let sequence = |oracle: Option<&Path>| {
+        let mut reports = Vec::new();
+        for (action, spec, preview, expected) in [
+            ("install", "abbrev@1.0.0", true, None),
+            ("install", "abbrev@1.0.0", false, Some("1.0.0")),
+            ("update", "abbrev", true, Some("1.0.0")),
+            ("update", "abbrev", false, Some("1.1.1")),
+        ] {
+            let mut args = vec![action, spec, "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            if action == "install" {
+                assert_eq!(report["added"], 1, "{report}");
+                assert_eq!(report["add"][0]["name"], "abbrev");
+                assert_eq!(report["add"][0]["version"], "1.0.0");
+            } else {
+                assert_eq!(report["changed"], 1, "{report}");
+                assert_eq!(report["change"][0]["from"]["version"], "1.0.0");
+                assert_eq!(report["change"][0]["to"]["version"], "1.1.1");
+            }
+            if let Some(expected) = expected {
+                assert_eq!(version(&path), expected);
+            } else {
+                assert!(!path.exists());
+            }
+            reports.push(report);
+        }
+        reports
+    };
+    let actual = sequence(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        fs::remove_dir_all(root.join("prefix")).unwrap();
+        assert_eq!(actual, sequence(Some(Path::new(&oracle))));
+    }
+}

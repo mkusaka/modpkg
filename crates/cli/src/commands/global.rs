@@ -1,6 +1,8 @@
 //! The global strategy keeps dependencies inside each installed package.
 //! Stage a complete isolated project before moving a package into the prefix.
 mod builtin;
+mod report;
+use report::Report;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_bin_links::{BinLinks, bin_target, get_paths};
 use modpkg_config::{Config, Source};
@@ -86,7 +88,7 @@ pub(super) fn install_for(
     dry: bool,
     link_project: Option<&Path>,
 ) -> Result<(String, bool), String> {
-    install_tree(cfg, base, spec, dry, link_project, Refresh::None)
+    install_tree(cfg, base, spec, dry, link_project, Refresh::None, None)
 }
 
 enum Refresh {
@@ -102,6 +104,7 @@ fn install_tree(
     dry: bool,
     link_project: Option<&Path>,
     refresh: Refresh,
+    report: Option<&mut Report>,
 ) -> Result<(String, bool), String> {
     if spec.is_empty() {
         return Err("EUSAGE: Usage: mod install -g <package>".into());
@@ -126,7 +129,13 @@ fn install_tree(
                 cfg.get("bin-links") != Some("false"),
                 dry,
             )
-            .map(|name| (name, false));
+            .map(|name| {
+                if let Some(report) = report {
+                    let path = base.join("node_modules").join(&name);
+                    report.record(&path, &name, None, package.content["version"].as_str());
+                }
+                (name, false)
+            });
         }
         Kind::File => {
             if cfg.get("allow-file") == Some("none") {
@@ -339,6 +348,38 @@ fn install_tree(
         }
         if replacements.is_empty() {
             return Ok((name, false));
+        }
+    }
+    if let Some(report) = report {
+        // Events are displayed in reverse order by reify-output.
+        let top = format!("node_modules/{name}");
+        if refresh_nested {
+            for child in replacements.iter().rev() {
+                let path = target.join("node_modules").join(&child.path);
+                report.record(
+                    &path,
+                    &child.name,
+                    child.previous.as_deref(),
+                    Some(&child.wanted),
+                );
+            }
+        } else if previous.is_none() {
+            let prefix = format!("{top}/node_modules/");
+            let mut nested: Vec<_> = ideal
+                .inventory
+                .iter()
+                .filter(|(path, _)| path.starts_with(&prefix))
+                .collect();
+            nested.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
+            for (path, node) in nested {
+                report.record(&base.join(path), &node.name, None, node.version.as_deref());
+            }
+        }
+        if (!refresh_nested || refresh_parent)
+            && let Some(node) = ideal.inventory.get(&top)
+        {
+            let old = previous.as_ref().and_then(|pkg| pkg["version"].as_str());
+            report.record(&target, &name, old, node.version.as_deref());
         }
     }
     if dry {
@@ -657,7 +698,13 @@ fn refresh_children(
     result.map(|()| true)
 }
 
-fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, String> {
+fn update_one(
+    cfg: &Config,
+    base: &Path,
+    name: &str,
+    all: bool,
+    report: &mut Report,
+) -> Result<bool, String> {
     super::link::check(name)?;
     let modules = base.join("node_modules");
     let target = modules.join(name);
@@ -712,12 +759,19 @@ fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, 
             cfg.get("dry-run") == Some("true"),
             None,
             refresh,
+            Some(report),
         )
         .map(|(_, changed)| changed);
     }
     if wanted <= installed {
         return Ok(false);
     }
+    report.record(
+        &target,
+        name,
+        old["version"].as_str(),
+        next["version"].as_str(),
+    );
     if cfg.get("dry-run") == Some("true") {
         return Ok(true);
     }
@@ -916,8 +970,8 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if !prefix.is_absolute() || prefix.is_symlink() || base.is_symlink() {
         return Err("Expected an absolute global prefix without symlinks".into());
     }
+    let mut report = Report::new(&cfg);
     if cmd == "update" {
-        let mut changed = 0;
         let all = specs.is_empty();
         let names = if all {
             let _preparing = modpkg_arborist::timing::start_user_requests();
@@ -926,79 +980,43 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             specs.into_iter().cloned().collect()
         };
         for name in names {
-            if update_one(&cfg, &base, &name, all)? {
-                changed += 1;
-            }
+            update_one(&cfg, &base, &name, all, &mut report)?;
         }
-        if cfg.get("json") == Some("true") {
-            println!("{}", json!({"changed":changed}));
-        } else {
-            println!("changed {changed} packages");
-        }
-        return Ok(());
-    }
-    if cmd == "uninstall" {
-        use crate::utils::reify_output;
-        let start = std::time::Instant::now();
+    } else if cmd == "uninstall" {
         let dry = cfg.get("dry-run") == Some("true");
-        let json = cfg.get("json") == Some("true");
-        let long = cfg.get("long") == Some("true");
-        let mut details = reify_output::diff::Details::new(dry, long, json);
-        let mut removed = 0;
         let mut paths = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for name in specs {
             if seen.insert(name) {
-                removed += plan_removal(&base, name, local.as_deref(), &mut paths, &mut details)?;
+                let count = plan_removal(
+                    &base,
+                    name,
+                    local.as_deref(),
+                    &mut paths,
+                    &mut report.details,
+                )?;
+                report.removal(count);
             }
         }
         // Validate all selected packages before retiring any package or bin.
         if !dry && !paths.is_empty() {
             replace(&base, &paths, || Ok(()))?;
         }
-        if cfg.get("loglevel") == Some("silent") {
-            return Ok(());
-        }
-        if json {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&details.report(0)).unwrap()
-            );
-        } else {
-            for line in details.lines() {
-                println!("{line}");
-            }
-            let elapsed = start.elapsed().as_millis();
-            println!("{}", reify_output::summary(0, removed, 0, 0, elapsed));
-        }
-        return Ok(());
-    }
-    let mut installed = vec![];
-    let mut changed = 0;
-    for spec in specs {
-        let (name, replaced) = install_one(&cfg, &base, spec, cfg.get("dry-run") == Some("true"))?;
-        installed.push(name);
-        changed += usize::from(replaced);
-    }
-    let added = installed.len() - changed;
-    if cfg.get("json") == Some("true") {
-        println!(
-            "{}",
-            json!({"added":added,"changed":changed,"packages":installed})
-        );
     } else {
-        let counts = [("added", added), ("changed", changed)]
-            .into_iter()
-            .filter(|(_, count)| *count > 0)
-            .map(|(action, count)| {
-                format!(
-                    "{action} {count} package{}",
-                    if count == 1 { "" } else { "s" }
-                )
-            })
-            .collect::<Vec<_>>();
-        println!("{}", counts.join(", and "));
+        let dry = cfg.get("dry-run") == Some("true");
+        for spec in specs {
+            install_tree(
+                &cfg,
+                &base,
+                spec,
+                dry,
+                None,
+                Refresh::None,
+                Some(&mut report),
+            )?;
+        }
     }
+    report.print(&cfg);
     Ok(())
 }
 

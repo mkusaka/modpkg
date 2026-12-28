@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The Linux corpus at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570587)
+matched all 87 projects and 261 conditions. All 2,880,906 entries, 261
+public locks and 256 present hidden locks yielded the same summaries as
+1f452fbb. Both tools omitted the hidden lock in the other five cases.
+[macOS](https://github.com/mkusaka/modpkg/actions/runs/52287570555/job/161702795977)
+passed all 4,611 Nextest cases, two mapped compile-fail examples and 15
+additional pinned comparisons.
+
 [Workspace checks at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570599/job/161702795605)
 passed 166 checks and matched 68 offline trees. The new help-search
 fixture uses the nine upstream Markdown pages, checking ranking, front

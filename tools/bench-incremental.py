@@ -114,12 +114,32 @@ def run(args, *, nested=False, scoped=False):
                    npm_config_registry=url, npm_config_update_notifier="false",
                    npm_config_audit="false", npm_config_fund="false", npm_config_fetch_retries="0")
 
-        def invoke(label, command, *options):
+        def invoke(label, command, *options, trace=False):
             root = work / label
             cli = [*tools[label], command, "--cache", str(work / (label + "-cache")),
                    "--ignore-scripts", *options]
             if label == "mod-serial":
                 cli.append("--maxsockets=1")
+            if trace:
+                # Trace only the final untimed scoped edit. Include descriptor
+                # metadata and closing calls omitted from the pathname probe.
+                tracer = shutil.which("strace") if sys.platform == "linux" else None
+                summary = work / f"{label}.trace"
+                trace_env = dict(env, LC_ALL="C")
+                if tracer:
+                    prefix = [tracer, "-qq", "-f", "-c", "-e", "trace=%%stat,openat,close,renameat2",
+                              "-o", str(summary), "--"]
+                    if subprocess.run([*prefix, "true"], cwd=root, env=trace_env,
+                                      timeout=10, capture_output=True).returncode == 0:
+                        subprocess.check_output([*prefix, *cli], env=trace_env, cwd=root, timeout=190)
+                        parse = runpy.run_path(str(TOOLS / "bench-syscalls.py"))["parse_summary"]
+                        report = parse(summary.read_text())
+                        moves = report["syscalls"].get("renameat2", {})
+                        if moves.get("calls", 0) < 4 or moves.get("errors"):
+                            raise RuntimeError(f"{label}: expected both edits and the lock exchange")
+                        print("Scoped publication calls", label, json.dumps(report), file=sys.stderr)
+                        return None
+                print(f"{label}: scoped publication trace unavailable", file=sys.stderr)
             output = subprocess.check_output([sys.executable, TOOLS / "measure-command.py", *cli],
                                              env=env, cwd=root, timeout=190)
             return json.loads(output)
@@ -322,7 +342,7 @@ def run(args, *, nested=False, scoped=False):
                 reject_corrupt_edit(label, promoted)
                 scope = root / "node_modules" / "@fixture"
                 identity = fingerprint(scope)[:2]
-                invoke(label, "install", "--offline", "--omit=dev")
+                invoke(label, "install", "--offline", "--omit=dev", trace=scoped)
                 if fingerprint(scope)[:2] != identity:
                     raise RuntimeError(f"{label}: mixed edit replaced the retained scope")
                 after = observed(root, names, asset)
