@@ -102,8 +102,13 @@ def extract_project(repo, revision, archive, destination):
     # partial bytes, and a successful HTTP response must still match the pin.
     with tempfile.TemporaryDirectory(dir=archive.parent) as staging:
         download = Path(staging) / "download.tgz"
+        # The pinned npm archive is nearly 94 MB. Allow a slow, progressing
+        # transfer to finish, but bound stalled and repeated requests.
+        large = repo == "npm/cli"
         subprocess.run(["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20",
-                        "--max-time", "300" if repo == "npm/cli" else "120",
+                        "--speed-limit", "1024", "--speed-time", "60",
+                        "--retry-max-time", "660" if large else "300",
+                        "--max-time", "600" if large else "120",
                         f"https://codeload.github.com/{repo}/tar.gz/{revision}",
                         "-o", download], check=True)
         unpack(download)

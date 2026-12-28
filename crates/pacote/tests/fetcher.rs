@@ -307,7 +307,9 @@ fn checksum_failure_details() {
     assert_eq!(detail.size, 2301);
     assert_eq!(
         detail.message,
-        format!("sha512-0 integrity checksum failed when using sha512: wanted sha512-0 but got {found}. (2301 bytes)")
+        format!(
+            "sha512-0 integrity checksum failed when using sha512: wanted sha512-0 but got {found}. (2301 bytes)"
+        )
     );
     let expected = json!({
         "source":"sha512-0", "algorithm":"sha512", "digest":"0", "options":[]

@@ -25,6 +25,22 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Verification after the workspace and placement changes
+
+[Windows at 58fd5fe](https://github.com/mkusaka/modpkg/actions/runs/52193371280/job/161398089630)
+passed all 3,824 Nextest cases with zero skips, Clippy, doctests and the
+packaged launcher checks. The separate format job reported two files.
+[Inventory at 58fd5fe](https://github.com/mkusaka/modpkg/actions/runs/52193371367)
+validated 185 parent calls and 3,107 dynamic cases. These are mappings,
+not additional Nextest counts.
+
+[Linux at edbf808](https://github.com/mkusaka/modpkg/actions/runs/52190870444/job/161390038901)
+passed 3,920 tests. A second download of the npm CLI archive timed out
+during the production comparison, so that job failed. The separate
+[full Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52190870362)
+matched all 261 runs. The Rust workflow now uses one revision-checked
+archive per repository across its three modes with fresh extractions.
+
 ### Same-revision verification at f2011e4
 
 All five workflows completed successfully at [f2011e4](https://github.com/mkusaka/modpkg/commit/f2011e44a295d0720d0d93db79ac69f53a8bd1c402337da6631f979c26a1fe76).

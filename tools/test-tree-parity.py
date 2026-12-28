@@ -58,6 +58,9 @@ class TreeComparison(unittest.TestCase):
 
         def fetch(args, check):
             self.assertTrue(check)
+            self.assertEqual(args[args.index("--max-time") + 1], "600")
+            self.assertEqual(args[args.index("--retry-max-time") + 1], "660")
+            self.assertEqual(args[args.index("--speed-time") + 1], "60")
             path = args[-1]
             if mode == "timeout":
                 path.write_bytes(b"partial")

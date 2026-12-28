@@ -40,6 +40,39 @@ fn ordinary(node: &Node) -> bool {
 }
 
 impl Tree {
+    // A registry spec alone does not prove ownership. Follow the single
+    // production entry of each member back to the project. A cycle or alias
+    // needs a different placement decision, even if the versions match.
+    fn has_plain_entry<'a>(&'a self, mut node: &'a Node) -> bool {
+        use modpkg_npm_package_arg::{resolve, Kind};
+        let mut seen = std::collections::HashSet::new();
+        while !node.location.is_empty() {
+            let [(from, name)] = node.edges_in.as_slice() else {
+                return false;
+            };
+            let Some(parent) = self.inventory.get(from) else {
+                return false;
+            };
+            let Some(entry) = parent.edges_out.get(name) else {
+                return false;
+            };
+            if !seen.insert(node.location.as_str())
+                || !ordinary(node)
+                || node.in_node_modules() != Some("")
+                || entry.kind != Prod
+                || entry.override_key.is_some()
+                || entry.spec != entry.raw_spec
+                || !resolve(Some(name), &entry.spec, std::path::Path::new("."))
+                    .is_ok_and(|spec| spec.registry == Some(true) && spec.kind != Kind::Alias)
+                || !self.edge_valid(entry)
+            {
+                return false;
+            }
+            node = parent;
+        }
+        true
+    }
+
     // A mandatory peer cannot nest its provider. If all the incompatible
     // requests form one independently nestable set, retire that set and
     // schedule its entry for re-evaluation. Never move root declarations.
@@ -56,7 +89,6 @@ impl Tree {
             || !root.package["workspaces"].is_null()
             || root.edges_out.contains_key(&old.name)
             || old.in_node_modules() != Some("")
-            || incoming.in_node_modules() != Some("")
             || incoming.edges_out.get(&edge.name)? != edge
             || old.name != dep.name
             || edge.override_key.is_some()
@@ -65,7 +97,9 @@ impl Tree {
             || !self.satisfied_by(edge, dep)
             || !old.edges_out.is_empty()
             || !dep.edges_out.is_empty()
-            || ![old, incoming, dep].into_iter().all(ordinary)
+            || !ordinary(old)
+            || !ordinary(dep)
+            || !self.has_plain_entry(incoming)
         {
             return None;
         }
@@ -93,28 +127,19 @@ impl Tree {
             }
         }
         let consumer = losing?;
-        let [(from, name)] = consumer.edges_in.as_slice() else {
+        let [(from, _)] = consumer.edges_in.as_slice() else {
             return None;
         };
         let owner = self.inventory.get(from)?;
-        let entry = owner.edges_out.get(name)?;
         let provider = owner.edges_out.get(&old.name)?;
-        if owner.in_node_modules() != Some("")
-            || consumer.in_node_modules() != Some("")
+        if owner.location.is_empty()
             || owner.location == incoming.location
-            || !ordinary(owner)
-            || !ordinary(consumer)
+            || !self.has_plain_entry(consumer)
             || consumer.edges_out.len() != 1
-            || entry.kind != Prod
             || provider.kind != Prod
             || provider.to.as_deref() != Some(&old.location)
-            || !self.edge_valid(entry)
             || !self.edge_valid(provider)
             || self.satisfied_by(provider, dep)
-            || entry.spec.starts_with("npm:")
-            || !self.is_registry_dependency(consumer)
-            || !self.is_registry_dependency(owner)
-            || !self.is_registry_dependency(incoming)
             || old.edges_in.iter().any(|(source, key)| {
                 source != from
                     && source != &consumer.location
@@ -208,10 +233,10 @@ mod tests {
             requests.restore_peers(&mut tree).as_deref(),
             Some("node_modules/a")
         );
-        assert!(tree.inventory.iter().all(|(_, n)| n
-            .edges_out
-            .values()
-            .all(|edge| tree.edge_valid(edge))));
+        assert!(tree
+            .inventory
+            .iter()
+            .all(|(_, n)| n.edges_out.values().all(|edge| tree.edge_valid(edge))));
     }
 
     fn competing() -> Value {
@@ -260,13 +285,38 @@ mod tests {
             "https://example.org/j-1.tgz"
         );
         assert_eq!(
-            tree.resolve("node_modules/a/node_modules/x", "j").as_deref(),
+            tree.resolve("node_modules/a/node_modules/x", "j")
+                .as_deref(),
             Some("node_modules/a/node_modules/j")
         );
         assert_eq!(
             tree.resolve("node_modules/y", "j").as_deref(),
             Some("node_modules/j")
         );
+    }
+
+    #[test]
+    fn ambiguous_or_unrooted_branches_do_not_change_the_tree() {
+        let mut alias = competing();
+        alias[""]["dependencies"]["a"] = json!("npm:a@1");
+        let mut peer_alias = competing();
+        peer_alias["node_modules/a"]["dependencies"]["y"] = json!("npm:y@1");
+        let mut stale = competing();
+        stale["node_modules/a"]["dependencies"]["y"] = json!("2");
+        let mut cycle = competing();
+        cycle[""] = json!({});
+        cycle["node_modules/y"]["dependencies"] = json!({"a":"1"});
+        let mut occupied = competing();
+        occupied["node_modules/a/node_modules/z"] = json!({"version":"1.0.0"});
+
+        for packages in [alias, peer_alias, stale, cycle, occupied] {
+            let mut tree = graph(packages);
+            let before = tree.inventory.nodes.clone();
+            let edge = tree.inventory.nodes["node_modules/y"].edges_out["j"].clone();
+            let dep = Node::new("node_modules/j", json!({"version":"2.0.0"})).unwrap();
+            assert_eq!(tree.place_dep(&edge, &dep).unwrap_err().code, "ERESOLVE");
+            assert_eq!(tree.inventory.nodes, before);
+        }
     }
 
     #[test]

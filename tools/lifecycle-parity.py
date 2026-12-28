@@ -197,6 +197,65 @@ def check_member(base, npm, mod):
         print(f"Workspace step {step} {action}: {len(left)} matching installation entries")
 
 
+def check_workspace_run(base, npm, mod):
+    """Only the selected member runs, even when a child argument names its sibling."""
+    oracle, native = base / "npm", base / "mod"
+    probe = r"""
+const path = require('node:path')
+const e = process.env
+console.log(JSON.stringify([
+  e.npm_package_name, e.npm_lifecycle_event, e.npm_command,
+  path.relative(e.INIT_CWD, process.cwd()).split(path.sep).join('/'),
+  process.argv.slice(2)
+]))
+"""
+    for name, folder in [("root", "."), ("client", "packages/client"), ("server", "packages/server")]:
+        target = oracle / folder
+        target.mkdir(parents=True)
+        manifest = {"name": name, "version": "1.0.0",
+                    "scripts": {event: "node record.cjs" for event in VERIFY}}
+        if name == "root":
+            manifest["workspaces"] = ["packages/*"]
+        (target / "package.json").write_text(json.dumps(manifest))
+        (target / "record.cjs").write_text(probe)
+
+    def invoke(cwd, command, *args):
+        env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "ComSpec", "PATHEXT") if k in os.environ}
+        env.update(HOME=str(base), USERPROFILE=str(base), npm_config_offline="true",
+                   npm_config_cache=str(base / (cwd.name + "-cache")), npm_config_audit="false",
+                   npm_config_update_notifier="false", npm_config_fund="false")
+        return subprocess.run([*command, *args], cwd=cwd, env=env, timeout=60,
+                              capture_output=True, check=True)
+
+    invoke(oracle, npm, "install", "--package-lock-only", "--ignore-scripts")
+    shutil.copytree(oracle, native)
+    manifests = {path.relative_to(oracle): path.read_bytes() for path in oracle.glob("packages/*/package.json")}
+    lock = (oracle / "package-lock.json").read_bytes()
+    child = ["--workspace=server", "two words", "--ignore-scripts"]
+    traces = []
+    for cwd, command in [(oracle, npm), (native, [mod])]:
+        invoke(cwd, command, "ci", "--strict-allow-scripts")
+        before = snapshot(cwd)
+        if (cwd / "package-lock.json").read_bytes() != lock:
+            raise ValueError(f"{cwd.name} changed workspace lock during ci")
+        if not all((cwd / "node_modules" / name).is_symlink() for name in ("client", "server")):
+            raise ValueError(f"{cwd.name} missing workspace links")
+        outputs = []
+        for flags, events in [([], VERIFY), (["--ignore-scripts"], ["verify"])]:
+            out = invoke(cwd, command, "run", "verify", "--silent", "-w", "client", *flags, "--", *child)
+            expected = [["client", event, "run", "packages/client", child if event == "verify" else []]
+                        for event in events]
+            if [json.loads(line) for line in out.stdout.splitlines()] != expected or out.stderr:
+                raise ValueError(f"{cwd.name} workspace run {flags}: {out.stdout!r} {out.stderr!r}")
+            outputs.append(out.stdout)
+        if before != snapshot(cwd) or any((cwd / path).read_bytes() != data for path, data in manifests.items()):
+            raise ValueError(f"{cwd.name} workspace run mutated the installation")
+        traces.append((before, outputs))
+    if traces[0] != traces[1]:
+        raise ValueError("Workspace run output or installation differs from npm")
+    print(f"Selected workspace run: 4 matching hook outputs, {len(traces[0][0])} matching entries")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path)
@@ -206,6 +265,8 @@ def main():
         check_local_archives(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
     with tempfile.TemporaryDirectory() as temp:
         check_member(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        check_workspace_run(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
     for allow in [True, False]:
         for action in ["ci", "install"]:
             with tempfile.TemporaryDirectory() as temp:

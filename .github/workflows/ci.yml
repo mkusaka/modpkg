@@ -86,16 +86,40 @@ jobs:
         run: |
           python3 tools/bench.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             --count 16 --unique 2 --runs 1 --delay-ms 25 --compare-serial --resources --keep-alive
-      - name: Compare complete npm and mod installations including hidden locks
+      - name: Check comparison harness and lifecycle scripts
         if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          python3 tools/test-tree-parity.py
+          python3 tools/lifecycle-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Check linked layouts
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: python3 tools/linked-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      # Reuse only the revision-checked source archives within this job.
+      # Each comparison still unpacks a new pair of installation roots.
+      - name: Compare ci trees and hidden locks
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
         run: |
           oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
-          python3 tools/test-tree-parity.py
-          python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
-          python3 tools/linked-parity.py target/debug/mod "$oracle"
-          python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2
-          python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --production
-          python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --install
+          archives="$RUNNER_TEMP/modpkg-smoke-archives"
+          mkdir -p "$archives"
+          python3 tools/tree-parity.py target/debug/mod "$oracle" --archives "$archives" --jobs 2
+      - name: Compare ci --omit=dev trees and hidden locks
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        run: |
+          oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          archives="$RUNNER_TEMP/modpkg-smoke-archives"
+          python3 tools/tree-parity.py target/debug/mod "$oracle" --archives "$archives" --jobs 2 --production
+      - name: Compare install trees and hidden locks
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        run: |
+          oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          archives="$RUNNER_TEMP/modpkg-smoke-archives"
+          python3 tools/tree-parity.py target/debug/mod "$oracle" --archives "$archives" --jobs 2 --install
       - name: Compare all pinned npm repositories
         if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
         timeout-minutes: 60
