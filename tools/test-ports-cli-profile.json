@@ -30,5 +30,10 @@
   ["cli", "test/lib/commands/profile.js", 1106, "unknown subcommand", "tests/profile_upstream.rs::invalid_options_rejected_before_fetch"],
   ["cli", "test/lib/commands/profile.js", 1122, "npm profile autocomplete", "tests/profile_upstream.rs::profile_completion"],
   ["cli", "test/lib/commands/profile.js", 1130, "npm profile enable autocomplete", "tests/profile_upstream.rs::profile_completion"],
-  ["cli", "test/lib/commands/profile.js", 1149, "npm profile unknown subcommand autocomplete", "tests/profile_upstream.rs::profile_completion"]
+  ["cli", "test/lib/commands/profile.js", 1149, "npm profile unknown subcommand autocomplete", "tests/profile_upstream.rs::profile_completion"],
+  ["cli", "test/lib/commands/profile.js", 782, "from token and set otp, retrieves invalid otp", "src/commands/profile/two_factor.rs::invalid_url"],
+  ["cli", "test/lib/commands/profile.js", 826, "from token auth provides --otp config arg", "tests/login_terminal.rs::already_active_with_configured_otp"],
+  ["cli", "test/lib/commands/profile.js", 867, "errors when tfa is return null (not otpauth URL) and tfa is not setup already (with auth-only)", "src/commands/profile/two_factor.rs::null_challenge_auth_only"],
+  ["cli", "test/lib/commands/profile.js", 909, "errors when tfa is return null (not otpauth URL) and tfa is not setup already", "src/commands/profile/two_factor.rs::null_challenge_default"],
+  ["cli", "test/lib/commands/profile.js", 1064, "--otp config already set", "tests/login_terminal.rs::disable_with_configured_otp"]
 ]

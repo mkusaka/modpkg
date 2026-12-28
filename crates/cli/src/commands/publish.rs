@@ -31,6 +31,7 @@ fn missing_login(root: &Path, config: &modpkg_config::Config) -> Option<String> 
 
 pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), String> {
     let mut registry = None;
+    let mut scoped = None;
     let mut cli = std::collections::BTreeMap::new();
     let mut offline = false;
     let selection = super::workspaces::select(args)?;
@@ -122,6 +123,28 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             "--force" | "--force=true" => opts.force = true,
             "--no-force" | "--force=false" => opts.force = false,
             "--silent" | "-s" => silent = true,
+            s if s.starts_with("--@") => {
+                let (key, value) = match s[2..].split_once('=') {
+                    Some(pair) => pair,
+                    None => (
+                        &s[2..],
+                        iter.next()
+                            .filter(|s| !s.starts_with('-'))
+                            .ok_or("EUSAGE: missing scoped registry")?
+                            .as_str(),
+                    ),
+                };
+                let scope = key
+                    .strip_suffix(":registry")
+                    .filter(|key| key.len() > 1 && key[1..].bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+                    }))
+                    .ok_or("EUSAGE: expected --@scope:registry")?;
+                if scoped.is_some() || value.is_empty() {
+                    return Err("EUSAGE: expected one scoped registry".into());
+                }
+                scoped = Some((scope.to_owned(), value.to_owned()));
+            }
             "--tag" | "--access" | "--registry" => {
                 let value = iter
                     .next()
@@ -144,6 +167,14 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             s if !s.starts_with('-') && dir.is_none() => dir = Some(s),
             _ => return Err("EUSAGE: mod publish [directory] (--dry-run | --registry url)".into()),
         }
+    }
+    if let Some((scope, value)) = scoped {
+        if registry.is_some() || selection.targets.iter().any(|(name, _)| name.is_some()) {
+            return Err("EUSAGE: use one registry for a single scoped directory".into());
+        }
+        cli.insert(format!("{scope}:registry"), value.clone());
+        opts.registry_scope = Some(scope);
+        registry = Some(value);
     }
     if let Some(value) = &registry {
         cli.insert("registry".into(), value.clone());

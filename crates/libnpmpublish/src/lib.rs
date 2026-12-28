@@ -1,6 +1,7 @@
 //! Directory and tarball publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
 //! and lib/commands/publish.js.
 mod identity;
+mod scoped;
 pub use identity::{PackageIdentity, publish_with_identity};
 pub mod provenance;
 mod unpublish;
@@ -21,6 +22,8 @@ use url::Url;
 pub struct Options {
     pub script_notice: Option<fn(&str)>,
     pub stage: bool,
+    /// Restrict an explicit --@scope:registry to a single scoped directory.
+    pub registry_scope: Option<String>,
     pub provenance: bool,
     pub provenance_file: Option<PathBuf>,
     pub npm_version: Option<String>,
@@ -216,7 +219,7 @@ fn publish_package(
     registry: Option<(&str, &Config)>,
     bound_target: Option<&Url>,
 ) -> Result<Report, String> {
-    if root.is_file() && bound_target.is_some() {
+    if root.is_file() && (bound_target.is_some() || opts.registry_scope.is_some()) {
         return Err("EMANIFESTMISMATCH: expected a package directory".into());
     }
     if root.is_file() {
@@ -227,6 +230,12 @@ fn publish_package(
     let endpoint = registry
         .map(|(raw, config)| endpoint(raw, config, &manifest, opts.stage))
         .transpose()?;
+    if let Some(scope) = opts.registry_scope.as_deref() {
+        scoped::check_name(scope, &manifest)?;
+        if let (Some((raw, config)), Some((base, target))) = (registry, &endpoint) {
+            scoped::authorize(scope, raw, config, base, target, opts.stage)?;
+        }
+    }
     if let Some(expected) = bound_target
         && endpoint.as_ref().map(|(_, target)| target) != Some(expected)
     {
@@ -250,6 +259,9 @@ fn publish_package(
         .map_err(|e| e.to_string())?;
     // Hooks can change publishConfig or introduce forbidden project policy.
     let (manifest, tag, access) = check_manifest(root, opts)?;
+    if let Some(scope) = opts.registry_scope.as_deref() {
+        scoped::check_name(scope, &manifest)?;
+    }
     // Normalize repository metadata for the registry without touching the
     // packed bytes or the source package.json.
     let mut changes = Vec::new();

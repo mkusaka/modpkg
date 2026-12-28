@@ -8,6 +8,10 @@ on:
       - 'tools/compatibility.py'
       - 'tools/identity-mtls.py'
       - 'crates/cli/src/main.rs'
+      - 'crates/cli/src/commands/publish.rs'
+      - 'crates/libnpmpublish/src/**'
+      - 'crates/cli/tests/publish_scoped.rs'
+      - 'tools/publish-scoped.py'
       - 'crates/cli/src/commands/profile.rs'
       - 'crates/cli/src/commands/exec.rs'
       - 'crates/cli/src/commands/audit.rs'
@@ -51,7 +55,7 @@ jobs:
         run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --no-fail-fast --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test exit_handler --test base_cmd --test unknown_command
+        run: cargo test --locked -p modpkg-cli --no-fail-fast --test publish_scoped --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test exit_handler --test base_cmd --test unknown_command
       - name: Check token requests against synthetic responses
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile

@@ -939,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,651 of 4,730, leaving 79 unmapped.
+The reviewed literal count is 4,656 of 4,730, leaving 74 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1307,3 +1307,9 @@ That run also identified public lock and manifest differences in the exec cache.
 passed for cold and offline exec cache manifests, public and hidden locks, and
 single-branch audit repair. Multiple and mixed branches now have separate
 tests. Selected workspace repairs still require verification.
+
+[Interactive profile checks](https://github.com/mkusaka/modpkg/actions/runs/52250829259/job/161581466519)
+passed with a local TLS registry and synthetic prompts. Configured OTP,
+invalid challenges and already-active mode have mappings. Enrollment supports
+manual entry only. QR rendering and legacy login migration remain open.
+The same run found a save-exact environment override difference in exec.

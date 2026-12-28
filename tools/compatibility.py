@@ -631,6 +631,7 @@ def registry_exec_prefixes(root, registry):
         (["--no-save-exact"], {"npm_config_save_exact": "true"}),
     ]
     differences = []
+    ranges = {}
     for index, (options, settings) in enumerate(cases):
         outputs = []
         for label, command in (("npm", oracle), ("mod", [binary])):
@@ -669,6 +670,16 @@ def registry_exec_prefixes(root, registry):
                 changed = [name for name, data in files.items() if (cache / name).read_bytes() != data]
                 if changed:
                     differences.append((label, "save prefix changed on cache hit", changed))
+                ranges[label] = []
+                for extra in (["--save-prefix=~"], ["--offline", "--save-exact"]):
+                    args = ["exec", "--yes", "--registry", registry, "--cache", str(cache),
+                            *extra, "--", "exec-alias@1", "range"]
+                    proc = subprocess.run(command + args, cwd=cwd, env=env,
+                                          timeout=30, capture_output=True, text=True)
+                    assert proc.returncode == 0 and json.loads(proc.stdout) == ["range"], proc
+                    path, = (cache / "_npx").glob("*/node_modules/exec-alias/package.json")
+                    deps = json.loads((path.parents[2] / "package.json").read_text())["dependencies"]
+                    ranges[label].append((proc.stderr.replace("npm notice run ", "mod notice run "), deps))
         reference, native = outputs
         if reference != native:
             keys = sorted(set(reference[3]) | set(native[3]))
@@ -676,6 +687,8 @@ def registry_exec_prefixes(root, registry):
             values = [next((json.loads(blob)["dependencies"] for path, blob in output[3].items()
                             if path.endswith("/package.json")), None) for output in outputs]
             differences.append((options, settings, reference[:3], native[:3], diff, values))
+    if ranges.get("npm") != ranges.get("mod"):
+        differences.append(("repeated range", ranges))
     assert not differences, differences
 
 
