@@ -67,7 +67,7 @@ fn root_permission_still_requires_a_valid_archive() {
     let root = tmp.path();
     fs::write(root.join("local.tgz"), b"invalid archive").unwrap();
     let out = add(root, "root", &["file:local.tgz"]);
-    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
     let error = String::from_utf8_lossy(&out.stderr);
     // npm 12.2.3 reports the tar parser's public diagnostic, not ETAR.
     assert!(
@@ -85,4 +85,29 @@ fn root_permission_still_requires_a_valid_archive() {
     let store = root.join("cache/_cacache");
     assert!(!store.join("index-v5").exists());
     assert!(!store.join("content-v2").exists());
+
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let reference = tempfile::tempdir().unwrap();
+        let path = reference.path();
+        fs::write(path.join("local.tgz"), b"invalid archive").unwrap();
+        let npm = Command::new("node")
+            .arg(oracle)
+            .current_dir(path)
+            .env("HOME", path)
+            .env("USERPROFILE", path)
+            .env("npm_config_allow_file", "root")
+            .args(["cache", "add", "--offline", "--cache"])
+            .arg(path.join("cache"))
+            .arg("file:local.tgz")
+            .output()
+            .unwrap();
+        assert_eq!(npm.status.code(), out.status.code(), "{npm:?}");
+        let stderr = String::from_utf8_lossy(&npm.stderr);
+        for line in error.lines().filter_map(|s| s.strip_prefix("mod error ")) {
+            if !line.starts_with("A complete log") {
+                let expected = format!("npm error {line}");
+                assert!(stderr.lines().any(|s| s == expected), "{npm:?}");
+            }
+        }
+    }
 }

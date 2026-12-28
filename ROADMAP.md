@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux at 2bf38f84](https://github.com/mkusaka/modpkg/actions/runs/52366803576/job/161972447145)
+traced directory reads during partial plan preparation only. Both fixtures
+had an installed directory with 16 empty scopes and a hidden lock. The
+flat control scanned all 17 directories (34 getdents64 calls) before
+rejecting incomplete metadata. The extra nested dependency exceeded the
+direct request count, so that plan made zero directory reads. This probe
+does not measure the cost of the subsequent full staging path.
+
+[The ext4 and XFS runs at 7b3fa68f](https://github.com/mkusaka/modpkg/actions/runs/52366305638/job/161970751150)
+also compared a flat edit with forced restaging. With 48 retained files
+and no new connections, omitting and restoring one development dependency
+on the shared production graph took 9.32–9.65 ms for partial publication
+and 14.00–14.53 ms for restaging (range of three-run medians across
+both operations and filesystems). These timings cover the flat layout.
+
 The [dependency flag step on 4a08a519](https://github.com/mkusaka/modpkg/actions/runs/52365772646/job/161968925116)
 compared 1,200 graphs against npm 12.2.3. Each of the 400 pairs of
 converging paths used three layouts for the cycle's last package:
