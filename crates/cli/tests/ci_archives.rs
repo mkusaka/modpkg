@@ -66,7 +66,14 @@ fn corrupt_gzip_exits_with_zlib_data_error() {
     let mut payload = [0u8; 23];
     payload[..3].copy_from_slice(&[0x1f, 0x8b, 8]);
     let code = if cfg!(windows) { -3 } else { 253 };
-    reject(&payload, "Z_DATA_ERROR", code);
+    let stored = (0, "invalid stored block lengths");
+    let reserved = (7, "invalid block type");
+    for (first, cause) in [stored, reserved] {
+        payload[10] = first;
+        let report = reject(&payload, "Z_DATA_ERROR", code);
+        assert_eq!(report["error"]["detail"], cause);
+        assert_eq!(report["error"]["summary"], format!("zlib: {cause}"));
+    }
 }
 
 #[test]

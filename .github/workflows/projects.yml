@@ -13,6 +13,8 @@ on:
       - 'crates/cli/src/commands/run_script/**'
       - 'crates/run-script/**'
       - 'crates/package-json/src/**'
+      - 'crates/pacote/src/gzip_header.rs'
+      - 'crates/pacote/src/lib.rs'
       - 'crates/map-workspaces/src/**'
   workflow_dispatch:
 permissions:

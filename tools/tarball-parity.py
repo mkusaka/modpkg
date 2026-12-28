@@ -354,12 +354,18 @@ def replay(mod, npm):
                    "bad-member-magic": "incorrect header check",
                    "bad-gzip-crc": "incorrect data check",
                    "bad-final-member-crc": "incorrect data check",
+                   "invalid-gzip": "invalid stored block lengths",
+                   "bad-stored-member": "invalid stored block lengths",
+                   "reserved-block": "invalid block type",
                    "bad-gzip-size": "incorrect length check"}
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
                           ("empty-gzip", gzip.compress(b"", mtime=0)),
                           ("end-blocks-only", gzip.compress(bytes(1024), mtime=0)),
                           ("reserved-gzip-flag", valid[:3] + bytes([32]) + valid[4:]),
                           ("invalid-gzip", CORRUPT_GZIP),
+                          ("bad-stored-member", gzip.compress(b"", mtime=0) + CORRUPT_GZIP),
+                          ("reserved-block", CORRUPT_GZIP[:10] + bytes([7]) + bytes(12)),
+                          ("truncated-stored", CORRUPT_GZIP[:14]),
                           ("bad-gzip-header-crc", bad_header),
                           ("bad-gzip-method", valid[:2] + bytes([9]) + valid[3:]),
                           ("bad-member-magic", valid + b"junk"),
@@ -368,12 +374,11 @@ def replay(mod, npm):
                           ("bad-final-member-crc", bytes(damaged)),
                           ("truncated-name", bytes([31, 139, 8, 8, 0, 0, 0, 0, 0, 255, 65])),
                           ("truncated-gzip", valid[:-4])]:
-        report = None
         if kind in ("not-tar", "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
-        elif kind in ("truncated-name", "truncated-gzip"):
+        elif kind in ("truncated-name", "truncated-gzip", "truncated-stored"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
-        elif kind in data_errors:
+        else:
             report = ("Z_DATA_ERROR", data_errors[kind])
         with tempfile.TemporaryDirectory() as tmp:
             codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True,

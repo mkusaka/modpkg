@@ -4,7 +4,37 @@
 use flate2::{CrcReader, bufread::DeflateDecoder};
 use std::io::{self, BufRead, Error, ErrorKind, Read};
 
-pub(super) type Member<R> = CrcReader<DeflateDecoder<R>>;
+type Input<R> = io::Chain<io::Cursor<[u8; 5]>, R>;
+pub(super) type Member<R> = CrcReader<DeflateDecoder<Input<R>>>;
+
+fn invalid(reason: &'static str) -> Error {
+    Error::new(ErrorKind::InvalidData, reason)
+}
+
+// flate2 reports a generic deflate error. At the first block boundary
+// RFC 1951 gives us enough information for two more specific zlib errors.
+fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
+    let mut prefix = io::Cursor::new([0; 5]);
+    prefix.set_position(5);
+    let first = *source.fill_buf()?.first().ok_or(ErrorKind::UnexpectedEof)?;
+    match (first >> 1) & 3 {
+        0 => {
+            // A stored block aligns to the next byte before LEN and NLEN.
+            // Replay the header even when it spans several input buffers.
+            let bytes = prefix.get_mut();
+            source.read_exact(bytes)?;
+            let len = u16::from_le_bytes([bytes[1], bytes[2]]);
+            let nlen = u16::from_le_bytes([bytes[3], bytes[4]]);
+            if len != !nlen {
+                return Err(invalid("invalid stored block lengths"));
+            }
+            prefix.set_position(0);
+        }
+        3 => return Err(invalid("invalid block type")),
+        _ => {}
+    }
+    Ok(CrcReader::new(DeflateDecoder::new(prefix.chain(source))))
+}
 
 #[cfg(test)]
 const PLAIN: &[u8] = &[31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
@@ -14,14 +44,14 @@ const PLAIN: &[u8] = &[31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
 pub(super) fn finish<R: BufRead>(member: Member<R>) -> io::Result<R> {
     let crc = member.crc().sum();
     let size = member.crc().amount();
-    let mut reader = member.into_inner().into_inner();
+    let (_, mut reader) = member.into_inner().into_inner().into_inner();
     let checksum = (crc, "incorrect data check");
     let length = (size, "incorrect length check");
     for (expected, reason) in [checksum, length] {
         let mut bytes = [0; 4];
         reader.read_exact(&mut bytes)?;
         if u32::from_le_bytes(bytes) != expected {
-            return Err(Error::new(ErrorKind::InvalidData, reason));
+            return Err(invalid(reason));
         }
     }
     Ok(reader)
@@ -32,10 +62,9 @@ pub(super) fn member<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
         && header[..4] == [31, 139, 8, 0]
     {
         source.consume(10);
-        return Ok(CrcReader::new(DeflateDecoder::new(source)));
+        return deflate(source);
     }
     let mut reader = CrcReader::new(source);
-    let invalid = |reason: &'static str| Error::new(ErrorKind::InvalidData, reason);
     let mut magic = [0; 2];
     reader.read_exact(&mut magic)?;
     if magic != [31, 139] {
@@ -84,7 +113,7 @@ pub(super) fn member<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
             return Err(invalid("header crc mismatch"));
         }
     }
-    Ok(CrcReader::new(DeflateDecoder::new(reader.into_inner())))
+    deflate(reader.into_inner())
 }
 
 #[cfg(test)]
@@ -125,6 +154,27 @@ mod tests {
         let err = ArchiveDecoder::new(&header[..]).err().unwrap();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
         assert_eq!(err.to_string(), "header crc mismatch");
+    }
+
+    #[test]
+    fn stored_blocks_replay_split_headers_and_distinguish_invalid_lengths() {
+        let mut data = PLAIN.to_vec();
+        data.extend([1, 0, 0, 255, 255]);
+        data.extend([0; 8]);
+        data.extend(stream(b"next"));
+        for capacity in [1, 3, 64] {
+            let reader = BufReader::with_capacity(capacity, data.as_slice());
+            let mut decoder = ArchiveDecoder::new(reader).unwrap();
+            let mut output = Vec::new();
+            decoder.read_to_end(&mut output).unwrap();
+            assert_eq!(output, b"next");
+        }
+        data[13] ^= 1;
+        let err = ArchiveDecoder::new(&data[..]).err().unwrap();
+        assert_eq!(err.to_string(), "invalid stored block lengths");
+        data[10] = 7;
+        let err = ArchiveDecoder::new(&data[..]).err().unwrap();
+        assert_eq!(err.to_string(), "invalid block type");
     }
 
     #[test]

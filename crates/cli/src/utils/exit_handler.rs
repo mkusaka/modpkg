@@ -216,6 +216,8 @@ impl ExitHandler {
             "header crc mismatch",
             "incorrect data check",
             "incorrect length check",
+            "invalid stored block lengths",
+            "invalid block type",
         ];
         let archive = match message.split_once(": ") {
             Some(("ETAR", "unrecognized archive")) => Some(("TAR_BAD_ARCHIVE", "", None)),
