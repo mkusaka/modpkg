@@ -72,6 +72,13 @@ jobs:
         shell: bash
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
+      - name: Measure temporary writes for a compressed file above the extraction cache budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p modpkg-pacote --lib measure_oversized_cache_candidate \
+            -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/oversized.log"
+          test "$(grep -c 'oversized_cache trial=' "$RUNNER_TEMP/oversized.log")" -eq 3
       - name: Compare declared and unknown archive length allocation
         shell: bash
         run: |
@@ -173,7 +180,7 @@ jobs:
             cat "$results"
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Compare offline extraction with one and two logical CPUs
+      - name: Compare delayed and offline installs with one and two logical CPUs
         if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         shell: bash
         run: |
@@ -183,8 +190,10 @@ jobs:
           python3 tools/bench-cpu.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             | tee "$results"
           {
-            echo '### Offline installation with a fixed CPU set'
-            echo '~~~json'
-            cat "$results"
-            echo '~~~'
+            for offline in false true; do
+              echo "### CPU scaling (offline=$offline)"
+              echo '~~~json'
+              jq -c --argjson mode "$offline" 'select(.offline == $mode)' "$results"
+              echo '~~~'
+            done
           } >> "$GITHUB_STEP_SUMMARY"

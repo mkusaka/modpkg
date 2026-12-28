@@ -124,6 +124,12 @@ impl ExitHandler {
         }
     }
     pub fn report(&self, message: &str) {
+        // npm's #logConsoleError runs before the JSON and logging options
+        // take effect when config loading itself fails.
+        if message.starts_with("Exit prior to config file resolving\ncause\n") {
+            eprintln!("{}", error_message::terminal(message));
+            return;
+        }
         let deprecated = message.contains(" option is deprecated, and cannot be set in this way");
         if self.json && !self.written {
             let (summary, detail) = error_message::describe(message);

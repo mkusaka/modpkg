@@ -15,11 +15,10 @@ impl Tree {
         flags: &indexmap::IndexMap<&str, crate::Flags>,
         inert: &indexmap::IndexSet<String>,
     ) -> Result<Value, Error> {
-        let mut lock =
-            self.package_table_with_flags(|loc| (!inert.contains(loc)).then(|| flags[loc]))?;
-        let packages = lock["packages"].as_object_mut().unwrap();
-        packages.shift_remove("");
-        Ok(lock)
+        let capacity = flags.len().saturating_sub(inert.len()).saturating_sub(1);
+        self.package_table_with_flags(super::PackageTable::Hidden, capacity, |loc| {
+            (!inert.contains(loc)).then(|| flags[loc])
+        })
     }
 
     pub(crate) fn write_hidden(

@@ -187,13 +187,16 @@ fn npm_definition_defaults_and_list_types() {
     );
     let list: Value = serde_json::from_str(&ok(d, &["ls", "--json"])).unwrap();
     assert_eq!(list["fetch-retry-mintimeout"], 10_000);
+    let version = ok(d, &["get", "npm-version"]);
+    assert_eq!(version.trim(), "12.2.3");
+    assert_eq!(list["npm-version"], version.trim());
     assert_eq!(list["json"], true);
     assert_eq!(list["strict-ssl"], true);
     assert_eq!(list["workspace"], serde_json::json!([]));
     assert_eq!(list["cache-max"], Value::Null);
     assert_eq!(
         list["global-ignore-file"],
-        d.join("etc/npmignore").display().to_string()
+        d.join("etc").join("npmignore").display().to_string()
     );
     assert!(list.get("_auth").is_none());
     assert_eq!(list["provenance"], false);
@@ -784,4 +787,64 @@ fn set_choice_validation_uses_the_npm_definition() {
         )
     );
     assert_eq!(fs::read_to_string(&rc).unwrap(), "access=foo\n");
+}
+
+#[test]
+fn exclusive_config_flags_report_the_second_key_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (first, second, a, b) in [
+        ("-P", "--no-save-dev", "save-prod", "save-dev"),
+        ("-D", "-P", "save-dev", "save-prod"),
+        (
+            "--expect-result-count=0",
+            "--expect-results",
+            "expect-result-count",
+            "expect-results",
+        ),
+    ] {
+        let out = invoke(tmp.path(), &["get", "tag", first, second]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            format!(
+                "Exit prior to config file resolving\ncause\n--{b} cannot be provided when using --{a}\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn config_get_keeps_flag_shaped_string_and_list_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (key, value) in [
+        ("cpu", "--version"),
+        ("name", "--versions"),
+        ("libc", "--help"),
+        ("os", "--json"),
+        ("node-options", "--version"),
+        ("package", "--version"),
+        ("diff", "--usage"),
+    ] {
+        let text = ok(tmp.path(), &["get", key, &format!("--{key}"), value]);
+        assert_eq!(text.trim(), value, "{key}");
+    }
+}
+
+#[test]
+fn invalid_set_names_never_echo_values_or_registry_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, summary) in [
+        ("bad-option", "`bad-option` is not a valid npm option"),
+        ("//example.invalid/:_unknown", "not a valid npm option"),
+        ("secret-token", "not a valid npm option"),
+    ] {
+        let change = format!("{name}=sensitive-value");
+        let out = invoke(tmp.path(), &["--json", "--silent", "set", &change]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stderr.is_empty());
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["error"]["summary"], summary);
+        assert!(!tmp.path().join(".npmrc").exists());
+    }
 }

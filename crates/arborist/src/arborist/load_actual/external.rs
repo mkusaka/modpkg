@@ -17,16 +17,13 @@ impl LinkPolicy<'_> {
     ) -> Result<Node, Error> {
         match self {
             Self::Inspect(approved) if approved.contains_key(actual) => {
-                let mut link = load_fs_node(location, actual, true)?;
-                link.target = Some(approved[actual].clone());
-                link.edges_out.clear();
-                Ok(link)
+                load_fs_node(location, actual, Some(&approved[actual]))
             }
             Self::Pack(links)
                 if actual.parent() == root.parent()
                     && links.get(location).map(PathBuf::as_path) == Some(actual) =>
             {
-                let node = load_fs_node(location, actual, false)?;
+                let node = load_fs_node(location, actual, None)?;
                 if !node.errors.is_empty() || node.package["name"] != node.name {
                     return Err(Error::new("EINVALIDLOCATION", location));
                 }
@@ -136,7 +133,7 @@ impl Arborist {
                 packages.add(link);
                 continue;
             }
-            let mut node = load_fs_node(&location, &path, false)?;
+            let mut node = load_fs_node(&location, &path, None)?;
             if location == ".." || location.ends_with("/..") {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                     node.name = name.to_owned();

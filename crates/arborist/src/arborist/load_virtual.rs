@@ -104,33 +104,41 @@ impl Arborist {
 
     pub(super) fn read_virtual(
         &self,
-        mut lock: Shrinkwrap,
+        lock: Shrinkwrap,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
-        let original = Some(std::sync::Arc::new(lock.clone()));
-        // Removing the root with swap_remove would move the last package
-        // ahead of all its siblings and reorder incoming explanation edges.
+        // Keep the parsed lock intact as the original. Only node manifests
+        // need mutable copies. Paths, link records and extras stay borrowed.
+        let has_root = lock.packages.contains_key("");
+        let replace_root = manifest.is_some() && has_root;
         let root = manifest
-            .or_else(|| lock.packages.shift_remove(""))
+            .or_else(|| lock.packages.get("").cloned())
             .unwrap_or_else(|| json!({}));
         let mut root_node = Node::new("", root)?;
         if !root_node.package["workspaces"].is_null() {
             let base = std::path::Path::new("");
-            let mut data = json!({"packages":{}});
-            data["packages"] = Value::Object(lock.packages);
-            data["packages"][""] = root_node.package.clone();
-            let workspaces = modpkg_map_workspaces::map_virtual(&data, base)
-                .map_err(|e| Error::new(e.code, e.message))?;
-            if let Value::Object(packages) = data["packages"].take() {
-                lock.packages = packages;
-            } else {
-                unreachable!()
-            }
+            // An explicit manifest replaces a lock root in its original slot.
+            // Keep the previous remove-and-append order for a consumed root.
+            let entries = lock
+                .packages
+                .iter()
+                .filter_map(|(location, pkg)| {
+                    if location.is_empty() {
+                        replace_root.then_some(("", &root_node.package))
+                    } else {
+                        Some((location.as_str(), pkg))
+                    }
+                })
+                .chain((!replace_root).then_some(("", &root_node.package)));
+            let workspaces = modpkg_map_workspaces::map_virtual_entries(
+                &root_node.package,
+                entries,
+                base,
+            )
+            .map_err(|e| Error::new(e.code, e.message))?;
             root_node.load_workspaces(workspaces, base)?;
         }
-        // A supplied manifest or workspace projection can leave the root
-        // record in the table. It is inserted exactly once either way.
-        let count = lock.packages.len() + usize::from(!lock.packages.contains_key(""));
+        let count = lock.packages.len() + usize::from(!has_root);
         let link_count = lock
             .packages
             .iter()
@@ -139,14 +147,14 @@ impl Arborist {
         let mut inventory = Inventory::with_virtual_capacity(count, count - link_count);
         inventory.add(root_node);
         let mut links = Vec::with_capacity(link_count);
-        for (location, meta) in lock.packages {
+        for (location, meta) in &lock.packages {
             if location.is_empty() {
                 continue;
             }
             if meta["link"] == true {
                 links.push((location, meta));
             } else {
-                let mut node = Node::new(&location, meta)?;
+                let mut node = Node::new(location, meta.clone())?;
                 node.locked_git = node.package["resolved"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("git+"));
@@ -156,17 +164,19 @@ impl Arborist {
         for (location, meta) in links {
             let target = meta["resolved"]
                 .as_str()
-                .ok_or_else(|| Error::new("EMISSINGTARGET", &location))?;
+                .ok_or_else(|| Error::new("EMISSINGTARGET", location))?;
             let target = target.strip_prefix("./").unwrap_or(target);
             let target_node = inventory.get(target).ok_or_else(|| Error::new("EMISSINGTARGET",
                 format!("Missing target in lock file: \"{target}\" is referenced by \"{location}\" but does not exist.\nTo fix:\n1. rm package-lock.json\n2. npm install")))?;
-            let mut link = Node::new(&location, target_node.package.clone())?;
-            link.target = Some(target.to_owned());
-            link.edges_out.clear();
+            let link = Node::with_target(
+                location,
+                target_node.package.clone(),
+                Some(target.to_owned()),
+            )?;
             inventory.add(link);
         }
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
-        tree.original = original;
+        tree.original = Some(std::sync::Arc::new(lock));
         tree.resolve_edges();
         tree.apply_overrides()?;
         Ok(tree)
@@ -190,9 +200,12 @@ impl Tree {
         let mut expected = Node::new("", package)?;
         if !expected.package["workspaces"].is_null() {
             let base = std::path::Path::new("");
-            let data = json!({"packages":lock.packages});
-            let members = modpkg_map_workspaces::map_virtual(&data, base)
-                .map_err(|e| Error::new(e.code, e.message))?;
+            let members = modpkg_map_workspaces::map_virtual_entries(
+                &expected.package,
+                lock.packages.iter().map(|(path, value)| (path.as_str(), value)),
+                base,
+            )
+            .map_err(|e| Error::new(e.code, e.message))?;
             expected.load_workspaces(members, base)?;
         }
         Ok(root.edges_out.len() != expected.edges_out.len()
@@ -333,6 +346,102 @@ impl Tree {
                     .rsplit_once("/node_modules/")
                     .map_or("", |(path, _)| path),
             };
+        }
+    }
+}
+
+#[cfg(test)]
+mod borrowed_lock {
+    use super::*;
+
+    #[test]
+    fn links_match_validated_nodes_without_retaining_target_edge_storage() {
+        let location = "node_modules/@scope/alias";
+        let target = "packages/real";
+        let package = json!({
+            "name":"real","version":"1.2.3","dependencies":{"a":"file:../a","b":"1"},
+            "optionalDependencies":{"b":"2"},"peerDependencies":{"p":"*"},
+            "peerDependenciesMeta":{"p":{"optional":true}},
+            "devDependencies":{"ignored":false}
+        });
+        let mut expected = Node::new(location, package.clone()).unwrap();
+        assert_eq!(expected.edges_out.len(), 3);
+        expected.target = Some(target.into());
+        expected.edges_out.clear();
+        let link = Node::with_target(location, package, Some(target.into())).unwrap();
+        assert_eq!(link, expected);
+        assert_eq!(link.edges_out.capacity(), 0);
+        let projected = Shrinkwrap::meta_from_node(&link, crate::Flags::default()).unwrap();
+        assert_eq!(
+            serde_json::to_string(&projected).unwrap(),
+            r#"{"resolved":"packages/real","link":true}"#
+        );
+    }
+
+    #[test]
+    fn links_preserve_declaration_errors_and_their_order() {
+        for (location, package) in [
+            ("node_modules/a", json!({"dependencies":{"b":false}})),
+            ("packages/a", json!({"devDependencies":{"b":false}})),
+            ("node_modules/a", json!({"optionalDependencies":{"b":null}})),
+            (
+                "node_modules/a",
+                json!({
+                    "peerDependencies":{"late":false,"early":"*"},
+                    "peerDependenciesMeta":{"late":{"optional":true}},
+                    "acceptDependencies":{"early":false}
+                }),
+            ),
+        ] {
+            let expected = Node::new(location, package.clone()).unwrap_err();
+            assert_eq!(expected.code, "EINVALIDSPEC");
+            let error = Node::with_target(location, package, Some("target".into())).unwrap_err();
+            assert_eq!(error, expected);
+        }
+    }
+
+    #[test]
+    fn workspace_projection_preserves_root_slot_and_original_order() {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "first":{"name":"first","version":"1.0.0"},
+                "":{"name":"root","version":"1.0.0","workspaces":["**","."]},
+                "second":{"name":"second","version":"1.0.0"},
+                "node_modules/first":{"link":true,"resolved":"first"}
+            }
+        }))
+        .unwrap();
+        let bytes = serde_json::to_vec(&lock.packages).unwrap();
+        for manifest in [
+            None,
+            Some(lock.packages[""].clone()),
+            Some(json!({"name":"edited","workspaces":["second","."]})),
+        ] {
+            // Compare with the owned projection, including its iteration order.
+            let mut data = json!({"packages":lock.packages});
+            let package = manifest.clone().unwrap_or_else(|| {
+                data["packages"]
+                    .as_object_mut()
+                    .unwrap()
+                    .shift_remove("")
+                    .unwrap()
+            });
+            data["packages"][""] = package.clone();
+            let base = std::path::Path::new("");
+            let mut expected = Node::new("", package).unwrap();
+            expected
+                .load_workspaces(modpkg_map_workspaces::map_virtual(&data, base).unwrap(), base)
+                .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock.clone(), manifest).unwrap();
+            let root = tree.root().unwrap();
+            assert!(root.edges_out.keys().eq(expected.edges_out.keys()));
+            assert!(root.edges_out.contains_key("second"));
+            assert_eq!(tree.flags_suspect(true).unwrap(), root.package_name() == "edited");
+            assert_eq!(
+                serde_json::to_vec(&tree.original.as_ref().unwrap().packages).unwrap(),
+                bytes
+            );
         }
     }
 }

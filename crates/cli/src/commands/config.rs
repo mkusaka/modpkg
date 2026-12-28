@@ -146,6 +146,11 @@ fn read_flag(
         _ => return Ok(false),
     };
     let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+    if let Some(other) = Config::conflicting_cli_option(key, cli) {
+        return Err(format!(
+            "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
+        ));
+    }
     if key != flag
         && let Some(value) = negated_scalar(key, negated, inline, iter)?
     {
@@ -556,6 +561,11 @@ fn legacy_auth(key: &str) -> bool {
 // any lower-priority values shown as overridden in the long listing.
 fn display_layers(cfg: &Config) -> BTreeMap<Source, BTreeMap<String, Value>> {
     let mut layers = cfg.display_layers();
+    // @npmcli/config adds this read-only value during loadDefaults.
+    layers
+        .entry(Source::Default)
+        .or_default()
+        .insert("npm-version".into(), super::script_env::NPM_VERSION.into());
     if let Some(source) = cfg.source("scope")
         && let Some(Value::String(scope)) = layers
             .get_mut(&source)
@@ -576,7 +586,6 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
             continue;
         }
         if source == Source::Default {
-            layer.insert("npm-version".into(), super::script_env::NPM_VERSION.into());
             for key in ["allow-scripts", "noproxy"] {
                 if layer.get(key).is_some_and(|v| v == "") {
                     layer.insert(key.into(), serde_json::json!([""]));
@@ -690,6 +699,14 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         let value = value.trim();
         if !delete {
             if !valid_option(key) {
+                // Echo ordinary option names, never a registry credential,
+                // an interpolated name, or any part of the attempted value.
+                let plain = |part: &str| {
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase())
+                };
+                if !is_private(key, "") && key.len() <= 64 && key.split('-').all(plain) {
+                    return Err(format!("`{key}` is not a valid npm option"));
+                }
                 return Err("not a valid npm option".into());
             }
             deprecated::check_set(key)?;

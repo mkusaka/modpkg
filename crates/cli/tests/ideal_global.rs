@@ -313,13 +313,49 @@ fn global_update_rejects_non_names() {
 
 #[test]
 fn current_global_parent_refreshes_only_changed_nested_leaves() {
-    refresh_leaves(None);
+    let actual = refresh_leaves(None);
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
-        refresh_leaves(Some(Path::new(&oracle)));
+        let expected = refresh_leaves(Some(Path::new(&oracle)));
+        compare_prefix(&actual.path().join("prefix"), &expected.path().join("prefix"));
     }
 }
 
-fn refresh_leaves(oracle: Option<&Path>) {
+// Compare the complete disposable prefix, including unexpected hidden files.
+// The synthetic graph has no bins and therefore no symlinks.
+fn compare_prefix(actual: &Path, expected: &Path) {
+    let a = actual.symlink_metadata().unwrap();
+    let b = expected.symlink_metadata().unwrap();
+    assert_eq!(a.file_type(), b.file_type(), "{}", expected.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(a.permissions().mode(), b.permissions().mode(), "{actual:?}");
+    }
+    if a.is_file() {
+        assert_eq!(
+            fs::read(actual).unwrap(),
+            fs::read(expected).unwrap(),
+            "{actual:?}"
+        );
+        return;
+    }
+    assert!(a.is_dir(), "{actual:?}");
+    let names = |root: &Path| {
+        let mut names: Vec<_> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let files = names(actual);
+    assert_eq!(files, names(expected), "{actual:?}");
+    for file in files {
+        compare_prefix(&actual.join(&file), &expected.join(&file));
+    }
+}
+
+fn refresh_leaves(oracle: Option<&Path>) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let parent = modules(root).join("once");
@@ -348,6 +384,7 @@ fn refresh_leaves(oracle: Option<&Path>) {
     for path in [&parent, &keep] {
         assert_eq!(fs::read_to_string(path.join("local")).unwrap(), "retained");
     }
+    tmp
 }
 
 #[test]

@@ -56,12 +56,7 @@ impl Edge {
         Self::from_declaration(source, kind, name, spec)
     }
 
-    pub(crate) fn from_declaration(
-        source: &crate::Node,
-        kind: EdgeType,
-        name: &str,
-        spec: &str,
-    ) -> Result<Self, crate::Error> {
+    pub(crate) fn validate_accept(source: &crate::Node, name: &str) -> Result<(), crate::Error> {
         if source.package["acceptDependencies"]
             .get(name)
             .is_some_and(|value| !value.is_string())
@@ -71,6 +66,16 @@ impl Edge {
                 "accept field must be a string if provided",
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn from_declaration(
+        source: &crate::Node,
+        kind: EdgeType,
+        name: &str,
+        spec: &str,
+    ) -> Result<Self, crate::Error> {
+        Self::validate_accept(source, name)?;
         Ok(Self {
             name: name.to_owned(),
             spec: crate::arborist::local::archive_request(&source.location, &source.package, spec)

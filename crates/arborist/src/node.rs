@@ -38,7 +38,15 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn new(location: &str, mut package: Value) -> Result<Self, Error> {
+    pub fn new(location: &str, package: Value) -> Result<Self, Error> {
+        Self::with_target(location, package, None)
+    }
+
+    pub(crate) fn with_target(
+        location: &str,
+        mut package: Value,
+        target: Option<String>,
+    ) -> Result<Self, Error> {
         if !package.is_object() {
             return Err(Error::new("EINVALIDPACKAGEDATA", location));
         }
@@ -60,7 +68,7 @@ impl Node {
             version: package["version"].as_str().map(str::to_owned),
             location: location.into(),
             package,
-            target: None,
+            target,
             edges_out: IndexMap::new(),
             registry_names: Vec::new(),
             locked_git: false,
@@ -72,7 +80,7 @@ impl Node {
             unnamed_local: false,
             edges_in: Vec::new(),
         };
-        node.load_deps()?;
+        node.read_deps(node.target.is_none())?;
         Ok(node)
     }
 
@@ -94,6 +102,10 @@ impl Node {
     }
 
     fn load_deps(&mut self) -> Result<(), Error> {
+        self.read_deps(true)
+    }
+
+    fn read_deps(&mut self, attach_edges: bool) -> Result<(), Error> {
         use EdgeType::*;
         // Edge detaches the old request before inserting a new one. A later
         // declaration changes both precedence and traversal order.
@@ -133,6 +145,13 @@ impl Node {
                 let spec = spec
                     .as_str()
                     .ok_or_else(|| Error::new("EINVALIDSPEC", "must provide string spec"))?;
+                // Outgoing requests belong to a link's target. Validate the
+                // same declarations in order without allocating discarded
+                // edges or retaining an empty edge table with capacity.
+                if !attach_edges {
+                    Edge::validate_accept(self, name)?;
+                    continue;
+                }
                 let edge = Edge::from_declaration(self, kind, name, spec)?;
                 names.replace_variant(&mut self.edges_out, name);
                 let (index, previous) = self.edges_out.insert_full(name.clone(), edge);

@@ -1018,22 +1018,43 @@ def config_switches(root):
         pairs += 1
         return outputs[0][0]
 
+    # The second option is the offending key, regardless of definition
+    # order. Explicitly false options still select an exclusive sibling.
+    for group in ({"expect-results": "false", "expect-result-count": "2"},
+                  {"provenance": "false", "provenance-file": "sample.intoto"},
+                  {f"save-{k}": "false" for k in ("dev", "peer", "optional", "prod")}):
+        for first in group:
+            for second in group:
+                if first == second:
+                    continue
+                args = ["config", "get", "tag", f"--{first}={group[first]}", f"--{second}={group[second]}"]
+                reason = f"--{second} cannot be provided when using --{first}"
+                expected_stderr = f"Exit prior to config file resolving\ncause\n{reason}\n"
+                for command in (oracle, [binary]):
+                    proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
+                                          capture_output=True, text=True)
+                    assert (proc.returncode, proc.stdout, proc.stderr) == (1, "", expected_stderr), proc
+                pairs += 1
+
     # Config.set checks deprecated keys before the empty-value deletion path.
     # Config.save must never persist a previous assignment on failure.
     rc = root / "isolated-config"
     original = b"tag=original\n"
     rc.write_bytes(original)
-    for key, message in raw_messages.items():
+    invalid = [([key + "="], f"The `{key}` option is deprecated, and cannot be set in this way{message.rstrip()}")
+               for key, message in raw_messages.items()]
+    invalid.extend(([key, "sample"], f"`{key}` is not a valid npm option")
+                   for key in ("nonexistentconfigoption", "bad-option"))
+    for changes, summary in invalid:
         args = ["--userconfig", str(rc), "--silent", "--json", "config", "set",
-                "tag=changed", key + "="]
-        expected_error = {"summary": f"The `{key}` option is deprecated, and cannot be set in this way{message.rstrip()}",
-                          "detail": ""}
+                "tag=changed", *changes]
+        expected_error = {"summary": summary, "detail": ""}
         for command in (oracle, [binary]):
             proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                   capture_output=True, text=True)
             assert proc.returncode == 1 and not proc.stderr, proc
             assert json.loads(proc.stdout) == {"error": expected_error}, proc
-            assert rc.read_bytes() == original, (key, command)
+            assert rc.read_bytes() == original, (changes, command)
         pairs += 1
     rc.unlink()
 
@@ -1120,6 +1141,10 @@ def config_switches(root):
         for operand in ("0", "unused-key"):
             output = compare("config", "get", key, flag + "=" + operand)
             assert operand + "=undefined" in output, (flag, operand, output)
+    for key, literal in (("cpu", "--version"), ("name", "--versions"), ("libc", "--help"),
+                         ("os", "--json"), ("node-options", "--version"),
+                         ("package", "--version"), ("diff", "--usage")):
+        compare("config", "get", key, "--" + key, literal, expected=literal)
     for key, flag, value, expected_value in (
         ("browser", "--browser", "firefox", "true"),
         ("browser", "--no-browser", "run", "true"),
@@ -1277,6 +1302,44 @@ def version_boundaries(root):
     print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
 
 
+def config_public_defaults(root):
+    """Compare the complete public settings table, including derived fields."""
+    home, project = root / "home", root / "project"
+    home.mkdir(parents=True)
+    project.mkdir()
+    (project / "package.json").write_text("{}")
+    # The executable locations differ. Use a shared prefix and node-gyp path
+    # so every key, including the derived installation paths, is compared.
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), PREFIX=str(root / "prefix"),
+               npm_config_node_gyp=str(root / "node-gyp.js"), LC_ALL="C",
+               npm_config_offline="true", npm_config_update_notifier="false")
+
+    def read(command, *args):
+        out = subprocess.run([*command, "config", *args], cwd=project, env=env,
+                             capture_output=True, text=True, timeout=15)
+        assert out.returncode == 0 and not out.stderr, out
+        return out.stdout
+
+    npm = json.loads(read(oracle, "list", "--json"))
+    native = json.loads(read([binary], "list", "--json"))
+    assert len(npm) == 190 and npm["npm-version"] == "12.2.3"
+    assert npm.keys() == native.keys(), npm.keys() ^ native.keys()
+    for key in npm:
+        assert type(npm[key]) is type(native[key]) and npm[key] == native[key], (
+            key, npm[key], native[key])
+    # Explicit reads of credential slots remain protected in mod even when
+    # their defaults are null. They are already checked above as JSON null.
+    protected = {"cert", "key", "otp", "token-description"}
+    assert all(native[key] is None for key in protected)
+    keys = sorted(npm.keys() - protected)
+    expected = read(oracle, "get", *keys)
+    actual = read([binary], "get", *keys)
+    assert len(expected.splitlines()) == len(keys)
+    assert expected == actual, [(a, b) for a, b in zip(expected.splitlines(), actual.splitlines())
+                                if a != b]
+    print(f"Matched {len(npm)} public config fields and {len(keys)} get lines", flush=True)
+
+
 def config_set_choices(root):
     """Compare config set's choice validation, logs, and persisted raw setting."""
     root.mkdir()
@@ -1378,25 +1441,8 @@ def config_json_types(root):
 
 
 def config_path_bases(root):
-    """Exercise npm path.resolve semantics with distinct cwd and home directories."""
-    project = root / "project"
-    home = root / "home"
-    home.mkdir(parents=True)
-    project.mkdir()
-    (project / "package.json").write_text("{}")
-    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
-               npm_config_offline="true", npm_config_update_notifier="false")
-    for key in ("cache", "cafile", "edit-dir", "global-ignore-file", "globalconfig",
-                "init-module", "node-gyp", "prefix", "provenance-file", "userconfig"):
-        target = key + "-target"
-        for value, base in (("./missing/../" + target, project), ("~/missing/../" + target, home),
-                            ("../missing/../" + target, root)):
-            for command in (oracle, [binary]):
-                out = subprocess.run([*command, "config", "get", key, "--" + key, value],
-                                     cwd=project, env=env, capture_output=True, text=True, timeout=15)
-                assert (out.returncode, out.stdout, out.stderr) == (
-                    0, str(base / target) + "\n", ""), out
-    print("Matched npm resolution of 30 paths across cwd, home and parent bases", flush=True)
+    compare = runpy.run_path(str(Path(__file__).with_name("config-paths.py")))["compare"]
+    compare(root.resolve(), [binary], oracle)
 
 
 def all_alias_depth(root):
@@ -1491,6 +1537,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     config_json_types(Path(alias_root) / "config-json")
     config_load_options(Path(alias_root) / "config-load")
     config_set_choices(Path(alias_root) / "config-set")
+    config_public_defaults(Path(alias_root) / "public-defaults")
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")

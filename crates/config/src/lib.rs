@@ -291,7 +291,9 @@ impl Config {
             .unwrap()
             .insert("globalconfig".into(), vec![global.display().to_string()]);
         config.load_file(Source::Global, &global, env, parse, read)?;
-        let ignore_file = Path::new(config.get("prefix").unwrap()).join("etc/npmignore");
+        let ignore_file = Path::new(config.get("prefix").unwrap())
+            .join("etc")
+            .join("npmignore");
         config.layers.get_mut(&Source::Default).unwrap().insert(
             "global-ignore-file".into(),
             vec![ignore_file.display().to_string()],

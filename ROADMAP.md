@@ -25,6 +25,26 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace comparison at 9921c1ac](https://github.com/mkusaka/modpkg/actions/runs/52268717838/job/161640060745)
+matched 64 complete offline trees and both lockfiles, including the
+selected beta workspace prune with dev dependencies omitted.
+
+[Linux release listing baseline](https://github.com/mkusaka/modpkg/actions/runs/52267336968/job/161635475132)
+and [the optimized run](https://github.com/mkusaka/modpkg/actions/runs/52268717799/job/161640060770)
+matched the npm name and version trees. Path operations fell from 1,832
+to 1,192 for 128 flat packages and from 2,440 to 1,768 for 160 packages
+with nesting. Seven-run medians moved from 5.36 to 4.13 ms and 6.87 to
+5.11 ms respectively. The runs used different hosts.
+
+[Windows shim checks at 34f9a818](https://github.com/mkusaka/modpkg/actions/runs/52267677300/job/161636588481)
+passed all six cases. [The Linux command job](https://github.com/mkusaka/modpkg/actions/runs/52267677333/job/161636588593)
+matched 165 config command pairs, including deprecated option notices.
+The overall job still failed on the two checks described below.
+
+[macOS at 9921c1ac](https://github.com/mkusaka/modpkg/actions/runs/52268717881/job/161640061992)
+passed 4,535 of 4,539 Nextest cases. The four failures are also among the
+Windows failures below. Both global leaf refresh tests passed without scripts.
+
 [Linux at 232a5447](https://github.com/mkusaka/modpkg/actions/runs/52267109195/job/161634722848)
 matched 191 definitions, 1,404 option prefixes, 40 shorthands, 2,025
 boolean combinations, 148 config command pairs and 30 resolved paths.
@@ -45,7 +65,7 @@ path requires explicit identity and issuer policy for signing or verifying
 supplied provenance. This does not demonstrate live publication or
 automatic identity selection.
 
-[Inventory at 8445c1a8](https://github.com/mkusaka/modpkg/actions/runs/52262968342)
+[Inventory at 3053d48b](https://github.com/mkusaka/modpkg/actions/runs/52270133537/job/161644782154)
 checks literal and dynamic registrations, parent suites, module calls and
 standalone assertions against pinned sources. The ten remaining literal
 differences have regression tests and do not count as equivalent. A green
@@ -857,6 +877,14 @@ range matching with constructing a Range, separating allocation counters
 from timed runs. Both paths must produce the same match counts.
 
 ### PERF-013 lockfile parsing
+
+[Projection baseline at e8ff36bf](https://github.com/mkusaka/modpkg/actions/runs/52268174305/job/161638239546)
+verified serialized bytes for 2,001 public records and 2,000 hidden records.
+The public table requested 7,506,326 bytes in 50,049 allocations. The
+hidden table requested 7,506,334 bytes in 50,050 allocations. Both
+performed 4,021 reallocations. The candidate reserves the package table,
+moves priority fields without rebuilding the metadata map and validates
+the hidden root without serializing its discarded dependency declarations.
 
 [9892fa8](https://github.com/mkusaka/modpkg/actions/runs/52239057994/job/161544091671)
 measured 1,001 records. Parsing v2 and v3 used 12,050 and 7,038 allocations.

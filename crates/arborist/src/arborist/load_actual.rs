@@ -25,7 +25,7 @@ fn io_error(err: io::Error) -> Error {
     Error::new(code, err.to_string())
 }
 
-fn load_fs_node(location: &str, dir: &Path, link: bool) -> Result<Node, Error> {
+fn load_fs_node(location: &str, dir: &Path, target: Option<&str>) -> Result<Node, Error> {
     let path = dir.join("package.json");
     if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
         return Err(Error::new("EINVALIDLOCATION", path.display().to_string()));
@@ -35,8 +35,8 @@ fn load_fs_node(location: &str, dir: &Path, link: bool) -> Result<Node, Error> {
             .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
     });
     match manifest.and_then(|pkg| {
-        let unnamed = link && pkg["name"].as_str().is_none_or(str::is_empty);
-        let mut node = Node::new(location, pkg)?;
+        let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
+        let mut node = Node::with_target(location, pkg, target.map(str::to_owned))?;
         node.unnamed_local = unnamed;
         Ok(node)
     }) {
@@ -45,7 +45,7 @@ fn load_fs_node(location: &str, dir: &Path, link: bool) -> Result<Node, Error> {
             Ok(node)
         }
         Err(error) => {
-            let mut node = Node::new(location, json!({}))?;
+            let mut node = Node::with_target(location, json!({}), target.map(str::to_owned))?;
             node.errors.push(error);
             Ok(node)
         }
@@ -351,12 +351,10 @@ impl Arborist {
             }
             let target = relative(root, &actual)?;
             if location != target {
-                let mut link = load_fs_node(&location, &actual, true)?;
+                let mut link = load_fs_node(&location, &actual, Some(&target))?;
                 if let Some(pkg) = link.package.as_object_mut() {
                     pkg.shift_remove("packageExtensionsApplied");
                 }
-                link.target = Some(target.clone());
-                link.edges_out.clear();
                 inventory.add(link);
             }
             if !seen.insert(target.clone()) {
@@ -373,7 +371,7 @@ impl Arborist {
                     continue;
                 }
             }
-            let mut node = load_fs_node(&target, &actual, false)?;
+            let mut node = load_fs_node(&target, &actual, None)?;
             if target.is_empty()
                 && matches!(&links, LinkPolicy::Inspect(_))
                 && node.errors.iter().any(|e| e.code == "ENOENT")
@@ -586,10 +584,11 @@ impl Tree {
                 continue;
             };
             let path = format!("node_modules/{}", edge.name);
-            let mut link = Node::new(&path, target.package.clone())?;
-            link.target = Some(target.location.clone());
-            link.edges_out.clear();
-            links.push(link);
+            links.push(Node::with_target(
+                &path,
+                target.package.clone(),
+                Some(target.location.clone()),
+            )?);
         }
         if !links.is_empty() {
             for link in links {
@@ -605,6 +604,48 @@ impl Tree {
 mod leaf_directories {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn linked_packages_keep_manifest_identity_errors_and_target_edges() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let dir = root.join("packages/local");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir(root.join("node_modules")).unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let manifest = dir.join("package.json");
+        fs::write(
+            &manifest,
+            r#"{"name":"local","version":"1.0.0","dependencies":{"dep":"1"}}"#,
+        )
+        .unwrap();
+        let path = "node_modules/alias";
+        let target = "packages/local";
+        symlink("../packages/local", root.join(path)).unwrap();
+        let tree = Arborist::new(root).load_actual().unwrap();
+        let link = tree.inventory.get(path).unwrap();
+        assert_eq!(link.target.as_deref(), Some(target));
+        assert_eq!(link.name, "alias");
+        assert_eq!(link.package_name(), "local");
+        assert_eq!(link.edges_out.capacity(), 0);
+        assert_eq!(tree.inventory.get(target).unwrap().edges_out["dep"].spec, "1");
+        let meta = crate::Shrinkwrap::meta_from_node(link, crate::Flags::default()).unwrap();
+        assert_eq!(meta, json!({"resolved":target,"link":true}));
+
+        fs::write(&manifest, "{}").unwrap();
+        let unnamed = load_fs_node(path, &dir, Some(target)).unwrap();
+        assert!(unnamed.unnamed_local);
+        for (contents, code) in [
+            ("{", "EJSONPARSE"),
+            (r#"{"dependencies":{"x":42}}"#, "EINVALIDSPEC"),
+        ] {
+            fs::write(&manifest, contents).unwrap();
+            let invalid = load_fs_node(path, &dir, Some(target)).unwrap();
+            assert_eq!(invalid.errors[0].code, code);
+            assert_eq!(invalid.target.as_deref(), Some(target));
+            assert!(invalid.edges_out.is_empty());
+        }
+    }
 
     #[test]
     fn missing_children_are_rechecked_and_redirections_stay_root_bound() {

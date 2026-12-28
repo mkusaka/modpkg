@@ -328,3 +328,62 @@ fn global_bin_paths_follow_the_linked_prefix_target() {
     let local = tree.bin_paths(node, project, false).unwrap();
     assert_eq!(local[0], project.join("data/lib/node_modules/.bin/foo"));
 }
+
+#[test]
+fn printable_root_link_and_target_retain_project_identity() {
+    let tree = linked_root();
+    let root = tree.printable(Path::new("projects/app"));
+    assert_eq!(root["isProjectRoot"], true);
+    assert_eq!(root["path"], "projects/app");
+    assert_eq!(root["realpath"], "projects/app/data/lib");
+    assert_eq!(root["resolved"], "file:app/data/lib");
+    assert_eq!(root["target"]["location"], "data/lib");
+    assert_eq!(root["target"]["isProjectRoot"], true);
+    let view = crate::printable::Printable::new(&tree, Path::new("projects/app"));
+    let alias = view.render("node_modules/alias");
+    assert!(alias.get("isProjectRoot").is_none());
+    assert_eq!(alias["resolved"], "file:../data/lib");
+    assert_eq!(alias["target"]["isProjectRoot"], true);
+}
+
+#[test]
+fn workspace_identity_is_bound_to_the_declaring_tree() {
+    let packages = json!({
+        "":{"name":"root","workspaces":["packages/lib"]},
+        "packages/lib":{"name":"lib","version":"1.0.0"},
+        "node_modules/lib":{"link":true,"resolved":"packages/lib"}
+    });
+    let mut tree = graph(packages.clone());
+    let other = graph(packages);
+    for loc in ["packages/lib", "node_modules/lib"] {
+        assert!(tree.is_workspace(tree.inventory.get(loc).unwrap()));
+        assert!(!tree.is_workspace(other.inventory.get(loc).unwrap()));
+    }
+    let mut root = tree.root().unwrap().clone();
+    root.target = Some("packages/lib".into());
+    tree.inventory.add(root);
+    let target = tree.inventory.get("packages/lib").unwrap();
+    assert!(tree.is_project_root(target));
+    assert!(!tree.is_workspace(target));
+    assert!(tree.is_workspace(tree.inventory.get("node_modules/lib").unwrap()));
+}
+
+#[test]
+fn bin_paths_require_a_physical_package_parent() {
+    let mut tree = graph(json!({"":{}}));
+    let path = Path::new("project");
+    let location = "node_modules/container/node_modules/tool";
+    let node = Node::new(location, json!({"bin":{"tool":"tool.js"}})).unwrap();
+    tree.inventory.add(node);
+    let bins = |tree: &Tree| {
+        let node = tree.inventory.get(location).unwrap();
+        tree.bin_paths(node, path, false).unwrap()
+    };
+    assert!(bins(&tree).is_empty());
+    tree.inventory
+        .add(Node::new("node_modules/container", json!({})).unwrap());
+    assert_eq!(
+        bins(&tree)[0],
+        path.join("node_modules/container/node_modules/.bin/tool")
+    );
+}

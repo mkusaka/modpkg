@@ -1,6 +1,7 @@
 //! Node relationships. Cross-node lookups go through the owning
 //! inventory so an edited graph cannot retain stale pointers.
 use crate::{Node, Tree};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 impl Node {
@@ -51,14 +52,23 @@ impl Node {
         a.matches_package(b)
     }
 
+    fn identity_resolution(&self) -> Option<Cow<'_, str>> {
+        if let Some(url) = self.package["resolved"].as_str().filter(|s| !s.is_empty()) {
+            return Some(Cow::Borrowed(url));
+        }
+        // Old manifests may record an absolute path from another checkout.
+        self.resolved_from(Path::new(".")).map(Cow::Owned)
+    }
+
     fn matches_package(&self, other: &Self) -> bool {
-        for key in ["integrity", "resolved"] {
-            if let (Some(a), Some(b)) = (
-                self.package[key].as_str().filter(|s| !s.is_empty()),
-                other.package[key].as_str().filter(|s| !s.is_empty()),
-            ) {
-                return a == b;
-            }
+        if let (Some(a), Some(b)) = (
+            self.package_integrity().filter(|s| !s.is_empty()),
+            other.package_integrity().filter(|s| !s.is_empty()),
+        ) {
+            return a == b;
+        }
+        if let (Some(a), Some(b)) = (self.identity_resolution(), other.identity_resolution()) {
+            return a == b;
         }
         !self.package_name().is_empty()
             && self.package_name() == other.package_name()
@@ -142,7 +152,14 @@ impl Tree {
             .and_then(|edge| edge.to.as_deref())
             .and_then(|loc| self.inventory.get(loc))
             .is_some_and(|link| {
-                link.location == node.location || link.target.as_deref() == Some(&node.location)
+                // Matching locations in another inventory are distinct nodes.
+                !self.is_project_root(node)
+                    && (std::ptr::eq(link, node)
+                        || link
+                            .target
+                            .as_deref()
+                            .and_then(|loc| self.inventory.get(loc))
+                            .is_some_and(|target| std::ptr::eq(target, node)))
             })
     }
 
@@ -153,7 +170,7 @@ impl Tree {
         project: &Path,
         global: bool,
     ) -> std::io::Result<Vec<PathBuf>> {
-        let Some(base) = node.in_node_modules() else {
+        let Some(parent) = self.parent_of(&node.location) else {
             return Ok(vec![]);
         };
         let source = node
@@ -164,7 +181,7 @@ impl Tree {
         modpkg_bin_links::get_paths(
             &project.join(&node.location),
             &source.package,
-            global && self.inventory.get(base).is_some_and(|parent| self.is_project_root(parent)),
+            global && self.is_project_root(parent),
             global,
         )
     }

@@ -236,7 +236,7 @@ fn global_ignore() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let config = load(root, &[("prefix", "global")]);
-    let file = root.join("global").join("etc/npmignore");
+    let file = root.join("global").join("etc").join("npmignore");
     assert_eq!(Path::new(config.get("global-ignore-file").unwrap()), file);
     assert_eq!(config.source("global-ignore-file"), Some(Source::Default));
     assert_eq!(config.flat_at(0)["globalIgnoreFile"], json!(file));

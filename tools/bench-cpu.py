@@ -1,4 +1,4 @@
-"""Measure offline installation with one and two logical CPUs on Linux."""
+"""Measure delayed cold and offline installation with one and two logical CPUs on Linux."""
 import argparse
 import contextlib
 import json
@@ -10,8 +10,10 @@ import sys
 
 RUNS = 3
 COUNT = 16
-LABELS = {"npm", "mod", "mod-serial", "mod-workers-2", "mod-workers-4",
-          "mod-workers-16", "mod-workers-32"}
+DELAY_MS = 20
+LIMITS = {"mod-serial": 1, "mod-workers-2": 2, "mod-workers-4": 4,
+          "mod-workers-16": 16, "mod-workers-32": 32}
+LABELS = {"npm", "mod", *LIMITS}
 
 
 def masks(available):
@@ -49,18 +51,30 @@ def summarize(records, cpus):
         if (record["packages"], record["unique"], record["extra_files"], record["file_bytes"]) != (
                 COUNT, COUNT, 4, 262144):
             raise RuntimeError("Unexpected archive workload")
-        if not record["warm"]:
-            if record["requests"] != [COUNT] * RUNS:
-                raise RuntimeError(f"{key} did not fetch all cold archives")
-            continue
-        if record["requests"] != [0] * RUNS or record["connections"] != [0] * RUNS:
-            raise RuntimeError(f"{key} made offline requests")
+        if record["delay_ms"] != DELAY_MS or record["delay_every"] != 1:
+            raise RuntimeError("Unexpected registry latency policy")
+        peaks = record["peak_pending"]
+        if record["warm"]:
+            if any(record[field] != [0] * RUNS for field in ("requests", "connections", "peak_pending")):
+                raise RuntimeError(f"{key} made offline requests")
+        elif (record["requests"] != [COUNT] * RUNS or len(peaks) != RUNS
+              or not all(1 <= peak <= COUNT for peak in peaks)):
+            raise RuntimeError(f"{key} invalid cold request counts")
+        requested = LIMITS.get(record["cli"])
+        if requested and not record["warm"] and peaks != [min(requested, 16)] * RUNS:
+            raise RuntimeError(f"{key} wrong measured worker saturation {peaks}")
         elapsed = record["samples_ms"]
         cpu = [r["user_ms"] + r["system_ms"] for r in record["resources"]]
         rss = [r["max_rss_bytes"] for r in record["resources"]]
         if any(len(values) != RUNS or min(values) <= 0 for values in (elapsed, cpu, rss)):
             raise RuntimeError(f"{key} missing process measurements")
-        rows.append(dict(cli=record["cli"], cpus=sorted(cpus), offline=True, packages=COUNT,
+        # Process user and kernel times include all CLI threads. A ratio
+        # above one means more than one logical CPU was busy on average.
+        cores = [used / wall for used, wall in zip(cpu, elapsed)]
+        rows.append(dict(cli=record["cli"], cpus=sorted(cpus), offline=record["warm"], packages=COUNT,
+                         requested_workers=requested, average_cores=cores,
+                         median_average_cores=statistics.median(cores),
+                         delay_ms=0 if record["warm"] else DELAY_MS, peak_pending=peaks,
                          requests=record["requests"], connections=record["connections"],
                          elapsed_ms=elapsed, cpu_ms=cpu, peak_rss_bytes=rss,
                          median_elapsed_ms=statistics.median(elapsed),
@@ -80,7 +94,7 @@ def main():
         parser.error("This profile requires Linux CPU affinity")
     command = [sys.executable, str(Path(__file__).with_name("bench.py")),
                args.binary, args.oracle, "--compare-workers", "--resources",
-               "--count", str(COUNT), "--runs", str(RUNS),
+               "--count", str(COUNT), "--runs", str(RUNS), "--delay-ms", str(DELAY_MS),
                "--extra-files", "4", "--file-bytes", "262144"]
     # bench.py primes a separate cache for each CLI, checks cold concurrency,
     # removes node_modules and compares every offline result with npm.
@@ -89,7 +103,7 @@ def main():
         with affinity(cpus):
             raw = subprocess.check_output(command, text=True, timeout=240)
         rows.extend(summarize(map(json.loads, raw.splitlines()), cpus))
-    for row in rows:
+    for row in sorted(rows, key=lambda item: item["offline"]):
         print(json.dumps(row))
 
 

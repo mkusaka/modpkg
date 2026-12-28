@@ -346,7 +346,7 @@ Run the native-only smoke comparison on each platform with
 (use `mod.exe` on Windows). It compares the complete trees across serial and
 default runs, checks request counts and reports counters per process. Supply
 the npm CLI path after the binary for the independent oracle comparison.
-Release measurements and repeatable platform profiles remain open.
+For the corresponding release measurements, see the three-platform release profile below.
 
 After collecting results, unset `CARGO_TARGET_DIR` to restore the usual
 build location if you started with the default.
@@ -797,3 +797,94 @@ EOF, and checks the exact byte count and SRI before exposing the archive.
 Excess bytes go to a sink so the size diagnostic includes the full count.
 Missing lengths retain the spooling path. Larger declarations spool
 directly to disk.
+
+## Controlled Linux comparisons
+
+Use the npm 12.2.3 CLI script as `$oracle`. The release commands assume the
+default Cargo target directory. The hosted jobs record compiler and runtime
+versions, the binary digest, Linux CPU affinity and any visible cgroup v2
+CPU and memory limits with `tools/bench-host.py`.
+
+### Delayed fetching and offline extraction (PERF-003 and PERF-004)
+
+```sh
+python3 tools/test-bench-cpu.py
+python3 tools/bench-cpu.py target/release/mod "$oracle"
+```
+
+The driver requires two visible logical CPUs. It launches the same suite
+first on one CPU and then on both. These sets describe scheduler affinity,
+not physical cores or reserved capacity. For each set, three runs rotate
+the CLI order across npm, mod with default scheduling, and five explicit
+worker limits. The loopback registry serves 16 distinct archives with four
+256 KiB generated files per package. Each tool gets a fresh cache for the
+cold run. Cold transfers wait 20 ms each before response headers. Explicit
+worker settings hold the first wave until it fills, with a 15-second timeout.
+The reported peak counts requests awaiting headers. The warm run removes
+node_modules, reuses that cache and enables offline mode. Counts, complete
+installation snapshots and public and hidden locks must pass the same
+checks as the worker comparison. A failed affinity change, any warm
+registry connection or a missing sample invalidates the report.
+
+The warm timer includes cache lookup, integrity verification, extraction,
+installation and process startup. Cold timing also includes fetching and
+populating the cache. User and kernel time divided by elapsed time measures
+average logical CPU use across the process. Pending requests measure a
+separate quantity. Explicit limits of 1, 2, 4, 16 and 32 must produce
+cold peaks of 1, 2, 4, 16 and 16. No minimum speedup is required.
+This workload does not isolate decompression or predict network scaling.
+
+### Listing installed trees (PERF-009)
+
+```sh
+python3 tools/bench-list.py target/release/mod "$oracle"
+```
+
+The two projects have 128 direct packages each. In the second project,
+32 direct packages each have one nested dependency. Each listing must
+agree with the expected dependency names, versions and graph, including
+the npm oracle. Seven warm untraced runs measure elapsed time. A separate
+optional strace pass counts pathname calls, including unsuccessful path
+probes. Linux realpath performs readlink probes on ordinary directories.
+These failures do not indicate invalid installations. The traced counts
+depend on the depth of the project path.
+
+[Baseline 3caba21f](https://github.com/mkusaka/modpkg/actions/runs/52267336968/job/161635475132)
+and [candidate 9921c1ac](https://github.com/mkusaka/modpkg/actions/runs/52268717799/job/161640060770)
+both passed the graph comparison. The candidate checks whether a package's
+nested node_modules is missing before calling realpath on Linux. Existing
+directories, other errors and symbolic links still use the normal path checks.
+
+| Layout | Revision | Path calls | Metadata calls | Readlink calls | Median ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 128 flat | 3caba21f | 1,832 | 274 | 1,418 | 5.36 |
+| 128 flat | 9921c1ac | 1,192 | 402 | 650 | 4.13 |
+| 160 mixed | 3caba21f | 2,440 | 338 | 1,898 | 6.87 |
+| 160 mixed | 9921c1ac | 1,768 | 498 | 1,066 | 5.11 |
+
+For the flat workload, 128 added metadata calls avoided 768 readlink
+calls. The mixed tree added 160 metadata calls and avoided 832 readlink
+calls. The jobs ran on separate hosted runners with other changes between
+revisions, so their timing differences cannot isolate this edit.
+
+### Virtual workspace and lock memory (PERF-011, PERF-013 and PERF-015)
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 cargo run --locked -p modpkg-arborist --example inventory-alloc
+for trial in 1 2 3; do
+  /usr/bin/time -f "trial=$trial workspace_peak_kib=%M" \
+    target/debug/examples/inventory-alloc --workspace-rss
+done
+```
+
+The counting allocator separates requests from net live bytes. The
+projection cases serialize 2,001 public records and 2,000 hidden records
+and compare the complete byte streams with independent expectations.
+Workspace checks use 64 links and 2,000 dependencies. A reduced manifest
+must invalidate the original lock flags even when the lock remains intact.
+Each large run creates a new process and an independent tree with 64 links,
+64 targets, 10,000 dependencies and one root. Every selected workspace and
+dependency edge must resolve to its expected path. GNU time measures the
+whole process including fixture construction, loading, checking the lock
+and confirming the graph. The Cargo development profile and the counting
+allocator differ from a production release build.

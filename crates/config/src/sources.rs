@@ -12,6 +12,20 @@ const EXCLUSIVE: &[&[&str]] = &[
 ];
 
 impl Config {
+    /// Check a CLI option as it is parsed, before the sorted layer loses
+    /// insertion order. Even an explicit false selects an exclusive option.
+    pub fn conflicting_cli_option(
+        key: &str,
+        cli: &std::collections::BTreeMap<String, String>,
+    ) -> Option<&'static str> {
+        EXCLUSIVE
+            .iter()
+            .find(|group| group.contains(&key))?
+            .iter()
+            .copied()
+            .find(|&other| other != key && cli.contains_key(other))
+    }
+
     /// Locate the nearest package root before optional workspace discovery.
     /// load_from receives the already resolved root from CLI callers.
     pub fn local_prefix(cwd: &Path, explicit: Option<&Path>) -> io::Result<PathBuf> {

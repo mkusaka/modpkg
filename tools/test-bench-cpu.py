@@ -11,6 +11,8 @@ driver = runpy.run_path(str(Path(__file__).with_name("bench-cpu.py")))
 def fixture():
     return [dict(cli=label, warm=warm, packages=16, unique=16, extra_files=4,
                  file_bytes=262144, samples_ms=[6, 4, 5], requests=[0 if warm else 16] * 3,
+                 delay_ms=20, delay_every=1,
+                 peak_pending=[0 if warm else min(driver["LIMITS"].get(label, 1), 16)] * 3,
                  connections=[0 if warm else 16] * 3,
                  resources=[dict(user_ms=2, system_ms=1, max_rss_bytes=512)] * 3)
             for label in sorted(driver["LABELS"]) for warm in (False, True)]
@@ -43,12 +45,25 @@ class CpuProfile(unittest.TestCase):
 
     def test_complete_and_verified_results_only(self):
         rows = driver["summarize"](fixture(), {2})
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 14)
+        self.assertEqual([r["delay_ms"] for r in rows], [20, 0] * 7)
         self.assertEqual(rows[0]["median_elapsed_ms"], 5)
         self.assertEqual(rows[0]["median_cpu_ms"], 3)
+        self.assertEqual(rows[0]["average_cores"], [0.5, 0.75, 0.6])
+        for label, wrong in [("mod-serial", 2), ("mod-workers-2", 1), ("mod-workers-32", 15)]:
+            with self.subTest(label=label), self.assertRaises(RuntimeError):
+                invalid = fixture()
+                record = next(r for r in invalid if r["cli"] == label and not r["warm"])
+                record["peak_pending"] = [wrong] * 3
+                driver["summarize"](invalid, {2})
         records = fixture()
         for invalid in (records[1:], records + records[:1]):
             with self.assertRaises(RuntimeError):
+                driver["summarize"](invalid, {2})
+        for field, value in [("requests", [15] * 3), ("peak_pending", [17] * 3), ("delay_ms", 0)]:
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                invalid = fixture()
+                invalid[0][field] = value
                 driver["summarize"](invalid, {2})
         for field, value in [
             ("requests", [0, 0, 1]), ("connections", [0, 1, 0]),

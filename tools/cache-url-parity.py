@@ -82,6 +82,11 @@ def check(server, home, mod, npm):
         listing = subprocess.check_output([*command, "cache", "ls", "--offline"], cwd=root,
                                           env=env, text=True, timeout=30)
         assert listing.splitlines() == ["make-fetch-happen:request-cache:" + url], listing
+        for spec in (url, "file:./sample.tgz", "./local", "sample@npm:other@1"):
+            result = subprocess.run([*command, "cache", "ls", "--offline", spec], cwd=root,
+                                    env=env, text=True, capture_output=True, timeout=30)
+            assert not result.returncode and not result.stdout and not result.stderr, result
+        assert server.hits == before
         for target, consumer in commands.items():
             isolated = shutil.copytree(cache, root / (target + "-cache"))
             project = root / target

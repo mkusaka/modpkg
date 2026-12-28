@@ -274,6 +274,27 @@ def main():
                 assert (oracle_project / extras[0]).is_dir() == ("--workspace=beta" in options)
                 assert (oracle_project / NESTED / "package.json").is_file()
 
+        # npm's workspaces-disabled prune explicitly retires packages, then
+        # reattaches unfiltered actual nodes before serializing its hidden lock.
+        # Record both the physical and lock inventories independently.
+        for options in (["--workspaces=false"], ["--workspaces=false", "--omit=dev"]):
+            with tempfile.TemporaryDirectory(dir=root) as trial:
+                state = prepare(Path(trial))
+                project, _ = state
+                shutil.copytree(source, project, dirs_exist_ok=True, symlinks=True)
+                files, lock, hidden = install("npm", npm, "prune", options, state)
+                print(json.dumps({
+                    "phase": "npm prune without workspaces", "options": options,
+                    "paths": sorted(files), "unchanged_public": lock == public,
+                    "public": flags(json.loads(lock)), "hidden": flags(json.loads(hidden)),
+                    "unchanged_hidden": hidden == (source / TREE["HIDDEN"]).read_bytes(),
+                }), flush=True)
+                assert "node_modules/shared-prod/package.json" in files
+                assert "node_modules/ws-dev" not in files
+                assert "node_modules/beta" not in files
+                assert (project / "packages/beta/package.json").is_file()
+                assert ("node_modules/dev-parent" in files) == ("--omit=dev" not in options)
+
         # Change omission policy without resetting the installed store,
         # lockfiles or cache. Stop this chain if the starting trees diverge.
         pair = [prepare(root / name) for name in ("npm-replay", "mod-replay")]

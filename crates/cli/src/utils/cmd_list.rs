@@ -716,6 +716,45 @@ fn requests_usage(args: &mut [String], index: usize, command: &str) -> bool {
     requested
 }
 
+// nopt's nullable String and list definitions consume a flag-shaped
+// operand. Bind it before command-wide --version, --help or --json checks.
+fn bind_config_values(args: &mut Vec<String>) {
+    use modpkg_cli::npx::{completion_takes_value, npm_array, nullable_string, string_flag};
+
+    let mut i = match args.as_slice() {
+        [cmd, action, ..]
+            if matches!(cmd.as_str(), "config" | "c")
+                && matches!(action.as_str(), "get" | "list" | "ls") =>
+        {
+            2
+        }
+        [cmd, ..] if cmd == "get" => 1,
+        _ => return,
+    };
+    while i + 1 < args.len() && args[i] != "--" {
+        let flag = &args[i];
+        let value = &args[i + 1];
+        if value == "--" {
+            break;
+        }
+        if value.starts_with('-')
+            && flag
+                .strip_prefix("--")
+                .is_some_and(|key| nullable_string(key) || npm_array(key))
+        {
+            let value = args.remove(i + 1);
+            args[i].push('=');
+            args[i].push_str(&value);
+        } else if flag.starts_with('-')
+            && ((completion_takes_value(flag) && (!string_flag(flag) || !value.starts_with('-')))
+                || modpkg_cli::npx::boolean_operand(flag, value))
+        {
+            i += 1;
+        }
+        i += 1;
+    }
+}
+
 // lib/npm.js resolves the CLI-only version switch before executing a
 // command. Remove disabled switches too, so they don't become operands.
 pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
@@ -729,6 +768,7 @@ pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
         }
         has_version |= arg.starts_with('-') && arg.contains('v');
     }
+    bind_config_values(args);
     if !has_version {
         return false;
     }

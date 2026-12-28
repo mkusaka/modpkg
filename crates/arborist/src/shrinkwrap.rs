@@ -293,10 +293,7 @@ fn meaningful(value: &Value) -> bool {
 }
 
 impl Shrinkwrap {
-    pub fn meta_from_node(node: &crate::Node, flags: crate::Flags) -> Result<Value, Error> {
-        if let Some(target) = &node.target {
-            return Ok(serde_json::json!({"resolved":target,"link":true}));
-        }
+    fn extension_metadata(node: &crate::Node) -> Result<Map<String, Value>, Error> {
         let pkg = &node.package;
         for key in ["npmExtensionHash", "npmExtensionApplied"] {
             if meaningful(&pkg[key]) {
@@ -319,6 +316,15 @@ impl Shrinkwrap {
         } else if let Some(applied) = pkg.get("packageExtensionsApplied") {
             meta.insert("packageExtensionsApplied".into(), applied.clone());
         }
+        Ok(meta)
+    }
+
+    pub fn meta_from_node(node: &crate::Node, flags: crate::Flags) -> Result<Value, Error> {
+        if let Some(target) = &node.target {
+            return Ok(serde_json::json!({"resolved":target,"link":true}));
+        }
+        let pkg = &node.package;
+        let mut meta = Self::extension_metadata(node)?;
         // The root directory is a fallback for the lock header only.
         // packages[""] reflects the manifest's own package name.
         if let Some(name) = pkg["name"]
@@ -388,15 +394,22 @@ impl Shrinkwrap {
             }
         }
         meta.sort_keys();
-        let mut sorted = Map::new();
+        // Move npm's priority fields to the front without allocating a
+        // second map or rebuilding the owned key strings for each node.
+        let mut front = 0;
         for key in ["name", "version", "resolved", "integrity"] {
-            if let Some(value) = meta.shift_remove(key) {
-                sorted.insert(key.into(), value);
+            if let Some((name, value)) = meta.shift_remove_entry(key) {
+                meta.shift_insert(front, name, value);
+                front += 1;
             }
         }
-        sorted.extend(meta);
-        Ok(Value::Object(sorted))
+        Ok(Value::Object(meta))
     }
+}
+
+enum PackageTable {
+    Public,
+    Hidden,
 }
 
 impl crate::Tree {
@@ -419,11 +432,13 @@ impl crate::Tree {
 
     fn package_table(&self) -> Result<Value, Error> {
         let flags = self.calc_dep_flags(crate::Flags::default());
-        self.package_table_with_flags(|loc| Some(flags[loc]))
+        self.package_table_with_flags(PackageTable::Public, flags.len(), |loc| Some(flags[loc]))
     }
 
     fn package_table_with_flags(
         &self,
+        table: PackageTable,
+        capacity: usize,
         include: impl Fn(&str) -> Option<crate::Flags>,
     ) -> Result<Value, Error> {
         let root = self
@@ -440,7 +455,7 @@ impl crate::Tree {
         }
         lock.insert("lockfileVersion".into(), 3.into());
         lock.insert("requires".into(), true.into());
-        let mut packages = Map::new();
+        let mut packages = Map::with_capacity(capacity);
         let mut aliased_targets = Vec::new();
         for (loc, node) in self.inventory.iter() {
             let Some(flags) = include(loc) else {
@@ -458,6 +473,15 @@ impl crate::Tree {
                 .filter(|_| node.name != node.package_name())
             {
                 aliased_targets.push((target, node.package_name()));
+            }
+            // A hidden lock keeps the project header but never packages[""].
+            // Check the same root metadata errors without cloning all of the
+            // project's declarations or sorting and then discarding its row.
+            if loc.is_empty() && matches!(table, PackageTable::Hidden) {
+                if node.target.is_none() {
+                    Shrinkwrap::extension_metadata(node)?;
+                }
+                continue;
             }
             let mut meta = Shrinkwrap::meta_from_node(node, flags)?;
             // Legacy tarball pins on embedded nodes describe the original
@@ -552,5 +576,71 @@ impl crate::Tree {
         packages.sort_keys();
         lock.insert("packages".into(), Value::Object(packages));
         Ok(Value::Object(lock))
+    }
+}
+
+#[cfg(test)]
+mod projection {
+    use super::*;
+
+    #[test]
+    fn hidden_projection_keeps_header_and_rejects_invalid_root_metadata() {
+        let lock = Shrinkwrap::from_json(serde_json::json!({
+            "lockfileVersion":3,
+            "packages":{"":{"name":"project","version":"1.2.3","dependencies":{"a":"1"}}}
+        }))
+        .unwrap();
+        let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        assert_eq!(
+            tree.hidden_lockfile().unwrap(),
+            serde_json::json!({
+                "name":"project","version":"1.2.3","lockfileVersion":3,
+                "requires":true,"packages":{}
+            })
+        );
+        assert_eq!(
+            tree.lockfile_v3().unwrap()["packages"][""]["dependencies"]["a"],
+            "1"
+        );
+        for key in ["npmExtensionHash", "npmExtensionApplied"] {
+            let mut root = tree.inventory.delete("").unwrap();
+            root.package[key] = "invalid".into();
+            tree.inventory.add(root);
+            let error = tree.hidden_lockfile().unwrap_err();
+            assert_eq!(error.code, "ELOCKFILEVERSION");
+            assert!(error.message.contains(key));
+            let mut root = tree.inventory.delete("").unwrap();
+            root.package.as_object_mut().unwrap().remove(key);
+            tree.inventory.add(root);
+        }
+        let mut root = tree.inventory.delete("").unwrap();
+        root.errors.push(Error::new("EINVAL", "bad root"));
+        tree.inventory.add(root);
+        assert_eq!(tree.hidden_lockfile().unwrap_err().code, "EINVAL");
+    }
+
+    #[test]
+    fn priority_fields_precede_the_alphabetical_suffix_in_every_combination() {
+        let leading = ["name", "version", "resolved", "integrity"];
+        let values = ["alias", "1.2.3", "https://registry.example/a.tgz", "pin"];
+        for mask in 0..16 {
+            let mut package = serde_json::json!({
+                "license":"MIT",
+                "engines":{"node":">=20"},
+                "dependencies":{"b":"1"}
+            });
+            let mut expected = Vec::new();
+            for (i, field) in leading.into_iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    package[field] = values[i].into();
+                    expected.push(field);
+                }
+            }
+            expected.extend(["dependencies", "engines", "license"]);
+            let node = crate::Node::new("node_modules/a", package).unwrap();
+            let meta = Shrinkwrap::meta_from_node(&node, crate::Flags::default()).unwrap();
+            let keys: Vec<_> = meta.as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(keys, expected, "mask {mask}");
+        }
     }
 }

@@ -271,10 +271,25 @@ pub fn map_virtual(lockfile: &Value, cwd: &Path) -> Result<Workspaces, Error> {
     let Some(packages) = lockfile.get("packages").and_then(Value::as_object) else {
         return Ok(Workspaces::new());
     };
-    let patterns = get_patterns(packages.get("").unwrap_or(&Value::Null))?;
+    map_virtual_entries(
+        packages.get("").unwrap_or(&Value::Null),
+        packages.iter().map(|(path, value)| (path.as_str(), value)),
+        cwd,
+    )
+}
+
+/// Match borrowed package records using the effective root manifest. The
+/// caller supplies entries in lockfile order, including the root if present.
+/// Each pattern starts a fresh traversal of the same records.
+pub fn map_virtual_entries<'a>(
+    root: &Value,
+    entries: impl Iterator<Item = (&'a str, &'a Value)> + Clone,
+    cwd: &Path,
+) -> Result<Workspaces, Error> {
+    let patterns = get_patterns(root)?;
     let mut results = IndexMap::new();
     for pattern in patterns.patterns {
-        for (key, pkg) in packages {
+        for (key, pkg) in entries.clone() {
             if key.split('/').any(|s| s == "node_modules")
                 || patterns.negated.iter().any(|n| n.lock_match(key))
                 || !pattern.lock_match(key)

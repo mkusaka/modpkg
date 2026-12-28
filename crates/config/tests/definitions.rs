@@ -27,7 +27,7 @@ fn defaults() {
     assert_eq!(defaults["init-module"], json!(root.join(".npm-init.js")));
     assert_eq!(
         defaults["global-ignore-file"],
-        json!(root.join("etc/npmignore"))
+        json!(root.join("etc").join("npmignore"))
     );
     assert_eq!(defaults["omit"], json!(["dev"]));
     assert_eq!(defaults["allow-scripts"], "");

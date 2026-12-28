@@ -297,7 +297,7 @@ impl<'a> Printable<'a> {
         } else if node.package["inBundle"] == true {
             out["bundled"] = true.into();
         }
-        if location.is_empty() {
+        if self.tree.is_project_root(node) {
             out["isProjectRoot"] = true.into();
         }
         if self.tree.is_workspace(node) {
@@ -350,11 +350,19 @@ impl<'a> Printable<'a> {
             out["version"] = package.version().into();
         }
         out["location"] = loc.into();
-        out["path"] = display_location(self.base, loc).into();
-        if let Some(path) = target {
-            out["realpath"] = display_location(self.base, path).into();
-            let parent = Path::new(loc).parent().unwrap_or(Path::new(""));
-            let rel = modpkg_npm_package_arg::relative(parent, Path::new(path));
+        let node_path = display_location(self.base, loc);
+        let link = target.map(|path| {
+            // Link.resolved is relative to the directory containing the link.
+            // For the root link that directory is above the project base.
+            let realpath = display_location(self.base, path);
+            let link_path = Path::new(&node_path);
+            let parent = link_path.parent().unwrap_or(link_path);
+            let rel = modpkg_npm_package_arg::relative(parent, Path::new(&realpath));
+            (realpath, rel)
+        });
+        out["path"] = node_path.into();
+        if let Some((realpath, rel)) = link {
+            out["realpath"] = realpath.into();
             out["resolved"] = format!("file:{}", display(&rel)).into();
         } else if let Some(resolved) = node.package["resolved"].as_str() {
             out["resolved"] = resolved.into();

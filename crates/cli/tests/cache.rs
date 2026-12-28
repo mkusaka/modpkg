@@ -92,5 +92,11 @@ fn npm_index_replay_and_explicit_add() {
     );
     assert_eq!(run(&["cache", "ls", "example@^2"]), format!("{key}\n"));
     assert_eq!(run(&["cache", "ls", "other"]), "");
+    for spec in ["example@npm:other@1", "example@file:./pkg.tgz"] {
+        assert_eq!(run(&["cache", "ls", spec]), format!("{key}\n"));
+    }
+    for spec in ["./pkg.tgz", "file:./dir", "https://example.org/pkg.tgz"] {
+        assert_eq!(run(&["cache", "ls", spec]), "");
+    }
     assert_eq!(fs::read_to_string(path).unwrap(), raw);
 }

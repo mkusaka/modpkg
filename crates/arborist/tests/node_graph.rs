@@ -59,6 +59,92 @@ fn identity_priority() {
 }
 
 #[test]
+fn logical_identity_respects_portable_legacy_metadata() {
+    let cases = [
+        (
+            json!({"_integrity":"sha512-YQ=="}),
+            json!({"_integrity":"sha512-Yg=="}),
+            false,
+        ),
+        (
+            json!({"_integrity":"sha512-YQ==","version":"2.0.0"}),
+            json!({"integrity":"sha512-YQ=="}),
+            true,
+        ),
+        (
+            json!({"integrity":"sha512-YQ==","_integrity":"sha512-Yg=="}),
+            json!({"integrity":"sha512-YQ=="}),
+            true,
+        ),
+        (
+            json!({"_resolved":"https://a.example/x.tgz"}),
+            json!({"_resolved":"https://b.example/x.tgz"}),
+            false,
+        ),
+        (
+            json!({"_resolved":"https://a.example/x.tgz","resolved":"https://b.example/x.tgz"}),
+            json!({"_resolved":"https://b.example/x.tgz"}),
+            true,
+        ),
+        (
+            json!({"_resolved":"file:/old/x.tgz","_where":"/old"}),
+            json!({"_resolved":"file:/new/x.tgz"}),
+            true,
+        ),
+        (
+            json!({"_resolved":"file:/old/x.tgz"}),
+            json!({"_resolved":"file:/new/x.tgz"}),
+            false,
+        ),
+        (
+            json!({"_integrity":"","_resolved":"https://a.example/x.tgz"}),
+            json!({"_integrity":"sha512-Yg==","_resolved":"https://a.example/x.tgz"}),
+            true,
+        ),
+    ];
+    let mut inputs = vec![];
+    let package = |mut fields: Value| {
+        fields["name"] = "x".into();
+        fields
+            .as_object_mut()
+            .unwrap()
+            .entry("version")
+            .or_insert(json!("1.0.0"));
+        fields
+    };
+    for (a, b, expected) in cases {
+        let a = Node::new("node_modules/x", package(a)).unwrap();
+        let b = Node::new("node_modules/y/node_modules/x", package(b)).unwrap();
+        assert_eq!(a.matches(&b), expected, "{:?} vs {:?}", a.package, b.package);
+        assert_eq!(b.matches(&a), expected);
+        inputs.push(json!([a.package, b.package, expected]));
+    }
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(r#"
+                const { Node } = require('node:module').createRequire(process.argv[1])('@npmcli/arborist')
+                const { resolve } = require('node:path')
+                const make = (pkg, path) => new Node({
+                  parent: new Node({path: resolve(path)}),
+                  name: 'x', pkg, integrity: pkg.integrity, resolved: pkg.resolved,
+                })
+                for (const [a, b, expected] of JSON.parse(process.argv[2])) {
+                  const left = make(a, 'left')
+                  const right = make(b, 'right')
+                  require('node:assert/strict').equal(left.matches(right), expected)
+                  require('node:assert/strict').equal(right.matches(left), expected)
+                }
+            "#)
+            .arg(oracle)
+            .arg(json!(inputs).to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[test]
 fn ancestry_includes_filesystem_parent() {
     let mut tree = graph(json!({"":{"name":"root","version":"1.2.3"}}));
     let mut loc = String::new();

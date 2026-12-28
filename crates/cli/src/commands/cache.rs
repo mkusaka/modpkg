@@ -216,16 +216,24 @@ fn list(cfg: &Config, specs: &[String]) -> Result<(), String> {
     }
     for raw in specs {
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
-        if !matches!(arg.kind, Kind::Version | Kind::Range) {
+        if arg.kind == Kind::Tag && !arg.raw_spec.is_empty() {
             return Err("EUSAGE: Cannot list cache keys for a tagged package.".into());
         }
-        let name = arg.name.as_deref().ok_or("missing package name")?;
-        let escaped = arg.escaped_name.as_deref().ok_or("invalid package name")?;
+        // npm rejects only explicit tags. A URL or path without a package
+        // name cannot match a registry key. Named aliases and file requests
+        // can still match their packument but not a versioned archive.
+        let (Some(name), Some(escaped)) = (arg.name.as_deref(), arg.escaped_name.as_deref()) else {
+            continue;
+        };
         let bare = name.rsplit('/').next().unwrap();
         let prefix = format!("/{name}/-/{bare}-");
         let suffix = format!("/{escaped}");
-        let range = modpkg_node_semver::Range::parse(&arg.raw_spec).map_err(|e| e.to_string())?;
-        let matches = |v: &str| modpkg_node_semver::SemVer::parse(v).is_ok_and(|v| range.test(&v));
+        let range = modpkg_node_semver::Range::parse(&arg.raw_spec).ok();
+        let matches = |v: &str| {
+            range.as_ref().is_some_and(|range| {
+                modpkg_node_semver::SemVer::parse(v).is_ok_and(|v| range.test(&v))
+            })
+        };
         for (key, item) in &entries {
             let Some(url) = key.strip_prefix(HTTP_KEY) else {
                 continue;

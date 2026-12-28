@@ -360,6 +360,63 @@ mod tests {
         assert_eq!(private.files.len(), 8);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn measure_oversized_cache_candidate() {
+        use std::{io::Read, time::Instant};
+
+        // Linux wchar counts bytes accepted by write syscalls, including
+        // temporary files already removed by the time extraction returns.
+        fn written() -> Option<u64> {
+            fs::read_to_string("/proc/self/io")
+                .ok()?
+                .lines()
+                .find_map(|line| line.strip_prefix("wchar: "))?
+                .parse()
+                .ok()
+        }
+
+        const SIZE: u64 = 33 * 1024 * 1024;
+        let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gzip);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(SIZE);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "package/data", io::repeat(0x5a).take(SIZE))
+            .unwrap();
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+        assert!(archive.len() < 4 * 1024 * 1024);
+        let hint = modpkg_ssri::from_data(&archive, "sha512").unwrap().to_string();
+        let pin = modpkg_ssri::Integrity::parse(&hint).unwrap();
+        let rounds = if cfg!(debug_assertions) { 1 } else { 3 };
+        for trial in 1..=rounds {
+            let out = tempfile::tempdir().unwrap();
+            let cache = ExtractionCache::default();
+            let before = written();
+            let started = Instant::now();
+            let content = VerifiedContent::from_reader(&archive[..], &pin, None).unwrap();
+            extract_verified(content, &hint, out.path(), Some(&cache)).unwrap();
+            let elapsed = started.elapsed().as_nanos();
+            let writes = before.zip(written()).map(|(a, b)| b - a);
+            let mut file = File::open(out.path().join("data")).unwrap();
+            assert_eq!(file.metadata().unwrap().len(), SIZE);
+            let mut chunk = [0u8; 16384];
+            for _ in 0..SIZE / chunk.len() as u64 {
+                file.read_exact(&mut chunk).unwrap();
+                assert!(chunk.iter().all(|byte| *byte == 0x5a));
+            }
+            let slots = cache.entries.lock().unwrap();
+            assert!(slots[&hint].get().unwrap().is_none());
+            if let Some(writes) = writes {
+                assert!(writes >= SIZE);
+                println!(
+                    "oversized_cache trial={trial} payload={SIZE} wchar={writes} elapsed_ns={elapsed}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn measure_verified_alias_reuse() {
         use modpkg_cacache::{VerifiedContent, read_verified, remove_content};
