@@ -849,7 +849,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
-            end = normalize_global_scope(args, end, pkg)?;
+            end = normalize_global_scope(args, end, pkg, dedupe)?;
             prefixes.clear();
             i = 0;
         }
@@ -961,10 +961,11 @@ fn normalize_global_scope(
     args: &mut Vec<String>,
     mut end: usize,
     pkg: bool,
+    dedupe: bool,
 ) -> Result<usize, String> {
     let mut first = None;
-    let mut global = false;
-    let mut location_global = false;
+    let mut global = None;
+    let mut location = None;
     let mut i = 0;
     while i < end {
         let arg = args[i].as_str();
@@ -979,15 +980,16 @@ fn normalize_global_scope(
                 if inline.is_some() && !explicit {
                     return Err("EUSAGE: invalid global switch".into());
                 }
-                global = matches!(key, "--global" | "-g") != (operand == Some("false"));
+                global = Some(matches!(key, "--global" | "-g") != (operand == Some("false")));
                 explicit && inline.is_none()
             }
             // pkg must apply each CLI override independently to the loaded
             // config. A local location does not cancel an inherited global.
             "--location" if !pkg => {
-                location_global = match operand {
-                    Some("global") => true,
-                    Some("project" | "user") => false,
+                location = match operand {
+                    Some("global") => Some("global"),
+                    Some("user") => Some("user"),
+                    Some("project") => Some("project"),
                     _ => return Err("EUSAGE: invalid location".into()),
                 };
                 inline.is_none()
@@ -1003,12 +1005,20 @@ fn normalize_global_scope(
         end -= width;
     }
     if let Some(index) = first {
-        if global || location_global {
+        if global == Some(true) || location == Some("global") {
             args.insert(index, "--global".into());
             end += 1;
-        } else if pkg {
-            args.insert(index, "--global=false".into());
-            end += 1;
+        } else {
+            // Local defaults and explicit local CLI values differ if a
+            // configuration layer already selected global operation.
+            if (pkg || dedupe) && global == Some(false) {
+                args.insert(index, "--global=false".into());
+                end += 1;
+            }
+            if dedupe && let Some(location) = location {
+                args.insert(index, format!("--location={location}"));
+                end += 1;
+            }
         }
     }
     Ok(end)

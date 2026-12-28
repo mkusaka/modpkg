@@ -74,3 +74,19 @@ test('reject cacheable, encoded, cached, truncated and corrupt responses', () =>
     assert.throws(() => validate('3', report(), data, body), /payload mismatch/)
   }
 })
+
+test('fallback uses authenticated HTTPS on the TCP-only listener', () => {
+  const { registry, tcp } = serverConfig(8081, 8082).apps.http.servers
+  assert.deepEqual(registry.protocols, ['h1', 'h2', 'h3'])
+  assert.deepEqual(tcp.listen, ['127.0.0.1:8082'])
+  assert.deepEqual(tcp.protocols, ['h1', 'h2'])
+  assert.deepEqual(tcp.routes, registry.routes)
+  assert.deepEqual(tcp.tls_connection_policies, registry.tls_connection_policies)
+  const args = request(8082, 'fallback')
+  assert.equal(args.at(-1), 'https://localhost:8082/fixture')
+  assert.ok(args.includes('--http3') && !args.includes('--http3-only'))
+  assert.ok(args.includes('--cacert') && !args.includes('--insecure'))
+  assert.equal(validate('2', report({ http_version: '2' }), body, body).protocol, '2')
+  assert.throws(() => validate('2', report(), body, body))
+  assert.throws(() => validate('2', report({ http_version: '2', ssl_verify_result: 1 }), body, body))
+})

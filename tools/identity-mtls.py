@@ -63,6 +63,16 @@ class Identity(BaseHTTPRequestHandler):
     do_POST = do_PUT
 
     def do_GET(self):
+        if self.path == "/team/hello":
+            peer = self.connection.getpeercert(binary_form=True)
+            valid = (self.headers.get_all("Authorization") == [self.server.expected]
+                     and (peer == self.server.client if self.server.mutual else not peer))
+            self.server.events.append((self.path, valid))
+            self.send_response(200 if valid else 403)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'"success"')
+            return
         valid = self.authorized()
         self.server.events.append((self.path, valid))
         if valid and self.path.lower() == self.server.lookup:
@@ -174,12 +184,29 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.expected = None
     if sys.argv[2:] and sys.argv[2] in ("basic", "basic-scoped", "token", "stage-basic"):
         context.verify_mode = ssl.CERT_OPTIONAL
+    if sys.argv[1] in ("force-basic", "force-token"):
+        server.mutual = sys.argv[1] == "force-basic"
+        server.expected = "Basic dXNlcjpwYXNz" if server.mutual else "Bearer cafebad"
+        if not server.mutual:
+            context.verify_mode = ssl.CERT_OPTIONAL
+        server.timeout = 20
+        server.socket.settimeout(20)
     server.client = ssl.PEM_cert_to_DER_cert((root / "client.pem").read_text())
     server.config = None
     server.lookup = None
     server.events = []
     server.redirect = False
     server.socket = context.wrap_socket(server.socket, server_side=True)
+    if sys.argv[1] in ("force-basic", "force-token"):
+        scope = f"//127.0.0.1:{server.server_port}/team/"
+        (root / "user.npmrc").write_text(
+            f"registry=https:{scope}\n{scope}:_authToken=c0ffee\n"
+            f"{scope}:certfile={root}/other.pem\n{scope}:keyfile={root}/other.key\n"
+            f"cafile={root}/ca.pem\nfetch-retries=0\nfetch-timeout=5000\n")
+        print(root, flush=True)
+        server.handle_request()
+        assert server.events == [("/team/hello", True)]
+        sys.exit(0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

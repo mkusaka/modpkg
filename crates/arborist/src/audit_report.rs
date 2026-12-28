@@ -283,13 +283,6 @@ impl<'a> AuditReport<'a> {
             }
             let key = LEVELS[severity];
             let range = ranges.into_iter().collect::<Vec<_>>().join(" || ");
-            let source = |v: &Value| {
-                v["source"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| v["source"].to_string())
-            };
-            via.sort_by_cached_key(source);
             entries.insert(
                 name.clone(),
                 json!({
@@ -309,7 +302,11 @@ impl<'a> AuditReport<'a> {
                 let values = entry[field].as_array_mut().ok_or_else(invalid)?;
                 let string = Value::as_str;
                 values.sort_by(|a, b| english.compare(string(a).unwrap(), string(b).unwrap()));
+                values.dedup();
             }
+            let via = entry["via"].as_array_mut().ok_or_else(invalid)?;
+            via.sort_by(|a, b| english.compare(&source_label(a), &source_label(b)));
+            via.dedup_by(|a, b| a.is_string() && a == b);
         }
         vulnerabilities.sort_by(|(a, _), (b, _)| english.compare(a, b));
         let vulnerabilities: serde_json::Map<_, _> = vulnerabilities.into_iter().collect();
@@ -319,6 +316,15 @@ impl<'a> AuditReport<'a> {
             failed: fail,
             top_vulns,
         })
+    }
+}
+
+fn source_label(value: &Value) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+
+    match value.as_str().or_else(|| value["source"].as_str()) {
+        Some(label) => Cow::Borrowed(label),
+        None => Cow::Owned(value["source"].to_string()),
     }
 }
 

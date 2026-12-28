@@ -1,4 +1,6 @@
 [
+  ["npm-registry-fetch", "test/auth.js", 87, "forceAuth", "tests/force_auth.rs::explicit_basic_replaces_scoped_token_and_certificate"],
+  ["npm-registry-fetch", "test/auth.js", 136, "forceAuth token", "tests/force_auth.rs::explicit_token_replaces_scoped_token"],
   ["npm-registry-fetch", "test/auth.js", 521, "scopeAuthKey tests", "src/options.rs::scope_auth_key_aliases"],
   ["npm-registry-fetch", "test/check-response.js", 169, "report auth for registry, but not for this request", "tests/responses.rs::report_auth_for_scoped_registry_only"]
 ]

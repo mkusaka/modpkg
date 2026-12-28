@@ -1,6 +1,8 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
 mod client_identity;
+mod force_auth;
+pub use force_auth::{ForceAuth, get_with_force_auth};
 mod options;
 mod otp;
 pub use options::{GetOptions, get_with_options};
@@ -218,11 +220,15 @@ fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> 
 }
 
 fn identity_agent(c: &Config, pair: &client_identity::Pair<'_>) -> io::Result<ureq::Agent> {
+    isolated_agent(c, pair.client()?)
+}
+
+fn isolated_agent(c: &Config, client: Option<ureq::tls::ClientCert>) -> io::Result<ureq::Agent> {
     // Never share a client certificate with other requests, redirects, or a
     // proxy. Only an explicit user CA may override the trust roots.
     use ureq::tls::TlsConfig;
     let timeout = setting(c, "fetch-timeout", 300_000)?;
-    let mut tls = TlsConfig::builder().client_cert(pair.client()?);
+    let mut tls = TlsConfig::builder().client_cert(client);
     if c.source("cafile") == Some(modpkg_config::Source::User)
         && let Some(path) = c.get("cafile")
         && std::path::Path::new(path).is_absolute()
@@ -527,6 +533,7 @@ fn request_with<T>(
 
 enum ExtraHeaders<'a> {
     Identity(client_identity::Pair<'a>),
+    Forced(ForceAuth<'a>),
     Remote(&'a [(&'a str, &'a str)]),
     Json(Option<&'a str>),
 }
@@ -540,10 +547,11 @@ fn request_with_headers<T>(
     extra: ExtraHeaders<'_>,
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, metadata::CachePolicy)> {
-    let (headers, validator, full_json, identity) = match extra {
-        ExtraHeaders::Remote(headers) => (headers, None, false, None),
-        ExtraHeaders::Json(tag) => (&[][..], tag, !options.install_metadata, None),
-        ExtraHeaders::Identity(pair) => (&[][..], None, false, Some(pair)),
+    let (headers, validator, full_json, identity, forced) = match extra {
+        ExtraHeaders::Remote(headers) => (headers, None, false, None, None),
+        ExtraHeaders::Json(tag) => (&[][..], tag, !options.install_metadata, None, None),
+        ExtraHeaders::Forced(value) => (&[][..], None, false, None, Some(value)),
+        ExtraHeaders::Identity(pair) => (&[][..], None, false, Some(pair), None),
     };
     check_remote_headers(raw, c, remote, headers)?;
     if c.offline() {
@@ -552,13 +560,17 @@ fn request_with_headers<T>(
     let url = checked_url(raw)?;
     options.check()?;
     let start = std::time::Instant::now();
-    let auth = if remote {
+    let auth = if let Some(value) = &forced {
+        Some(value.header()?)
+    } else if remote {
         None
     } else {
         auth::authorization(&url, c)?
     };
     let read = |key, default| setting(c, key, default);
-    let agent = if let Some(pair) = &identity {
+    let agent = if let Some(value) = &forced {
+        isolated_agent(c, value.client()?)?
+    } else if let Some(pair) = &identity {
         identity_agent(c, pair)?
     } else {
         agent_for(&url, c)?
@@ -659,7 +671,12 @@ fn request_with_headers<T>(
                 let next = current
                     .join(location)
                     .map_err(|_| Error::other("invalid registry redirect"))?;
-                if remote || identity.is_some() || hop == 5 || url.origin() != next.origin() {
+                if remote
+                    || forced.is_some()
+                    || identity.is_some()
+                    || hop == 5
+                    || url.origin() != next.origin()
+                {
                     return Err(Error::new(
                         ErrorKind::PermissionDenied,
                         "denied registry redirect",

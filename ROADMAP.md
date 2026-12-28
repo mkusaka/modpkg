@@ -875,7 +875,12 @@ and stage/index.js:243. They still require a matching explicit registry.
 The manifest alone cannot redirect an upload. Keep these cases open until
 registry selection is equivalent.
 
-The reviewed literal count is 4,613 of 4,730, leaving 117 unmapped.
+The forceAuth tests use a loopback HTTPS fixture with a temporary CA and
+check the actual request headers, TLS peer and unchanged config after GET.
+The offline audit snapshots use supplied relationship and repair data.
+Their upstream end-to-end cases remain open.
+
+The reviewed literal count is 4,615 of 4,730, leaving 115 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1110,3 +1115,12 @@ checks versions, registry identities, resolved URLs and link targets.
 The CLI does not install legacy links pointing inside node_modules.
 Provenance previews use an injected verifier in tests. Publishing with
 provenance still needs a production signer and verifier.
+
+### Linux process startup
+
+[Release probe on a188659](https://github.com/mkusaka/modpkg/actions/runs/52240395334/job/161548294932)
+measured 31 fresh processes per case after two warmups on Linux x86_64.
+The executable was 23,913,128 bytes. Median / p95 in milliseconds were
+1.116 / 1.169 for version, 1.130 / 1.182 for help, 1.393 / 1.595 for
+install help and 1.864 / 2.043 for an empty offline install.
+These are baselines for PERF-016. They exclude the JavaScript launcher.

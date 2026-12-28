@@ -78,9 +78,9 @@ impl AuditReport<'_> {
                         .ok_or_else(invalid)?;
                     effects.push(json!(name));
                 }
-                let record = entries.entry(name.to_owned()).or_insert_with(|| {
-                    json!({"name":name,"isDirect":false,"via":[],"effects":[],"nodes":[]})
-                });
+                let record = entries.entry(name.to_owned()).or_insert_with(
+                    || json!({"name":name,"isDirect":false,"via":[],"effects":[],"nodes":[]}),
+                );
                 record["range"] = json!(detail.range);
                 record["severity"] = json!(detail.severity);
                 record["via"]
@@ -111,6 +111,8 @@ impl AuditReport<'_> {
             };
             if record["isDirect"] == true && record["fixAvailable"] != true {
                 top.insert(name.to_owned());
+            } else {
+                top.remove(name);
             }
         }
         Ok(top)

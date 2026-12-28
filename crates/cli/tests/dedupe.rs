@@ -211,3 +211,28 @@ fn should_throw_in_global_mode() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("EDEDUPEGLOBAL"));
     }
 }
+
+#[test]
+fn local_cli_overrides_the_corresponding_inherited_global_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"app","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (key, value, flag) in [
+        ("npm_config_global", "true", "--local"),
+        ("npm_config_location", "global", "--location=project"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env("HOME", dir.path())
+            .env("USERPROFILE", dir.path())
+            .env("PREFIX", dir.path())
+            .env(key, value)
+            .args(["find-dupes", flag, "--offline", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+}

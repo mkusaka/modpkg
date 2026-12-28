@@ -1046,6 +1046,17 @@ def workspace_dedupe(home, command, registry):
         out = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=30)
         assert out.returncode == 1 and b"EDEDUPEGLOBAL" in out.stderr, (args, out)
         assert snapshot(root) == before, "global rejection changed installation"
+    for key, value, flag in (("npm_config_global", "true", "--local"),
+                             ("npm_config_location", "global", "--location=project")):
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home), PREFIX=str(home),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   npm_config_registry=registry, npm_config_cache=str(home / "cache"),
+                   npm_config_audit="false", npm_config_fund="false")
+        env[key] = value
+        out = subprocess.run([*command, "find-dupes", flag, "--json", "--ignore-scripts"],
+                             cwd=root, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0, (key, flag, out)
+        assert snapshot(root) == before, "explicit local override changed installation"
     for args in (("--global", "false", "find-dupes"), ("-L", "project", "ddp"),
                  ("find-dupes", "--global", "--local")):
         report = json.loads(run(*args, "-w", "a", "--json", "--dry-run"))

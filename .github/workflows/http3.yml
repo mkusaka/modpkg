@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the harness and measure ten alternating pairs
+      - name: Measure ten alternating pairs with and without QUIC availability
         run: |
           node --test tools/test-http3-bench.cjs
           node tools/http3-bench.cjs 10 > result.json
@@ -38,6 +38,13 @@ jobs:
                 result.samples.filter(row => row.protocol === "2").length !== 10) {
               throw Error("Expected ten confirmed HTTP/2 and HTTP/3 transfers each")
             }
+            if (result.fallback.length !== 20 ||
+                result.fallback.some(row => row.protocol !== "2") ||
+                result.fallback.filter(row => row.mode === "direct").length !== 10 ||
+                result.fallback.filter(row => row.mode === "fallback").length !== 10) {
+              throw Error("Expected ten direct and ten QUIC fallback HTTP/2 transfers")
+            }
             console.log("### Loopback transport medians (ms)")
             console.log("HTTP/2", result.median_ms["2"], "HTTP/3", result.median_ms["3"])
+            console.log("TCP only", result.fallback_median_ms)
           ' >> "$GITHUB_STEP_SUMMARY"

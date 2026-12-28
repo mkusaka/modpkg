@@ -37,6 +37,10 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
             cli.insert("force".into(), "true".into());
             continue;
         }
+        if arg == "--global=false" {
+            cli.insert("global".into(), "false".into());
+            continue;
+        }
         if arg == "--no-fund" {
             cli.insert("fund".into(), "false".into());
             continue;
@@ -101,6 +105,8 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
             "--save-prefix" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
+            "--location" if value == Some("user") => "user",
+            "--location" if value == Some("project") => "project",
             "--lockfile-version"
             | "--userconfig"
             | "--globalconfig"

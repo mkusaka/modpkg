@@ -177,7 +177,8 @@ node tools/http3-bench.cjs 10
 ```
 
 The probe creates a temporary localhost certificate and Caddy configuration.
-The server binds a single IPv4 loopback port for TCP and UDP. Automatic
+The server binds one IPv4 loopback port for TCP and UDP, plus a second
+loopback port serving only HTTPS over TCP. Automatic
 HTTPS provisioning and the admin API are disabled. curl ignores user
 configuration and proxies, resolves localhost explicitly and verifies the
 temporary certificate. No system trust changes or downloads are needed.
@@ -189,7 +190,13 @@ and returns the same cache directive. One unmeasured transfer per protocol
 warms the server. Each trial uses fresh curl processes in alternating order.
 The probe checks the actual HTTP version, connection count, TLS verification,
 status, cache headers, size and complete response bytes before reporting
-timings. Any fallback or failed validation invalidates the run.
+timings. Any unexpected fallback or failed validation invalidates the run.
+
+On the TCP-only port the same probe alternates direct HTTPS with
+`--http3`. A fresh local UDP socket receives and drops the attempted
+QUIC datagrams. Each fallback must include a UDP probe and complete
+with the same verified TLS, HTTP version and payload as its TCP control.
+The two fallback medians are separate from successful HTTP/3 negotiation.
 
 A successful JSON report lists the tool versions, payload hash, per-transfer
 cumulative curl times in milliseconds through TLS, first byte and completion,
@@ -203,7 +210,7 @@ Median total time was 4.29 ms for HTTP/2 and 5.43 ms for HTTP/3. There
 was no benefit on this loopback workload to justify changing the default.
 The registry client
 uses ureq and has no HTTP/3 transport. This experiment cannot establish
-install speed, pooled-connection performance or QUIC fallback behavior.
+install speed, pooled-connection performance or native fallback behavior.
 
 ## PERF-021 platform I/O
 

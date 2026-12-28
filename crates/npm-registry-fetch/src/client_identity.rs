@@ -10,8 +10,8 @@ use ureq::tls::{ClientCert, PemItem, PrivateKey, parse_pem};
 use url::{Position, Url};
 
 pub(super) struct Pair<'a> {
-    cert: &'a Path,
-    key: &'a Path,
+    pub(super) cert: &'a Path,
+    pub(super) key: &'a Path,
 }
 
 pub(super) fn scoped<'a>(url: &Url, cfg: &'a Config) -> Option<Pair<'a>> {
