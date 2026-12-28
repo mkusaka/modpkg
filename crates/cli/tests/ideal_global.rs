@@ -1133,3 +1133,54 @@ fn current_global_parent_refreshes_a_removed_project_executable() {
         }
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_a_wholly_missing_dependency_branch() {
+    for conflict in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let mut outer = json!({"name":"outer","version":"1.0.0","dependencies":{"once":"1"}});
+        if conflict {
+            outer["dependencies"]["wrappy"] = json!("2");
+        }
+        let registry = json!([outer,{"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}},{"name":"wrappy","version":"1.0.2"},{"name":"wrappy","version":"2.0.0"}]);
+        let exercise = |oracle: Option<&Path>| {
+            write_package(&parent, &outer);
+            fs::write(parent.join("local"), "local edit").unwrap();
+            let mut reports = Vec::new();
+            for preview in [true, false] {
+                let mut args = vec!["update", "outer", "--json", "--long"];
+                if preview {
+                    args.push("--dry-run");
+                }
+                let out = invoke(root, &registry, &args, true, oracle);
+                assert!(out.status.success(), "{out:?}");
+                let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(report["added"], if conflict { 3 } else { 2 }, "{report}");
+                assert_eq!(report["changed"], 1, "{report}");
+                assert_eq!(report["change"][0]["to"]["name"], "outer");
+                assert_eq!(report["add"][0]["name"], "wrappy");
+                assert_eq!(report["add"][1]["name"], "once");
+                reports.push(report);
+                assert_eq!(parent.join("local").exists(), preview);
+                assert_eq!(nested.exists(), !preview);
+            }
+            assert_eq!(version(&nested.join("once")), "1.4.0");
+            if conflict {
+                assert_eq!(version(&nested.join("wrappy")), "2.0.0");
+                assert_eq!(version(&nested.join("once/node_modules/wrappy")), "1.0.2");
+            } else {
+                assert_eq!(version(&nested.join("wrappy")), "1.0.2");
+                assert!(!nested.join("once/node_modules").exists());
+            }
+            reports
+        };
+        let actual = exercise(None);
+        if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            fs::remove_dir_all(root.join("prefix")).unwrap();
+            assert_eq!(actual, exercise(Some(Path::new(&script))));
+        }
+    }
+}

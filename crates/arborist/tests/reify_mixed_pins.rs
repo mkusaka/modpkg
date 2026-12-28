@@ -9,12 +9,15 @@ fn parallel_reify_groups_equivalent_pins_after_verifying_each_archive() {
     let bytes = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
     let primary = from_data(bytes, "sha512").unwrap();
     let weak = from_data(bytes, "sha256").unwrap();
+    let unique = from_data(bytes, "sha384").unwrap();
     let mut lock = json!({"lockfileVersion": 3, "packages": {"": {"dependencies": {}}}});
     let pins = [
         ("primary", primary.to_string()),
         ("metadata", format!("{primary}?alias")),
         ("alternate", format!("{weak} {primary}")),
-        ("unique", weak.to_string()),
+        ("pair", weak.to_string()),
+        ("pair-metadata", format!("{weak}?alias")),
+        ("unique", unique.to_string()),
     ];
     for (name, pin) in &pins {
         lock["packages"][""]["dependencies"][*name] = json!("npm:abbrev@1.1.1");
@@ -39,7 +42,14 @@ fn parallel_reify_groups_equivalent_pins_after_verifying_each_archive() {
                     .as_str()
                     .unwrap();
                 assert_eq!(raw, expected);
-                assert_eq!(reuse, node.location != "node_modules/unique");
+                let shared = match node.location.as_str() {
+                    "node_modules/unique" => false,
+                    "node_modules/pair" | "node_modules/pair-metadata" => {
+                        !cfg!(target_os = "linux")
+                    }
+                    _ => true,
+                };
+                assert_eq!(reuse, shared, "{}", node.location);
                 let pin = Integrity::parse(raw).unwrap();
                 let content = VerifiedContent::from_reader(&bytes[..], &pin, None).unwrap();
                 extract_verified(content, raw, dest, reuse.then_some(&cache)).unwrap();
@@ -51,7 +61,7 @@ fn parallel_reify_groups_equivalent_pins_after_verifying_each_archive() {
     let modules = root.join("node_modules");
     let original = fs::read(modules.join("primary/abbrev.js")).unwrap();
     fs::write(modules.join("primary/abbrev.js"), b"changed").unwrap();
-    for name in ["metadata", "alternate", "unique"] {
+    for name in ["metadata", "alternate", "pair", "pair-metadata", "unique"] {
         assert_eq!(
             fs::read(modules.join(name).join("abbrev.js")).unwrap(),
             original

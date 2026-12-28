@@ -38,7 +38,7 @@ fn git_pack_checks_tarball_policy_and_respects_explicit_script_settings() {
     let sha = git(&["rev-parse", "HEAD"]);
     let url = url::Url::from_file_path(repo.path()).unwrap();
     let spec = format!("git+{url}#{sha}");
-    let run = |mut command: Command, policy: &str, ignore: bool| -> Output {
+    let run = |mut command: Command, policy: &str, ignore: bool, spec: &str| -> Output {
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
         fs::create_dir(root.join("home")).unwrap();
@@ -79,7 +79,7 @@ fn git_pack_checks_tarball_policy_and_respects_explicit_script_settings() {
             } else {
                 "--no-ignore-scripts"
             })
-            .arg(&spec)
+            .arg(spec)
             .output()
             .unwrap();
         assert!(!root.join("git-pack-1.0.0.tgz").exists());
@@ -103,18 +103,51 @@ fn git_pack_checks_tarball_policy_and_respects_explicit_script_settings() {
                 assert!(err.contains("EALLOWGIT") && err.contains(&message), "{err}");
             }
         };
-        check(run(native(), policy, true));
+        check(run(native(), policy, true, &spec));
         if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
             let mut npm = Command::new("node");
             npm.arg(fs::canonicalize(oracle).unwrap());
-            check(run(npm, policy, true));
+            check(run(npm, policy, true, &spec));
         }
     }
     // The native path must still reject unapproved preparation.
-    let out = run(native(), "all", false);
+    let out = run(native(), "all", false, &spec);
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("ENOTSUP"),
         "{out:?}"
     );
+
+    // GitFetcher installs dependencies for either key, but neither event
+    // is part of npm install or DirFetcher's prepare step. If either script
+    // is accidentally executed, the command will fail with a distinct code.
+    for event in ["build", "prepack"] {
+        let package = serde_json::json!({
+            "name":"git-pack",
+            "version":"1.0.0",
+            "scripts":{(event): "exit 93"}
+        });
+        fs::write(repo.path().join("package.json"), package.to_string()).unwrap();
+        git(&["add", "--", "package.json"]);
+        git(&["commit", "-qm", event]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let pinned = format!("git+{url}#{head}");
+        let out = run(native(), "all", false, &pinned);
+        assert!(out.status.success(), "{event}: {out:?}");
+        let filename = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(filename.trim(), "git-pack-1.0.0.tgz");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(fs::canonicalize(oracle).unwrap());
+            let reference = run(npm, "all", false, &pinned);
+            assert!(reference.status.success(), "{event}: {reference:?}");
+            assert_eq!(
+                String::from_utf8(reference.stdout).unwrap().trim(),
+                filename.trim()
+            );
+        }
+        let denied = run(native(), "root", false, &pinned);
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("EALLOWGIT"));
+    }
 }

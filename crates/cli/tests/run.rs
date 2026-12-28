@@ -355,3 +355,223 @@ fn explicit_run_config_sets_hook_policy_before_changing_directory() {
         "before\nmain\nafter\n"
     );
 }
+
+#[test]
+fn lifecycle_aliases_validate_unknown_flags_before_running_project_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        serde_json::json!({"scripts":{
+            "test":"node hook.cjs", "start":"node hook.cjs",
+            "stop":"node hook.cjs", "restart":"node hook.cjs"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("hook.cjs"),
+        "require('fs').writeFileSync('marker', process.argv[2] || 'ran')",
+    )
+    .unwrap();
+    let flag = "--unknown-cli-demo=opaque";
+    for alias in ["test", "t", "tst", "start", "stop", "restart"] {
+        for args in [[alias, flag], [flag, alias]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args(["--silent", "--json"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["error"]["code"], "EUNKNOWNCONFIG");
+            assert!(!report.to_string().contains("opaque"));
+            assert!(!root.join("marker").exists());
+        }
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["tst", "--silent", "--", flag])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(root.join("marker")).unwrap(), flag);
+}
+
+#[test]
+fn unmatched_workspace_filter_can_select_only_the_configured_script_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("child")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","workspaces":["child"],"scripts":{"build":"root-build"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("child/package.json"),
+        r#"{"name":"child","scripts":{"build":"member-build"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".npmrc"), "include-workspace-root=true\n").unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["run", "--json", "-w", "missing"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let out = run(&[]);
+    assert!(out.status.success(), "{out:?}");
+    let scripts: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        scripts,
+        serde_json::json!({"project":{"build":"root-build"}})
+    );
+    let out = run(&["--no-include-workspace-root"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        report["error"]["summary"],
+        "No workspaces found:\n  --workspace=missing"
+    );
+}
+
+#[test]
+fn parseable_script_listing_preserves_inner_spacing_and_trims_the_block() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("package.json"),
+        r#"{"name":"demo","scripts":{"  build":"first  ","test":"  last \t"}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .args(["run", "--parseable"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout.as_slice(), b"build:first  \ntest:  last\n");
+}
+
+#[test]
+fn lifecycle_string_values_do_not_consume_the_command_or_child_flags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","scripts":{"test":"node hook.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("hook.cjs"),
+        r#"const env = process.env
+console.log(JSON.stringify([env.npm_config_tag, env.npm_config_save_prefix, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("npm_config_tag", "previous")
+        .env("npm_config_save_prefix", "old")
+        .args([
+            "--tag",
+            "start",
+            "tst",
+            "--save-prefix=~",
+            "--silent",
+            "--",
+            "--tag",
+            "child",
+            "--save-prefix=",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let values: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        values,
+        serde_json::json!(["start", "~", "--tag", "child", "--save-prefix="])
+    );
+}
+
+#[test]
+fn missing_workspace_arguments_report_nopt_selectors_before_running_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","scripts":{"test":"node hook.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("hook.cjs"),
+        "require('fs').writeFileSync('marker', 'ran')",
+    )
+    .unwrap();
+    for (flags, selector) in [
+        (&["-w"][..], "true"),
+        (&["-w", "--if-present"][..], "--if-present"),
+        (&["--workspace="][..], ""),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["test", "--silent", "--json"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{flags:?}: {out:?}");
+        assert!(out.stderr.is_empty());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            report["error"]["summary"],
+            format!("No workspaces found:\n  --workspace={selector}")
+        );
+        assert!(!root.join("marker").exists());
+    }
+}
+
+#[test]
+fn direct_lifecycle_failures_report_numeric_json_but_workspace_failures_do_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["child"],"scripts":{"test":"node fail.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"child","scripts":{"test":"node fail.cjs"}}"#,
+    )
+    .unwrap();
+    for dir in [root, child.as_path()] {
+        fs::write(dir.join("fail.cjs"), "process.exit(7)").unwrap();
+    }
+    for args in [
+        &["run", "test"][..],
+        &["t"][..],
+        &["tst", "-w", "child"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--silent", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(7), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty());
+        if args.contains(&"-w") {
+            assert!(out.stdout.is_empty());
+        } else {
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                report,
+                serde_json::json!({"error":{"code":7,"summary":"","detail":""}})
+            );
+        }
+    }
+}

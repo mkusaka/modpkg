@@ -108,9 +108,9 @@ report. A single platform profile does not cover every host or project.
 
 | ID | Decision | Evidence and limits |
 | --- | --- | --- |
-| PERF-017 | Keep the system allocator | [Linux jemalloc trials](#perf-017-allocator) increased both wall time and peak RSS. |
-| PERF-018 | Keep PGO optional | [Six paired checkout trials](#perf-018-profile-guided-optimization) showed lower median time and RSS on one Linux host. |
-| PERF-019 | Keep BOLT optional | [Six paired checkout trials](#perf-019-bolt) showed higher memory use. The larger binary also slowed cold synthetic installs. |
+| PERF-017 | Keep the system allocator | [Linux jemalloc trials](#perf-017-allocator) increased peak RSS on every project pair. Timing varied by workload. |
+| PERF-018 | Keep PGO optional | [Paired checkout trials](#perf-018-profile-guided-optimization) showed lower median time and RSS in two Linux release runs. |
+| PERF-019 | Keep BOLT optional | [Paired checkout trials](#perf-019-bolt) showed higher memory use. The larger binary also slowed cold synthetic installs. |
 | PERF-020 | Keep the existing registry transport | The [curl and Caddy experiment](#perf-020-http3-negotiation) measured negotiation and fallback. A [native loopback comparison](#native-loopback-transport-comparison) covers fresh connections, pooled reuse and a UDP timeout. |
 | PERF-021 | Retain platform-specific I/O paths | [Linux, macOS and Windows replay](#pinned-project-replay-on-three-platforms) validates installation bytes on each host. A [Linux snapshot probe](#linux-snapshot-streaming-perf-021) counts read and write calls on the streaming fallback. |
 
@@ -231,6 +231,25 @@ also favor keeping the default allocator.
 | 48 | Cold | 32.02 | 34.82 | 16,520 | 21,288 |
 | 48 | Offline | 12.66 | 14.17 | 14,048 | 17,224 |
 
+### Paired offline release replays
+
+[Release job 161854813737](https://github.com/mkusaka/modpkg/actions/runs/52332474012/job/161854813737)
+on c8b98a1c measured six alternating pairs per project on Linux x86-64.
+Every installation matched npm 12.2.3, including the hidden lockfile.
+Both allocators used the same binary with SHA-256
+`365cc91b135ee8faecacf500eaa6ccd051fab2c26166e271901007640c446ded`.
+
+| Project | Entries | System ms | jemalloc ms | System KiB | jemalloc KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| typicode/lowdb | 819 | 237.60 | 238.34 | 18,332 | 22,364 |
+| actions/checkout | 16,734 | 614.62 | 583.40 | 30,798 | 34,628 |
+
+The table reports independent medians. The median paired differences
+(jemalloc minus system) were +2.60 ms and +3,996 KiB on lowdb and
+−26.26 ms and +3,752 KiB on checkout. jemalloc was faster on all six
+checkout pairs and two lowdb pairs. The higher peak RSS on all twelve
+pairs and the mixed timing results favor retaining the system allocator.
+
 ### Offline allocator replay on lowdb
 
 A local x86-64 Linux run with the Ohm 1.100.0-dev debug build compared
@@ -329,6 +348,21 @@ The paired checkout elapsed differences were −14.04, −15.66, −11.20,
 +24.36, −13.58 and −12.55 ms in order. Their median was −13.07 ms.
 Peak RSS was lower on every pair, with a median difference of −3,862 KiB.
 The outlying slower pair and single host limit the conclusion to this run.
+
+[A second Linux release evaluation on c8b98a1c](https://github.com/mkusaka/modpkg/actions/runs/52332474012/job/161854813737)
+again held checkout out of training. All six offline pairs matched the
+16,734-entry npm 12.2.3 tree, including the hidden lockfile. The binary
+shrank from 25,706,176 to 24,750,208 bytes. This comparison timed its
+own control separately from the allocator trials above.
+
+| Evaluation workload | Trials | Base ms | PGO ms | Base KiB | PGO KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| actions/checkout, offline | 6 | 588.04 | 568.59 | 31,250 | 26,518 |
+
+PGO reduced elapsed time and peak RSS on every pair. The median paired
+differences were −19.37 ms and −4,672 KiB. Both release evaluations
+used the same held-out project on Linux x86-64. Keep PGO optional until
+other projects and target architectures have comparable measurements.
 
 ### Earlier development profile
 
@@ -657,6 +691,16 @@ two crates on x86-64 Linux, ext4 and stable Rust 1.101.0. This is 896
 fewer read and write calls per copy at the cost of a temporary 64 KiB
 allocation per active fallback. The shared-host elapsed times cover the
 copy operation only. They do not predict whole installation performance.
+
+[Release job 161864207402](https://github.com/mkusaka/modpkg/actions/runs/52335225163/job/161864207402)
+on fa8eccfb reproduced the exact call counts in all eight pairs on
+Linux x86-64, AMD EPYC 9V74, four visible CPUs and Rust 1.100.1.
+The 8 KiB and 64 KiB median times were 9.206 and 7.923 ms respectively.
+The separate cache read test streamed seven of seven snapshots on ext4
+(median 8.049 ms) and cloned seven of seven on reflink-enabled XFS
+(median 7.948 ms). Each snapshot retained its original bytes after
+in-place mutation of the cache entry, and verification rejected the
+corrupted source on the final read.
 
 ### Cross-platform smoke measurements
 
@@ -1042,6 +1086,20 @@ exclusive directory moves and a hidden lock exchange. The
 interrupted additions and removals, stale plans and conflicting changes
 to the package or lock during recovery.
 
+An explicit empty object in `dependencies`, `optionalDependencies`,
+`peerDependencies` or `peerDependenciesMeta` contributes no edges.
+Nonempty maps, arrays and other malformed values still force ordinary
+staging. For example, the npm 12.2.3 distribution includes an empty
+`dependencies` object in aproba 2.1.0, smart-buffer 4.2.0 and yallist 4.0.0.
+
+The empty-map case in `bench-incremental.py` omits and restores two dev
+packages alongside four production packages. A local Linux development
+build with 4,096-byte assets replaced eight production files (16,965 bytes)
+on each transition before this change. With empty maps accepted, both
+the default and single-worker settings retained all eight. Both transitions
+matched npm 12.2.3 across the installed tree and both lockfiles, with no
+new registry connections. This single run measures file reuse only.
+
 [Mixed edit replay on af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535232/job/161669391196)
 used two npm-generated checkout states. The first included a development
 package missing from the second installation. The second checkout added
@@ -1366,6 +1424,60 @@ installs, including the hidden lock in every tree comparison.
 
 All three offline trials per condition made zero requests. These medians
 include process startup and do not isolate the effect of extraction reuse.
+
+### Small repeated archives (PERF-001)
+
+For a repeated archive on Unix with at most 64 KiB in final regular
+files, the per-install cache captures those bytes in one allocation.
+It reads only the private extraction after filtering and duplicate
+handling. Each alias must still present the exact archive. Replay
+creates independent files exclusively and applies the private files'
+final modes. The eight-slot cache can retain at most 512 KiB of extra
+payload. Failed capture and larger archives use ordinary disk replay.
+
+```sh
+cargo test --release --locked -p modpkg-pacote --lib measure_small_alias_replay -- --nocapture
+```
+
+The probe rotates direct extraction, disk replay and packed replay over
+nine rounds. A tarball expands to sixteen 4 KiB files with alternating
+executable modes. Each trial includes verification per alias, any cache
+population, replay and private cache cleanup. Separate readback checks
+every file and mode, then edits each destination to detect shared state.
+
+A local release build of the extraction module on Linux x86-64, ext4
+and Rust 1.101.0 gave these medians of five independent run medians.
+
+| Aliases | Direct extraction (ms) | Disk replay (ms) | Packed replay (ms) |
+| ---: | ---: | ---: | ---: |
+| 2 | 0.815 | 1.663 | 1.517 |
+| 8 | 3.495 | 4.203 | 3.373 |
+
+For eight aliases the cache opened 16 private source files once instead
+of 128 times. Packed replay beat disk replay in three of five runs at
+both alias counts. Direct extraction was faster every time at two
+aliases. The expanded size becomes known only after the initial
+extraction. These shared-host results do not justify predicting that
+size from an unverified gzip trailer or bypassing archive checks.
+
+On Linux, Arborist now requests extraction reuse only for a preferred
+digest seen at least three times in the inventory. This count is an
+upper bound before platform and development omissions. Requests still
+go through the same fetcher, with each original SRI checked before
+extraction. Other platforms retain their two-entry threshold.
+
+A second local ext4 comparison ran three sets of ten alternating
+two-alias pairs. Each cell is the median of the three run medians.
+For the larger layouts the packed path is ineligible.
+
+| Files per archive | Direct extraction (ms) | Disk replay (ms) |
+| --- | ---: | ---: |
+| 16 × 4 KiB | 1.067 | 2.069 |
+| 4 × 256 KiB | 1.928 | 2.376 |
+| 1 × 4 MiB | 6.683 | 8.758 |
+
+The materialization workflow repeats the probes on ext4 and XFS.
+The local results do not measure reflink-capable filesystems.
 
 ### Temporary extraction limits (PERF-001)
 
@@ -1697,6 +1809,27 @@ All four samples in each cell agreed. The second candidate run on
 returned to zero.
 These measurements cover both changes together and do not establish
 an elapsed-time improvement.
+
+### Verified tree comparisons (PERF-008 and PERF-011)
+
+The same `--extract` command also reports `compare_flat` and
+`compare_nested` for the just-extracted directories. Each comparison
+consumes an already verified private archive snapshot. Its release
+explains the negative net live byte delta. The comparison still checks
+every ancestor before opening each file and rejects unexpected entries
+on the final walk. It reuses path buffers and records each expected
+directory once, stopping at the first previously recorded parent.
+
+A local Linux x86-64 probe using Rust 1.101.0 compiled the example's
+allocation counter and extraction workload separately with the full
+Pacote library in the development profile. All four samples agreed in
+each layout. The table gives counts before and after buffer reuse and
+directory deduplication. These are allocation measurements only.
+
+| Layout | Allocations before / after | Reallocations before / after | Requested bytes before / after | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Flat | 8,217 / 5,144 | 2,051 / 2 | 589,878 / 233,358 | 60.4% |
+| Nested | 22,439 / 7,078 | 10,953 / 11 | 2,316,949 / 373,327 | 83.9% |
 
 ### Manifest storage during installed-tree scans (PERF-011 and PERF-013)
 

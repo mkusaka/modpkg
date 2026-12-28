@@ -165,6 +165,8 @@ jobs:
                 measure_verified_snapshot_and_isolation -- --nocapture | tee "$work/snapshots.log"
             TMPDIR="$work/mount/probe" cargo test --release --locked -p modpkg-pacote --lib \
               measure_verified_alias_reuse -- --nocapture | tee "$work/reuse.log"
+            TMPDIR="$work/mount/probe" cargo test --release --locked -p modpkg-pacote --lib \
+              measure_small_alias_replay -- --nocapture | tee "$work/small-replay.log"
             TMPDIR="$work/mount/probe" MODPKG_EXPECT_MATERIALIZATION="$expected" \
               cargo test --release --locked -p modpkg-pacote --lib \
                 measure_cross_process_replay -- --nocapture | tee "$work/replay.log"
@@ -190,6 +192,7 @@ jobs:
               grep -oE 'verified_snapshot bytes=.*median_ns=[0-9]+' "$work/snapshots.log"
               grep -oE 'cross_process method=.*median_ns=[0-9]+' "$work/replay.log"
               grep -oE 'verified_stage reuse=.*median_ns=[0-9]+' "$work/stage.log"
+              grep -oE 'small_alias mode=.*median_ns=[0-9]+' "$work/small-replay.log"
               grep -oE 'verified_alias reuse=.*median_ns=[0-9]+' "$work/reuse.log"
               jq -c '{cli, warm, packages, unique, extra_files, file_bytes, median_ms, samples_ms, requests}' "$work/install.log"
               jq -c '{cli, warm, packages, unique, mixed_integrity, median_ms, requests}' "$work/pairs.log"

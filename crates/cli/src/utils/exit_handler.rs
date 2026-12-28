@@ -34,6 +34,11 @@ pub fn merge_error(
     Value::Object(output)
 }
 
+pub(crate) fn report_shellout_exit(code: i32) {
+    let report = json!({"error":{"code":code,"summary":"","detail":""}});
+    println!("{report:#}");
+}
+
 #[derive(Default)]
 pub struct ExitHandler {
     pub json: bool,
@@ -83,8 +88,7 @@ impl ExitHandler {
             }
         } else {
             if self.shellout && self.status != 0 && self.json && !self.written {
-                let report = json!({"error":{"code":self.status,"summary":"","detail":""}});
-                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                report_shellout_exit(self.status);
             }
             self.status
         };

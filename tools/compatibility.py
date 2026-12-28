@@ -1691,11 +1691,12 @@ def lifecycle_alias_options(root):
     (root / "hooks.cjs").write_text("""
         const e = process.env
         const keys = ['dry_run', 'package_lock_only', 'save', 'save_exact', 'save_dev',
-                      'save_prod', 'save_optional', 'save_bundle', 'long', 'prefer_dedupe', 'yes']
+                      'save_prod', 'save_optional', 'save_bundle', 'long', 'prefer_dedupe', 'yes',
+                      'tag', 'save_prefix']
         console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_command,
           keys.map(key => e['npm_config_' + key]), process.argv.slice(2)]))
     """)
-    child = ["--save", "true", "--ignore-scripts", "a b", ""]
+    child = ["--save", "true", "--ignore-scripts", "a b", "", "--tag", "child", "--save-prefix="]
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_update_notifier="false",
                npm_config_registry="http://127.0.0.1:1/")
@@ -1704,6 +1705,9 @@ def lifecycle_alias_options(root):
                     ["--no-save", "rum", "test", "-S", "-P", "--prefer-dedupe"],
                     ["runScript", "test", "-O", "-B", "--ignore-scripts=true"],
                     ["urn", "test", "-l", "--no-save-exact"],
+                    ["--tag", "start", "tst", "--save-prefix=~"],
+                    ["--save-prefix", "~", "run", "test", "--tag=next", "--tag", "stop"],
+                    ["runScript", "test", "--save-prefix=", "--tag=beta"],
                     ["-y", "false", "t"], ["--no", "false", "tst"],
                     ["test", "--yes", "true"], ["-n", "true", "test"]):
         results = []
@@ -1720,6 +1724,125 @@ def lifecycle_alias_options(root):
             results.append((rows, out.stderr))
         assert results[0] == results[1], (leading, results)
     print("Matched npm lifecycle alias environments and argument forwarding", flush=True)
+
+
+def lifecycle_unknown_options(root):
+    """Check the same option on both sides of the lifecycle argument separator."""
+    root.mkdir()
+    events = ("test", "start", "stop", "restart")
+    (root / "package.json").write_text(json.dumps({
+        "name": "fixture", "scripts": {event: "node hook.cjs" for event in events},
+    }))
+    (root / "hook.cjs").write_text("""
+        const data = [process.env.npm_lifecycle_event, ...process.argv.slice(2)]
+        require('node:fs').writeFileSync('marker', JSON.stringify(data))
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    flag = "--unknown-cli-demo=opaque"
+    marker = root / "marker"
+    for alias in (*events, "t", "tst"):
+        event = "test" if alias in ("t", "tst") else alias
+        for args in ([flag, alias], [alias, flag], [alias, "--", flag]):
+            results = []
+            for command in (oracle, [binary]):
+                marker.unlink(missing_ok=True)
+                argv = [*command, "--silent", "--json", *args]
+                out = subprocess.run(argv, cwd=root, env=env, timeout=20, capture_output=True)
+                if "--" in args:
+                    assert out.returncode == 0 and json.loads(marker.read_bytes()) == [event, flag], out
+                else:
+                    assert out.returncode == 1 and not marker.exists(), out
+                    assert b"opaque" not in out.stdout + out.stderr, out
+                results.append((out.returncode, out.stdout, out.stderr))
+            assert results[0] == results[1], (args, results)
+    print("Matched lifecycle command unknown flags, exit status and forwarded operands")
+
+
+def lifecycle_workspace_filters(root):
+    """npm includes the configured root before deciding if a filter matched."""
+    child = root / "child"
+    child.mkdir(parents=True)
+    home = root / "home"
+    home.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    (root / "package.json").write_text(json.dumps({
+        "name": "project", "workspaces": ["child"], "scripts": {"build": "root-build"}
+    }))
+    (child / "package.json").write_text(json.dumps({
+        "name": "child", "scripts": {"build": "member-build"}
+    }))
+    (root / ".npmrc").write_text("include-workspace-root=true\n")
+    for flags, names in ((["-w", "missing"], ["project"]),
+                         (["-w", "missing", "-w", "child"], ["project", "child"]),
+                         (["-w", "missing", "--no-include-workspace-root"], []),
+                         (["--workspace=missing", "-w", "other", "--iwr=false"], []),
+                         (["--no-include-workspace-root", "-w"], []),
+                         (["--no-include-workspace-root", "-w", "--if-present"], []),
+                         (["--no-include-workspace-root", "--workspace="], [])):
+        results = []
+        for command in (oracle, [binary]):
+            argv = [*command, "rum", "--silent" if not names else "--loglevel=error", "--json", *flags]
+            out = subprocess.run(argv, cwd=root, env=env, timeout=20, capture_output=True)
+            assert out.returncode == (0 if names else 1), (argv, out)
+            data = json.loads(out.stdout)
+            assert list(data) == (names or ["error"]), (argv, data)
+            results.append((out.stdout, out.stderr))
+        assert results[0] == results[1], (flags, results)
+    print("Matched npm run workspace root inclusion and unmatched filter diagnostics")
+
+
+def lifecycle_script_listing(root):
+    """Check npm's per-package trim boundary without executing listed scripts."""
+    member = root / "member"
+    member.mkdir(parents=True)
+    scripts = {"  build": "first  ", "test": "  last \t"}
+    (root / "package.json").write_text(json.dumps({
+        "name": "project", "workspaces": ["member"], "scripts": scripts,
+    }))
+    (member / "package.json").write_text(json.dumps({"name": "member", "scripts": scripts}))
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for flags in (["run", "--parseable"], ["runScript", "--ws", "--iwr", "-p"],
+                  ["urn", "--ws", "--json"], ["rum", "--silent", "--json"]):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, *flags], cwd=root, env=env, timeout=20, capture_output=True)
+            assert out.returncode == 0, (flags, out)
+            results.append((out.stdout, out.stderr))
+        assert results[0] == results[1], (flags, results)
+    print("Matched root and workspace script listings including whitespace")
+
+
+def lifecycle_exit_json(root):
+    """Only direct shellout errors return the numeric JSON error envelope."""
+    child = root / "child"
+    child.mkdir(parents=True)
+    scripts = {event: "node fail.cjs" for event in ("fail", "test", "start", "stop", "restart")}
+    for directory in (root, child):
+        manifest = {"name": directory.name, "version": "1.0.0", "scripts": scripts}
+        if directory == root:
+            manifest["workspaces"] = ["child"]
+        (directory / "package.json").write_text(json.dumps(manifest))
+        (directory / "fail.cjs").write_text("process.exit(7)\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for args in (["run", "fail", "--silent"], ["t", "--silent"], ["test"], ["start", "-s"],
+                 ["stop", "-s"], ["restart", "-s"], ["tst", "-s", "-w", "child"],
+                 ["rum", "fail", "-s", "--workspaces"]):
+        results = []
+        for command in (oracle, [binary]):
+            argv = [*command, "--json", *args]
+            out = subprocess.run(argv, cwd=root, env=env, timeout=20, capture_output=True)
+            assert out.returncode == 7, (argv, out)
+            if "-w" in args or "--workspaces" in args:
+                assert out.stdout == b"", (argv, out)
+            else:
+                assert json.loads(out.stdout) == {"error": {"code": 7, "summary": "", "detail": ""}}
+            results.append((out.stdout, out.stderr.replace(b"npm notice run ", b"mod notice run ")))
+        assert results[0] == results[1], (args, results)
+    print("Matched npm lifecycle failure exit codes, notices and JSON bytes")
 
 
 def version_boundaries(root):
@@ -2282,6 +2405,10 @@ with tempfile.TemporaryDirectory() as alias_root:
     version_boundaries(Path(alias_root) / "version")
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
+    lifecycle_unknown_options(Path(alias_root) / "unknown-hooks")
+    lifecycle_workspace_filters(Path(alias_root) / "workspace-hooks")
+    lifecycle_script_listing(Path(alias_root) / "script-listing")
+    lifecycle_exit_json(Path(alias_root) / "script-failure")
     lifecycle_omit_options(Path(alias_root) / "omit-hooks")
     lifecycle_config_paths(Path(alias_root) / "config-hooks")
 # Alias completion writes a parent package.json. Keep uninitialized projects

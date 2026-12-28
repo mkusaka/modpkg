@@ -169,12 +169,21 @@ fn plain(pkg: &Value) -> bool {
     {
         return false;
     }
-    [
-        "bin",
+    // The lock can omit explicit empty maps in the packed manifest.
+    // Only empty objects describe the same set of outgoing edges.
+    for field in [
         "dependencies",
         "optionalDependencies",
         "peerDependencies",
         "peerDependenciesMeta",
+    ] {
+        let value = &pkg[field];
+        if !value.is_null() && !value.as_object().is_some_and(|map| map.is_empty()) {
+            return false;
+        }
+    }
+    [
+        "bin",
         "bundledDependencies",
         "bundleDependencies",
         "patched",
@@ -666,6 +675,32 @@ mod tests {
             let mut pkg = expected.clone();
             pkg[field] = value;
             assert!(!retained_manifest(&node, &pkg), "{pkg}");
+        }
+    }
+
+    #[test]
+    fn empty_dependency_maps_do_not_add_edges() {
+        let mut manifest = serde_json::json!({"name":"leaf","version":"1.0.0"});
+        let node = Node::new("node_modules/leaf", manifest.clone()).unwrap();
+        for field in [
+            "dependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "peerDependenciesMeta",
+        ] {
+            manifest[field] = serde_json::json!({});
+            assert!(retained_manifest(&node, &manifest));
+            for value in [
+                serde_json::json!({"child": "1"}),
+                serde_json::json!({"child": {"optional":true}}),
+                serde_json::json!([]),
+                serde_json::json!(false),
+                serde_json::json!(""),
+            ] {
+                let mut other = manifest.clone();
+                other[field] = value;
+                assert!(!retained_manifest(&node, &other), "{other}");
+            }
         }
     }
 

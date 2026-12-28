@@ -25,6 +25,26 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Full installation comparison on c8b98a1c](https://github.com/mkusaka/modpkg/actions/runs/52332474115)
+passed all 261 Linux runs across the 87 pinned repositories. The four
+shards checked 2,880,906 entries, 261 public lockfiles and 256 hidden
+lockfiles. Both tools omitted the hidden file in the other five runs.
+[macOS and Windows](https://github.com/mkusaka/modpkg/actions/runs/52332474252)
+added 18 runs on three of those repositories, with 165,546 matching
+entries, 18 public locks, 14 hidden locks and four paired absences.
+The combined count is 3,046,452 entries in 279 runs, with 87 distinct
+repositories. [The stable Rust matrix](https://github.com/mkusaka/modpkg/actions/runs/52332474116)
+passed the Linux, macOS and Windows jobs and the mapped-test check.
+[Command and audit parity](https://github.com/mkusaka/modpkg/actions/runs/52332474096)
+passed on the same revision. These runs precede the pack and global
+update changes described below.
+
+[Linux materialization on fa8eccfb](https://github.com/mkusaka/modpkg/actions/runs/52335225163/job/161864207402)
+used 131 read and write calls with a 64 KiB buffer versus 1,027 at
+8 KiB. The separate filesystem probe cloned all seven XFS snapshots
+and streamed all seven ext4 snapshots. See the [release measurements](tools/optimization-bench.md)
+for workload details. These timings apply to snapshot copies only.
+
 On c8b98a1c, [all four project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52332474080)
 passed for lowdb, homebridge-plugin-template, checkout and labeler.
 [Ubuntu](https://github.com/mkusaka/modpkg/actions/runs/52332474116/job/161854815159)
@@ -1890,8 +1910,13 @@ the fresh ideal parent has integrity and the installed parent lacks it.
 found that npm discarded local edits in this situation. Both complete prefixes including conflicting nested versions passed on d6e7c2e2. [Named updates at eaa0a703](https://github.com/mkusaka/modpkg/actions/runs/52288430020/job/161706731771)
 matched npm on dry-run, missing and invalid direct leaf repairs and
 retention of an older satisfying sibling. The nested case now checks
-incoming edges by source and request after hoisting. Nested links,
-binary links and non-leaf graph changes remain open. Link preflight covers existing sources
+incoming edges by source and request after hoisting. When a named package has no node_modules entry, matching dependency
+specifications and no installed integrity, an update with scripts disabled
+can replace the parent and restore a complete missing branch. The regression
+checks a hoisted dependency and a conflicting nested version, both in
+preview and on disk. The full replacement discards edits to the parent.
+Partially installed non-leaf branches, links and standalone binary repairs
+still need comparison. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global

@@ -517,7 +517,19 @@ pub fn stage_action(args: &[String]) -> Option<&str> {
 pub fn checks_cli_options(command: &str) -> bool {
     matches!(
         command,
-        "ls" | "ll" | "query" | "explain" | "pkg" | "exec" | "run" | "prefix" | "root" | "init"
+        "ls" | "ll"
+            | "query"
+            | "explain"
+            | "pkg"
+            | "exec"
+            | "run"
+            | "test"
+            | "start"
+            | "stop"
+            | "restart"
+            | "prefix"
+            | "root"
+            | "init"
     )
 }
 
@@ -554,7 +566,11 @@ pub fn cli_unknowns<'a>(command: &str, args: &'a [String]) -> Vec<&'a str> {
             }
         } else if matches!(
             (command, arg),
-            ("exec", "--no" | "--no-install") | ("init", "--no")
+            ("exec", "--no" | "--no-install")
+                | (
+                    "init" | "run" | "test" | "start" | "stop" | "restart",
+                    "--no"
+                )
         ) {
             continue;
         } else if let Some(key) = unknown_option(arg) {
@@ -2131,6 +2147,7 @@ fn unknown_flags_exclude_values_and_forwarded_operands() {
             ["--init-author-name", "--literal", "--", "--forwarded"],
         ),
         ("init", ["--no", "app", "--", "--forwarded"]),
+        ("test", ["--no", "false", "--", "--forwarded"]),
     ] {
         let mut args = Vec::from(args.map(String::from));
         args.insert(0, "--unknown=private".into());
@@ -2150,6 +2167,8 @@ fn bare_unknown_flags_leave_command_specific_validation_in_control() {
         ("view", "view"),
         ("cache", "cache"),
         ("create", "init"),
+        ("tst", "test"),
+        ("restart", "restart"),
     ] {
         let mut args = Vec::from(["--unknown-option", alias, "operand"].map(String::from));
         normalize(&mut args).unwrap();

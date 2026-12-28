@@ -148,6 +148,59 @@ enum Packing<'a> {
     Raw,
     Prepared(Preparation<'a>),
     Filtered(&'a mut Packer<'a>),
+    ExplicitPack(&'a mut Packer<'a>),
+}
+
+// pacote GitFetcher starts an install for build/prepack keys, but install
+// never runs those events and DirFetcher only runs prepare. Limit the
+// shortcut to inert, dependency-free local packages for explicit pack.
+fn no_install_work(repo: &str, root: &Path, pkg: &Value) -> io::Result<bool> {
+    if !repo.starts_with("file:///")
+        || !pkg["scripts"].as_object().is_some_and(|scripts| {
+            !scripts.is_empty()
+                && scripts.iter().all(|(name, command)| {
+                    matches!(name.as_str(), "build" | "prepack") && command.is_string()
+                })
+        })
+    {
+        return Ok(false);
+    }
+    for field in [
+        "workspaces",
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "bundleDependencies",
+        "bundledDependencies",
+        "overrides",
+        "config",
+        "devEngines",
+        "engines",
+        "os",
+        "cpu",
+        "libc",
+        "gypfile",
+        "allowScripts",
+    ] {
+        if !pkg[field].is_null() {
+            return Ok(false);
+        }
+    }
+    for path in [
+        "binding.gyp",
+        ".npmrc",
+        "npm-shrinkwrap.json",
+        "package-lock.json",
+        "yarn.lock",
+        "node_modules",
+        ".gitmodules",
+    ] {
+        if root.join(path).try_exists()? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn fetch(
@@ -234,12 +287,17 @@ fn fetch(
         })
         || dir.path().join("binding.gyp").exists();
     if requires_prepare && c.get("ignore-scripts") != Some("true") {
-        let Packing::Prepared(Preparation { run: Some(run), .. }) = &packing else {
-            return Err(Error::other(
-                "ENOTSUP: git source requires unsupported package preparation",
-            ));
-        };
-        preparation::run(resolved, || run(dir.path(), &pkg))?;
+        match &packing {
+            Packing::Prepared(Preparation { run: Some(run), .. }) => {
+                preparation::run(resolved, || run(dir.path(), &pkg))?;
+            }
+            Packing::ExplicitPack(_) if no_install_work(&repo, dir.path(), &pkg)? => {}
+            _ => {
+                return Err(Error::other(
+                    "ENOTSUP: git source requires unsupported package preparation",
+                ));
+            }
+        }
     }
     let bytes = match packing {
         Packing::Raw => {
@@ -247,7 +305,7 @@ fn fetch(
             writer.write_all(&data)?;
             writer.finish()?
         }
-        Packing::Filtered(pack) => pack(dir.path())?,
+        Packing::Filtered(pack) | Packing::ExplicitPack(pack) => pack(dir.path())?,
         Packing::Prepared(approved) => {
             let bytes = super::dir::DirFetcher::open(
                 dir.path(),
@@ -308,6 +366,17 @@ pub fn tarball_with_pack(
     mut pack: impl FnMut(&Path) -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
     fetch(c, resolved, None, Packing::Filtered(&mut pack)).map(|(bytes, _)| bytes)
+}
+
+/// Pack an explicitly allowed, origin-checked Git spec for libnpmpack.
+/// The supplied packer must never run scripts. Dependency installation
+/// and automatic lifecycle hooks still require a separate approved preparer.
+pub fn tarball_for_pack(
+    c: &Config,
+    resolved: &str,
+    mut pack: impl FnMut(&Path) -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<u8>> {
+    fetch(c, resolved, None, Packing::ExplicitPack(&mut pack)).map(|(bytes, _)| bytes)
 }
 
 /// Format a hosted URL as pacote does when recording a Git reference. This is
@@ -709,5 +778,48 @@ impl<'a> GitFetcher<'a> {
         let (data, pkg) = self.load()?;
         super::extract(data, dest).map_err(|e| e.to_string())?;
         Ok(json!({"resolved":pkg["_resolved"]}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_install_work;
+    use serde_json::json;
+
+    #[test]
+    fn local_pack_shortcut_does_not_approve_install_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let local = "file:///repo";
+        let pkg = json!({"scripts":{"build":"exit 93","prepack":"exit 94"}});
+        assert!(no_install_work(local, root, &pkg).unwrap());
+        assert!(!no_install_work("https://example.invalid/repo.git", root, &pkg).unwrap());
+        for key in [
+            "prepare",
+            "preinstall",
+            "install",
+            "postinstall",
+            "prepublish",
+        ] {
+            let mut needs_hook = pkg.clone();
+            needs_hook["scripts"][key] = "exit 95".into();
+            assert!(!no_install_work(local, root, &needs_hook).unwrap());
+        }
+        for key in ["dependencies", "devDependencies", "workspaces", "overrides"] {
+            let mut needs_install = pkg.clone();
+            needs_install[key] = json!({"other":"1"});
+            assert!(!no_install_work(local, root, &needs_install).unwrap());
+        }
+        for file in [
+            ".npmrc",
+            "binding.gyp",
+            "package-lock.json",
+            "npm-shrinkwrap.json",
+        ] {
+            let path = root.join(file);
+            std::fs::write(&path, "{}").unwrap();
+            assert!(!no_install_work(local, root, &pkg).unwrap());
+            std::fs::remove_file(path).unwrap();
+        }
     }
 }

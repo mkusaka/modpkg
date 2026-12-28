@@ -301,8 +301,21 @@ fn install_tree(
         // npm's global update-all starts from a fresh ideal tree. diff.js
         // considers an installed package without integrity changed when
         // the newly resolved node has integrity, even at the same version.
-        // Restrict whole-tree replacement to complete, ordinary packages.
-        refresh_parent = matches!(refresh, Refresh::All)
+        // A named update can also fetch a complete branch when none of
+        // its dependencies are installed. A file or dangling symlink is
+        // not an empty modules directory. Leave partial trees to edge repair.
+        let fresh_branch = matches!(refresh, Refresh::Named(_))
+            && target
+                .join("node_modules")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            && previous.as_ref().is_some_and(|old| {
+                ideal.inventory.get(&top).is_some_and(|next| {
+                    old["version"] == next.package["version"]
+                        && old["dependencies"] == next.package["dependencies"]
+                })
+            });
+        refresh_parent = (matches!(refresh, Refresh::All) || fresh_branch)
             && options.ignore_scripts
             && previous
                 .as_ref()
@@ -316,7 +329,7 @@ fn install_tree(
                 !path.starts_with(&prefix)
                     || (node.target.is_none()
                         && node.errors.is_empty()
-                        && actual.inventory.get(path).is_some())
+                        && (fresh_branch || actual.inventory.get(path).is_some()))
             })
             && actual.inventory.iter().all(|(path, node)| {
                 !path.starts_with(&prefix)
@@ -347,7 +360,8 @@ fn install_tree(
             let Some(child) = location.strip_prefix(&prefix) else {
                 continue;
             };
-            if let Refresh::Named(repairs) = &refresh
+            if !refresh_parent
+                && let Refresh::Named(repairs) = &refresh
                 && (!node.edges_out.is_empty()
                     || !node.edges_in.iter().any(|edge| repairs.contains(edge)))
             {
@@ -367,6 +381,16 @@ fn install_tree(
                 }
                 ancestor.push_str("/node_modules/");
                 ancestor.push_str(part);
+                if fresh_branch && refresh_parent {
+                    if ideal
+                        .inventory
+                        .get(&ancestor)
+                        .is_none_or(|node| node.package["name"] != part)
+                    {
+                        return Ok((name, false));
+                    }
+                    continue;
+                }
                 let Some(parent) = actual.inventory.get(&ancestor) else {
                     return Ok((name, false));
                 };
@@ -403,6 +427,16 @@ fn install_tree(
                     .version
                     .clone()
                     .ok_or("Missing global dependency version")?,
+            });
+        }
+        if fresh_branch && refresh_parent {
+            // treeverse.depth visits each parent before its descendants,
+            // with siblings popped from the end of the children list.
+            replacements.sort_by(|a, b| {
+                a.path
+                    .split("/node_modules/")
+                    .map(std::cmp::Reverse)
+                    .cmp(b.path.split("/node_modules/").map(std::cmp::Reverse))
             });
         }
         if replacements.is_empty() {

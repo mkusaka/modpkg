@@ -119,12 +119,12 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
 }
 
 pub fn run(input: &[String], command: &str) -> Result<i32, String> {
-    let selection = super::workspaces::select_implicit(input)?;
+    let selection = super::workspaces::select_for_scripts(input)?;
     let args = &selection.args;
     let prefix = selection
         .workspace_prefix
         .as_deref()
-        .unwrap_or(&selection.targets[0].1);
+        .unwrap_or_else(|| &selection.targets[0].1);
     let mut cli = std::collections::BTreeMap::<String, String>::new();
     let mut invalid_types = Vec::new();
     let mut deprecated = Vec::new();
@@ -172,6 +172,13 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                 }
                 list.push_str(kind);
             }
+            "--tag" | "--save-prefix" => {
+                let value = it
+                    .next_if(|arg| !arg.starts_with('-') || arg.as_str() == "-")
+                    .cloned()
+                    .unwrap_or_default();
+                cli.insert(s[2..].to_owned(), value);
+            }
             "--node-gyp" | "--script-shell" | "--loglevel" => {
                 cli.insert(
                     s[2..].to_owned(),
@@ -184,6 +191,8 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             s if s.starts_with("--cache=")
                 || s.starts_with("--userconfig=")
                 || s.starts_with("--globalconfig=")
+                || s.starts_with("--tag=")
+                || s.starts_with("--save-prefix=")
                 || s.starts_with("--node-gyp=")
                 || s.starts_with("--script-shell=")
                 || s.starts_with("--loglevel=") =>
@@ -306,9 +315,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
     }
     super::config::report_deprecated(&cfg, &deprecated);
     crate::base_cmd::validate_extension_source(&cfg)?;
-    let selection = selection
-        .configured_targets(input, &cfg)?
-        .unwrap_or(selection);
+    let selection = selection.script_targets(input, &cfg)?;
     let prefix = selection
         .workspace_prefix
         .as_deref()
@@ -350,12 +357,16 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             dev_engines::check(&manifest.content, force, flags.silent)?;
         }
         manifest.normalize()?;
-        let pkg = manifest.content;
+        let mut pkg = manifest.content;
         if pos.is_empty() {
             if flags.silent {
                 continue;
             }
-            let scripts = pkg["scripts"].as_object().cloned().unwrap_or_default();
+            let scripts = pkg
+                .get_mut("scripts")
+                .and_then(Value::as_object_mut)
+                .map(std::mem::take)
+                .unwrap_or_default();
             if json {
                 if let Some(name) = workspace {
                     aggregate[name] = scripts.into()
@@ -372,8 +383,20 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     .as_ref()
                     .map(|s| format!("{s}:"))
                     .unwrap_or_default();
-                for (name, cmd) in scripts {
-                    println!("{prefix}{name}:{}", cmd.as_str().unwrap_or_default())
+                // npm trims the joined block once per package, not each line.
+                for (index, (name, cmd)) in scripts.iter().enumerate() {
+                    let name = if index == 0 && prefix.is_empty() {
+                        name.trim_start()
+                    } else {
+                        name
+                    };
+                    let command = cmd.as_str().unwrap_or_default();
+                    let command = if index + 1 == scripts.len() {
+                        command.trim_end()
+                    } else {
+                        command
+                    };
+                    println!("{prefix}{name}:{command}");
                 }
             } else {
                 let color = flags.env.get("COLOR").is_some_and(|v| v == "1");
@@ -386,7 +409,13 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         }
         let outcome = run_at(&root, &pkg, &pos[0], &pos[1..], &flags, &mut notice);
         let Some(name) = workspace else {
-            return outcome.map(|failure| failure.map_or(0, |f| f.code));
+            let code = outcome?.map_or(0, |failure| failure.code);
+            // Single-package failures reach npm's shellout error handler.
+            // Workspace failures are caught in the command and only set status.
+            if json && code != 0 {
+                crate::utils::exit_handler::report_shellout_exit(code);
+            }
+            return Ok(code);
         };
         let (code, detail) = match outcome {
             Ok(None) => continue,

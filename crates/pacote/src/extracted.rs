@@ -17,12 +17,16 @@ struct CachedFile {
     path: PathBuf,
     #[cfg(unix)]
     permissions: std::fs::Permissions,
+    #[cfg(unix)]
+    len: u32,
 }
 
 struct Unpacked {
     archive: Box<[u8]>,
     dir: tempfile::TempDir,
     files: Vec<CachedFile>,
+    #[cfg(unix)]
+    small: Option<Box<[u8]>>,
 }
 
 type Slot = Arc<OnceLock<Option<Unpacked>>>;
@@ -30,6 +34,8 @@ type Slot = Arc<OnceLock<Option<Unpacked>>>;
 #[derive(Default)]
 pub struct ExtractionCache {
     entries: Mutex<HashMap<String, Slot>>,
+    #[cfg(all(test, unix))]
+    disk_only: bool,
 }
 
 /// Group repeated archive candidates by their preferred digest. Metadata and
@@ -48,6 +54,34 @@ pub fn archive_hint(pin: &str) -> Option<Cow<'_, str>> {
 }
 
 impl ExtractionCache {
+    // Only read final private files after filtering, duplicate handling and
+    // metadata checks. A capture error leaves ordinary disk replay available.
+    #[cfg(unix)]
+    fn small_files(&self, root: &Path, files: &[CachedFile], total: u64) -> Option<Box<[u8]>> {
+        use std::io::Read;
+        #[cfg(test)]
+        if self.disk_only {
+            return None;
+        }
+        if total > 64 * 1024 {
+            return None;
+        }
+        let mut bytes = vec![0; total as usize].into_boxed_slice();
+        let mut rest = bytes.as_mut();
+        let mut buffer = PathBuf::new();
+        for file in files {
+            let path = super::destination(root, &file.path, &mut buffer);
+            let mut source = File::open(path).ok()?;
+            let (chunk, tail) = rest.split_at_mut_checked(file.len as usize)?;
+            source.read_exact(chunk).ok()?;
+            if source.read(&mut [0]).ok()? != 0 {
+                return None;
+            }
+            rest = tail;
+        }
+        Some(bytes)
+    }
+
     /// Called after policy and integrity checks, only for repeated archives.
     pub fn extract(&self, pin: &str, data: &[u8], dest: &Path) -> io::Result<()> {
         if !dest.symlink_metadata()?.is_dir() {
@@ -113,9 +147,15 @@ impl ExtractionCache {
                     path,
                     #[cfg(unix)]
                     permissions: meta.permissions(),
+                    #[cfg(unix)]
+                    len: u32::try_from(meta.len()).ok()?,
                 });
             }
+            #[cfg(unix)]
+            let small = self.small_files(dir.path(), &files, MAX_BYTES - remaining);
             Some(Unpacked {
+                #[cfg(unix)]
+                small,
                 archive: data.into(),
                 dir,
                 files,
@@ -132,6 +172,8 @@ impl ExtractionCache {
         }
         let mut dirs = HashSet::new();
         let mut buffer = PathBuf::new();
+        #[cfg(unix)]
+        let mut packed = source.small.as_deref();
         for file in &source.files {
             let relative = &file.path;
             super::ensure_dirs(
@@ -140,6 +182,16 @@ impl ExtractionCache {
                 &mut dirs,
                 &mut buffer,
             )?;
+            #[cfg(unix)]
+            if let Some(bytes) = packed {
+                use std::io::Write;
+                let (chunk, rest) = bytes.split_at(file.len as usize);
+                packed = Some(rest);
+                let mut output = File::create_new(super::destination(dest, relative, &mut buffer))?;
+                output.write_all(chunk)?;
+                output.set_permissions(file.permissions.clone())?;
+                continue;
+            }
             let source_path = super::destination(source.dir.path(), relative, &mut buffer);
             let mut input = File::open(source_path)?;
             let mut output = File::create_new(super::destination(dest, relative, &mut buffer))?;
@@ -235,26 +287,32 @@ fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Resu
     };
     let mut dirs = HashSet::new();
     for file in &files {
-        dirs.extend(
-            file.ancestors()
-                .skip(1)
-                .filter(|p| !p.as_os_str().is_empty())
-                .map(Path::to_owned),
-        );
+        // Each recorded directory already has all its ancestors. This
+        // set is only for the final walk, never for metadata authorization.
+        for parent in file.ancestors().skip(1) {
+            if parent.as_os_str().is_empty() || dirs.contains(parent) {
+                break;
+            }
+            dirs.insert(parent.to_owned());
+        }
     }
+    let mut buffer = PathBuf::new();
+    let mut relative = PathBuf::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(path) = pending.pop() {
+        let dir = super::destination(dest, &path, &mut buffer);
         #[cfg(unix)]
-        if strict && dest.join(&path).symlink_metadata()?.mode() & 0o7777 != 0o755 {
+        if strict && dir.symlink_metadata()?.mode() & 0o7777 != 0o755 {
             return Ok(false);
         }
-        for item in dest.join(&path).read_dir()? {
+        for item in dir.read_dir()? {
             let item = item?;
-            let rel = path.join(item.file_name());
+            let name = item.file_name();
+            let rel = super::destination(&path, Path::new(&name), &mut relative);
             let kind = item.file_type()?;
-            if kind.is_dir() && dirs.remove(&rel) {
-                pending.push(rel);
-            } else if !kind.is_file() || !files.remove(&rel) {
+            if kind.is_dir() && dirs.remove(rel) {
+                pending.push(rel.to_owned());
+            } else if !kind.is_file() || !files.remove(rel) {
                 return Ok(false);
             }
         }
@@ -267,14 +325,16 @@ pub(super) fn compare_file<R: io::Read>(
     rel: &Path,
     entry: &mut tar::Entry<'_, R>,
     strict: bool,
+    buffer: &mut PathBuf,
 ) -> io::Result<()> {
     use io::Read;
-    let path = dest.join(rel);
     for parent in rel.ancestors().skip(1) {
-        if !dest.join(parent).symlink_metadata()?.is_dir() {
+        let directory = super::destination(dest, parent, buffer);
+        if !directory.symlink_metadata()?.is_dir() {
             return Err(io::Error::other("unexpected directory link"));
         }
     }
+    let path = super::destination(dest, rel, buffer);
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || entry.size() != meta.len() {
         return Err(io::Error::other("file metadata changed"));
@@ -317,6 +377,165 @@ pub mod stage;
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn measure_small_alias_replay() {
+        use std::time::Instant;
+        for (count, size) in [(16, 4096), (4, 256 * 1024), (1, 4 * 1024 * 1024)] {
+            let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            let mut tar = tar::Builder::new(gzip);
+            for index in 0..count {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(size as u64);
+                header.set_mode(if index % 2 == 0 { 0o644 } else { 0o755 });
+                header.set_cksum();
+                tar.append_data(
+                    &mut header,
+                    format!("package/lib/{index}"),
+                    &vec![index as u8; size][..],
+                )
+                .unwrap();
+            }
+            let archive = tar.into_inner().unwrap().finish().unwrap();
+            let hint = modpkg_ssri::from_data(&archive, "sha512")
+                .unwrap()
+                .to_string();
+            let pin = modpkg_ssri::Integrity::parse(&hint).unwrap();
+            let reference = tempfile::tempdir().unwrap();
+            crate::extract(&archive, reference.path()).unwrap();
+            let small = size * count <= 65536;
+            let aliases: &[usize] = if small { &[2, 8] } else { &[2] };
+            let labels: &[&str] = if small {
+                &["extract", "disk", "packed"]
+            } else {
+                &["extract", "disk"]
+            };
+            let trials = if small { 9 } else { 10 };
+            for &aliases in aliases {
+                let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+                for round in 0..trials {
+                    for offset in 0..labels.len() {
+                        // Rotate direct extraction, prior disk replay and packed replay.
+                        let mode = (round + offset) % labels.len();
+                        let disk_only = mode == 1;
+                        let outputs: Vec<_> =
+                            (0..aliases).map(|_| tempfile::tempdir().unwrap()).collect();
+                        let start = Instant::now();
+                        let cache = ExtractionCache {
+                            disk_only,
+                            ..Default::default()
+                        };
+                        for out in &outputs {
+                            let content =
+                                VerifiedContent::from_reader(&archive[..], &pin, None).unwrap();
+                            extract_verified(
+                                content,
+                                &hint,
+                                out.path(),
+                                (mode != 0).then_some(&cache),
+                            )
+                            .unwrap();
+                        }
+                        if mode != 0 {
+                            let entries = cache.entries.lock().unwrap();
+                            let entry = entries[&hint].get().unwrap().as_ref().unwrap();
+                            assert_eq!(
+                                entry.small.as_ref().map(|v| v.len()),
+                                (!disk_only).then_some(count * size)
+                            );
+                        }
+                        drop(cache);
+                        samples[mode].push(start.elapsed().as_nanos());
+                        for out in outputs {
+                            for i in 0..count {
+                                let file = format!("lib/{i}");
+                                let path = out.path().join(&file);
+                                assert_eq!(fs::read(&path).unwrap(), vec![i as u8; size]);
+                                assert_eq!(
+                                    path.metadata().unwrap().mode(),
+                                    reference.path().join(file).metadata().unwrap().mode()
+                                );
+                                fs::write(path, b"patched").unwrap();
+                            }
+                        }
+                    }
+                }
+                for (label, mut values) in labels.iter().zip(samples) {
+                    values.sort_unstable();
+                    println!(
+                        "small_alias mode={label} aliases={aliases} files={count} bytes={size} trials={trials} median_ns={}",
+                        (values[(trials - 1) / 2] + values[trials / 2]) / 2
+                    );
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn small_alias_replay_respects_final_paths_and_expanded_limit() {
+        for size in [65536, 65537] {
+            let mut tar = tar::Builder::new(Vec::new());
+            let contents = vec![b'x'; size];
+            for (name, data) in [
+                ("lib/empty", b"".as_slice()),
+                ("lib/.gitignore", b"old".as_slice()),
+                ("lib/.npmignore", contents.as_slice()),
+            ] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                tar.append_data(&mut header, format!("package/{name}"), data)
+                    .unwrap();
+            }
+            let data = tar.into_inner().unwrap();
+            let cache = ExtractionCache::default();
+            let hint = modpkg_ssri::from_data(&data, "sha512").unwrap().to_string();
+            for _ in 0..2 {
+                let dest = tempfile::tempdir().unwrap();
+                cache.extract(&hint, &data, dest.path()).unwrap();
+                let dir = dest.path().join("lib");
+                assert!(!dir.join(".gitignore").exists());
+                assert!(fs::read(dir.join("empty")).unwrap().is_empty());
+                assert_eq!(fs::read(dir.join(".npmignore")).unwrap(), contents);
+                fs::write(dir.join(".npmignore"), b"edited").unwrap();
+            }
+            // Both capture strategies must reject a pre-existing parent
+            // symlink even when the target contains no colliding files.
+            let outside = tempfile::tempdir().unwrap();
+            let dest = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(outside.path(), dest.path().join("lib")).unwrap();
+            assert!(cache.extract(&hint, &data, dest.path()).is_err());
+            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+
+            let entries = cache.entries.lock().unwrap();
+            let slot = entries[&hint].get().unwrap().as_ref().unwrap();
+            assert_eq!(slot.small.is_some(), size == 65536);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn small_capture_requires_all_private_files_at_the_recorded_size() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ExtractionCache::default();
+        let files = ["first", "second"].map(|name| CachedFile {
+            path: name.into(),
+            permissions: fs::Permissions::from_mode(0o644),
+            len: 4,
+        });
+        fs::write(root.path().join("first"), b"data").unwrap();
+        let capture = || cache.small_files(root.path(), &files, 8);
+        assert!(capture().is_none());
+        let second = root.path().join("second");
+        for changed in ["abc", "abcde"] {
+            fs::write(&second, changed).unwrap();
+            assert!(capture().is_none());
+        }
+        fs::write(second, b"abcd").unwrap();
+        assert_eq!(capture().unwrap().as_ref(), b"dataabcd");
+    }
 
     #[cfg(unix)]
     #[test]
@@ -644,6 +863,46 @@ mod tests {
             fs::remove_file(&source).unwrap();
             assert_eq!(fs::read(&target).unwrap(), original);
             fs::remove_file(&target).unwrap();
+        }
+    }
+
+    #[test]
+    fn comparison_checks_shared_and_sibling_directories() {
+        let mut tar = tar::Builder::new(Vec::new());
+        for name in ["a/deep/b/c", "a/deep/b/d", "a/x", "top", "z/deep/b/c"] {
+            let mut header = tar::Header::new_ustar();
+            header.set_size(4);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, format!("package/{name}"), &b"data"[..])
+                .unwrap();
+        }
+        let bytes = tar.into_inner().unwrap();
+        let hash = modpkg_ssri::from_data(&bytes, "sha512").unwrap();
+        let pin = modpkg_ssri::Integrity::parse(&hash.to_string()).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("package");
+        fs::create_dir(&dir).unwrap();
+        crate::extract(&bytes, &dir).unwrap();
+        let current = || {
+            let snapshot = VerifiedContent::from_reader(bytes.as_slice(), &pin, None).unwrap();
+            matches_verified(snapshot, &dir).unwrap_or(false)
+        };
+        assert!(current());
+        let extra = dir.join("a/deep/b/extra");
+        fs::create_dir(&extra).unwrap();
+        assert!(!current());
+        fs::remove_dir(extra).unwrap();
+        assert!(current());
+        #[cfg(unix)]
+        {
+            let original = dir.join("a/deep");
+            let outside = root.path().join("outside");
+            fs::rename(&original, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, &original).unwrap();
+            assert!(!current());
+            assert!(original.is_symlink());
+            assert_eq!(fs::read(outside.join("b/d")).unwrap(), b"data");
         }
     }
 

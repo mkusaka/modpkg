@@ -49,12 +49,15 @@ class Listener(ThreadingHTTPServer):
 
 
 @contextmanager
-def registry(names, size, asset="asset.bin", *, commands=False):
+def registry(names, size, asset="asset.bin", *, commands=False, empty_maps=False):
     with Listener(("127.0.0.1", 0), Registry) as server:
         origin = f"http://127.0.0.1:{server.server_port}/"
         server.payloads = {}
         for name in names:
             manifest = {"name": name, "version": "1.0.0"}
+            if empty_maps:
+                manifest.update(dependencies={}, optionalDependencies={},
+                                peerDependencies={}, peerDependenciesMeta={})
             if commands:
                 manifest["scripts"] = {"test": 'node -e "process.exit(91)"', "lint": "eslint ."}
             buf = io.BytesIO()
@@ -154,7 +157,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
         path.write_bytes(body)
 
 
-def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False):
+def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False, empty_maps=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -182,7 +185,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             manifest[section][name] = f"npm:{targets[name]}@^1.0.0"
 
     with tempfile.TemporaryDirectory() as tmp, registry(
-            targets.values(), args.bytes, asset, commands=commands) as (server, url):
+            targets.values(), args.bytes, asset, commands=commands, empty_maps=empty_maps) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
                    npm_config_userconfig=str(work / "empty-user.npmrc"),
@@ -302,10 +305,11 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                         diff = sorted(k for k in trees["npm"].keys() | trees[label].keys()
                                       if trees["npm"].get(k) != trees[label].get(k))
                         raise RuntimeError(f"{label} {phase}: output differs at {diff[:8]}")
-        if commands:
+        if commands or empty_maps:
+            case = "Empty dependency maps" if empty_maps else "Non-install scripts"
             for (label, phase), samples in records.items():
                 if phase in ("omit-one", "restore-one"):
-                    print("Non-install scripts", label, phase, json.dumps(samples), file=sys.stderr)
+                    print(case, label, phase, json.dumps(samples), file=sys.stderr)
             return
         if scoped:
             for (label, phase), samples in records.items():
@@ -494,4 +498,5 @@ if __name__ == "__main__":
     run(args, nested=True, scoped=True)
     run(args, nested=True, scoped=True, last_child=True)
     run(args, nested=True, commands=True)
+    run(args, nested=True, empty_maps=True)
     run(args, aliases=True)

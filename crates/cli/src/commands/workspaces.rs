@@ -10,9 +10,23 @@ pub struct Selection {
     pub targets: Vec<(Option<String>, PathBuf)>,
 }
 
-/// URL commands resolve workspace filters only when no package is named.
+/// Pack and URL commands resolve workspace filters only when no package is named.
 pub(super) fn package_args(args: &[String]) -> Result<Vec<String>, String> {
     Ok(options(args, false)?.rest)
+}
+
+/// Validate explicit workspace switches without looking up any members.
+pub(super) fn requested(args: &[String], cfg: &modpkg_config::Config) -> Result<bool, String> {
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
+    let cli = options(args, global)?;
+    let filters = !cli.filters.is_empty() || !cfg.get_all("workspace").is_empty();
+    let enabled = configured(args, cfg, filters)?;
+    let selected =
+        enabled && (filters || cli.all == Some(true) || cfg.get("workspaces") == Some("true"));
+    if selected && global {
+        return Err("Workspaces not supported for global packages".into());
+    }
+    Ok(selected)
 }
 
 pub fn select(args: &[String]) -> Result<Selection, String> {
@@ -43,6 +57,10 @@ struct Options<'a> {
 }
 
 fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
+    parse_options(args, global, false)
+}
+
+fn parse_options(args: &[String], global: bool, scripts: bool) -> Result<Options<'_>, String> {
     let mut all = None;
     let mut include_root = None;
     let mut filters = vec![];
@@ -63,9 +81,16 @@ fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
             "--no-include-workspace-root" | "--include-workspace-root=false" => {
                 include_root = Some(false)
             }
-            "-w" | "--workspace" => {
-                filters.push(it.next().ok_or("EUSAGE: missing workspace")?.as_str())
-            }
+            "-w" | "--workspace" => match it.next().map(String::as_str) {
+                // nopt coerces a missing [String, Array] operand to "true".
+                // Report the selector without executing a script by accident.
+                None | Some("--") if scripts => {
+                    filters.push("true");
+                    return Err(no_matches(&filters));
+                }
+                Some(value) => filters.push(value),
+                None => return Err("EUSAGE: missing workspace".into()),
+            },
             s if s.starts_with("--workspace=") || s.starts_with("-w=") => {
                 filters.push(s.split_once('=').unwrap().1)
             }
@@ -165,12 +190,45 @@ pub(super) fn select_at(
     prefix: PathBuf,
     cwd: &std::path::Path,
 ) -> Result<Selection, String> {
+    select_at_inner(args, implicit, prefix, cwd, false)
+}
+
+// Script commands load npmrc after locating the root. An empty initial
+// selection can still acquire that root via include-workspace-root.
+pub(super) fn select_for_scripts(args: &[String]) -> Result<Selection, String> {
+    select_at_inner(
+        args,
+        true,
+        super::prefix::local_prefix()?,
+        &std::env::current_dir().map_err(|e| e.to_string())?,
+        true,
+    )
+}
+
+fn no_matches(filters: &[&str]) -> String {
+    if filters.is_empty() {
+        "No workspaces found!".into()
+    } else {
+        format!(
+            "No workspaces found:\n  --workspace={}",
+            filters.join(" --workspace=")
+        )
+    }
+}
+
+fn select_at_inner(
+    args: &[String],
+    implicit: bool,
+    prefix: PathBuf,
+    cwd: &Path,
+    scripts: bool,
+) -> Result<Selection, String> {
     let Options {
         all,
         filters,
         include_root,
         rest,
-    } = options(args, false)?;
+    } = parse_options(args, false, scripts)?;
     let include_root = include_root.unwrap_or(false);
     if implicit
         && all != Some(false)
@@ -226,6 +284,13 @@ pub(super) fn select_at(
         let relative_from = if cwd.starts_with(&root) { cwd } else { &root };
         for filter in &filters {
             if filter.is_empty() || filter.starts_with('-') {
+                if scripts
+                    && filter
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                {
+                    return Err(no_matches(&filters));
+                }
                 return Err("EUSAGE: missing workspace".into());
             }
             let target = resolved_filter(relative_from, filter);
@@ -255,13 +320,8 @@ pub(super) fn select_at(
             }
         }
     }
-    if selected.is_empty() {
-        let msg = if filters.is_empty() {
-            "!".into()
-        } else {
-            format!(":\n  --workspace={}", filters.join(" --workspace="))
-        };
-        return Err(format!("No workspaces found{msg}"));
+    if selected.is_empty() && !scripts {
+        return Err(no_matches(&filters));
     }
     Ok(Selection {
         workspace_prefix: Some(root),
@@ -283,6 +343,18 @@ pub struct Scope {
 }
 
 impl Selection {
+    pub(super) fn script_targets(
+        self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+    ) -> Result<Self, String> {
+        let selected = self.configured_targets(args, cfg)?.unwrap_or(self);
+        if selected.targets.is_empty() {
+            return Err(no_matches(&options(args, false)?.filters));
+        }
+        Ok(selected)
+    }
+
     pub fn scope(&self, args: &[String]) -> Scope {
         self.scope_with(args, enabled(args))
     }

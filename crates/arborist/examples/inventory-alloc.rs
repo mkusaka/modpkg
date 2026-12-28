@@ -524,6 +524,24 @@ fn extraction_paths() {
             } else {
                 measure(case, files.len(), files.len(), run);
             }
+            // Build the verified snapshot outside the comparison interval.
+            // Its storage is released when matches_verified consumes it.
+            let hash = modpkg_ssri::from_data(bytes, "sha512").unwrap();
+            let pin = modpkg_ssri::Integrity::parse(&hash.to_string()).unwrap();
+            let content = modpkg_pacote::extracted::VerifiedContent::from_reader(
+                bytes.as_slice(),
+                &pin,
+                Some(bytes.len() as u64),
+            )
+            .unwrap();
+            let compare =
+                || modpkg_pacote::extracted::matches_verified(content, dest.path()).unwrap();
+            if round == 0 {
+                assert!(compare());
+            } else {
+                let label = case.replace("extract", "compare");
+                assert!(measure(&label, files.len(), files.len(), compare));
+            }
             assert_eq!(
                 fs::read_to_string(dest.path().join("package.json")).unwrap(),
                 r#"{"name":"paths","version":"1.0.0"}"#

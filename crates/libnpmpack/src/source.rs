@@ -35,7 +35,7 @@ fn git_archive(config: &Config, resolved: &str) -> io::Result<Source> {
     // A package extraction would rename .gitignore before npm-packlist
     // can apply its own precedence rules. Pack the checked tree directly.
     let mut contents = None;
-    let bytes = modpkg_pacote::git::tarball_with_pack(config, resolved, |dir| {
+    let bytes = modpkg_pacote::git::tarball_for_pack(config, resolved, |dir| {
         let options = Options {
             destination: dir.into(),
             dry_run: true,

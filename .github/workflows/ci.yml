@@ -113,7 +113,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
-          cargo test --locked -p modpkg-cli --test package_urls --test docs --test pack_git
+          cargo test --locked -p modpkg-cli --test package_urls --test docs --test pack_git --test pack_destination --test pack_notices
           cargo test --locked -p modpkg-pacote --test git hosted_duplicate_modes
           cargo test --locked -p modpkg-libnpmpack --test index git_spec
       - name: Compare USTAR, GNU and PAX installations under two umasks

@@ -378,7 +378,7 @@ fn visit_archive(
             }
         }
         if let ArchiveMode::Compare(strict) = mode {
-            extracted::compare_file(dest, &rel, &mut entry, strict)?;
+            extracted::compare_file(dest, &rel, &mut entry, strict, &mut buffer)?;
             if !files.insert(rel) {
                 return Err(Error::other("duplicate archive entry"));
             }
