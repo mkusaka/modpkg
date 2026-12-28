@@ -147,7 +147,11 @@ fn selected_prune_matches_the_plan_without_touching_unselected_members() {
     }
     assert_eq!(plan(root, &["-w", "packages/a"], false), preview);
     assert!(!root.join("packages/a/node_modules/once").exists());
-    assert!(!root.join("node_modules/shared/node_modules/nested").exists());
+    assert!(
+        !root
+            .join("node_modules/shared/node_modules/nested")
+            .exists()
+    );
     for path in [
         "node_modules/loose",
         "node_modules/shared",
@@ -169,8 +173,16 @@ fn include_root_adds_root_dependencies_without_selecting_loose_root_entries() {
     let selected = plan(root, &["-w", "b", "--include-workspace-root"], false);
     assert_eq!(selected["removed"], 3, "{selected}");
     assert!(!root.join("packages/b/node_modules/abbrev").exists());
-    assert!(!root.join("node_modules/rootdep/node_modules/other").exists());
-    assert!(!root.join("node_modules/shared/node_modules/nested").exists());
+    assert!(
+        !root
+            .join("node_modules/rootdep/node_modules/other")
+            .exists()
+    );
+    assert!(
+        !root
+            .join("node_modules/shared/node_modules/nested")
+            .exists()
+    );
     assert!(root.join("node_modules/loose").exists());
     assert!(root.join("packages/a/node_modules/once").exists());
 }

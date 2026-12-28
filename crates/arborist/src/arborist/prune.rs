@@ -12,6 +12,33 @@ fn io_error(e: io::Error) -> Error {
     Error::new("EIO", e.to_string())
 }
 
+// Only lock data may supply source provenance or extension pins.
+fn installed_metadata(node: &crate::Node) -> crate::Node {
+    let mut clean = node.clone();
+    if let Some(pkg) = clean.package.as_object_mut() {
+        for key in [
+            "resolved",
+            "_resolved",
+            "integrity",
+            "_integrity",
+            "inBundle",
+            "patched",
+            "packageExtensionsApplied",
+            "packageExtensionsHash",
+            "npmExtensionApplied",
+            "npmExtensionHash",
+        ] {
+            pkg.shift_remove(key);
+        }
+    }
+    clean
+}
+
+enum CachePolicy {
+    Full,
+    Selected(Option<serde_json::Value>),
+}
+
 impl Arborist {
     /// Omission applies to disk only. Recompute reachability from the public
     /// lock so an omitted dev tree survives even when it was never installed.
@@ -62,24 +89,7 @@ impl Arborist {
                 {
                     return Ok(None);
                 }
-                let mut clean = node.clone();
-                if let Some(pkg) = clean.package.as_object_mut() {
-                    for key in [
-                        "resolved",
-                        "_resolved",
-                        "integrity",
-                        "_integrity",
-                        "inBundle",
-                        "patched",
-                        "packageExtensionsApplied",
-                        "packageExtensionsHash",
-                        "npmExtensionApplied",
-                        "npmExtensionHash",
-                    ] {
-                        pkg.shift_remove(key);
-                    }
-                }
-                editor.add(&clean, flags[loc])?;
+                editor.add(&installed_metadata(node), flags[loc])?;
             }
             return Ok(Some(editor));
         }
@@ -159,7 +169,7 @@ impl Arborist {
             }
             removals.push(loc.to_owned());
         }
-        self.finish_prune(tree, root, removals, dry_run, false)
+        self.finish_prune(tree, root, removals, dry_run, CachePolicy::Full)
     }
 
     /// Restrict the removal transaction to named workspace members. Return
@@ -174,8 +184,9 @@ impl Arborist {
         let root = self.path.canonicalize().map_err(io_error)?;
         selected::check_modules(&root)?;
         let mut tree = self.load_actual_force()?;
-        let removals = selected::removals(&root, &mut tree, names, include_root, options.omit)?;
-        self.finish_prune(tree, root, removals, dry_run, true)
+        let (removals, cache) =
+            selected::prepare(&root, &mut tree, names, include_root, options.omit, dry_run)?;
+        self.finish_prune(tree, root, removals, dry_run, CachePolicy::Selected(cache))
     }
 
     fn finish_prune(
@@ -184,19 +195,19 @@ impl Arborist {
         root: PathBuf,
         mut removals: Vec<String>,
         dry_run: bool,
-        filtered: bool,
+        policy: CachePolicy,
     ) -> Result<(Vec<String>, Tree), Error> {
         removals.sort();
         if dry_run {
             return Ok((removals, tree));
         }
         let mut baseline = None;
-        let lock = if filtered || removals.is_empty() && !root.join("package-lock.json").is_file() {
+        let lock = if matches!(policy, CachePolicy::Selected(_)) || removals.is_empty() && !root.join("package-lock.json").is_file() {
             None
         } else {
             self.prune_lock(&root, &tree, &mut baseline)?
         };
-        if removals.is_empty() {
+        if removals.is_empty() && !matches!(policy, CachePolicy::Selected(Some(_))) {
             if let Some(editor) = lock {
                 editor.save(None, None)?;
             }
@@ -256,8 +267,7 @@ impl Arborist {
         };
         let data = if !cacheable {
             None
-        } else if filtered {
-            let data = selected::hidden(&hidden, &removals)?;
+        } else if let CachePolicy::Selected(data) = policy {
             if data.is_none() {
                 paths.retain(|path| path != &hidden);
             }

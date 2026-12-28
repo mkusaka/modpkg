@@ -58,7 +58,10 @@ fn prune_reports_removed_package_identity_before_and_after_retirement() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), plan);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            plan
+        );
     }
     assert_eq!(plan["remove"][0]["name"], "@scope/unused");
     assert_eq!(plan["remove"][0]["version"], "2.3.4");

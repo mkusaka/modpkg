@@ -60,7 +60,10 @@ fn member_without_link_retains_shared_providers_and_unselected_cache() {
     let before = fs::read(root.join(CACHE)).unwrap();
     let mut options = ReifyOptions::default();
     options.omit.dev = true;
-    let select = |dry| arb.prune_selected(options, dry, &["a".into()], false).unwrap();
+    let select = |dry| {
+        arb.prune_selected(options, dry, &["a".into()], false)
+            .unwrap()
+    };
     let (plan, snapshot) = select(true);
     assert_eq!(plan, ["node_modules/only-a", A]);
     assert!(snapshot.root().unwrap().edges_out["a"].to.is_none());
@@ -74,7 +77,13 @@ fn member_without_link_retains_shared_providers_and_unselected_cache() {
         assert!(!root.join(&loc).exists());
         expected["packages"].as_object_mut().unwrap().remove(&loc);
     }
-    for loc in [B, DIRECT, ROOT, "node_modules/shared", "node_modules/shared-dev"] {
+    for loc in [
+        B,
+        DIRECT,
+        ROOT,
+        "node_modules/shared",
+        "node_modules/shared-dev",
+    ] {
         assert!(root.join(loc).is_dir(), "{loc}");
     }
     let after: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
@@ -131,7 +140,11 @@ fn canonical_member_links_are_traversed_but_never_retired() {
     assert_eq!(removed, [A, B]);
     for name in ["a", "b"] {
         assert!(root.join("node_modules").join(name).is_symlink());
-        assert!(root.join("packages").join(name).join("package.json").is_file());
+        assert!(root
+            .join("packages")
+            .join(name)
+            .join("package.json")
+            .is_file());
     }
     assert!(root.join(DIRECT).is_dir() && root.join(ROOT).is_dir());
 }
@@ -179,4 +192,55 @@ fn redirected_cache_is_rejected_before_prune() {
     assert_eq!(err.code, "EINVALIDLOCATION");
     assert!(root.join(A).is_dir() && root.join(CACHE).is_symlink());
     assert_eq!(fs::read(&saved).unwrap(), before);
+}
+
+// reify.js retains actual nodes outside the filter even when they weren't
+// present in the ideal tree or the hidden lock from the previous install.
+#[test]
+fn stale_hidden_lock_includes_new_unselected_extras_without_trusting_manifest_pins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    let prune = |dry| {
+        arb.prune_selected(Default::default(), dry, &["a".into()], false)
+            .unwrap()
+            .0
+    };
+    let cache = || -> Value {
+        serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap()
+    };
+    let original = cache();
+    let public = fs::read(root.join("package-lock.json")).unwrap();
+    let first = "packages/b/node_modules/late";
+    let second = "node_modules/another";
+    package(root, first, json!({
+        "name":"late","version":"2.0.0","license":"ISC",
+        "resolved":"file:untrusted.tgz","_integrity":"untrusted","inBundle":true
+    }));
+    assert_eq!(prune(true), [A]);
+    assert_eq!(cache(), original);
+    assert_eq!(prune(false), [A]);
+    let after = cache();
+    assert!(after["packages"].get(A).is_none());
+    assert_eq!(
+        after["packages"][first],
+        json!({"version":"2.0.0","license":"ISC","extraneous":true})
+    );
+    assert_eq!(after["packages"][B], original["packages"][B]);
+
+    // A second selected prune can have no removals while the unselected
+    // inventory changed. Refresh the cache even in that case.
+    fs::remove_dir_all(root.join(first)).unwrap();
+    package(root, second, json!({"name":"another","version":"1.0.0"}));
+    assert!(prune(true).is_empty());
+    assert_eq!(cache(), after);
+    assert!(prune(false).is_empty());
+    let refreshed = cache();
+    assert!(refreshed["packages"].get(first).is_none());
+    assert_eq!(
+        refreshed["packages"][second],
+        json!({"version":"1.0.0","extraneous":true})
+    );
+    assert!(root.join(second).is_dir());
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
 }

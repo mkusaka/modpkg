@@ -13,7 +13,10 @@ pub(super) fn check_modules(root: &Path) -> Result<(), Error> {
         Ok(meta) if meta.is_dir() => match modules.join(".package-lock.json").symlink_metadata() {
             Ok(info) if info.is_file() => Ok(()),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-            Ok(_) => Err(Error::new("EINVALIDLOCATION", "node_modules/.package-lock.json")),
+            Ok(_) => Err(Error::new(
+                "EINVALIDLOCATION",
+                "node_modules/.package-lock.json",
+            )),
             Err(err) => Err(io_error(err)),
         },
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -22,29 +25,44 @@ pub(super) fn check_modules(root: &Path) -> Result<(), Error> {
     }
 }
 
-pub(super) fn removals(
+pub(super) fn prepare(
     root: &Path,
     tree: &mut Tree,
     names: &[String],
     include_root: bool,
     omit: Flags,
-) -> Result<Vec<String>, Error> {
-    let project = tree.root().ok_or_else(|| Error::new("ENOENT", "package.json"))?;
+    dry_run: bool,
+) -> Result<(Vec<String>, Option<Value>), Error> {
+    let project = tree
+        .root()
+        .ok_or_else(|| Error::new("ENOENT", "package.json"))?;
     let workspaces = workspace_modules::workspace_paths(project);
     let requested: HashSet<_> = names.iter().map(String::as_str).collect();
     if requested.is_empty()
         || requested.iter().any(|name| {
-            !project.edges_out.get(*name).is_some_and(|edge| {
-                edge.kind == EdgeType::Workspace && edge.raw_spec != "file:"
-            })
+            !project
+                .edges_out
+                .get(*name)
+                .is_some_and(|edge| edge.kind == EdgeType::Workspace && edge.raw_spec != "file:")
         })
     {
-        return Err(Error::new("EWORKSPACES", "Unknown or empty workspace selection"));
+        return Err(Error::new(
+            "EWORKSPACES",
+            "Unknown or empty workspace selection",
+        ));
     }
     workspace_modules::check(root, &workspaces)?;
     let mut missing = Vec::new();
-    for edge in project.edges_out.values().filter(|e| e.kind == EdgeType::Workspace) {
-        let Some(path) = edge.raw_spec.strip_prefix("file:").filter(|s| !s.is_empty()) else {
+    for edge in project
+        .edges_out
+        .values()
+        .filter(|e| e.kind == EdgeType::Workspace)
+    {
+        let Some(path) = edge
+            .raw_spec
+            .strip_prefix("file:")
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         if !tree.inventory.get(path).is_some_and(|node| {
@@ -53,7 +71,12 @@ pub(super) fn removals(
             return Err(Error::new("EINVALIDLOCATION", path));
         }
         if let Some(slot) = &edge.to {
-            if tree.inventory.get(slot).and_then(|node| node.target.as_deref()) != Some(path) {
+            if tree
+                .inventory
+                .get(slot)
+                .and_then(|node| node.target.as_deref())
+                != Some(path)
+            {
                 return Err(Error::new("EINVALIDLOCATION", slot));
             }
         } else {
@@ -67,7 +90,15 @@ pub(super) fn removals(
     for (name, path) in &missing {
         tree.inventory.nodes[""].edges_out[name].to = Some(path.clone());
     }
-    let result = plan(root, tree, &workspaces, &requested, include_root, omit);
+    let result = plan(root, tree, &workspaces, &requested, include_root, omit)
+        .and_then(|removals| {
+            let cache = if dry_run {
+                None
+            } else {
+                hidden(&root.join("node_modules/.package-lock.json"), tree, &removals)?
+            };
+            Ok((removals, cache))
+        });
     for (name, _) in missing {
         tree.inventory.nodes[""].edges_out[&name].to = None;
     }
@@ -107,7 +138,10 @@ fn plan(
     protected.retain(|loc| !flags[*loc].extraneous);
     let mut removals = Vec::new();
     for &loc in scope.difference(&protected) {
-        let node = tree.inventory.get(loc).ok_or_else(|| Error::new("EINVALIDLOCATION", loc))?;
+        let node = tree
+            .inventory
+            .get(loc)
+            .ok_or_else(|| Error::new("EINVALIDLOCATION", loc))?;
         if workspaces.contains(loc) {
             continue;
         }
@@ -135,7 +169,9 @@ fn plan(
             } else {
                 format!("{base}/{part}")
             };
-            tree.inventory.get(&path).is_some_and(|parent| parent.target.is_none())
+            tree.inventory
+                .get(&path)
+                .is_some_and(|parent| parent.target.is_none())
         })?;
         let path = root.join(loc);
         if !path.symlink_metadata().map_err(io_error)?.is_dir()
@@ -153,7 +189,9 @@ fn plan(
     let targets: HashSet<_> = removals.iter().map(String::as_str).collect();
     let inside = |path: &str| {
         targets.contains(path)
-            || path.match_indices('/').any(|(i, _)| targets.contains(&path[..i]))
+            || path
+                .match_indices('/')
+                .any(|(i, _)| targets.contains(&path[..i]))
     };
     for (loc, node) in tree.inventory.iter() {
         if (inside(loc) && (protected.contains(loc) || node.target.is_some()))
@@ -168,7 +206,8 @@ fn plan(
 // Preserve the installed cache's source metadata and all unselected entries.
 // It can be stale precisely because extra directories appeared after install.
 // No path from the cache is used for filesystem access.
-pub(super) fn hidden(path: &Path, removals: &[String]) -> Result<Option<Value>, Error> {
+
+fn hidden(path: &Path, tree: &Tree, removals: &[String]) -> Result<Option<Value>, Error> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -182,9 +221,34 @@ pub(super) fn hidden(path: &Path, removals: &[String]) -> Result<Option<Value>, 
     };
     let old = packages.len();
     let targets: HashSet<_> = removals.iter().map(String::as_str).collect();
-    packages.retain(|path, _| {
-        !targets.contains(path.as_str())
-            && !path.match_indices('/').any(|(i, _)| targets.contains(&path[..i]))
-    });
-    Ok((packages.len() != old).then_some(data))
+    let retired = |path: &str| {
+        targets.contains(path)
+            || path.match_indices('/').any(|(i, _)| targets.contains(&path[..i]))
+    };
+    packages.retain(|path, _| !retired(path) && tree.inventory.get(path).is_some());
+    let mut changed = packages.len() != old;
+
+    // reify.js reroots the actual nodes left outside the filter. This also
+    // captures unselected extras which appeared after the last install.
+    // Never use an installed manifest to infer provenance or extension pins.
+    let flags = tree.calc_dep_flags(Flags::default());
+    for (loc, node) in tree.inventory.iter() {
+        if packages.contains_key(loc)
+            || !flags[loc].extraneous
+            || node.in_node_modules().is_none()
+            || node.target.is_some()
+            || node.is_in_store()
+            || !node.errors.is_empty()
+            || retired(loc)
+        {
+            continue;
+        }
+        let clean = super::installed_metadata(node);
+        packages.insert(loc.to_owned(), crate::Shrinkwrap::meta_from_node(&clean, flags[loc])?);
+        changed = true;
+    }
+    if changed {
+        packages.sort_keys();
+    }
+    Ok(changed.then_some(data))
 }
