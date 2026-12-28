@@ -25,6 +25,22 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Follow-up compatibility checks
+
+[Linux at 9285faf](https://github.com/mkusaka/modpkg/actions/runs/52201067157/job/161422731433)
+passed 3,972 tests. Both locks and installed contents matched through
+ci, named update and offline ci for six single-owner and three shared
+peer configurations. npm installed a range without a lock using a copy
+of mod's cache on a public loopback registry. This requires eligible
+public JSON and a previously absent npm bucket. The full
+[87-project corpus](https://github.com/mkusaka/modpkg/actions/runs/52201067228)
+passed separately. The format check reported one file.
+
+[Windows at a660e57](https://github.com/mkusaka/modpkg/actions/runs/52199864698/job/161418935186)
+passed 3,848 tests and twenty additional stale-lease takeover trials after
+a contention failure at 41d8021. The retry tests check replacement and
+persistent errors separately. These trials do not exclude other races.
+
 ### Cross-platform test evidence at af97683
 
 [Linux at af97683](https://github.com/mkusaka/modpkg/actions/runs/52198576345/job/161414816837)
@@ -38,6 +54,8 @@ windows_without_git_bash, permissions_windows, powershell_executes_inferred_comm
 and the windows package-argument matrix. Linux rustdoc passed the negative
 examples at shrinkwrap/edit.rs line 18 and ssri/src/lib.rs line 54.
 Together the two jobs account for every mapped target at this revision.
+[macOS](https://github.com/mkusaka/modpkg/actions/runs/52198576345/job/161414816508)
+also passed its 3,962 tests with zero skips.
 This excludes unported inputs and does not measure assertion-level coverage.
 
 | Mapped entries | Linux Nextest | Windows Nextest | Combined with rustdoc |
@@ -538,10 +556,11 @@ count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
 
 For the peer omission fixture in Arborist reify.js at line 268, the
-installed nodes and lock metadata are checked alongside 23 of 31 upstream
+installed nodes and lock metadata are checked alongside 24 of 31 upstream
 timer entries. The remaining entries are two constructor timings,
-idealTree:userRequests and the reify subphases diffTrees, loadBundles,
-loadTrees, save and unretire. Retirement measures old directory checks and
+idealTree:userRequests and the reify subphases loadBundles,
+loadTrees, save and unretire. The CLI separately measures loadTrees and
+save during actual input loading, staging and publication. Retirement measures old directory checks and
 moves across workspaces. Trash measures committed backup cleanup. The inventory keeps
 the site open until the timing behavior also matches.
 

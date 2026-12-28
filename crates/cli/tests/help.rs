@@ -166,3 +166,64 @@ fn leading_option_values_do_not_hide_the_command_reference() {
         assert_eq!(invoke(args, true), expected, "{args:?}");
     }
 }
+
+#[test]
+fn viewer_and_long_flags_are_not_topics() {
+    assert_eq!(
+        invoke(&["--viewer", "browser", "hlep"], true),
+        invoke(&["help", "--viewer=browser"], true)
+    );
+    let topic = invoke(&["help", "1", "install"], true);
+    assert_eq!(invoke(&["help", "--long", "1", "i"], true), topic);
+    assert_eq!(invoke(&["--long", "false", "help", "i"], true), topic);
+    assert_eq!(invoke(&["help", "i", "--no-long"], true), topic);
+    assert_eq!(
+        invoke(&["help", "run", "--long", "script"], true),
+        invoke(&["help-search", "--long", "run", "script"], true)
+    );
+    assert_eq!(
+        invoke(&["help", "--long", "false", "run", "script"], true),
+        invoke(&["help-search", "run", "script"], true)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn installed_woman_receives_one_quoted_manual_filename() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    // npm/cli test/lib/commands/help.js:156, with a Lisp string literal
+    // instead of single quotes. Only the recording fixture is on PATH.
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp_root = tmp.path().canonicalize().unwrap();
+    let root = tmp_root.join("O'Reilly \"docs\" (1)");
+    let bin = root.join("bin");
+    let man = root.join("share/mod/man/man1");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&man).unwrap();
+    let executable = bin.join("mod");
+    let source = env!("CARGO_BIN_EXE_mod");
+    if fs::hard_link(source, &executable).is_err() {
+        fs::copy(source, &executable).unwrap();
+    }
+    let page = man.join("npm-unpublish.1");
+    fs::write(&page, "fixture").unwrap();
+    fs::write(man.join("npm-uninstall.1"), "other").unwrap();
+    let viewer = bin.join("emacsclient");
+    fs::write(&viewer, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    fs::set_permissions(&viewer, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(executable)
+        .current_dir(&root)
+        .env("PATH", &bin)
+        .env("HOME", &root)
+        .args(["--viewer", "woman", "help", "--long", "?(un)publish"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let literal = serde_json::to_string(&page).unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("-e\n(woman-find-file {literal})\n")
+    );
+}

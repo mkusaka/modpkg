@@ -53,9 +53,29 @@ impl CachePolicy {
     }
 }
 
+// Bound freshness by the response's apparent age. A clock ahead of the
+// client cannot move the freshness window into the future. Keep units in
+// milliseconds so npm can use the same timestamp without rounding up.
+fn response_time(headers: &HeaderMap, received: u64) -> Option<u64> {
+    let mut dates = headers.get_all("date").iter();
+    let Some(date) = dates.next() else {
+        return Some(received);
+    };
+    let raw = date.to_str().ok()?;
+    if dates.next().is_some() || !raw.ends_with(" GMT") {
+        return None;
+    }
+    let millis = modpkg_config::typed_field::timestamp(raw)?;
+    Some(received.min(u64::try_from(millis).ok()?))
+}
+
 // Only explicit max-age makes a public response reusable online. Ignore
 // unknown Vary combinations and ambiguous or repeated freshness directives.
 fn expires(headers: &HeaderMap) -> Option<u64> {
+    expires_at(headers, now()?)
+}
+
+fn expires_at(headers: &HeaderMap, received: u64) -> Option<u64> {
     let mut lifetime = None;
     for header in headers.get_all("cache-control") {
         let text = header.to_str().ok()?;
@@ -81,16 +101,18 @@ fn expires(headers: &HeaderMap) -> Option<u64> {
         return None;
     }
     let mut ages = headers.get_all("age").iter();
-    let age = match ages.next() {
+    let age: u64 = match ages.next() {
         None => 0,
         Some(value) if ages.next().is_none() => value.to_str().ok()?.trim().parse().ok()?,
         _ => return None,
     };
+    let origin = response_time(headers, received.checked_mul(1000)?)? / 1000;
+    let age = age.max(received.checked_sub(origin)?);
     let seconds = lifetime.checked_sub(age)?.min(DAY);
     if seconds == 0 {
         return None;
     }
-    now()?.checked_add(seconds)
+    received.checked_add(seconds)
 }
 
 fn known_variants(headers: &HeaderMap) -> bool {
@@ -556,6 +578,30 @@ mod freshness {
         headers.remove("vary");
         headers.insert("cache-control", "max-age=9999999".parse().unwrap());
         assert!(expires(&headers).unwrap() <= now().unwrap() + DAY);
+    }
+
+    #[test]
+    fn freshness_accounts_for_date_and_age_without_double_counting() {
+        let mut headers = HeaderMap::new();
+        headers.insert("cache-control", "public, max-age=60".parse().unwrap());
+        let date = "Sun, 06 Nov 1994 08:49:37 GMT";
+        let origin = 784_111_777;
+        let received = origin + 25;
+        assert_eq!(expires_at(&headers, received), Some(received + 60));
+        headers.insert("date", date.parse().unwrap());
+        assert_eq!(expires_at(&headers, received), Some(origin + 60));
+        assert_eq!(expires_at(&headers, origin + 60), None);
+        assert_eq!(expires_at(&headers, origin - 20), Some(origin + 40));
+        headers.insert("age", "15".parse().unwrap());
+        assert_eq!(expires_at(&headers, received), Some(origin + 60));
+        headers.insert("age", "35".parse().unwrap());
+        assert_eq!(expires_at(&headers, received), Some(received + 25));
+        headers.append("date", date.parse().unwrap());
+        assert_eq!(expires_at(&headers, received), None);
+        for invalid in ["1994-11-06", "invalid GMT", ""] {
+            headers.insert("date", invalid.parse().unwrap());
+            assert_eq!(expires_at(&headers, received), None);
+        }
     }
 
     #[test]

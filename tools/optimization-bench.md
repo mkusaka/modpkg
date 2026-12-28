@@ -465,3 +465,11 @@ for upstream service latency or network contention.
 | typicode/lowdb | 819 | Empty | 1014.55 | 318.06 |
 | actions/checkout | 16734 | Offline seeded | 2791.44 | 497.52 |
 | actions/checkout | 16734 | Empty | 4381.59 | 2108.79 |
+
+Release CI runs both real project inputs on Linux, macOS and Windows.
+Each runner fetches the pinned revision once, materializes just the
+manifest and public lock with git show and checks the raw digests before
+timing. Windows runs the native executable directly. Compare the tools
+within a runner, since executable shims, modes, path handling, caches and
+resource counters vary across systems. The runner-specific npm tree is
+the reference for every condition on that runner.

@@ -89,6 +89,7 @@ fn install_and_ci_time_extracted_packages_without_polluting_json() {
             "build:deps",
             "build:queue",
             "reify",
+            "reify:loadTrees",
             "reify:retireShallow",
             "reify:trash",
             "reify:unpack",
@@ -102,6 +103,15 @@ fn install_and_ci_time_extracted_packages_without_polluting_json() {
         assert!(timers.get("idealTree:userRequests").is_none());
         assert!(timers.get("reifyNode:node_modules/development").is_none());
         assert!(!root.join("node_modules/development").exists());
+        for name in ["reify:save", "reify:diffTrees"] {
+            assert_eq!(timers[name].is_u64(), command == "install", "{timers}");
+            let line = format!("mod timing {name} Completed in ");
+            assert_eq!(
+                stderr.matches(&line).count(),
+                usize::from(command == "install"),
+                "{stderr}"
+            );
+        }
         if command == "install" {
             assert!(timers["idealTree:#root"].is_u64());
             assert!(timers["idealTree:fixDepFlags"].is_u64());
@@ -146,6 +156,9 @@ fn inherited_timing_obeys_cli_precedence_and_dry_run() {
         if expected {
             let data = report(&logs);
             assert!(data["timers"]["command:install"].is_u64());
+            assert!(data["timers"]["reify:loadTrees"].is_u64());
+            assert!(data["timers"]["reify:diffTrees"].is_u64());
+            assert!(data["timers"].get("reify:save").is_none());
             assert!(data["timers"].get("reify:unpack").is_none());
         } else {
             assert!(!logs.exists());
@@ -180,4 +193,43 @@ fn explicit_local_install_times_request_preparation_once() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(stderr.matches(&line).count(), 1, "{stderr}");
     assert!(root.join("node_modules/alpha/package.json").is_file());
+}
+
+#[test]
+fn lock_only_stages_and_publishes_once_while_no_save_skips_both() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    project(root);
+    let public = root.join("package-lock.json");
+    for (flag, save) in [("--no-save", false), ("--package-lock-only", true)] {
+        let logs = root.join(format!("logs{flag}"));
+        let out = cli(root)
+            .args([
+                "install",
+                flag,
+                "--timing",
+                "--offline",
+                "--ignore-scripts",
+                "--no-audit",
+                "--logs-dir",
+            ])
+            .arg(&logs)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let data = report(&logs);
+        let timers = &data["timers"];
+        assert!(timers["reify:loadTrees"].is_u64());
+        assert_eq!(timers["reify:save"].is_u64(), save, "{timers}");
+        assert_eq!(timers["reify:diffTrees"].is_u64(), !save, "{timers}");
+        assert_eq!(public.is_file(), save);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            stderr.matches("mod timing reify:save Completed in ").count(),
+            usize::from(save),
+            "{stderr}"
+        );
+    }
+    let lock: Value = serde_json::from_slice(&fs::read(public).unwrap()).unwrap();
+    assert_eq!(lock["packages"]["node_modules/alpha"]["version"], "1.0.0");
 }

@@ -703,6 +703,7 @@ pub(super) fn reify_selected(
     let mut changed = 0;
     let mut removed = 0;
     if !unchanged && !lock_preview {
+        let _diff = dry.then(modpkg_arborist::timing::start_diff_trees);
         let inert = dry
             .then(|| tree.inert(options))
             .transpose()

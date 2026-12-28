@@ -417,6 +417,7 @@ impl Arborist {
     }
 
     fn read_frozen_tree(&self, options: ReifyOptions, preview: bool) -> Result<Tree, Error> {
+        let _loading = crate::timing::start_load_trees();
         let mut lock = Shrinkwrap::load(&self.path)?;
         if lock.packages.is_empty() {
             lock.packages.insert(String::new(), serde_json::json!({}));
@@ -1231,12 +1232,17 @@ impl Arborist {
         {
             tree.preflight_scripts(self, options)?;
         }
-        let linked_reuse = incremental
-            && self.linked
+        // Only incremental installs compare the proposed layout with the
+        // installed tree. Frozen and fresh installs always replace it.
+        let compare_linked = self.linked
             && self.frozen_locations.is_none()
-            && self.retained_links.is_empty()
+            && self.retained_links.is_empty();
+        let diff = (incremental && (!self.linked || compare_linked))
+            .then(crate::timing::start_diff_trees);
+        let linked_reuse = incremental
+            && compare_linked
             && linked::current::reuse(self, &tree, options, &declared, &inert, &flags)?;
-        if linked_reuse
+        let unchanged = linked_reuse
             || (incremental
                 && !self.linked
                 && self
@@ -1245,8 +1251,9 @@ impl Arborist {
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
                 && (workspaces.is_empty() || self.frozen_locations.is_none())
-                && self.reuse_unchanged(&tree, options, &flags, &inert))
-        {
+                && self.reuse_unchanged(&tree, options, &flags, &inert));
+        drop(diff);
+        if unchanged {
             if !inert.is_empty() {
                 for location in &inert {
                     tree.inventory.delete(location);

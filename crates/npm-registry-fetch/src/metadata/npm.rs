@@ -11,11 +11,26 @@ pub(crate) const FULL_JSON: &str = "application/json";
 
 pub(super) struct Seed {
     control: String,
+    received: u64,
     time: u64,
+    expires: u64,
+}
+
+fn now_millis() -> Option<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis()
+        .try_into()
+        .ok()
 }
 
 impl Seed {
     pub(super) fn from_headers(headers: &HeaderMap) -> Option<Self> {
+        Self::at(headers, now_millis()?)
+    }
+
+    fn at(headers: &HeaderMap, received: u64) -> Option<Self> {
         // Only direct, anonymous 200 responses with an explicit unexpired
         // lifetime reach this point. Skip uncertain variants and encodings.
         if [
@@ -41,32 +56,35 @@ impl Seed {
         let mut controls = headers.get_all("cache-control").iter();
         let control = controls.next()?.to_str().ok()?;
         let mut public = false;
-        let mut lifetime = false;
+        let mut lifetime = None;
         for directive in control.split(',').map(str::trim) {
             if !public && directive.eq_ignore_ascii_case("public") {
                 public = true;
-            } else if !lifetime
+            } else if lifetime.is_none()
                 && let Some((key, value)) = directive.split_once('=')
                 && key.eq_ignore_ascii_case("max-age")
                 && value.bytes().all(|b| b.is_ascii_digit())
-                && (1..=super::DAY).contains(&value.parse::<u64>().ok()?)
+                && let Ok(seconds) = value.parse::<u64>()
+                && (1..=super::DAY).contains(&seconds)
             {
-                lifetime = true;
+                lifetime = Some(seconds);
             } else {
                 return None;
             }
         }
-        if controls.next().is_some() || !public || !lifetime {
+        if controls.next().is_some() || !public {
             return None;
         }
-        Some(Self {
+        // make-fetch-happen uses metadata.time as the start of max-age
+        // without subtracting Date. Keep the receipt time on the outer
+        // record and the earlier freshness origin on the inner record.
+        let time = super::response_time(headers, received)?;
+        let expires = time.checked_add(lifetime? * 1000)?;
+        (received < expires).then(|| Self {
             control: control.to_owned(),
-            time: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()?
-                .as_millis()
-                .try_into()
-                .ok()?,
+            received,
+            time,
+            expires,
         })
     }
 
@@ -78,7 +96,11 @@ impl Seed {
         digest: &Integrity,
         size: usize,
     ) -> io::Result<bool> {
-        if !eligible(c, url, pack) {
+        // A slow body or a clock change may have invalidated this seed
+        // since the response headers arrived.
+        if !eligible(c, url, pack)
+            || !now_millis().is_some_and(|now| (self.received..self.expires).contains(&now))
+        {
             return Ok(false);
         }
         let metadata = json!({
@@ -93,7 +115,7 @@ impl Seed {
             &format!("{HTTP_KEY}{url}"),
             digest,
             size,
-            self.time,
+            self.received,
             metadata,
         )
     }
@@ -256,21 +278,57 @@ mod tests {
             ("/versions", json!({})),
             ("/versions/1.0.0/name", json!("other")),
             ("/versions/1.0.0/version", json!("2.0.0")),
-            ("/versions/1.0.0/dist/tarball", json!("https://x.example/demo")),
-            ("/versions/1.0.0/dist/tarball", json!("https://a:b@reg.example/demo")),
-            ("/versions/1.0.0/dist/tarball", json!("https://reg.example/demo?token=secret")),
+            (
+                "/versions/1.0.0/dist/tarball",
+                json!("https://x.example/demo"),
+            ),
+            (
+                "/versions/1.0.0/dist/tarball",
+                json!("https://a:b@reg.example/demo"),
+            ),
+            (
+                "/versions/1.0.0/dist/tarball",
+                json!("https://reg.example/demo?token=secret"),
+            ),
         ] {
             let mut pack = packument();
             *pack.pointer_mut(pointer).unwrap() = value;
             assert!(!eligible(&cfg, url, &pack));
         }
         for path in ["", "/versions/1.0.0"] {
-            for key in ["private", "_auth", "_authToken", "_password", "password", "token"] {
+            for key in [
+                "private",
+                "_auth",
+                "_authToken",
+                "_password",
+                "password",
+                "token",
+            ] {
                 let mut pack = packument();
                 pack.pointer_mut(path).unwrap()[key] = true.into();
                 assert!(!eligible(&cfg, url, &pack));
             }
         }
+    }
+
+    #[test]
+    fn response_age_is_preserved_at_millisecond_precision() {
+        let mut input = headers();
+        let origin = 784_111_777_000;
+        let received = origin + 10_123;
+        let local = Seed::at(&input, received).unwrap();
+        assert_eq!(local.time, received);
+        assert_eq!(local.expires, received + 60_000);
+        input.insert("date", "Sun, 06 Nov 1994 08:49:37 GMT".parse().unwrap());
+        let dated = Seed::at(&input, received).unwrap();
+        assert_eq!(dated.received, received);
+        assert_eq!(dated.time, origin);
+        assert_eq!(dated.expires, origin + 60_000);
+        assert!(Seed::at(&input, origin + 60_000).is_none());
+        let early = Seed::at(&input, origin - 567).unwrap();
+        assert_eq!(early.time, origin - 567);
+        input.insert("date", "invalid".parse().unwrap());
+        assert!(Seed::at(&input, received).is_none());
     }
 
     #[test]
@@ -292,6 +350,9 @@ mod tests {
                 .publish(&cfg, url, &pack, &integrity, data.len())
                 .unwrap()
         };
+        let expired = Seed::at(&headers(), 1).unwrap();
+        assert!(!expired.publish(&cfg, url, &pack, &integrity, data.len()).unwrap());
+        assert!(!path.exists());
         assert!(publish());
         let original = fs::read(&path).unwrap();
         assert!(!publish());

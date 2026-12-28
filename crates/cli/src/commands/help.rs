@@ -384,10 +384,22 @@ pub fn help(args: &[String]) -> Result<(), String> {
     let mut viewer = std::env::var("npm_config_viewer").ok();
     let mut long = std::env::var("npm_config_long").is_ok_and(|s| s == "true");
     let mut terms = vec![];
-    let mut iter = args.iter();
+    let mut iter = args.iter().peekable();
     let mut section = None;
     while let Some(term) = iter.next() {
         match term.as_str() {
+            "-l" | "--long" | "--no-long" => {
+                let negated = term == "--no-long";
+                let operand = iter.next_if(|s| matches!(s.as_str(), "true" | "false"));
+                long = operand.is_none_or(|s| s == "true") != negated;
+            }
+            "--long=true" => long = true,
+            "--long=false" => long = false,
+            "--" => {
+                terms.push(term.clone());
+                terms.extend(iter.cloned());
+                break;
+            }
             "--viewer" => {
                 let value = iter.next().ok_or("EUSAGE: missing viewer")?;
                 viewer = Some(value.clone());
@@ -406,14 +418,8 @@ pub fn help(args: &[String]) -> Result<(), String> {
         }
     }
     let viewer = usage::viewer(viewer.as_deref(), cfg!(windows));
-    if let [option] = terms.as_slice() {
-        match option.as_str() {
-            "-l" | "--long" | "--long=true" => long = true,
-            "--no-long" | "--long=false" => long = false,
-            _ => return topic(&terms, section, viewer),
-        }
-    } else if !terms.is_empty() {
-        return topic(&terms, section, viewer);
+    if !terms.is_empty() {
+        return topic(&terms, section, viewer, long);
     }
     let columns = std::env::var("COLUMNS")
         .ok()
@@ -423,7 +429,7 @@ pub fn help(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), String> {
+fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Result<(), String> {
     match terms {
         [name] => {
             let key = crate::utils::cmd_list::deref(name).unwrap_or(name);
@@ -473,7 +479,7 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 })
                 .min_by_key(|row| row.0)
             else {
-                return help_search(terms);
+                return search_topics(terms, long);
             };
             let key = *cmd;
             if let Some(text) = reference::render(key, section, explicit.is_some())? {
@@ -481,7 +487,7 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 return Ok(());
             }
             if section == Some(7) {
-                return help_search(terms);
+                return search_topics(terms, long);
             }
             let mut command = modpkg_cli::base_cmd::Command::new(cmd, description);
             command.syntax = usage;
@@ -505,17 +511,21 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str) -> Result<(), Stri
                 );
             }
         }
-        _ => return help_search(terms),
+        _ => return search_topics(terms, long),
     }
     Ok(())
 }
 
 /// npm/cli lib/commands/help-search.js, searching the embedded local topics.
 pub fn help_search(args: &[String]) -> Result<(), String> {
+    search_topics(args, false)
+}
+
+fn search_topics(args: &[String], long: bool) -> Result<(), String> {
     use std::cmp::Reverse;
     let search = search::Options::parse(args)?;
     let terms = search.terms.as_slice();
-    let long = search.long;
+    let long = long || search.long;
     let mut results = vec![];
     for &(name, usage, description) in COMMANDS {
         let content = format!("mod {name} {usage}\n{description}");

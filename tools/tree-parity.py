@@ -228,6 +228,14 @@ def validate_projects(projects):
         seen.add(key)
 
 
+def totals(results):
+    matched = [row for row in results if "error" not in row]
+    hidden = sum(row["hidden_sha256"] is not None for row in matched)
+    return dict(identical=len(matched), failures=len(results) - len(matched),
+                entries=sum(row["entries"] for row in matched),
+                hidden=hidden, absent=len(matched) - hidden)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path)
@@ -259,12 +267,14 @@ def main():
             result = {"error": str(error)}
         print(json.dumps({"project": line, "command": "install" if args.install else "ci",
                           "omit": ["dev"] if args.production else [], **result}), flush=True)
-        return "error" in result
+        return result
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        failures = sum(pool.map(check, projects))
-    print(f"{len(projects) - failures}/{len(projects)} identical")
-    raise SystemExit(int(bool(failures)))
+        counts = totals(list(pool.map(check, projects)))
+    print(f"Matched entries {counts['entries']}, hidden locks {counts['hidden']}, "
+          f"hidden locks absent on both sides {counts['absent']}")
+    print(f"{counts['identical']}/{len(projects)} identical")
+    raise SystemExit(int(bool(counts["failures"])))
 
 
 if __name__ == "__main__":

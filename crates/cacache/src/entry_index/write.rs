@@ -53,8 +53,10 @@ pub fn seed(
     let path = bucket_path(cache, key)?;
     crate::util::mkdir(cache)?;
     crate::util::check_parent(cache, &path, true)?;
-    if path.try_exists()? {
-        return Ok(false);
+    match path.symlink_metadata() {
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
     let item = json!({
         "key": key, "integrity": integrity.to_string(), "size": size,
@@ -62,9 +64,9 @@ pub fn seed(
     });
     let mut tmp = tempfile::NamedTempFile::new_in(crate::util::staging(cache)?)?;
     tmp.write_all(line(&item)?.as_bytes())?;
-    match tmp.into_temp_path().persist_noclobber(path) {
+    match tmp.into_temp_path().persist_noclobber(&path) {
         Ok(()) => Ok(true),
-        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(e) if crate::publication_conflict(&e.error, &path) => Ok(false),
         Err(e) => Err(e.error),
     }
 }
@@ -156,6 +158,41 @@ pub fn compact(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concurrent_seeds_publish_only_the_winning_record() {
+        use std::{sync::Barrier, thread};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let key = "make-fetch-happen:request-cache:https://registry.example/demo";
+        let body = b"example";
+        let digest = from_data(body, "sha512").unwrap();
+        let pin = modpkg_ssri::Integrity::parse(&digest.to_string()).unwrap();
+        crate::write(root, &pin, body).unwrap();
+        let gate = Barrier::new(4);
+        let publish = |id| {
+            gate.wait();
+            seed(root, key, &pin, body.len(), id, json!({"writer":id}))
+                .unwrap()
+                .then_some(id)
+        };
+        let winners = thread::scope(|scope| {
+            let handles = (1..=4)
+                .map(|id| scope.spawn(move || publish(id)))
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .filter_map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(winners.len(), 1);
+        let path = bucket_path(root, key).unwrap();
+        let records = bucket_entries(&path).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["time"], winners[0]);
+        assert_eq!(records[0]["metadata"]["writer"], winners[0]);
+        assert_eq!(fs::read_to_string(path).unwrap(), line(&records[0]).unwrap());
+    }
+
     #[test]
     fn ignore_missing_bucket_on_append() {
         let entry = json!({"key":"a","integrity":"sha1-foo"});

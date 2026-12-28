@@ -109,18 +109,19 @@ jobs:
           python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             --count 1 --extra-files 1 --file-bytes 12582912 --runs "$REPEATS" --resources
       - name: Replay offline and empty-cache installs from pinned project inputs
-        if: runner.os == 'Linux'
         env:
           REPEATS: ${{ inputs.repeats || '3' }}
         shell: bash
         run: |
           set -euo pipefail
+          binary=target/release/mod
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           python3 tools/test-bench-project.py
           oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           for project in typicode/lowdb actions/checkout; do
             revision=$(awk -v project="$project" '$1 == project { print $2 }' tools/projects.txt)
             [[ $revision =~ ^[0-9a-f]{40}$ ]]
-            base=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXXXX")
+            base=$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd)/profile.XXXXXXXX")
             git init -q --bare "$base/repo"
             git -C "$base/repo" fetch --depth=1 "https://github.com/$project.git" "$revision"
             test "$(git -C "$base/repo" rev-parse FETCH_HEAD)" = "$revision"
@@ -133,8 +134,8 @@ jobs:
               cd "$base/seed"
               node "$oracle" ci --ignore-scripts --no-audit --no-fund --cache "$base/cache"
             )
-            python3 tools/bench-project.py target/release/mod "$oracle" "$project" \
+            python3 tools/bench-project.py "$binary" "$oracle" "$project" \
               "$base/inputs" "$base/cache" --runs "$REPEATS"
-            python3 tools/bench-project.py target/release/mod "$oracle" "$project" \
+            python3 tools/bench-project.py "$binary" "$oracle" "$project" \
               "$base/inputs" "$base/cache" --runs "$REPEATS" --cold
           done

@@ -509,6 +509,7 @@ pub(super) fn install_with_config(
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         arb = arb.with_legacy_warnings(lock_version, super::ci::warn_legacy_lock);
     }
+    let loading = modpkg_arborist::timing::start_load_trees();
     let previous = if !use_lock {
         None
     } else {
@@ -964,6 +965,7 @@ pub(super) fn install_with_config(
             |node, dest| super::ci::extract_node(&cfg, &bundle_root, node, dest),
         )
         .map_err(|e| e.to_string())?;
+    drop(loading);
     super::ci::warn_peer_overrides(&ideal);
     if cfg.get("loglevel") != Some("silent") {
         for warning in ideal.workspace_extension_warnings(&arb.path) {
@@ -1046,6 +1048,10 @@ pub(super) fn install_with_config(
         edits.retain(|(file, _)| file != &path);
         edits.push((path, pkg.render()?));
     }
+    // Prepare and publish the public project files in separate intervals.
+    // A failed reify discards the staged files and still reports preparation.
+    let mut saving = (use_lock || !edits.is_empty()).then(modpkg_arborist::timing::Batch::save);
+    let preparation = saving.as_mut().map(|batch| batch.interval());
     let stage_lock = |mut resolved: Value| {
         for name in &deferred {
             resolved["packages"][""]["dependencies"][name] =
@@ -1111,6 +1117,7 @@ pub(super) fn install_with_config(
         let file = stage(path.to_str().ok_or("Invalid package path")?, &text)?;
         staged.push((path, file));
     }
+    drop(preparation);
     if !lock_only {
         if let Some(corrected) = reify(&cfg, Some(ideal), run_root, cmd)?
             && use_lock
@@ -1121,6 +1128,7 @@ pub(super) fn install_with_config(
             {
                 warning = None;
             }
+            let _restage = saving.as_mut().map(|batch| batch.interval());
             lock_file = stage_lock(corrected)?;
             // Patch recovery replaced the staged tree.
             yarn_edit = None;
@@ -1132,6 +1140,10 @@ pub(super) fn install_with_config(
         );
     }
     super::patch::warn_lock_upgrade(&cfg, warning);
+    let _publication = saving
+        .as_mut()
+        .filter(|_| !staged.is_empty() || lock_file.is_some())
+        .map(|batch| batch.interval());
     for (path, file) in staged {
         file.persist(path).map_err(|e| e.to_string())?;
     }

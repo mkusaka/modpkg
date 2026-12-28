@@ -435,6 +435,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut first_value = None;
     let mut usage_only = None;
     let mut selectors_only = true;
+    let mut long_only = true;
     while let Some(a) = args.get_mut(i) {
         expand_prefix(a);
         modpkg_config::normalize_cli_flag(a)?;
@@ -446,6 +447,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             {
                 first_value.get_or_insert(i);
                 let flag = args[i - 1].as_str();
+                long_only &= matches!(flag, "--long" | "--no-long");
                 selectors_only &= matches!(
                     flag.strip_prefix("--no-")
                         .or_else(|| flag.strip_prefix("--")),
@@ -500,7 +502,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut family = args.get(i).and_then(|s| deref(s));
     let usage = (usage_only.is_some() || first_value.is_some())
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
-    if let Some(index) = usage_only.filter(|_| !usage) {
+    // The help command itself also accepts an explicit viewer before its name.
+    let leading_viewer =
+        family == Some("help") && usage_only.is_some_and(|index| args[index] == "--viewer");
+    if let Some(index) = usage_only.filter(|_| !usage && !leading_viewer) {
         family = None;
         i = index;
         prefixes.retain(|(range, _)| range.end <= i);
@@ -514,7 +519,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = selectors_only && matches!(family, Some("ls" | "ll" | "explain"));
+    let help = long_only && family == Some("help");
     if !usage
+        && !help
         && !run
         && !install
         && !pkg

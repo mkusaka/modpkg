@@ -28,6 +28,16 @@ class ProjectPins(unittest.TestCase):
                 harness["validate_projects"](projects)
 
 
+class ComparisonTotals(unittest.TestCase):
+    def test_failures_are_not_counted_as_missing_locks(self):
+        counts = harness["totals"]([
+            {"entries": 14, "hidden_sha256": "digest"},
+            {"entries": 2, "hidden_sha256": None},
+            {"error": "unavailable archive"},
+        ])
+        self.assertEqual(counts, dict(identical=2, failures=1, entries=16, hidden=1, absent=1))
+
+
 class TreeComparison(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

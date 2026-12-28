@@ -100,3 +100,38 @@ fn user_request_timing_ends_before_dependency_resolution() {
     assert_eq!(result.unwrap_err().code, "ERMARGS");
     rx.try_recv().expect("failed request also finished");
 }
+
+#[test]
+fn failed_frozen_load_finishes_without_diff_or_save() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("package-lock.json"), "{").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _guard = listen(move |name, _| tx.send(name.to_owned()).unwrap());
+    let result = Arborist::new(root.path()).reify(|_, _| panic!("invalid lock"));
+    assert!(result.is_err());
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["reify:loadTrees"]);
+}
+
+#[test]
+fn interrupted_save_completes_only_one_timer() {
+    use modpkg_arborist::timing::Batch;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _guard = listen(move |name, _| tx.send(name.to_owned()).unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("staged");
+    let occupied = root.path().join("package-lock.json");
+    std::fs::create_dir(&occupied).unwrap();
+    let save = || -> std::io::Result<()> {
+        let mut timer = Batch::save();
+        {
+            let _preparation = timer.interval();
+            std::fs::write(&file, "{}")?;
+        }
+        assert!(rx.try_recv().is_err());
+        let _publication = timer.interval();
+        std::fs::rename(&file, &occupied)
+    };
+    assert!(save().is_err());
+    assert!(file.is_file() && occupied.is_dir());
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["reify:save"]);
+}

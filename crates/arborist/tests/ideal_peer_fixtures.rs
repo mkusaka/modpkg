@@ -170,8 +170,8 @@ fn unresolvable_peer_deps() {
 }
 
 // npm/cli reify.js:268, including node spans from the finished timers snapshot.
-// This prebuilt request has no separate load, explicit edit or public save
-// phase. Native staging also does not move unchanged children out of backups.
+// Compare against the actual install location, but use the supplied ideal
+// tree. There is no disk request, public save or retired-child restoration.
 #[test]
 fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
     use modpkg_arborist::{Flags, ReifyOptions};
@@ -190,12 +190,13 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
         },
         ..Default::default()
     };
-    let installed = arb
-        .reify_tree(tree, options, |node, path| {
+    let (installed, unchanged) = arb
+        .reify_incremental(tree, options, |node, path| {
             fs::write(path.join("package.json"), node.package.to_string()).unwrap();
             Ok(())
         })
         .unwrap();
+    assert!(!unchanged);
     let mut omitted = 0;
     for (loc, meta) in lock["packages"].as_object().unwrap() {
         let peer = meta["peer"] == true;
@@ -230,6 +231,7 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
             "reify",
             "reify:build",
             "reify:createSparse",
+            "reify:diffTrees",
             "reify:retireShallow",
             "reify:trash",
             "reify:unpack",

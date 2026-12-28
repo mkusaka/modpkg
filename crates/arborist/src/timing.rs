@@ -42,6 +42,17 @@ pub fn start_user_requests() -> Option<Span> {
     start("idealTree:userRequests")
 }
 
+/// Loading an install's input snapshot and building the ideal tree happen
+/// in the CLI. Frozen installs load their input directly in Arborist.
+pub fn start_load_trees() -> Option<Span> {
+    start("reify:loadTrees")
+}
+
+/// A dry-run compares inventories without entering the installer.
+pub fn start_diff_trees() -> Option<Span> {
+    start("reify:diffTrees")
+}
+
 /// The innermost invocation owns its spans. Skip the clock when timing is off.
 pub(crate) fn start(name: &'static str) -> Option<Span> {
     let listener = LISTENERS.with(|stack| stack.borrow().last().cloned())?;
@@ -52,15 +63,42 @@ pub(crate) fn start(name: &'static str) -> Option<Span> {
     })
 }
 
-/// A phase split across several workspaces. Count only the measured
+/// A phase split across several operations. Count only the measured
 /// intervals, but report one completion to npm's per-name timer map.
-pub(crate) struct Batch {
+pub struct Batch {
     listener: Option<Listener>,
     name: &'static str,
     elapsed: Duration,
 }
 
 impl Batch {
+    /// Public project files are staged before extraction and published
+    /// afterwards. Neither extraction nor hidden-lock writes are save time.
+    pub fn save() -> Self {
+        Self::new("reify:save")
+    }
+
+    /// Stop this interval on any exit, including an early I/O failure.
+    pub fn interval(&mut self) -> impl Drop + '_ {
+        struct Interval<'a> {
+            start: Option<Instant>,
+            elapsed: &'a mut Duration,
+        }
+
+        impl Drop for Interval<'_> {
+            fn drop(&mut self) {
+                if let Some(start) = self.start {
+                    *self.elapsed += start.elapsed();
+                }
+            }
+        }
+
+        Interval {
+            start: self.listener.as_ref().map(|_| Instant::now()),
+            elapsed: &mut self.elapsed,
+        }
+    }
+
     pub(crate) fn new(name: &'static str) -> Self {
         Self {
             listener: LISTENERS.with(|stack| stack.borrow().last().cloned()),
@@ -70,13 +108,8 @@ impl Batch {
     }
 
     pub(crate) fn measure<T>(&mut self, action: impl FnOnce() -> T) -> T {
-        if self.listener.is_none() {
-            return action();
-        }
-        let start = Instant::now();
-        let result = action();
-        self.elapsed += start.elapsed();
-        result
+        let _interval = self.interval();
+        action()
     }
 }
 
