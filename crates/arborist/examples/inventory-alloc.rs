@@ -115,8 +115,79 @@ fn virtual_tree() {
     assert!(tree.inventory.get("node_modules/pkg-1999").is_some());
 }
 
+// Compare two production render paths with the same prepared document.
+// Snapshot comparison consumes its candidate, so count requests without
+// attributing deallocation of the input to the renderer.
+fn render_cost<T>(version: u64, changed: bool, path: &str, run: impl FnOnce() -> T) -> T {
+    let before = [&ALLOCS, &REALLOCS, &BYTES].map(|n| n.load(Relaxed));
+    let output = run();
+    let allocations = ALLOCS.load(Relaxed) - before[0];
+    let reallocations = REALLOCS.load(Relaxed) - before[1];
+    let requested = BYTES.load(Relaxed) - before[2];
+    let report = json!({
+        "case":"render", "version":version, "changed":changed, "path":path,
+        "allocations":allocations, "reallocations":reallocations, "requested_bytes":requested
+    });
+    println!("{report}");
+    output
+}
+
+fn lockfile(version: u64) {
+    const COUNT: usize = 1_000;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut data = json!({
+        "name":"root", "version":"1.0.0", "lockfileVersion":version,
+        "packages":{"":{"name":"root","version":"1.0.0","dependencies":{}}}
+    });
+    for i in (0..COUNT).rev() {
+        let name = format!("pkg-{i}");
+        data["packages"][""]["dependencies"][&name] = json!("1.0.0");
+        let record = json!({"version":"1.0.0"});
+        data["packages"][format!("node_modules/{name}")] = record.clone();
+        if version == 2 {
+            data["dependencies"][&name] = record;
+        }
+    }
+    let input = format!("\u{feff}{data:#}\n").replace('\n', "\r\n");
+    let bytes = input.as_bytes();
+    let arb = Arborist::new(tmp.path());
+    let case = format!("parse_v{version}");
+    let payload = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap();
+    let parse = || serde_json::from_slice::<serde_json::Value>(payload).unwrap();
+    let mut candidate = measure(&case, COUNT + 1, COUNT + 1, parse);
+    assert_eq!(candidate, data);
+    let (_, reference) = arb.load_install_snapshot(bytes).unwrap();
+    for changed in [false, true] {
+        if changed {
+            candidate["packages"]["node_modules/pkg-1"]["version"] = json!("1.0.1");
+            if version == 2 {
+                candidate["dependencies"]["pkg-1"]["version"] = json!("1.0.1");
+            }
+        }
+        let generic = render_cost(version, changed, "generic", || {
+            Shrinkwrap::render(&candidate, bytes).unwrap()
+        });
+        let prepared = candidate.clone();
+        let saved = render_cost(version, changed, "snapshot", || {
+            reference.render_if_changed(prepared).unwrap()
+        });
+        assert_eq!(saved.is_some(), changed);
+        assert_eq!(saved.as_deref().unwrap_or(&input), generic);
+        assert!(generic.starts_with("\u{feff}{\r\n"));
+        let rendered = generic.strip_prefix('\u{feff}').unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(rendered).unwrap();
+        assert_eq!(parsed, candidate);
+        if changed {
+            let keys = parsed["packages"].as_object().unwrap().keys();
+            assert!(keys.is_sorted());
+        }
+    }
+}
+
 fn main() {
     secondary_indexes(10_000);
     secondary_indexes(1_000);
     virtual_tree();
+    lockfile(2);
+    lockfile(3);
 }

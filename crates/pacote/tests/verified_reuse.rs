@@ -5,13 +5,14 @@ use modpkg_pacote::remote::verified_registry;
 use modpkg_ssri::from_data;
 use std::{
     io::{BufRead, BufReader, Write},
-    net::{Shutdown, TcpListener, TcpStream},
+    net::{TcpListener, TcpStream},
     path::Path,
     sync::{
         Barrier, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Duration,
 };
 
 const BODY: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
@@ -28,22 +29,35 @@ fn config(root: &Path, offline: bool) -> Config {
     Config::load_from(root, &env.into(), &opts.into(), None).unwrap()
 }
 
-fn serve(stream: TcpStream, id: usize, events: &Mutex<Vec<(usize, String)>>) {
+fn serve(stream: TcpStream, id: usize, events: &Mutex<Vec<(usize, String)>>, done: &AtomicBool) {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+
+    // On Windows, shutdown from another thread may leave a blocking read
+    // pending until the peer's keep-alive timer expires. Poll only for teardown.
+    stream
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .unwrap();
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    while let Ok(n) = reader.read_line(&mut line) {
-        if n == 0 {
-            break;
+    let next_line = |reader: &mut BufReader<TcpStream>, line: &mut String| {
+        line.clear();
+        while !done.load(Ordering::Acquire) {
+            match reader.read_line(line) {
+                Ok(n) => return n != 0,
+                Err(e) if matches!(e.kind(), WouldBlock | TimedOut) => continue,
+                Err(_) => return false,
+            }
         }
+        false
+    };
+    while next_line(&mut reader, &mut line) {
         let path = line.split_whitespace().nth(1).unwrap().to_owned();
         loop {
-            line.clear();
-            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            assert!(next_line(&mut reader, &mut line));
             if line == "\r\n" {
                 break;
             }
         }
-        line.clear();
         let close = path == "/close";
         let body = if path == "/bad" { &b"bad"[..] } else { BODY };
         events.lock().unwrap().push((id, path));
@@ -70,18 +84,13 @@ fn trace(check: impl FnOnce(&str)) -> Vec<(usize, String)> {
     let log = &events;
     let result = thread::scope(|scope| {
         scope.spawn(|| {
-            let mut sockets = Vec::new();
-            for stream in listener.incoming() {
+            let done = &done;
+            for (id, stream) in listener.incoming().enumerate() {
                 let stream = stream.unwrap();
                 if done.load(Ordering::Acquire) {
                     break;
                 }
-                let id = sockets.len();
-                sockets.push(stream.try_clone().unwrap());
-                scope.spawn(move || serve(stream, id, log));
-            }
-            for socket in sockets {
-                let _ = socket.shutdown(Shutdown::Both);
+                scope.spawn(move || serve(stream, id, log, done));
             }
         });
         // Always release accept and all keep-alive readers, even on failure.

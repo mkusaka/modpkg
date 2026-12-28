@@ -13,6 +13,24 @@ pub struct IsolatedTree {
     pub workspaces: IndexSet<String>,
 }
 
+/// A read-only projection can display npm's normalized store paths without
+/// authorizing an installation with invalid source metadata.
+#[derive(Debug)]
+pub struct IsolatedPreview {
+    pub layout: IsolatedTree,
+    pub diagnostics: Vec<Error>,
+}
+
+impl IsolatedPreview {
+    /// CLI previews must report the same invalid input as physical installs.
+    pub fn into_checked(self) -> Result<IsolatedTree, Error> {
+        match self.diagnostics.into_iter().next() {
+            Some(error) => Err(error),
+            None => Ok(self.layout),
+        }
+    }
+}
+
 use crate::{EdgeType, Node};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use sha3::{
@@ -31,6 +49,7 @@ struct Dependency<'a> {
 
 struct Proxy<'a> {
     node: &'a Node,
+    package_name: &'a str,
     dependencies: Vec<Dependency<'a>>,
     resolved: String,
 }
@@ -38,6 +57,21 @@ struct Proxy<'a> {
 fn check_name(name: &str) -> Result<(), Error> {
     let loc = format!("node_modules/{name}");
     super::reify::validate_parents(&loc, |candidate| candidate == loc)
+}
+
+// npm's nameFromFolder keeps only the final folder and an immediately
+// preceding scope. Validate the resulting component with the same rules
+// as an ordinary package name before using it in any projected path.
+fn folder_name(raw: &str) -> Result<&str, Error> {
+    let (parent, leaf) = raw.rsplit_once('/').unwrap_or(("", raw));
+    let scope = parent.rsplit('/').next().unwrap_or_default();
+    let name = if scope.starts_with('@') {
+        &raw[parent.len() - scope.len()..]
+    } else {
+        leaf
+    };
+    check_name(name)?;
+    Ok(name)
 }
 
 fn check_local(loc: &str) -> Result<(), Error> {
@@ -100,7 +134,7 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
         if !branch.is_empty() {
             branch.push_str("->");
         }
-        branch.push_str(next.package_name());
+        branch.push_str(proxy.package_name);
         branch.push('@');
         // npm workspace proxies expose no version property.
         branch.push_str(if next.is_top() {
@@ -130,7 +164,7 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
     };
     format!(
         "{}@{}-{}{suffix}",
-        node.package_name(),
+        graph[start].package_name,
         node.version.as_deref().unwrap_or(""),
         URL_SAFE_NO_PAD.encode(digest)
     )
@@ -152,6 +186,32 @@ impl Tree {
         base: &Path,
         omit: Flags,
         inert: &IndexSet<String>,
+    ) -> Result<IsolatedTree, Error> {
+        self.isolated_layout(base, omit, inert, None)
+    }
+
+    /// Inspect normalized linked paths and any original name errors.
+    /// This does not change the logical tree, lock data or extraction source.
+    pub fn preview_isolated_tree_at(
+        &self,
+        base: &Path,
+        omit: Flags,
+        inert: &IndexSet<String>,
+    ) -> Result<IsolatedPreview, Error> {
+        let mut diagnostics = Vec::new();
+        let layout = self.isolated_layout(base, omit, inert, Some(&mut diagnostics))?;
+        Ok(IsolatedPreview {
+            layout,
+            diagnostics,
+        })
+    }
+
+    fn isolated_layout(
+        &self,
+        base: &Path,
+        omit: Flags,
+        inert: &IndexSet<String>,
+        mut diagnostics: Option<&mut Vec<Error>>,
     ) -> Result<IsolatedTree, Error> {
         let root = self
             .root()
@@ -176,6 +236,7 @@ impl Tree {
                 continue;
             }
             let owner = loc.is_empty() || self.is_workspace(node);
+            let mut package_name = node.package_name();
             if loc.starts_with("../") {
                 // External file: dependencies are link targets only. Never
                 // put them in the publication set or build a subtree there.
@@ -206,7 +267,13 @@ impl Tree {
                     plan.workspaces.insert(loc.into());
                 }
             } else {
-                check_name(node.package_name())?;
+                if let Err(error) = check_name(package_name) {
+                    let Some(messages) = diagnostics.as_deref_mut() else {
+                        return Err(error);
+                    };
+                    messages.push(error);
+                    package_name = folder_name(package_name)?;
+                }
                 check_version(node.version.as_deref().unwrap_or(""))?;
             }
             let bundled = super::bundles::names(&node.package)?;
@@ -308,6 +375,7 @@ impl Tree {
                 loc,
                 Proxy {
                     node,
+                    package_name,
                     dependencies: required,
                     resolved: resolved(node, base),
                 },
@@ -325,7 +393,7 @@ impl Tree {
                 (folder, loc.to_string())
             } else {
                 let folder = format!("node_modules/.store/{}/node_modules", get_key(&graph, loc));
-                let path = format!("{folder}/{}", node.package_name());
+                let path = format!("{folder}/{}", proxy.package_name);
                 plan.packages
                     .entry(path.clone())
                     .or_insert_with(|| loc.to_string());

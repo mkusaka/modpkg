@@ -11,18 +11,6 @@
     ]
   },
   {
-    "crate": "arborist",
-    "file": "test/arborist/reify.js",
-    "line": 5106,
-    "name": "`install strategy linked sanitizes traversal in lockfile name (${poisoned})`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "install strategy linked sanitizes traversal in lockfile name (../../../escape-target)",
-      "install strategy linked sanitizes traversal in lockfile name (@evil/../../../escape-target)"
-    ]
-  },
-  {
     "crate": "cli",
     "file": "test/bin/npm-shim.js",
     "line": 41,

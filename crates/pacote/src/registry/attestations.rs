@@ -38,7 +38,7 @@ impl Failure {
     }
 }
 
-pub(super) struct Verification<'a> {
+pub struct Verification<'a> {
     pub keys: &'a [Value],
     pub provider: &'a dyn SigstoreVerifier,
 }
@@ -69,7 +69,7 @@ fn target(registry: &str, declared: &str, name: &str, version: &str) -> Result<U
 }
 
 impl Verification<'_> {
-    pub(super) fn bundles(
+    pub fn bundles(
         &self,
         c: &Config,
         manifest: &Value,

@@ -10139,5 +10139,22 @@
         "rust": "tests/reify_bin_paths.rs::linked_optional_failure_preserves_sibling"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 5106,
+    "expression": "`install strategy linked sanitizes traversal in lockfile name (${poisoned})`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "install strategy linked sanitizes traversal in lockfile name (../../../escape-target)",
+        "rust": "tests/reify_bin_paths.rs::linked_preview_normalizes_unscoped_lock_name"
+      },
+      {
+        "name": "install strategy linked sanitizes traversal in lockfile name (@evil/../../../escape-target)",
+        "rust": "tests/reify_bin_paths.rs::linked_preview_normalizes_scoped_lock_name"
+      }
+    ]
   }
 ]

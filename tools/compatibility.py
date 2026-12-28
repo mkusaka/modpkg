@@ -533,6 +533,29 @@ def prefix_paths(root, command):
     return paths
 
 
+def query_scope(root, command):
+    """Resolve the same selector against distinct local and global installations."""
+    results = {}
+    for base, version in ((root, "1.0.0"), (root / "lib", "2.0.0")):
+        child = base / "node_modules/lorem"
+        child.mkdir(parents=True, exist_ok=True)
+        (child / "package.json").write_text(json.dumps({"name": "lorem", "version": version}))
+    (root / "package.json").write_text(json.dumps({
+        "name": "app", "version": "1.0.0", "dependencies": {"lorem": "1.0.0"},
+    }))
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for args in (("--global", "true", "query"), ("--no-global", "false", "query"),
+                 ("query", "--local=false"), ("-L", "global", "query"),
+                 ("--global", "false", "query"), ("query", "--global", "--local"),
+                 ("--location", "project", "query")):
+        out = subprocess.run([*command, "--prefix", str(root), *args, "[name=lorem]"],
+                             cwd=root, env=env, timeout=30, capture_output=True, check=True)
+        results[args] = json.loads(out.stdout)
+        assert len(results[args]) == 1, out
+    return results
+
+
 def list_directory_packages(root, command):
     """Check npm linkValid on installed directories, local links and workspaces."""
     reports = {}
@@ -1200,6 +1223,11 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = prefix_paths(Path(d) / "paths", [binary])
     assert found == expected, (found, expected)
     print("Matched npm root and prefix global and location options")
+    expected = query_scope(Path(d) / "query-scope", oracle)
+    found = query_scope(Path(d) / "query-scope", [binary])
+    for key, report in expected.items():
+        assert found[key] == report, (key, found[key], report)
+    print("Matched npm query global and local inventories")
     expected = list_directory_packages(Path(d) / "list-directories", oracle)
     found = list_directory_packages(Path(d) / "list-directories", [binary])
     for key, report in expected.items():

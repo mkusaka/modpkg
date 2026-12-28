@@ -684,6 +684,12 @@ does not consistently improve elapsed time on these workloads.
 
 ### PERF-011 and PERF-012 inventory indexes
 
+[574a761](https://github.com/mkusaka/modpkg/actions/runs/52238600967/job/161542636930)
+reduced the 2,001-node allocation probe to 6,668,798 requested bytes
+and 4,724,927 retained bytes after reserving secondary realpath keys
+for non-links. Both 10,000-node cases matched 030c3d4. The linked alias
+regression, inventory and upstream tree tests passed.
+
 [Baseline a9f2b0b](https://github.com/mkusaka/modpkg/actions/runs/52238032894/job/161540805201)
 and [optimized 030c3d4](https://github.com/mkusaka/modpkg/actions/runs/52238168477/job/161541251866)
 ran the same single-threaded counting allocator. For 10,000 nodes and
@@ -829,10 +835,16 @@ The publication certificate ports use a temporary HTTPS server and a
 user-scoped CA on Linux. They supply the registry explicitly on the command
 line. Selection from implicit registry configuration remains a difference.
 The reviewed literal count is 4,603 of 4,730, leaving 127 unmapped.
-298 dynamic sites have 3,237 reviewed cases tracked separately.
-Of 310 dynamic sites, 12 are unreviewed and 1 is partial with 1 known
-case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 18 test
-inputs across 8 active sites, including 1 in partial groups.
+299 dynamic sites have 3,239 reviewed cases tracked separately.
+Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
+case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
+inputs across 7 active sites, including 1 in partial groups.
+The two linked-name cases test the normalized read-only projection. A real
+install still rejects the malformed input, as does the checked preview.
+Attestation output uses separate counts and opt-in JSON details. A production
+Sigstore trust provider is still missing. The output tests do not count as
+full upstream attestation coverage.
+
 The unresolved user auth variable case exercises an in-memory repair
 preview. It cannot send or persist a placeholder. Ordinary repair still
 rejects migration when an environment variable is missing.

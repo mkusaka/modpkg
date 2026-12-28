@@ -92,6 +92,10 @@ fn completion(action: Option<&str>) {
 }
 
 fn case(site: &str) {
+    run_case(site, &[]);
+}
+
+fn run_case(site: &str, flags: &[&str]) {
     use std::{
         io::{BufRead, BufReader, Write},
         net::{TcpListener, TcpStream},
@@ -160,6 +164,7 @@ fn case(site: &str) {
                 .iter()
                 .map(|s| s.as_str().unwrap()),
         )
+        .args(flags)
         .args(["--registry", &registry, "--fetch-retries=0", "--cache"])
         .arg(root.join("cache"))
         .output()
@@ -182,10 +187,11 @@ fn case(site: &str) {
         .unwrap()
         .replace(&registry, original);
     if test["expected"].is_object() {
-        assert_eq!(
-            serde_json::from_str::<Value>(&output).unwrap(),
-            test["expected"]
-        );
+        let mut expected = test["expected"].clone();
+        if flags.last() == Some(&"--include-attestations") {
+            expected["verified"] = serde_json::json!([]);
+        }
+        assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), expected);
     } else if let Some(s) = test["expected"].as_str() {
         let (line, rest) = output.trim_end().split_once('\n').unwrap();
         let (heading, duration) = line.rsplit_once(' ').unwrap();
@@ -516,4 +522,10 @@ fn blocked_fix_details() {
     let blocked = &result["vulnerabilities"]["test-dep-a"]["fixBlockedByReleaseAge"];
     assert_eq!(blocked["version"], "1.0.1", "{result}");
     assert!(blocked["before"].is_string());
+}
+
+#[test]
+fn registry_signatures_do_not_count_as_verified_attestations() {
+    run_case("1353", &["--include-attestations"]);
+    run_case("1353", &["--include-attestations", "--no-include-attestations"]);
 }

@@ -205,7 +205,8 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
             "strict-npmrc" | "json" | "dry-run" | "package-lock-only" | "ignore-scripts"
             | "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"
             | "parseable" | "color" | "unicode" | "prefer-online" => value.unwrap_or("true"),
-            "no-strict-npmrc" | "no-color" | "no-unicode" => {
+            "include-attestations" => value.unwrap_or("true"),
+            "no-strict-npmrc" | "no-color" | "no-unicode" | "no-include-attestations" => {
                 cli.insert(key[3..].to_owned(), "false".into());
                 continue;
             }

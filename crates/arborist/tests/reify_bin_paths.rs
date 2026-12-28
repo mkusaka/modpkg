@@ -82,6 +82,13 @@ fn linked_ideal_tree_normalizes_bin_paths() {
     let plan = tree
         .isolated_tree_at(&root, Default::default(), &Default::default())
         .unwrap();
+    let preview = tree
+        .preview_isolated_tree_at(&root, Default::default(), &Default::default())
+        .unwrap()
+        .into_checked()
+        .unwrap();
+    assert_eq!(preview.links, plan.links);
+    assert_eq!(preview.packages, plan.packages);
     let target = &plan.links["node_modules/abbrev"];
     let source = &plan.packages[target];
     let node = tree.inventory.get(source).unwrap();
@@ -92,4 +99,53 @@ fn linked_ideal_tree_normalizes_bin_paths() {
     }
     assert_eq!(tree.bin_paths(node, &root, false).unwrap(), expected);
     assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli reify.js:5106. The read-only proxy exposes the folder name.
+// A physical install must still reject the original invalid metadata.
+fn check_linked_name(raw: &str) {
+    let sandbox = tempfile::tempdir().unwrap();
+    let parent = sandbox.path().join("one/two");
+    fs::create_dir_all(&parent).unwrap();
+    let root = parent.join("project");
+    let arb = fixture(&root, InstallStrategy::Linked, "abbrev", false);
+    let path = root.join("package-lock.json");
+    let mut lock: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let package = &mut lock["packages"]["node_modules/abbrev"];
+    package.as_object_mut().unwrap().shift_remove("bin");
+    package["name"] = raw.into();
+    fs::write(&path, lock.to_string()).unwrap();
+    let tree = arb.load_virtual().unwrap();
+    let preview = tree
+        .preview_isolated_tree_at(&root, Default::default(), &Default::default())
+        .unwrap();
+    assert_eq!(preview.layout.packages.len(), 1);
+    let physical = &preview.layout.links["node_modules/abbrev"];
+    assert_eq!(preview.layout.packages[physical], "node_modules/abbrev");
+    assert!(physical.starts_with("node_modules/.store/escape-target@1.1.1-"));
+    assert!(physical.ends_with("/node_modules/escape-target"));
+    assert!(!physical.contains(".."));
+    let store = root.join("node_modules/.store");
+    assert!(root.join(physical).starts_with(store));
+    let rejected = tree
+        .isolated_tree_at(&root, Default::default(), &Default::default())
+        .unwrap_err();
+    assert_eq!(rejected.code, "EINVALIDLOCATION");
+    assert_eq!(preview.diagnostics.len(), 1);
+    assert_eq!(preview.into_checked().unwrap_err().message, rejected.message);
+    assert_eq!(fs::read_to_string(path).unwrap(), lock.to_string());
+    assert!(!root.join("node_modules").exists());
+    for ancestor in root.ancestors().skip(1).take(3) {
+        assert!(!ancestor.join("escape-target").exists());
+    }
+}
+
+#[test]
+fn linked_preview_normalizes_unscoped_lock_name() {
+    check_linked_name("../../../escape-target");
+}
+
+#[test]
+fn linked_preview_normalizes_scoped_lock_name() {
+    check_linked_name("@evil/../../../escape-target");
 }

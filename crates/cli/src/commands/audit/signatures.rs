@@ -3,6 +3,7 @@
 use super::{Arborist, Value, json};
 use modpkg_arborist::EdgeType;
 use modpkg_config::Config;
+use modpkg_pacote::registry::attestations::{SigstoreVerifier, Verification};
 use std::{
     collections::{BTreeMap, HashSet},
     time::Instant,
@@ -35,13 +36,40 @@ fn keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
 struct Results {
     audited: usize,
     valid: usize,
+    verified: Vec<Value>,
     invalid: Vec<Value>,
     missing: Vec<Value>,
 }
 
 impl Results {
-    fn print(&mut self, json: bool, color: bool, start: Instant) -> Result<i32, String> {
-        if self.audited == 0 {
+    fn document(&self, include: bool) -> Value {
+        let mut report = json!({"invalid":self.invalid,"missing":self.missing});
+        if include {
+            report["verified"] = json!(self.verified);
+        }
+        report
+    }
+
+    fn attestation_summary(&self, word: &str, include: bool) -> Option<String> {
+        let mut text = match self.verified.len() {
+            0 => return None,
+            1 => format!("1 package has a {word} attestation"),
+            count => format!("{count} packages have {word} attestations"),
+        };
+        if !include {
+            text.push_str("\n(use --json --include-attestations to view attestation details)");
+        }
+        Some(text)
+    }
+
+    fn print(
+        &mut self,
+        json: bool,
+        color: bool,
+        include: bool,
+        start: Instant,
+    ) -> Result<i32, String> {
+        if self.audited == 0 && self.verified.is_empty() {
             return Err(UNSUPPORTED.into());
         }
         let status = i32::from(!self.invalid.is_empty() || !self.missing.is_empty());
@@ -51,10 +79,7 @@ impl Results {
         if json {
             println!(
                 "{}",
-                serde_json::to_string_pretty(
-                    &json!({"invalid":self.invalid,"missing":self.missing})
-                )
-                .unwrap()
+                serde_json::to_string_pretty(&self.document(include)).unwrap()
             );
             return Ok(status);
         }
@@ -79,26 +104,32 @@ impl Results {
                 println!("\n{} packages have {word} registry signatures", self.valid);
             }
         }
-        for (items, word, article, reason) in [
+        if let Some(summary) = self.attestation_summary(&paint("verified", 1), include) {
+            println!("\n{summary}");
+        }
+        let (attestations, signatures): (Vec<_>, Vec<_>) = self
+            .invalid
+            .iter()
+            .partition(|item| item["code"] == "EATTESTATIONVERIFY");
+        for (items, word, article, kind, reason) in [
             (
-                &self.missing,
+                self.missing.iter().collect::<Vec<_>>(),
                 "missing",
                 "a",
+                "registry signature",
                 " but the registry is providing signing keys",
             ),
-            (&self.invalid, "invalid", "an", ""),
+            (signatures, "invalid", "an", "registry signature", ""),
+            (attestations, "invalid", "an", "attestation", ""),
         ] {
             if items.is_empty() {
                 continue;
             }
             let word = paint(word, 91);
             if items.len() == 1 {
-                println!("\n1 package has {article} {word} registry signature{reason}:\n");
+                println!("\n1 package has {article} {word} {kind}{reason}:\n");
             } else {
-                println!(
-                    "\n{} packages have {word} registry signatures{reason}:\n",
-                    items.len()
-                );
+                println!("\n{} packages have {word} {kind}s{reason}:\n", items.len());
             }
             for item in items {
                 let id = format!(
@@ -129,6 +160,16 @@ pub(super) fn audit(
     selection: &super::super::workspaces::Selection,
     args: &[String],
     json: bool,
+) -> Result<i32, String> {
+    audit_with_provider(cfg, selection, args, json, None)
+}
+
+fn audit_with_provider(
+    cfg: &Config,
+    selection: &super::super::workspaces::Selection,
+    args: &[String],
+    json: bool,
+    provider: Option<&dyn SigstoreVerifier>,
 ) -> Result<i32, String> {
     if cfg.get("global") == Some("true") {
         return Err("EAUDITGLOBAL: `npm audit signatures` does not support global packages".into());
@@ -221,9 +262,6 @@ pub(super) fn audit(
                 return Err("EMANIFESTMISMATCH: mismatched registry package identity".into());
             }
             let dist = &package["dist"];
-            if !dist["attestations"].is_null() {
-                return Err("ENOTSUP: Sigstore attestation verification unavailable".into());
-            }
             let verification =
                 modpkg_pacote::signatures::verify(package, keys, pack["time"][version].as_str());
             let mut data =
@@ -238,6 +276,30 @@ pub(super) fn audit(
             }
             if !keys.is_empty() {
                 results.audited += 1;
+            }
+            if verification.is_ok() && !dist["attestations"].is_null() {
+                let provider =
+                    provider.ok_or("ENOTSUP: Sigstore attestation verification unavailable")?;
+                let policy = Verification { keys, provider };
+                match policy.bundles(cfg, package, version) {
+                    Ok(bundles) => {
+                        let mut verified = json!({
+                            "name":name,"version":version,"location":node.location,
+                            "registry":registry,"attestations":dist["attestations"]
+                        });
+                        if cfg.get("include-attestations") == Some("true") {
+                            verified["attestationBundles"] = bundles;
+                        }
+                        results.verified.push(verified);
+                    }
+                    Err(e) if e.code == "EATTESTATIONVERIFY" => {
+                        data["code"] = e.code.into();
+                        data["message"] = format!("{id} failed to verify attestation").into();
+                        results.invalid.push(data);
+                        continue;
+                    }
+                    Err(e) => return Err(format!("{}: attestation check failed", e.code)),
+                }
             }
             match verification {
                 Err(e) if e.code == "EINTEGRITYSIGNATURE" => {
@@ -272,6 +334,42 @@ pub(super) fn audit(
     results.print(
         json,
         matches!(cfg.get("color"), Some("always" | "true")),
+        cfg.get("include-attestations") == Some("true"),
         start,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Only the output contract from npm/cli test/lib/commands/audit.js.
+    // Supplying report records does not exercise a trust provider.
+    #[test]
+    fn verified_attestation_details_are_opt_in() {
+        let entry = json!({
+            "name":"sigstore", "version":"1.0.0",
+            "attestations":{"url":"https://registry.invalid/example"},
+            "attestationBundles":[{"predicateType":"fixture"}]
+        });
+        let mut results = Results::default();
+        assert_eq!(results.document(true)["verified"], json!([]));
+        assert!(results.attestation_summary("verified", false).is_none());
+        results.verified.push(entry.clone());
+        assert!(results.document(false).get("verified").is_none());
+        assert_eq!(results.document(true)["verified"], json!([entry]));
+        assert_eq!(
+            results.attestation_summary("verified", false).unwrap(),
+            "1 package has a verified attestation\n(use --json --include-attestations to view attestation details)"
+        );
+        assert_eq!(
+            results.attestation_summary("verified", true).unwrap(),
+            "1 package has a verified attestation"
+        );
+        results.verified.push(json!({"name":"tuf-js"}));
+        assert_eq!(
+            results.attestation_summary("verified", true).unwrap(),
+            "2 packages have verified attestations"
+        );
+    }
 }

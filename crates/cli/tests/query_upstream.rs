@@ -29,6 +29,10 @@ fn seed(root: &Path, files: &Value) {
 }
 
 fn case(site: &str) {
+    case_with_scope(site, None);
+}
+
+fn case_with_scope(site: &str, scope: Option<&[&str]>) {
     let test = &DATA["cases"][site];
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -52,9 +56,14 @@ fn case(site: &str) {
         &DATA["fixtures"][test["fixture"].as_str().unwrap()],
     );
     let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+    if let Some(flags) = scope {
+        command.args(flags);
+        command.args(args.iter().filter(|arg| **arg != "--global"));
+    } else {
+        command.args(&args);
+    }
     command
         .current_dir(&project)
-        .args(&args)
         .env("HOME", &root)
         .env("USERPROFILE", &root)
         .env("npm_config_offline", "true");
@@ -276,5 +285,24 @@ fn force_actual_reports_the_url_without_copying_lock_integrity() {
             assert!(actual[0].get("integrity").is_none());
             assert_eq!(actual[0]["funding"]["url"], "https://example.invalid/");
         }
+    }
+}
+
+#[test]
+fn query_scope_switches_preserve_pinned_global_and_local_results() {
+    for scope in [
+        &["--global", "true"][..],
+        &["--no-global", "false"],
+        &["--local=false"],
+        &["-L", "global"],
+    ] {
+        case_with_scope("218", Some(scope));
+    }
+    for scope in [
+        &["--global", "false"][..],
+        &["--global", "--local"],
+        &["--location", "project"],
+    ] {
+        case_with_scope("139", Some(scope));
     }
 }

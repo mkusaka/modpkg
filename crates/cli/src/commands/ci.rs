@@ -674,6 +674,15 @@ pub(super) fn reify_selected(
             }
         }
     }
+    // Quiet and lock-only previews bypass the diff. Surface linked metadata
+    // errors that would prevent the corresponding physical installation.
+    let skip_diff = lock_preview || dry && quiet;
+    if skip_diff && strategy(cfg)? == modpkg_arborist::InstallStrategy::Linked {
+        let inert = tree.inert(options).map_err(|e| e.to_string())?;
+        tree.preview_isolated_tree_at(&arb.path, options.omit, &inert)
+            .and_then(|preview| preview.into_checked())
+            .map_err(|e| e.to_string())?;
+    }
     let corrected = tree.patch_recovery.take().map(|report| {
         if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
             for warning in report.warnings {
@@ -722,13 +731,13 @@ pub(super) fn reify_selected(
             // Store keys include absolute file: paths. Use the same base
             // as the physical reifier, including Windows verbatim prefixes.
             let base = cwd.canonicalize().map_err(|e| e.to_string())?;
-            let plan = tree
-                .isolated_tree_at(
-                    &base,
-                    options.omit,
-                    inert.as_ref().unwrap_or(&Default::default()),
-                )
-                .map_err(|e| e.to_string())?;
+            let plan = if let Some(inert) = &inert {
+                tree.preview_isolated_tree_at(&base, options.omit, inert)
+                    .and_then(|preview| preview.into_checked())
+            } else {
+                tree.isolated_tree_at(&base, options.omit, &Default::default())
+            }
+            .map_err(|e| e.to_string())?;
             for (physical, source) in &plan.packages {
                 if omitted(source)
                     || actual
