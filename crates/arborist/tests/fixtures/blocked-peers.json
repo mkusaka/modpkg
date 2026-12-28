@@ -1,0 +1,775 @@
+{
+  "direct": {
+    "code": "ERESOLVE",
+    "current": {
+      "dependents": [
+        {
+          "from": {
+            "dependents": [
+              {
+                "from": {
+                  "location": "/some/path"
+                },
+                "name": "d",
+                "spec": "2.x",
+                "type": "prod"
+              }
+            ],
+            "isWorkspace": false,
+            "location": "node_modules/d",
+            "name": "d",
+            "version": "2.2.2"
+          },
+          "name": "b",
+          "spec": "2",
+          "type": "peer"
+        }
+      ],
+      "isWorkspace": false,
+      "location": "node_modules/b",
+      "name": "b",
+      "version": "2.2.2"
+    },
+    "dep": {
+      "dependents": [
+        {
+          "error": "INVALID",
+          "from": {
+            "dependents": [
+              {
+                "from": {
+                  "location": "/some/path"
+                },
+                "name": "a",
+                "spec": "1.x",
+                "type": "prod"
+              }
+            ],
+            "isWorkspace": false,
+            "location": "node_modules/a",
+            "name": "a",
+            "version": "1.0.1"
+          },
+          "name": "b",
+          "spec": "1",
+          "type": "peer"
+        }
+      ],
+      "isWorkspace": false,
+      "location": "node_modules/b",
+      "name": "b",
+      "version": "1.0.1",
+      "whileInstalling": {
+        "name": "a",
+        "path": "/some/path/node_modules/a",
+        "version": "1.0.1"
+      }
+    },
+    "edge": {
+      "error": "INVALID",
+      "from": {
+        "dependents": [
+          {
+            "from": {
+              "location": "/some/path"
+            },
+            "name": "a",
+            "spec": "1.x",
+            "type": "prod"
+          }
+        ],
+        "isWorkspace": false,
+        "location": "node_modules/a",
+        "name": "a",
+        "version": "1.0.1"
+      },
+      "name": "b",
+      "spec": "1",
+      "type": "peer"
+    },
+    "force": false,
+    "isMine": true,
+    "name": "Error",
+    "peerConflict": {
+      "current": {
+        "dependents": [
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "location": "/some/path"
+                  },
+                  "name": "d",
+                  "spec": "2.x",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/d",
+              "name": "d",
+              "version": "2.2.2"
+            },
+            "name": "b",
+            "spec": "2",
+            "type": "peer"
+          }
+        ],
+        "isWorkspace": false,
+        "location": "node_modules/b",
+        "name": "b",
+        "version": "2.2.2"
+      },
+      "peer": {
+        "dependents": [
+          {
+            "error": "INVALID",
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "location": "/some/path"
+                  },
+                  "name": "a",
+                  "spec": "1.x",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/a",
+              "name": "a",
+              "version": "1.0.1"
+            },
+            "name": "b",
+            "spec": "1",
+            "type": "peer"
+          }
+        ],
+        "isWorkspace": false,
+        "location": "node_modules/b",
+        "name": "b",
+        "version": "1.0.1",
+        "whileInstalling": {
+          "name": "a",
+          "path": "/some/path/node_modules/a",
+          "version": "1.0.1"
+        }
+      }
+    },
+    "strictPeerDeps": false
+  },
+  "warnings": [
+    [
+      "ERESOLVE",
+      "overriding peer dependency",
+      {
+        "code": "ERESOLVE",
+        "current": {
+          "dependents": [
+            {
+              "from": {
+                "dependents": [
+                  {
+                    "from": {
+                      "location": "/some/path"
+                    },
+                    "name": "d",
+                    "spec": "2.x",
+                    "type": "prod"
+                  }
+                ],
+                "isWorkspace": false,
+                "location": "node_modules/d",
+                "name": "d",
+                "version": "2.2.2"
+              },
+              "name": "b",
+              "spec": "2",
+              "type": "peer"
+            }
+          ],
+          "isWorkspace": false,
+          "location": "node_modules/b",
+          "name": "b",
+          "version": "2.2.2"
+        },
+        "dep": {
+          "dependents": [
+            {
+              "error": "INVALID",
+              "from": {
+                "dependents": [
+                  {
+                    "from": {
+                      "location": "/some/path"
+                    },
+                    "name": "a",
+                    "spec": "1.x",
+                    "type": "prod"
+                  }
+                ],
+                "isWorkspace": false,
+                "location": "node_modules/a",
+                "name": "a",
+                "version": "1.0.1"
+              },
+              "name": "b",
+              "spec": "1",
+              "type": "peer"
+            }
+          ],
+          "isWorkspace": false,
+          "location": "node_modules/b",
+          "name": "b",
+          "version": "1.0.1",
+          "whileInstalling": {
+            "name": "a",
+            "path": "/some/path/node_modules/a",
+            "version": "1.0.1"
+          }
+        },
+        "edge": {
+          "error": "INVALID",
+          "from": {
+            "dependents": [
+              {
+                "from": {
+                  "location": "/some/path"
+                },
+                "name": "a",
+                "spec": "1.x",
+                "type": "prod"
+              }
+            ],
+            "isWorkspace": false,
+            "location": "node_modules/a",
+            "name": "a",
+            "version": "1.0.1"
+          },
+          "name": "b",
+          "spec": "1",
+          "type": "peer"
+        },
+        "force": true,
+        "isMine": true,
+        "peerConflict": {
+          "current": {
+            "dependents": [
+              {
+                "from": {
+                  "dependents": [
+                    {
+                      "from": {
+                        "location": "/some/path"
+                      },
+                      "name": "d",
+                      "spec": "2.x",
+                      "type": "prod"
+                    }
+                  ],
+                  "isWorkspace": false,
+                  "location": "node_modules/d",
+                  "name": "d",
+                  "version": "2.2.2"
+                },
+                "name": "b",
+                "spec": "2",
+                "type": "peer"
+              }
+            ],
+            "isWorkspace": false,
+            "location": "node_modules/b",
+            "name": "b",
+            "version": "2.2.2"
+          },
+          "peer": {
+            "dependents": [
+              {
+                "error": "INVALID",
+                "from": {
+                  "dependents": [
+                    {
+                      "from": {
+                        "location": "/some/path"
+                      },
+                      "name": "a",
+                      "spec": "1.x",
+                      "type": "prod"
+                    }
+                  ],
+                  "isWorkspace": false,
+                  "location": "node_modules/a",
+                  "name": "a",
+                  "version": "1.0.1"
+                },
+                "name": "b",
+                "spec": "1",
+                "type": "peer"
+              }
+            ],
+            "isWorkspace": false,
+            "location": "node_modules/b",
+            "name": "b",
+            "version": "1.0.1",
+            "whileInstalling": {
+              "name": "a",
+              "path": "/some/path/node_modules/a",
+              "version": "1.0.1"
+            }
+          }
+        },
+        "strictPeerDeps": false
+      }
+    ]
+  ],
+  "indirect": {
+    "code": "ERESOLVE",
+    "current": {
+      "dependents": [
+        {
+          "from": {
+            "location": "/some/path"
+          },
+          "name": "d",
+          "spec": "1.x",
+          "type": "prod"
+        }
+      ],
+      "isWorkspace": false,
+      "location": "node_modules/d",
+      "name": "d",
+      "version": "1.1.1"
+    },
+    "dep": {
+      "dependents": [
+        {
+          "from": {
+            "location": "/some/path"
+          },
+          "name": "d",
+          "spec": "1.x",
+          "type": "prod"
+        }
+      ],
+      "isWorkspace": false,
+      "location": "node_modules/d",
+      "name": "d",
+      "version": "1.2.2",
+      "whileInstalling": {
+        "name": "project",
+        "path": "/some/path",
+        "version": "1.2.3"
+      }
+    },
+    "edge": {
+      "from": {
+        "location": "/some/path"
+      },
+      "name": "d",
+      "spec": "1.x",
+      "type": "prod"
+    },
+    "force": false,
+    "isMine": true,
+    "name": "Error",
+    "peerConflict": {
+      "current": {
+        "dependents": [
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "location": "/some/path"
+                  },
+                  "name": "a",
+                  "spec": "1.x",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/a",
+              "name": "a",
+              "version": "1.0.1"
+            },
+            "name": "c",
+            "spec": "*",
+            "type": "peer"
+          },
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "dependents": [
+                      {
+                        "from": {
+                          "location": "/some/path"
+                        },
+                        "name": "a",
+                        "spec": "1.x",
+                        "type": "prod"
+                      }
+                    ],
+                    "isWorkspace": false,
+                    "location": "node_modules/a",
+                    "name": "a",
+                    "version": "1.0.1"
+                  },
+                  "name": "bb",
+                  "spec": "1",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/bb",
+              "name": "bb",
+              "version": "1.0.1"
+            },
+            "name": "c",
+            "spec": "1",
+            "type": "peer"
+          },
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "location": "/some/path"
+                  },
+                  "name": "d",
+                  "spec": "1.x",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/d",
+              "name": "d",
+              "version": "1.1.1"
+            },
+            "name": "c",
+            "spec": "1",
+            "type": "peer"
+          }
+        ],
+        "isWorkspace": false,
+        "location": "node_modules/c",
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "peer": {
+        "dependents": [
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "dependents": [
+                      {
+                        "from": {
+                          "location": "/some/path"
+                        },
+                        "name": "d",
+                        "spec": "1.x",
+                        "type": "prod"
+                      }
+                    ],
+                    "isWorkspace": false,
+                    "location": "node_modules/d",
+                    "name": "d",
+                    "version": "1.2.2",
+                    "whileInstalling": {
+                      "name": "project",
+                      "path": "/some/path",
+                      "version": "1.2.3"
+                    }
+                  },
+                  "name": "b",
+                  "spec": "2",
+                  "type": "peer"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/b",
+              "name": "b",
+              "version": "2.2.2",
+              "whileInstalling": {
+                "name": "project",
+                "path": "/some/path",
+                "version": "1.2.3"
+              }
+            },
+            "name": "c",
+            "spec": "2",
+            "type": "peer"
+          }
+        ],
+        "isWorkspace": false,
+        "location": "node_modules/c",
+        "name": "c",
+        "version": "2.2.2",
+        "whileInstalling": {
+          "name": "project",
+          "path": "/some/path",
+          "version": "1.2.3"
+        }
+      }
+    },
+    "strictPeerDeps": false
+  },
+  "deep": {
+    "code": "ERESOLVE",
+    "current": {
+      "dependents": [
+        {
+          "from": {
+            "location": "/some/path"
+          },
+          "name": "d",
+          "spec": "1.x",
+          "type": "prod"
+        }
+      ],
+      "isWorkspace": false,
+      "location": "node_modules/d",
+      "name": "d",
+      "version": "1.1.1"
+    },
+    "dep": {
+      "dependents": [
+        {
+          "from": {
+            "location": "/some/path"
+          },
+          "name": "d",
+          "spec": "1.x",
+          "type": "prod"
+        }
+      ],
+      "isWorkspace": false,
+      "location": "node_modules/d",
+      "name": "d",
+      "version": "1.2.2",
+      "whileInstalling": {
+        "name": "project",
+        "path": "/some/path",
+        "version": "1.2.3"
+      }
+    },
+    "edge": {
+      "from": {
+        "location": "/some/path"
+      },
+      "name": "d",
+      "spec": "1.x",
+      "type": "prod"
+    },
+    "force": false,
+    "isMine": true,
+    "name": "Error",
+    "peerConflict": {
+      "current": {
+        "dependents": [
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "location": "/some/path"
+                  },
+                  "name": "a",
+                  "spec": "1.x",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/a",
+              "name": "a",
+              "version": "1.0.1"
+            },
+            "name": "c",
+            "spec": "*",
+            "type": "peer"
+          },
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "dependents": [
+                      {
+                        "from": {
+                          "location": "/some/path"
+                        },
+                        "name": "a",
+                        "spec": "1.x",
+                        "type": "prod"
+                      }
+                    ],
+                    "isWorkspace": false,
+                    "location": "node_modules/a",
+                    "name": "a",
+                    "version": "1.0.1"
+                  },
+                  "name": "bb",
+                  "spec": "1",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/bb",
+              "name": "bb",
+              "version": "1.0.1"
+            },
+            "name": "c",
+            "spec": "*",
+            "type": "peer"
+          },
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "dependents": [
+                      {
+                        "from": {
+                          "dependents": [
+                            {
+                              "from": {
+                                "dependents": [
+                                  {
+                                    "from": {
+                                      "location": "/some/path"
+                                    },
+                                    "name": "a",
+                                    "spec": "1.x",
+                                    "type": "prod"
+                                  }
+                                ],
+                                "isWorkspace": false,
+                                "location": "node_modules/a",
+                                "name": "a",
+                                "version": "1.0.1"
+                              },
+                              "name": "bb",
+                              "spec": "1",
+                              "type": "prod"
+                            }
+                          ],
+                          "isWorkspace": false,
+                          "location": "node_modules/bb",
+                          "name": "bb",
+                          "version": "1.0.1"
+                        },
+                        "name": "cc",
+                        "spec": "1",
+                        "type": "prod"
+                      }
+                    ],
+                    "isWorkspace": false,
+                    "location": "node_modules/cc",
+                    "name": "cc",
+                    "version": "1.0.1"
+                  },
+                  "name": "dd",
+                  "spec": "1",
+                  "type": "peer"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/dd",
+              "name": "dd",
+              "version": "1.0.1"
+            },
+            "name": "c",
+            "spec": "1",
+            "type": "peer"
+          },
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "location": "/some/path"
+                  },
+                  "name": "d",
+                  "spec": "1.x",
+                  "type": "prod"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/d",
+              "name": "d",
+              "version": "1.1.1"
+            },
+            "name": "c",
+            "spec": "1",
+            "type": "peer"
+          }
+        ],
+        "isWorkspace": false,
+        "location": "node_modules/c",
+        "name": "c",
+        "version": "1.0.1"
+      },
+      "peer": {
+        "dependents": [
+          {
+            "from": {
+              "dependents": [
+                {
+                  "from": {
+                    "dependents": [
+                      {
+                        "from": {
+                          "location": "/some/path"
+                        },
+                        "name": "d",
+                        "spec": "1.x",
+                        "type": "prod"
+                      }
+                    ],
+                    "isWorkspace": false,
+                    "location": "node_modules/d",
+                    "name": "d",
+                    "version": "1.2.2",
+                    "whileInstalling": {
+                      "name": "project",
+                      "path": "/some/path",
+                      "version": "1.2.3"
+                    }
+                  },
+                  "name": "b",
+                  "spec": "2",
+                  "type": "peer"
+                }
+              ],
+              "isWorkspace": false,
+              "location": "node_modules/b",
+              "name": "b",
+              "version": "2.2.2",
+              "whileInstalling": {
+                "name": "project",
+                "path": "/some/path",
+                "version": "1.2.3"
+              }
+            },
+            "name": "c",
+            "spec": "2",
+            "type": "peer"
+          }
+        ],
+        "isWorkspace": false,
+        "location": "node_modules/c",
+        "name": "c",
+        "version": "2.2.2",
+        "whileInstalling": {
+          "name": "project",
+          "path": "/some/path",
+          "version": "1.2.3"
+        }
+      }
+    },
+    "strictPeerDeps": false
+  }
+}

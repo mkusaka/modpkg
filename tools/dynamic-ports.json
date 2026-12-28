@@ -248,6 +248,67 @@
           995
         ],
         "rust": "tests/place_nested_group.rs::nest_peer_set_under_dependent_node"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on deep peer, legacyPeerDeps",
+        "inputs": [
+          1146,
+          107
+        ],
+        "rust": "tests/place_blocked_group.rs::conflict_on_deep_peer"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on deep peer, force",
+        "inputs": [
+          1146,
+          100
+        ],
+        "rust": "tests/place_blocked_group.rs::conflict_on_deep_peer"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on deep peer",
+        "inputs": [
+          1146
+        ],
+        "rust": "tests/place_blocked_group.rs::conflict_on_deep_peer"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on peer xyz, legacyPeerDeps",
+        "inputs": [
+          1080,
+          107
+        ],
+        "rust": "tests/place_blocked_group.rs::conflict_on_indirect_peer"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on peer xyz, force",
+        "inputs": [
+          1080,
+          100
+        ],
+        "rust": "tests/place_blocked_group.rs::conflict_on_indirect_peer"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, conflict on peer xyz",
+        "inputs": [
+          1080
+        ],
+        "rust": "tests/place_blocked_group.rs::conflict_on_indirect_peer"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, force",
+        "inputs": [
+          1036,
+          100
+        ],
+        "rust": "tests/place_blocked_group.rs::existing_and_incoming_peers_are_fixed_at_root"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set",
+        "inputs": [
+          1036
+        ],
+        "rust": "tests/place_blocked_group.rs::existing_and_incoming_peers_are_fixed_at_root"
       }
     ],
     "expectedCases": 75

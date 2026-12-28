@@ -270,10 +270,11 @@ def exercise(root, command, url):
     for change in preview["add"]:
         change["path"] = str(Path(change["path"]).relative_to(root))
     result.append(preview)
-    for args in [[], ["--offline"]]:
+    for args in [("ci",), ("ci", "--offline"),
+                 ("--install-strategy", "nested", "clean-install", "--offline")]:
         modules.mkdir(exist_ok=True)
         (modules / "old").touch()
-        run("ci", "--cache", str(root / "cache"), *args)
+        run(*args, "--cache", str(root / "cache"))
         assert not (modules / "old").exists()
         assert all((root / name).read_text() == content for name, content in files.items())
         result.append({str(p.relative_to(modules)): p.read_bytes()
@@ -285,7 +286,8 @@ def exercise(root, command, url):
     (root / "package-lock.json").unlink()
     del manifest["dependencies"]
     (root / "package.json").write_text(json.dumps(manifest))
-    for args in [("install", "demo@1.0.0"), ("install", "--offline"), ("uninstall", "demo"),
+    for args in [("install", "demo@1.0.0"), ("install", "--offline"),
+                 ("--install-strategy", "hoisted", "i", "--offline"), ("uninstall", "demo"),
                  ("install", "demo@1", "--save-prefix", "~"),
                  ("install", "demo@~1.0.0"), ("install", "alias@npm:demo@1")]:
         run(*args, "--cache", str(root / "cache"))

@@ -708,13 +708,13 @@ Compare times within each platform. File counts vary across platforms.
 
 The reviewed
 literal count is 4,556 of 4,730, leaving 174 unmapped.
-292 dynamic sites have 3,168 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 42 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 87 test
-inputs across 16 active sites, including 42 in partial groups.
+292 dynamic sites have 3,176 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 34 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 79 test
+inputs across 16 active sites, including 34 in partial groups.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-35 have mapped cases. The 40 pending entries include source lines for the
+43 have mapped cases. The 32 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
 script matrix now covers local, optional, global and linked modes.
 The lockfile matrix checks 29 snapshot names. External packages require

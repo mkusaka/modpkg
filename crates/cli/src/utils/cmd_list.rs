@@ -226,8 +226,16 @@ fn expand_prefix(arg: &mut String) {
     }
 }
 
+fn install_operand(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--install-strategy" | "--before" | "--min-release-age" | "--min-release-age-exclude"
+    )
+}
+
 fn takes_value(arg: &str) -> bool {
     exec_takes_value(arg)
+        || install_operand(arg)
         || matches!(
             arg,
             "--loglevel"
@@ -242,11 +250,8 @@ fn takes_value(arg: &str) -> bool {
                 | "--include"
                 | "--save-prefix"
                 | "--lockfile-version"
-                | "--install-strategy"
                 | "--scope"
                 | "--viewer"
-                | "--before"
-                | "--min-release-age-exclude"
         )
 }
 
@@ -444,6 +449,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut prefixes = Vec::new();
     let mut first_value = None;
     let mut usage_only = None;
+    let mut leading_install = None;
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
@@ -485,7 +491,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     i += 1;
                 }
             }
-            "--viewer" | "--install-strategy" => {
+            s if install_operand(s) => {
+                leading_install.get_or_insert(i);
+                i += 2;
+            }
+            "--viewer" => {
                 usage_only.get_or_insert(i);
                 i += 2;
             }
@@ -518,6 +528,17 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    let installation = |command: Option<&str>| {
+        matches!(
+            command,
+            Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
+        )
+    };
+    if let Some(index) = leading_install
+        && !installation(family)
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     let usage = (usage_only.is_some() || first_value.is_some())
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     // Separated color operands are consumed only by the lifecycle dispatcher.
@@ -535,10 +556,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         prefixes.retain(|(range, _)| range.end <= i);
     }
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
-    let install = matches!(
-        family,
-        Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
-    );
+    let install = installation(family);
     let pkg = family == Some("pkg");
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
@@ -905,4 +923,28 @@ fn leading_boolean_operands_stay_with_their_command_family() {
         parse(&["x", "tool", "--production", "false"]),
         ["exec", "tool", "--production", "false"]
     );
+}
+
+#[cfg(test)]
+#[test]
+fn leading_install_options_bind_before_alias_resolution() {
+    for (alias, command) in [
+        ("i", "install"),
+        ("clean-install", "ci"),
+        ("up", "update"),
+        ("rm", "uninstall"),
+        ("it", "install-test"),
+        ("cit", "install-ci-test"),
+    ] {
+        for (flag, normalized, value) in [
+            ("--install-strategy", "--install-strategy", "nested"),
+            ("--enjoy-by", "--before", "2025-01-01"),
+            ("--min-release-age", "--min-release-age", "30"),
+            ("--min-release-age-exclude", "--min-release-age-exclude", "run"),
+        ] {
+            let mut args = Vec::from([flag, value, alias, "--offline"].map(String::from));
+            normalize(&mut args).unwrap();
+            assert_eq!(args, [command, normalized, value, "--offline"]);
+        }
+    }
 }

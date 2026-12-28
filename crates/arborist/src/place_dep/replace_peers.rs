@@ -1,5 +1,6 @@
 //! Explicit root requests which can displace an existing virtual peer group.
 //! Report the intermediate PlaceDep graph before the ideal queue revisits owners.
+mod blocked;
 use super::child_location;
 use crate::can_place_dep::PlacementReport;
 use crate::node::explain::Explainer;

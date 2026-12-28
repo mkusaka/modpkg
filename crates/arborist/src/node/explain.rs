@@ -35,12 +35,17 @@ impl<'a> Explainer<'a> {
     /// A peer group uses the real source's explanation at its virtual root.
     pub fn with_source(mut self, source: &Self, location: &str) -> Result<Self, String> {
         let node = source.node(location)?;
+        let path = if location.is_empty() {
+            source.base.to_path_buf()
+        } else {
+            source.base.join(location)
+        };
         self.source = Some(Reference {
             explanation: source.explain(location)?,
             installing: json!({
                 "name":node.package_name(),
                 "version":node.version,
-                "path":source.base.join(location)
+                "path":path
             }),
         });
         Ok(self)

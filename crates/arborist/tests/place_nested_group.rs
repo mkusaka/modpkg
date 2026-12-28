@@ -105,7 +105,10 @@ fn nest_peer_set_under_dependent_node() {
         packages[INNER_B] = b;
         packages[INNER_C] = c;
         let expected = graph(packages);
-        assert_eq!(ideal.inventory.iter().len(), expected.inventory.iter().len());
+        assert_eq!(
+            ideal.inventory.iter().len(),
+            expected.inventory.iter().len()
+        );
         for (path, node) in expected.inventory.iter() {
             let actual = ideal.inventory.get(path).unwrap();
             assert!(actual.errors.is_empty());
