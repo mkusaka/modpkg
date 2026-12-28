@@ -348,5 +348,41 @@
       "src/arborist/rebuild/native_policy.rs::invalid_extracted_manifest_rolls_back_before_native_build"
     ],
     "difference": "The approved branch expects a successful reify and a single mocked install event when the first extracted package.json is malformed. Rust requires a validated package identity before a native build. A fresh malformed extraction returns EJSONPARSE and rolls back even with explicit approval. A previously validated inventory or staging directory still runs the approved install when its manifest later becomes unreadable."
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/npm-shim.js",
+    "line": 41,
+    "name": "`runs the ${bin} in the global prefix if there is one`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/npm_launcher.rs::global_mod_and_exec_ignore_sibling_npm_launchers"
+    ],
+    "difference": "npm delegates to a global npm or npx CLI. A global @modpkg/cli installation dispatches mod and mod exec to its own platform binary even when both npm entry points exist. Missing native binaries exit 1 without delegation."
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/npm-shim.js",
+    "line": 55,
+    "name": "`runs its own ${bin} if the global prefix has none`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/npm_launcher.rs::local_mod_and_exec_with_empty_global_prefix"
+    ],
+    "difference": "The local launcher preserves arguments, including empty and space-containing strings, through mod and mod exec with an empty prefix. The distribution has one executable and does not provide the two upstream JavaScript entry points."
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/npm-shim.js",
+    "line": 67,
+    "name": "exits 1 if the global prefix cannot be determined",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/npm_launcher.rs::invalid_global_prefix_cannot_redirect_mod"
+    ],
+    "difference": "The launcher resolves the native package relative to itself. An invalid npm prefix does not prevent dispatch. An absent native package exits 1 and prints a platform-specific diagnostic instead of npm's prefix lookup errors."
   }
 ]

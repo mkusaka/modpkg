@@ -919,3 +919,36 @@ fn install_links_validates_physical_directories_and_workspace_links() {
         }
     }
 }
+
+#[test]
+fn global_list_ignores_a_project_manifest_at_the_installation_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let prefix = temp.path().join("global");
+    let root = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        prefix.join("lib")
+    };
+    seed(
+        &root,
+        &serde_json::json!({
+            "package.json":{"name":"ignored","version":"9.9.9","dependencies":{"absent":"*"}},
+            "node_modules":{"demo":{"package.json":{"name":"demo","version":"1.0.0"}}}
+        }),
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(temp.path())
+        .env("HOME", temp.path())
+        .env("USERPROFILE", temp.path())
+        .arg("--prefix")
+        .arg(&prefix)
+        .args(["ls", "--global", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["name"], if cfg!(windows) { "global" } else { "lib" });
+    assert!(report.get("version").is_none());
+    assert_eq!(report["dependencies"]["demo"]["version"], "1.0.0");
+    assert!(report["dependencies"].get("absent").is_none());
+}

@@ -226,19 +226,23 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
     let arb = Arborist::new(&cwd);
     let (mut tree, legacy) = if lock_only {
         metadata::virtual_tree(&arb)?
+    } else if global {
+        let actual = arb.load_global_actual(|_| true).map_err(|e| e.to_string())?;
+        (actual, false)
     } else {
         (arb.load_actual().map_err(|e| e.to_string())?, false)
     };
     let install_links = config.get("install-links") == Some("true");
     let linked = strategy.or_else(|| config.get("install-strategy")) == Some("linked");
-    if !lock_only && linked {
+    if !lock_only && !global && linked {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }
-    let hidden = (!lock_only)
+    let hidden = (!lock_only && !global)
         .then(|| metadata::hidden(&cwd, &tree))
         .flatten();
     let missing = if !lock_only
+        && !global
         && tree
             .inventory
             .iter()

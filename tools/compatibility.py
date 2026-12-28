@@ -554,6 +554,17 @@ def prefix_paths(root, command):
         result = subprocess.run([*command, "--prefix", str(root), *args, "--parseable"],
                                 cwd=root, env=env, timeout=30, capture_output=True, check=True)
         paths[args] = result.stdout
+    global_root = root / "other/lib"
+    child = global_root / "node_modules/demo"
+    child.mkdir(parents=True, exist_ok=True)
+    (child / "package.json").write_text('{"name":"demo","version":"1.0.0"}')
+    (global_root / "package.json").write_text(json.dumps({
+        "name": "ignored", "version": "9.9.9", "dependencies": {"absent": "*"},
+    }))
+    args = ("ls", "--global", "--json")
+    out = subprocess.run([*command, "--prefix", str(global_root.parent), *args],
+                         cwd=root, env=env, timeout=30, capture_output=True, check=True)
+    paths[args] = json.loads(out.stdout)
     return paths
 
 

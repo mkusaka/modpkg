@@ -12,7 +12,10 @@ use std::{
 const UNSUPPORTED: &str =
     "found no dependencies to audit that were installed from a supported registry";
 
-fn keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
+mod key_source;
+use key_source::{TrustProvider, signing_keys};
+
+fn registry_keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
     let url = super::super::ping::endpoint(registry, "-/npm/v1/keys")?;
     if cfg.offline() {
         return Err("ENOTCACHED: Cannot retrieve registry signing keys in offline mode".into());
@@ -169,7 +172,7 @@ fn audit_with_provider(
     selection: &super::super::workspaces::Selection,
     args: &[String],
     json: bool,
-    provider: Option<&dyn SigstoreVerifier>,
+    provider: Option<&dyn TrustProvider>,
 ) -> Result<i32, String> {
     if cfg.get("global") == Some("true") {
         return Err("EAUDITGLOBAL: `npm audit signatures` does not support global packages".into());
@@ -237,10 +240,12 @@ fn audit_with_provider(
             let url = super::super::ping::endpoint(registry, escaped)?;
             let keys = match keys_by_registry.entry(registry) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
-                    let public_keys = keys(cfg, registry)?;
-                    eprintln!(
-                        "mod warn audit Using registry signing keys directly. Sigstore TUF verification is unavailable."
-                    );
+                    let public_keys = signing_keys(
+                        registry,
+                        provider,
+                        || registry_keys(cfg, registry),
+                        |message| eprintln!("mod warn audit {message}"),
+                    )?;
                     slot.insert(public_keys)
                 }
                 std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),

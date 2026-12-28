@@ -1135,3 +1135,24 @@ measured ten pairs per condition. With UDP available, HTTP/2 and HTTP/3
 medians were 3.91 and 4.95 ms. On the TCP-only endpoint, HTTP/2 took
 4.27 ms and the HTTP/3 attempt with fallback took 53.79 ms. This
 experiment uses curl and Caddy. Native registry transport remains unchanged.
+
+### Edge resolution allocation measurements
+
+[Baseline bd88df8](https://github.com/mkusaka/modpkg/actions/runs/52241574345/job/161552029866)
+and [e9919f5](https://github.com/mkusaka/modpkg/actions/runs/52241746020/job/161552578859)
+ran the same inventory probe. Edge resolution now walks stable inventory
+indices and reuses one candidate path. Reloading 4,000 requests across
+2,002 nodes reduced allocations from 18,001 to 8,001, reallocations from
+5,102 to 2 and requested bytes from 1,070,050 to 165,597. Both reloads
+retained zero additional bytes. Fresh virtual loading requested 6,520,855
+bytes instead of 6,668,798, with one extra reallocation. These measurements
+do not establish a wall-clock speedup.
+
+### Trust and launcher differences
+
+The registry key selector accepts authenticated TUF targets from an injected
+provider. A missing target permits a warning and direct lookup. Refresh and
+parsing errors stop selection. The executable still lacks a production TUF
+provider. Tests of this boundary do not establish end-to-end trust parity.
+The native launcher tests cover local resolution and failure behavior with
+different global prefixes. The npm and npx delegation cases remain open.
