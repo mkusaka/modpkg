@@ -40,10 +40,11 @@ impl Tree {
         while let Some(index) = queue.pop() {
             let node = &self.inventory.nodes[&deps[index]];
             for edge in node.edges_out.values() {
-                if let Some(target) = edge.to.as_ref().and_then(|path| deps.get_index_of(path))
-                    && !excluded[target]
-                    && filter(edge)
-                {
+                let target = edge.to.as_ref().and_then(|path| deps.get_index_of(path));
+                let Some(target) = target else { continue };
+                    continue;
+                };
+                if !excluded[target] && filter(edge) {
                     excluded[target] = true;
                     queue.push(target);
                 }
@@ -68,10 +69,9 @@ mod tests {
     ) -> (Vec<String>, usize) {
         let mut cursor = 0;
         while cursor < deps.len() {
-            for edge in tree.inventory.nodes[&deps[cursor]].edges_out.values() {
-                if let Some(to) = &edge.to
-                    && filter(edge)
-                {
+            let node = &tree.inventory.nodes[&deps[cursor]];
+            for edge in node.edges_out.values().filter(|edge| filter(edge)) {
+                if let Some(to) = &edge.to {
                     deps.insert(to.clone());
                 }
             }
