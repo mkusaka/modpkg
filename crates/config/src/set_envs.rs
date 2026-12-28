@@ -89,7 +89,43 @@ fn exportable(key: &str) -> bool {
             | "yes"
     )
 }
+// Exporting the literal input requires an exact origin match. Parsing only
+// the normalized path could leak credentials or path segments removed by URL
+// canonicalization. Loopback origins with explicit ports remain supported.
+fn registry_origin(value: &str) -> bool {
+    let Ok(url) = url::Url::parse(value) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && value.strip_suffix('/').unwrap_or(value) == url.origin().ascii_serialization()
+}
+
 impl Config {
+    /// Boolean options a lifecycle command can consume. The export allowlist
+    /// excludes credentials, command strings and unhandled npm options. The
+    /// four local switches affect lifecycle policy without a child variable.
+    pub fn script_boolean(key: &str) -> bool {
+        crate::typed_field::npm_boolean(key)
+            && (exportable(key) || matches!(key, "production" | "dev" | "optional" | "if-present"))
+    }
+
+    /// Permit only numeric settings that the script environment can export.
+    pub fn script_number(key: &str) -> bool {
+        crate::typed_field::npm_number(key) && exportable(key)
+    }
+
+    /// The implicit restart script invokes start without the caller's CLI
+    /// flags. npm marks if-present as envExport: false, so the environment
+    /// and npmrc layers determine whether a missing start script is allowed.
+    pub fn restart_if_present(&self) -> bool {
+        self.layers
+            .range(..Source::Cli)
+            .rev()
+            .find_map(|(_, layer)| layer.get("if-present"))
+            .and_then(|values| values.last())
+            .is_some_and(|value| value == "true")
+    }
+
     /// Export only configuration intended for lifecycle children. Keep shell
     /// commands and Node startup options out of the child configuration.
     pub fn set_script_config(&self, env: &mut Env) {
@@ -107,7 +143,11 @@ impl Config {
             let Some(source) = self.source(key) else {
                 continue;
             };
-            if !exportable(key)
+            let cli_origin = lifecycle
+                && key == "registry"
+                && source == Source::Cli
+                && self.get(key).is_some_and(registry_origin);
+            if !(exportable(key) || cli_origin)
                 || lifecycle && matches!(key, "call" | "node-options")
                 || self.interpolated(key)
                 || matches!(source, Source::Environment | Source::Default)

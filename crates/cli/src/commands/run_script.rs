@@ -15,6 +15,7 @@ use std::{
 struct Flags {
     ignore: bool,
     if_present: bool,
+    restart_if_present: bool,
     silent: bool,
     shell: Option<PathBuf>,
     env: std::collections::BTreeMap<String, String>,
@@ -48,6 +49,49 @@ pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ 
         }
         write_log(prefix, "", message);
     }
+}
+
+// npm's display formatter splits human and parseable output at CRLF or
+// LF. JSON values keep the original line endings in their escaped strings.
+fn listing_text(text: &str) -> std::borrow::Cow<'_, str> {
+    let text = crate::utils::error_message::terminal(text);
+    if text.contains("\r\n") {
+        text.replace("\r\n", "\n").into()
+    } else {
+        text
+    }
+}
+
+// Chalk closes styles around line breaks and restores the outer style when
+// the text contains its closing sequence. Plain listings borrow the script.
+fn listing_style<'a>(
+    text: &'a str,
+    color: bool,
+    open: &str,
+    close: &str,
+) -> std::borrow::Cow<'a, str> {
+    let text = listing_text(text);
+    if !color || text.is_empty() {
+        return text;
+    }
+    let mut output = String::with_capacity(open.len() + text.len() + close.len());
+    output.push_str(open);
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        for part in body.split_inclusive(close) {
+            output.push_str(part);
+            if part.ends_with(close) {
+                output.push_str(open);
+            }
+        }
+        if body.len() != line.len() {
+            output.push_str(close);
+            output.push('\n');
+            output.push_str(open);
+        }
+    }
+    output.push_str(close);
+    output.into()
 }
 
 fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
@@ -86,24 +130,22 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
         .as_str()
         .or_else(|| pkg["name"].as_str())
         .unwrap_or("undefined");
-    let paint = |text: &str, open: &str, close: &str| {
-        if color {
-            format!("{open}{text}{close}")
-        } else {
-            text.to_owned()
-        }
-    };
-    let title = |s| paint(s, "\x1b[0m\x1b[1m", "\x1b[22m\x1b[0m");
-    let id = paint(id, "\x1b[36m", "\x1b[39m");
-    let run = paint("mod run", "\x1b[34m", "\x1b[39m");
-    let dim = |cmd: &Value| paint(cmd.as_str().unwrap_or_default(), "\x1b[2m", "\x1b[22m");
+    let title = |s| listing_style(s, color, "\x1b[0m\x1b[1m", "\x1b[22m\x1b[0m");
+    let id = listing_style(id, color, "\x1b[36m", "\x1b[39m");
+    let run = listing_style("mod run", color, "\x1b[34m", "\x1b[39m");
     let (standard, other): (Vec<_>, Vec<_>) = scripts
         .iter()
         .partition(|(name, _)| lifecycle.contains(&name.as_str()));
     if !standard.is_empty() {
         println!("{} included in {id}:", title("Lifecycle scripts"));
         for (name, cmd) in &standard {
-            println!("  {name}\n    {}", dim(cmd))
+            let cmd = listing_style(
+                cmd.as_str().unwrap_or_default(),
+                color,
+                "\x1b[2m",
+                "\x1b[22m",
+            );
+            println!("  {}\n    {cmd}", listing_text(name))
         }
     }
     if !other.is_empty() {
@@ -113,7 +155,13 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
             println!("available via `{run}`:")
         }
         for (name, cmd) in other {
-            println!("  {name}\n    {}", dim(cmd))
+            let cmd = listing_style(
+                cmd.as_str().unwrap_or_default(),
+                color,
+                "\x1b[2m",
+                "\x1b[22m",
+            );
+            println!("  {}\n    {cmd}", listing_text(name))
         }
     }
 }
@@ -147,9 +195,10 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
             }
-            flag if matches!(flag, "--omit" | "--include")
-                || flag.starts_with("--omit=")
-                || flag.starts_with("--include=") =>
+            flag if matches!(
+                flag.split('=').next(),
+                Some("--omit" | "--include" | "--install-strategy" | "--audit-level")
+            ) =>
             {
                 let (key, kind) = match flag[2..].split_once('=') {
                     Some((key, value)) => (key, Some(value)),
@@ -158,6 +207,14 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                         it.next_if(|next| *next != "--").map(String::as_str),
                     ),
                 };
+                if let Some(choices) = modpkg_config::typed_field::npm_choices(key) {
+                    if let Some(choice) = kind.map(str::trim).filter(|v| choices.contains(v)) {
+                        cli.insert(key.into(), choice.into());
+                    } else {
+                        invalid_types.push((key, kind));
+                    }
+                    continue;
+                }
                 let Some(kind) = kind.map(str::trim).filter(|value| {
                     matches!(*value, "dev" | "optional" | "peer")
                         || (key == "include" && *value == "prod")
@@ -191,6 +248,8 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             s if s.starts_with("--cache=")
                 || s.starts_with("--userconfig=")
                 || s.starts_with("--globalconfig=")
+                || s.starts_with("--registry=")
+                || s.starts_with("--location=")
                 || s.starts_with("--tag=")
                 || s.starts_with("--save-prefix=")
                 || s.starts_with("--node-gyp=")
@@ -212,6 +271,16 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     long.trim_start_matches('-')
                 };
                 let flag = if flag == "no" { "no-yes" } else { flag };
+                if modpkg_config::Config::script_number(flag) {
+                    if let Some(value) = inline
+                        && modpkg_config::typed_field::number(value).is_some()
+                    {
+                        cli.insert(flag.into(), value.into());
+                    } else {
+                        invalid_types.push((flag, inline));
+                    }
+                    continue;
+                }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
                 if matches!(key, "only" | "also" | "production" | "dev" | "optional")
                     && !cli.contains_key(key)
@@ -235,41 +304,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     }
                     continue;
                 }
-                if !matches!(
-                    key,
-                    "ignore-scripts"
-                        | "production"
-                        | "dev"
-                        | "optional"
-                        | "force"
-                        | "foreground-scripts"
-                        | "dry-run"
-                        | "package-lock-only"
-                        | "save"
-                        | "yes"
-                        | "save-bundle"
-                        | "save-dev"
-                        | "save-exact"
-                        | "save-optional"
-                        | "save-peer"
-                        | "save-prod"
-                        | "long"
-                        | "prefer-dedupe"
-                        | "if-present"
-                        | "json"
-                        | "parseable"
-                        | "offline"
-                        | "audit"
-                        | "fund"
-                        | "bin-links"
-                        | "package-lock"
-                        | "strict-peer-deps"
-                        | "legacy-peer-deps"
-                        | "prefer-offline"
-                        | "prefer-online"
-                        | "engine-strict"
-                        | "install-links"
-                ) {
+                if !modpkg_config::Config::script_boolean(key) {
                     return Err(format!("EUSAGE: unsupported run option {s}"));
                 }
                 // Match nopt's lookahead for lifecycle booleans. Stop
@@ -303,13 +338,19 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                 }
                 _ => "(protected)".into(),
             };
+            eprintln!("mod warn invalid config {key}={display} set in command line options");
+            if modpkg_config::Config::script_number(key) {
+                eprintln!("mod warn invalid config Must be a number");
+                continue;
+            }
             let (quantity, choices) = match key {
+                "audit-level" => ("one", "null, info, low, moderate, high, critical, none"),
+                "install-strategy" => ("one", "hoisted, nested, shallow, linked"),
                 "only" => ("one", "null, prod, production"),
                 "also" => ("one", "null, dev, development"),
                 "include" => ("one or more", "prod, dev, optional, peer"),
                 _ => ("one or more", "dev, optional, peer"),
             };
-            eprintln!("mod warn invalid config {key}={display} set in command line options");
             eprintln!("mod warn invalid config Must be {quantity} of: {choices}");
         }
     }
@@ -330,6 +371,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
     }
     let flags = Flags {
         if_present: cfg.get("if-present") == Some("true"),
+        restart_if_present: pos.first().is_some_and(|s| s == "restart") && cfg.restart_if_present(),
         ignore: cfg.get("ignore-scripts") == Some("true"),
         silent: cfg.get("loglevel") == Some("silent"),
         shell: cfg
@@ -339,22 +381,30 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         env,
     };
     let mut notice = run_notices(&cfg);
-    let mut aggregate = serde_json::json!({});
+    let mut aggregate = Vec::new();
     let mut exit = 0;
     let force = cfg.get("force") == Some("true");
     if force && !matches!(cfg.get("loglevel"), Some("error" | "silent")) {
         eprintln!("mod warn using --force Recommended protections disabled.");
     }
+    // npm checks development engines on local invocations only. Workspace
+    // selection has already rejected global mode before any script can run.
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     if selection.workspace_prefix.is_some() {
         let pkg = modpkg_package_json::PackageJson::load(prefix)?;
-        dev_engines::check(&pkg.content, force, flags.silent)?;
+        dev_engines::check_with_launcher(&pkg.content, force, flags.silent, cfg.launcher_node())?;
     }
     let count = selection.targets.len();
     for (index, (workspace, root)) in selection.targets.into_iter().enumerate() {
         let last = index + 1 == count;
         let mut manifest = modpkg_package_json::PackageJson::load(&root)?;
-        if workspace.is_none() {
-            dev_engines::check(&manifest.content, force, flags.silent)?;
+        if workspace.is_none() && !global {
+            dev_engines::check_with_launcher(
+                &manifest.content,
+                force,
+                flags.silent,
+                cfg.launcher_node(),
+            )?;
         }
         manifest.normalize()?;
         let mut pkg = manifest.content;
@@ -362,16 +412,18 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             if flags.silent {
                 continue;
             }
-            let scripts = pkg
+            let mut scripts = pkg
                 .get_mut("scripts")
                 .and_then(Value::as_object_mut)
                 .map(std::mem::take)
                 .unwrap_or_default();
+            super::pkg::order_properties(&mut scripts);
             if json {
                 if let Some(name) = workspace {
-                    aggregate[name] = scripts.into()
+                    aggregate.push((name, Value::Object(scripts)));
                 } else {
-                    aggregate = scripts.into()
+                    print_scripts(scripts)?;
+                    return Ok(exit);
                 }
                 continue;
             }
@@ -396,7 +448,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     } else {
                         command
                     };
-                    println!("{prefix}{name}:{command}");
+                    println!("{prefix}{}:{}", listing_text(name), listing_text(command));
                 }
             } else {
                 let color = flags.env.get("COLOR").is_some_and(|v| v == "1");
@@ -451,9 +503,64 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         exit = code;
     }
     if json && pos.is_empty() && !flags.silent {
-        println!("{aggregate:#}")
+        println!("{:#}", modpkg_cli::display::keyed_json(aggregate));
     }
     Ok(exit)
+}
+
+// display.js merges a single object into an array if it owns index zero.
+// Serialize holes without allocating a Value for each absent script.
+fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> {
+    use modpkg_cli::display::array_index;
+    use std::io::{BufWriter, Write};
+    if !scripts.contains_key("0") {
+        println!("{:#}", Value::Object(scripts));
+        return Ok(());
+    }
+    let invalid = || "Invalid array length".to_owned();
+    let length = if let Some(value) = scripts.get("length") {
+        let raw = value.as_str().ok_or_else(invalid)?.trim();
+        if raw.is_empty() {
+            0
+        } else {
+            raw.parse::<u32>().map_err(|_| invalid())?
+        }
+    } else {
+        scripts
+            .keys()
+            .filter_map(|key| array_index(key))
+            .max()
+            .unwrap_or(0)
+            + 1
+    };
+    // Each hole adds at least "null," to the compact intermediate string
+    // in npm. Reject impossible lengths before emitting any partial output.
+    if u64::from(length).saturating_sub(scripts.len() as u64) * 5 > (1 << 29) - 24 {
+        return Err("Invalid string length".into());
+    }
+    let mut values = scripts
+        .iter()
+        .filter_map(|(key, value)| array_index(key).map(|i| (i, value)))
+        .peekable();
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    let mut render = || -> std::io::Result<()> {
+        write!(out, "[")?;
+        for i in 0..length {
+            if i != 0 {
+                write!(out, ",")?;
+            }
+            let value = values
+                .next_if(|(key, _)| *key == i)
+                .map_or(&Value::Null, |(_, value)| value);
+            write!(out, "\n  {value}")?;
+        }
+        if length != 0 {
+            writeln!(out)?;
+        }
+        writeln!(out, "]")?;
+        out.flush()
+    };
+    render().map_err(|e| e.to_string())
 }
 
 fn workspace_error(color: bool, key: &str, message: &str) {
@@ -561,7 +668,7 @@ fn run_at(
         if restart && opts.event == "restart" {
             let mut nested = flags.clone();
             for command in ["stop", "start"] {
-                nested.if_present = command == "stop" || flags.if_present;
+                nested.if_present = command == "stop" || flags.restart_if_present;
                 nested.env.insert("npm_command".into(), command.into());
                 let forwarded = if command == "start" { args } else { &[] };
                 let failure = run_at(root, pkg, command, forwarded, &nested, notice)?;

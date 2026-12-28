@@ -133,6 +133,105 @@ mod tests {
         assert_eq!(hit, data);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn verified_waiters_use_their_own_registry_after_a_denied_download() {
+        use crate::remote::verified_registry;
+        use modpkg_config::Config;
+        use std::{
+            io::{BufRead, BufReader, Write},
+            process::{Command, Stdio},
+        };
+
+        let mut server = Command::new("python3")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["../../tools/identity-mtls.py", "inflight"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+        let root = PathBuf::from(lines.next().unwrap().unwrap());
+        let addr = lines.next().unwrap().unwrap();
+        assert!(addr.starts_with("127.0.0.1:"));
+        let config = |scope: &str| {
+            let file = root.join(format!("{scope}.npmrc"));
+            std::fs::write(
+                &file,
+                format!(
+                    "registry=https://{addr}/{scope}/\n//{addr}/{scope}/:_authToken=fixture-{scope}\n\
+                     fetch-retries=0\nfetch-timeout=10000\nallow-remote=none\n"
+                ),
+            )
+            .unwrap();
+            let options = [
+                ("userconfig".into(), file.display().to_string()),
+                ("cafile".into(), root.join("ca.pem").display().to_string()),
+                ("cache".into(), root.join("cache").display().to_string()),
+            ];
+            Config::load_from(&root, &Default::default(), &options.into(), None).unwrap()
+        };
+        let owner = config("owner");
+        let waiter = config("waiter");
+        let bytes = include_bytes!("../tests/fixtures/abbrev-1.1.1.tgz");
+        let strong = modpkg_ssri::from_data(bytes, "sha512").unwrap().to_string();
+        let weak = modpkg_ssri::from_data(bytes, "sha256").unwrap();
+        let mixed = format!("{weak} {strong}");
+        let key = (owner.cache(), strong.clone());
+        assert_eq!(owner.cache(), waiter.cache());
+        let request = |config: &Config, sri: &str| {
+            let base = config.get("registry").unwrap();
+            verified_registry(config, base, &format!("{base}pkg.tgz"), sri)
+        };
+        let start = Instant::now();
+        thread::scope(|scope| {
+            let first = scope.spawn(|| request(&owner, &strong));
+            assert_eq!(lines.next().unwrap().unwrap(), "pending");
+            let queued = [&mixed, &strong, &mixed].map(|sri| {
+                let waiter = &waiter;
+                scope.spawn(move || request(waiter, sri))
+            });
+            wait_for_users(&key, 4);
+            writeln!(server.stdin.as_mut().unwrap(), "release").unwrap();
+            let error = first.join().unwrap().err().unwrap();
+            let http = error
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<modpkg_npm_registry_fetch::errors::HttpError>()
+                .unwrap();
+            assert_eq!(http.status.as_u16(), 401);
+            for handle in queued {
+                assert_eq!(handle.join().unwrap().unwrap().into_bytes().unwrap(), bytes);
+            }
+        });
+        let cold = start.elapsed().as_nanos();
+        assert!(!ACTIVE.lock().unwrap().contains_key(&key));
+        writeln!(server.stdin.as_mut().unwrap(), "warm").unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            request(&waiter, &mixed).unwrap().into_bytes().unwrap(),
+            bytes
+        );
+        let warm = start.elapsed().as_nanos();
+        let denied = verified_registry(
+            &waiter,
+            waiter.get("registry").unwrap(),
+            &format!("https://{addr}/owner/pkg.tgz"),
+            &strong,
+        );
+        assert_eq!(
+            denied.err().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        writeln!(server.stdin.as_mut().unwrap(), "done").unwrap();
+        assert!(server.wait().unwrap().success());
+        let counts = lines.next().unwrap().unwrap();
+        assert_eq!(counts, "cold_gets=2 warm_gets=0");
+        println!(
+            "verified_registry callers=4 denied=1 accepted=3 {counts} cold_ns={cold} warm_ns={warm}"
+        );
+    }
+
     #[test]
     fn mixed_algorithms_share_only_the_strongest_address() {
         use modpkg_ssri::{Integrity, from_data};

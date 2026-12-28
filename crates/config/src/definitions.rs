@@ -52,6 +52,22 @@ pub(crate) fn cache_path(env: &Env, home: &Path, windows: bool) -> std::path::Pa
     }
 }
 
+fn color_default(env: &Env) -> bool {
+    matches!(
+        env.get("NO_COLOR").map(String::as_str),
+        None | Some("" | "0")
+    )
+}
+
+fn unicode_default(env: &Env) -> bool {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .find_map(|key| env.get(key).filter(|value| !value.is_empty()))
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    locale.ends_with("utf8") || locale.ends_with("utf-8")
+}
+
 fn dynamic_defaults(
     env: &Env,
     windows: bool,
@@ -59,11 +75,6 @@ fn dynamic_defaults(
     stderr: bool,
 ) -> BTreeMap<String, Value> {
     let var = |key: &str| env.get(key).map(String::as_str);
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .into_iter()
-        .find_map(var)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
     let shell = if windows {
         var("ComSpec").unwrap_or("cmd")
     } else {
@@ -83,14 +94,8 @@ fn dynamic_defaults(
         });
     let ci = var("CI") != Some("false") && (var("CI").is_some() || var("GITHUB_ACTIONS").is_some());
     BTreeMap::from([
-        (
-            "color".into(),
-            json!(matches!(var("NO_COLOR"), None | Some("0"))),
-        ),
-        (
-            "unicode".into(),
-            json!(locale.ends_with("utf8") || locale.ends_with("utf-8")),
-        ),
+        ("color".into(), json!(color_default(env))),
+        ("unicode".into(), json!(unicode_default(env))),
         (
             "progress".into(),
             json!(stdout && stderr && !ci && var("TERM") != Some("dumb")),
@@ -139,6 +144,23 @@ pub(crate) fn validate_policies(layer: &mut Layer, source: Source) -> std::io::R
 }
 
 impl Config {
+    /// Resolve color for a single stream without flattening registry settings.
+    pub fn color_for_tty(&self, terminal: bool) -> bool {
+        match self.get("color") {
+            Some("always") => true,
+            Some(value) => value == "true" && terminal,
+            None => color_default(&self.display_env) && terminal,
+        }
+    }
+
+    /// Honor explicit overrides before npm's locale-derived Unicode default.
+    pub fn unicode(&self) -> bool {
+        self.get("unicode").map_or_else(
+            || unicode_default(&self.display_env),
+            |value| value == "true",
+        )
+    }
+
     pub fn path(&self, source: Source) -> Option<&Path> {
         self.paths.get(&source).map(|p| p.as_path())
     }
@@ -230,6 +252,44 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn color_for_tty_tracks_layered_display_defaults_and_overrides() {
+        let temp = tempfile::tempdir().unwrap();
+        for (no_color, arg, tty, pipe) in [
+            (None, None, true, false),
+            (Some(""), None, true, false),
+            (Some("0"), None, true, false),
+            (Some("1"), None, false, false),
+            (Some("yes"), Some("true"), true, false),
+            (Some("1"), Some("always"), true, true),
+            (Some("0"), Some("false"), false, false),
+        ] {
+            let mut env = Env::from([
+                ("HOME".into(), temp.path().display().to_string()),
+                ("PREFIX".into(), temp.path().display().to_string()),
+            ]);
+            if let Some(value) = no_color {
+                env.insert("NO_COLOR".into(), value.into());
+            }
+            let mut cli = Env::new();
+            if let Some(value) = arg {
+                cli.insert("color".into(), value.into());
+            }
+            let cfg = Config::load_from(temp.path(), &env, &cli, None).unwrap();
+            assert_eq!(cfg.color_for_tty(true), tty);
+            assert_eq!(cfg.color_for_tty(false), pipe);
+            let flat = cfg.flat_at(0);
+            assert_eq!(
+                flat["color"],
+                cfg.color_for_tty(std::io::stdout().is_terminal())
+            );
+            assert_eq!(
+                flat["logColor"],
+                cfg.color_for_tty(std::io::stderr().is_terminal())
+            );
+        }
+    }
+
+    #[test]
     fn definitions_cover_every_option_without_implying_explicit_inputs() {
         let temp = tempfile::tempdir().unwrap();
         let env = BTreeMap::from([
@@ -313,6 +373,20 @@ mod environment {
             env.remove(key);
         }
     }
+    #[test]
+    fn locales_skip_empty_values_and_require_a_utf8_suffix() {
+        let mut env = Env::from([
+            ("LANG".into(), "en_US.UTF-8".into()),
+            ("LC_CTYPE".into(), String::new()),
+            ("LC_ALL".into(), String::new()),
+        ]);
+        assert!(unicode_default(&env));
+        for locale in ["UTF-16", "en_US.UTF-8@variant"] {
+            env.insert("LC_CTYPE".into(), locale.into());
+            assert!(!unicode_default(&env));
+        }
+    }
+
     #[test]
     fn progress_defaults() {
         for (stdout, stderr, term, ci, expected) in [

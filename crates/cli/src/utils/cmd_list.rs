@@ -313,12 +313,12 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     end
 }
 
-fn bind_local_option(args: &mut Vec<String>, index: usize, registry: bool) -> Result<(), String> {
+fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<(), String> {
     let (flag, inline) = args[index]
         .split_once('=')
         .map_or((args[index].as_str(), None), |(key, v)| (key, Some(v)));
     let path_option = matches!(flag, "--userconfig" | "--globalconfig" | "--cache");
-    if !(path_option || (registry && flag == "--registry")) {
+    if !path_option && flag != "--registry" {
         return Ok(());
     }
     let value = inline
@@ -328,6 +328,9 @@ fn bind_local_option(args: &mut Vec<String>, index: usize, registry: bool) -> Re
                 .filter(|v| *v != "--")
         })
         .ok_or_else(|| format!("EUSAGE: Missing value for {flag}"))?;
+    if run && flag == "--registry" && inline.is_none() && value.starts_with('-') {
+        return Err("EUSAGE: Missing value for --registry".into());
+    }
     // Resolve relative file and directory options before --prefix can change cwd.
     // Home and environment expansion belong to the typed config parser.
     let value = value.trim();
@@ -473,6 +476,7 @@ fn takes_value(arg: &str) -> bool {
             arg,
             "--message"
                 | "-m"
+                | "--audit-level"
                 | "--node-gyp"
                 | "--userconfig"
                 | "--globalconfig"
@@ -977,6 +981,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_install = None;
     let mut leading_exec = None;
     let mut leading_read = None;
+    let mut leading_script_config = None;
     let mut config_ahead = None;
     let mut leading_yes = None;
     let mut leading_location = None;
@@ -1126,6 +1131,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 leading_pack.get_or_insert(i);
                 i += 2;
             }
+            s if s == "--audit-level"
+                || s.strip_prefix("--")
+                    .is_some_and(modpkg_config::Config::script_number) =>
+            {
+                leading_script_config.get_or_insert(i);
+                i += 2;
+            }
             "--location" => {
                 leading_location.get_or_insert(i);
                 i += 2;
@@ -1168,7 +1180,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 key == "readonly" || modpkg_cli::npx::npm_boolean(name)
             }) =>
             {
-                leading_read.get_or_insert(i);
+                let (key, _) = modpkg_cli::npx::npm_negation(&a[2..]);
+                if modpkg_config::Config::script_boolean(key) {
+                    leading_script_config.get_or_insert(i);
+                } else {
+                    leading_read.get_or_insert(i);
+                }
                 i += 1;
                 if args
                     .get(i)
@@ -1216,7 +1233,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         i = index;
         prefixes.retain(|(range, _)| range.end <= i);
     }
+    let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let read = matches!(family, Some("config" | "get"));
+    if let Some(index) = leading_script_config
+        && !read
+        && !run
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_read
         && !read
     {
@@ -1258,6 +1282,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     );
     let local_only = matches!(family, Some("dedupe" | "find-dupes" | "fund" | "link"));
     let path_command = install
+        || run
         || local_only
         || matches!(
             family,
@@ -1278,6 +1303,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_install
+        && !(run && args[index] == "--install-strategy")
         && (!read || args[index] != "--before")
         && family != Some("outdated")
         && !install
@@ -1307,7 +1333,6 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         i = index;
         prefixes.retain(|(range, _)| range.end <= i);
     }
-    let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let search = family == Some("search");
     let pkg = family == Some("pkg");
     let package = matches!(
@@ -1366,7 +1391,23 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
             if local_config || run {
-                bind_local_option(args, end, local_config)?;
+                bind_local_option(args, end, run)?;
+            }
+            if run
+                && args[end]
+                    .strip_prefix("--")
+                    .is_some_and(modpkg_config::Config::script_number)
+            {
+                // Bind values before workspace selection. An option-shaped
+                // operand must never silently change which scripts execute.
+                let value = args
+                    .get(end + 1)
+                    .filter(|v| {
+                        !v.starts_with('-') || modpkg_config::typed_field::number(v).is_some()
+                    })
+                    .ok_or_else(|| format!("EUSAGE: Missing value for {}", args[end]))?;
+                args[end] = format!("{}={value}", args[end]);
+                args.remove(end + 1);
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
@@ -1389,6 +1430,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         if install
             || local_only
+            || run
             || pkg
             || matches!(
                 command.as_str(),
@@ -1398,7 +1440,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
             let keep_local = local_only || inspect;
-            end = normalize_global_scope(args, end, pkg, keep_local)?;
+            end = normalize_global_scope(args, end, pkg, run, keep_local)?;
             prefixes.clear();
             i = 0;
         }
@@ -1452,13 +1494,17 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 }
             }
         }
-        if !global_requested(&args[..end])
+        // RunScript resolves its manifest using localPrefix even in global mode.
+        if (run || !global_requested(&args[..end]))
             && !matches!(
                 command.as_str(),
                 "root" | "prefix" | "link" | "config" | "get" | "set"
             )
         {
             if let Some((_, path)) = prefixes.last() {
+                if run && global_requested(&args[..end]) {
+                    validate_global_script_prefix(&args[..end])?;
+                }
                 let _ =
                     INVOCATION_DIRECTORY.set(std::env::current_dir().map_err(|e| e.to_string())?);
                 match std::env::set_current_dir(path) {
@@ -1490,6 +1536,32 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+// Apply workspace validation before resolving an explicit script prefix.
+// Only pass selectors, so paths and option operands cannot select a member.
+fn validate_global_script_prefix(args: &[String]) -> Result<(), String> {
+    let mut selectors = Vec::new();
+    let mut options = args.iter().take_while(|arg| arg.as_str() != "--");
+    while let Some(option) = options.next() {
+        match option.as_str() {
+            "-w" | "--workspace" => {
+                selectors.push(option.clone());
+                selectors.extend(options.next().cloned());
+            }
+            flag if takes_value(flag) || flag == "--prefix" => {
+                options.next();
+            }
+            flag if flag.starts_with("--workspace")
+                || flag.starts_with("-w=")
+                || matches!(flag, "--no-workspaces" | "-ws") =>
+            {
+                selectors.push(option.clone());
+            }
+            _ => {}
+        }
+    }
+    crate::commands::workspaces::validate_global_scripts(&selectors)
+}
+
 // A literal --global passed as a value or after -- cannot select a
 // different installation to mutate.
 pub fn global_requested(args: &[String]) -> bool {
@@ -1516,6 +1588,7 @@ fn normalize_global_scope(
     args: &mut Vec<String>,
     mut end: usize,
     pkg: bool,
+    run: bool,
     keep_local: bool,
 ) -> Result<usize, String> {
     let mut first = None;
@@ -1560,13 +1633,19 @@ fn normalize_global_scope(
         end -= width;
     }
     if let Some(index) = first {
+        // Lifecycle environments expose global and location separately. Fold
+        // repeated locations before workspace validation sees the final one.
+        if run && let Some(value) = location.take() {
+            args.insert(index, format!("--location={value}"));
+            end += 1;
+        }
         if global == Some(true) || location == Some("global") {
             args.insert(index, "--global".into());
             end += 1;
         } else {
             // Local defaults and explicit local CLI values differ if a
             // configuration layer already selected global operation.
-            if (pkg || keep_local) && global == Some(false) {
+            if (pkg || run || keep_local) && global == Some(false) {
                 args.insert(index, "--global=false".into());
                 end += 1;
             }

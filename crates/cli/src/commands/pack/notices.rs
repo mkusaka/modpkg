@@ -22,7 +22,7 @@ fn bytes(n: u64, space: bool) -> String {
 }
 
 pub(crate) fn report(data: &Value, unicode: bool) {
-    report_group(data, unicode, &mut None);
+    report_group(data, unicode, false, &mut None);
 }
 
 /// npm/cli display.js keeps notice keys for one command, except at
@@ -30,6 +30,7 @@ pub(crate) fn report(data: &Value, unicode: bool) {
 pub(super) fn report_group(
     data: &Value,
     unicode: bool,
+    color: bool,
     seen: &mut Option<HashSet<(bool, String)>>,
 ) {
     // log.notice(title) and log.notice("", message) are distinct,
@@ -39,11 +40,17 @@ pub(super) fn report_group(
         if seen.as_ref().is_some_and(|keys| keys.contains(&key)) {
             return;
         }
-        for line in key.1.split('\n') {
+        let (heading, body) = if title {
+            (key.1.as_str(), "")
+        } else {
+            ("", key.1.as_str())
+        };
+        let prefix = modpkg_cli::display::log_prefix("mod", "notice", heading, color);
+        for line in modpkg_cli::error_message::terminal(body).split('\n') {
             if line.is_empty() {
-                eprintln!("mod notice");
+                eprintln!("{prefix}");
             } else {
-                eprintln!("mod notice {line}");
+                eprintln!("{prefix} {line}");
             }
         }
         if let Some(keys) = seen.as_mut() {

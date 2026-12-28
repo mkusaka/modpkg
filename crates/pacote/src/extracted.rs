@@ -405,7 +405,7 @@ mod tests {
             let reference = tempfile::tempdir().unwrap();
             crate::extract(&archive, reference.path()).unwrap();
             let small = size * count <= 65536;
-            let aliases: &[usize] = if small { &[2, 8] } else { &[2] };
+            let aliases: &[usize] = if small { &[2, 3, 4, 8] } else { &[2, 3] };
             let labels: &[&str] = if small {
                 &["extract", "disk", "packed"]
             } else {

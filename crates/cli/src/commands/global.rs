@@ -2,6 +2,7 @@
 //! Stage a complete isolated project before moving a package into the prefix.
 mod builtin;
 mod report;
+mod retained;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_bin_links::{BinLinks, bin_target, get_paths};
 use modpkg_config::{Config, Source};
@@ -291,6 +292,7 @@ fn install_tree(
     let options = super::ci::options(cfg, false);
     let mut replacements = Vec::new();
     let mut refresh_parent = false;
+    let mut preserve = None;
     let refresh_nested = matches!(refresh, Refresh::All | Refresh::Named(_));
     if refresh_nested {
         let actual = Arborist::new_global(base, &[])
@@ -301,14 +303,29 @@ fn install_tree(
         // npm's global update-all starts from a fresh ideal tree. diff.js
         // considers an installed package without integrity changed when
         // the newly resolved node has integrity, even at the same version.
-        // A named update can also fetch a complete branch when none of
+        // An update can also fetch a complete branch when none of
         // its dependencies are installed. A file or dangling symlink is
-        // not an empty modules directory. Leave partial trees to edge repair.
-        let fresh_branch = matches!(refresh, Refresh::Named(_))
-            && target
+        // not an empty modules directory. Reuse valid leaf siblings only
+        // for a named repair with a missing production request.
+        if let Refresh::Named(repairs) = &refresh
+            && options.ignore_scripts
+            && name != "npm"
+            && repairs.iter().any(|(from, key)| {
+                from == &top
+                    && actual
+                        .inventory
+                        .get(from)
+                        .and_then(|node| node.edges_out.get(key))
+                        .is_some_and(|edge| actual.edge_error(edge) == Some("MISSING"))
+            })
+        {
+            preserve = retained::plan(&target, &prefix, &actual, &ideal);
+        }
+        let fresh_branch = (preserve.is_some()
+            || target
                 .join("node_modules")
                 .symlink_metadata()
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
             && previous.as_ref().is_some_and(|old| {
                 ideal.inventory.get(&top).is_some_and(|next| {
                     old["version"] == next.package["version"]
@@ -360,6 +377,13 @@ fn install_tree(
             let Some(child) = location.strip_prefix(&prefix) else {
                 continue;
             };
+            if refresh_parent
+                && preserve
+                    .as_ref()
+                    .is_some_and(|leaves| leaves.contains_key(child))
+            {
+                continue;
+            }
             if !refresh_parent
                 && let Refresh::Named(repairs) = &refresh
                 && (!node.edges_out.is_empty()
@@ -576,7 +600,11 @@ fn install_tree(
                 return Err("EMANIFESTMISMATCH".into());
             }
             if refresh_parent && manifest["bin"].is_null() {
-                replace_installation(base, &target, &source, &old, &manifest, false)?;
+                if let Some(leaves) = &preserve {
+                    retained::publish(base, &target, &source, leaves)?;
+                } else {
+                    replace_installation(base, &target, &source, &old, &manifest, false)?;
+                }
                 return Ok((name, true));
             }
             let changed = refresh_children(base, &source, &target, &replacements)?;

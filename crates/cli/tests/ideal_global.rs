@@ -1136,7 +1136,7 @@ fn current_global_parent_refreshes_a_removed_project_executable() {
 
 #[test]
 fn current_global_parent_refreshes_a_wholly_missing_dependency_branch() {
-    for conflict in [false, true] {
+    for (conflict, named) in [(false, true), (false, false), (true, true), (true, false)] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let parent = modules(root).join("outer");
@@ -1151,7 +1151,10 @@ fn current_global_parent_refreshes_a_wholly_missing_dependency_branch() {
             fs::write(parent.join("local"), "local edit").unwrap();
             let mut reports = Vec::new();
             for preview in [true, false] {
-                let mut args = vec!["update", "outer", "--json", "--long"];
+                let mut args = vec!["update", "--json", "--long"];
+                if named {
+                    args.push("outer");
+                }
                 if preview {
                     args.push("--dry-run");
                 }
@@ -1182,5 +1185,48 @@ fn current_global_parent_refreshes_a_wholly_missing_dependency_branch() {
             fs::remove_dir_all(root.join("prefix")).unwrap();
             assert_eq!(actual, exercise(Some(Path::new(&script))));
         }
+    }
+}
+
+#[test]
+fn current_global_parent_refreshes_missing_branch_but_keeps_satisfying_sibling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"once":"1","keep":"1"}});
+    let sibling = json!({"name":"keep","version":"1.0.0"});
+    let registry = json!([outer,sibling,{"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}},{"name":"wrappy","version":"1.0.2"},{"name":"keep","version":"1.1.0"}]);
+    let exercise = |oracle: Option<&Path>| {
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let keep = nested.join("keep");
+        write_package(&parent, &outer);
+        write_package(&keep, &sibling);
+        fs::write(parent.join("local"), "parent").unwrap();
+        fs::write(keep.join("local"), "keep").unwrap();
+        let mut reports = Vec::new();
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--json", "--long"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["added"], 2, "{report}");
+            assert_eq!(report["changed"], 1, "{report}");
+            assert_eq!(report["removed"], 0, "{report}");
+            assert_eq!(version(&keep), "1.0.0");
+            assert_eq!(fs::read_to_string(keep.join("local")).unwrap(), "keep");
+            assert_eq!(parent.join("local").exists(), preview);
+            assert_eq!(nested.join("once").exists(), !preview);
+            assert_eq!(nested.join("wrappy").exists(), !preview);
+            reports.push(report);
+        }
+        reports
+    };
+    let actual = exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        fs::remove_dir_all(root.join("prefix")).unwrap();
+        assert_eq!(actual, exercise(Some(Path::new(&script))));
     }
 }

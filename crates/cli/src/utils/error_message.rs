@@ -56,6 +56,9 @@ pub fn missing_manifest(file: &std::path::Path) -> String {
 /// Extract the syscall, path and printable error from native filesystem failures.
 pub fn missing_file(message: &str) -> Option<(&str, &str, &str)> {
     let summary = message.strip_prefix("ENOENT: ")?;
+    if let Some(path) = summary.strip_prefix("no such file or directory, open '") {
+        return Some(("open", path.strip_suffix('\'')?, message));
+    }
     if let Some(path) = summary.strip_prefix("no such file or directory, lstat '") {
         return Some(("lstat", path.strip_suffix('\'')?, message));
     }

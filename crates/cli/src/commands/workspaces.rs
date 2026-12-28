@@ -60,6 +60,10 @@ fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
     parse_options(args, global, false)
 }
 
+pub(crate) fn validate_global_scripts(args: &[String]) -> Result<(), String> {
+    parse_options(args, true, true).map(|_| ())
+}
+
 fn parse_options(args: &[String], global: bool, scripts: bool) -> Result<Options<'_>, String> {
     let mut all = None;
     let mut include_root = None;

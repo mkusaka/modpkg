@@ -645,7 +645,10 @@ fn scoped_json_report() {
     assert!(out.status.success(), "{out:?}");
     let filename = "myscope-test-package-1.0.0.tgz";
     let blob = fs::read(cwd.join(filename)).unwrap();
-    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let (hook, document) = stdout.split_once('\n').unwrap();
+    assert_eq!(hook.trim_end_matches('\r'), "prepack!");
+    let report: Value = serde_json::from_str(document).unwrap();
     let expected = json!({"@myscope/test-package": {
         "id":"@myscope/test-package@1.0.0", "name":"@myscope/test-package",
         "version":"1.0.0", "filename":filename, "size":blob.len(), "unpackedSize":88,

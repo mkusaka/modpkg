@@ -11,6 +11,16 @@ fn missing_errno() -> i32 {
     if cfg!(windows) { -4058 } else { -2 }
 }
 
+fn non_directory_open(message: &str) -> Option<&str> {
+    message
+        .strip_prefix("ENOTDIR: not a directory, open '")?
+        .strip_suffix('\'')
+}
+
+fn non_directory_errno() -> i32 {
+    if cfg!(windows) { -4052 } else { -20 }
+}
+
 pub fn merge_error(
     buffers: impl IntoIterator<Item = Value>,
     code: Option<&str>,
@@ -82,6 +92,7 @@ impl ExitHandler {
             // npm forwards signed system and zlib errors through process.exit.
             match message.split_once(": ") {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),
+                _ if non_directory_open(message).is_some() => non_directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
                 _ => 1,
@@ -169,6 +180,14 @@ impl ExitHandler {
                 eprintln!("mod error enoent {summary}");
                 eprintln!("mod error enoent {detail}");
                 eprintln!("mod error enoent");
+                return;
+            }
+            if let Some(path) = non_directory_open(&text) {
+                eprintln!("mod error code ENOTDIR");
+                eprintln!("mod error syscall open");
+                eprintln!("mod error path {path}");
+                eprintln!("mod error errno {}", non_directory_errno());
+                eprintln!("mod error {text}");
                 return;
             }
             let coded = text.split_once(": ").filter(|(code, summary)| {

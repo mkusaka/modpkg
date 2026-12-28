@@ -1,4 +1,5 @@
 //! Local directory, global registration and registry sources for npm link.
+mod batch;
 mod review;
 use modpkg_config::{Config, Source};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
@@ -351,10 +352,25 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
 
         // Resolve all existing inputs and check save targets before allowing
         // a missing registry name to publish anything under the prefix.
+        let batch = !dry && requests.values().flatten().take(2).count() == 2;
+        if batch {
+            let missing =
+                plan.iter()
+                    .filter(|(_, _, is_path)| !is_path)
+                    .filter_map(|(name, _, _)| {
+                        requests
+                            .get(name)?
+                            .as_ref()
+                            .map(|request| request.raw.as_str())
+                    });
+            batch::install(&cfg, project, &prefix, missing)?;
+        }
         let mut sources = Vec::new();
         for (name, source, is_path) in plan {
             if !is_path && let Some(Some(request)) = requests.get(&name) {
-                super::global::install_for(&cfg, &base, &request.raw, dry, Some(project))?;
+                if !batch {
+                    super::global::install_for(&cfg, &base, &request.raw, dry, Some(project))?;
+                }
                 if dry {
                     linked.push(name);
                     continue;

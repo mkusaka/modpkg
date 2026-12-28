@@ -87,7 +87,7 @@ report. A single platform profile does not cover every host or project.
 | PERF-003 | Concurrent fetch | [Delayed transfers](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked request peaks under five explicit limits. |
 | PERF-004 | Concurrent extraction | [Offline replay](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked worker limits and CPU use. Timings include verification and installation. |
 | PERF-005 | Overlapping fetch and extraction | [Private buffering](#in-flight-registry-archives-perf-005) and [failed batches](#release-rollback-and-retry-accounting-perf-005-and-perf-008) covered integrity, cancellation and retry. |
-| PERF-006 | Request coalescing | [Mixed SRI requests](../ROADMAP.md#perf-006-experiment) fell from four to two. Independent registry and credential policies still apply. |
+| PERF-006 | Request coalescing | [Mixed SRI requests](../ROADMAP.md#perf-006-experiment) fell from four to two. [Queued callers](#queued-registry-identities-perf-006) check separate identities and failures. |
 | PERF-007 | Reusable connections | [One and two TLS origins](#tls-and-scoped-registry-pools) used one connection per origin in serial mode and zero during offline replay. |
 | PERF-008 | Restricted partial publication | [Direct edits](#incremental-dependency-edits-perf-008) can retain verified siblings on Linux. Flat edits can create new scopes. Nested dependency changes use whole-tree staging. |
 
@@ -940,6 +940,30 @@ layout and host filesystem. Empty-cache trials include network latency.
 The long Windows checkout times are observations on that runner. These
 trials do not isolate the cause.
 
+### Queued registry identities (PERF-006)
+
+```sh
+cargo test --locked -p modpkg-pacote --lib verified_waiters -- --nocapture
+```
+
+This Linux probe uses an ephemeral loopback CA, two registry paths and
+synthetic bearer tokens. The server holds the first request until three
+callers sharing a cache and SHA-512 address have queued. Two callers also
+supply SHA-256. Only the owner receives HTTP 401. The server checks the
+exact authorization header on each request, including the successful
+retry by a waiter under its own registry path. All three waiters must
+receive the original verified tarball. A warm read checks the bytes
+again. A disallowed source must still fail before cache access.
+
+Five fresh test processes on Linux x86-64, Intel Xeon Platinum 8573C,
+Rust 1.101.0 (development profile) and OpenSSL 3.5.10 each made two
+cold GETs and zero warm GETs. Median cold time was 127.406 ms for four
+callers including coordination. One warm read took 0.557 ms at the median.
+Both timers exclude certificate generation. Median peak RSS over the
+whole test process tree, including fixture setup, was 19,200 KiB using
+Linux child resource accounting. These measurements check isolation
+and request counts. They do not compare download speed.
+
 ### TLS and scoped registry pools
 
 Use Python 3.12+, OpenSSL 3 and the pinned npm CLI. The test creates a
@@ -1099,6 +1123,12 @@ on each transition before this change. With empty maps accepted, both
 the default and single-worker settings retained all eight. Both transitions
 matched npm 12.2.3 across the installed tree and both lockfiles, with no
 new registry connections. This single run measures file reuse only.
+
+The same [release job 161872405373](https://github.com/mkusaka/modpkg/actions/runs/52337618534/job/161872405373)
+confirmed zero production file replacements in both directions on ext4
+and XFS, for both default and single-worker installs. Omission recorded
+eight output blocks and restoration 280 for both worker settings on
+both filesystems.
 
 [Mixed edit replay on af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535232/job/161669391196)
 used two npm-generated checkout states. The first included a development
@@ -1273,6 +1303,16 @@ archive with an incorrect digest. Both failure modes had these results.
   mtime, mode or content changed. Each retry fetched one archive.
   The failed attempts recorded 264 output blocks each across the process,
   which also wrote the private stage and the cache.
+
+The same probe also exercises HTTP truncation independently of SRI.
+The server declares 4,194,305 bytes, sends the complete digest-correct
+tarball and closes early. In three Linux Ohm development runs, both
+commands rejected the transfer with `EFETCH`. Before each retry, the
+probe found the successful sibling's verified content and no entry for
+the failed transfer, including in the 404 and digest-mismatch controls.
+The truncated `ci` case contacted 16 of 24 packages, fetched nine on
+retry and replayed offline without a request. The failed `install` kept
+all five original files intact and fetched one archive on retry.
 
 Reproduce this check with `python3 tools/test-pipeline.py target/release/mod`.
 
@@ -1476,8 +1516,38 @@ For the larger layouts the packed path is ineligible.
 | 4 × 256 KiB | 1.928 | 2.376 |
 | 1 × 4 MiB | 6.683 | 8.758 |
 
-The materialization workflow repeats the probes on ext4 and XFS.
-The local results do not measure reflink-capable filesystems.
+The Linux [release job 161872405373](https://github.com/mkusaka/modpkg/actions/runs/52337618534/job/161872405373)
+on 46a1458a used an AMD EPYC 7763, four visible CPUs and Rust 1.100.1.
+The same probe ran on fresh ext4 and reflink-enabled XFS images. Each
+small layout ran nine rotating trials and each larger layout ran ten.
+The columns give separate medians in milliseconds.
+
+| Filesystem | Aliases | Files per archive | Direct | Disk | Packed |
+| --- | ---: | --- | ---: | ---: | ---: |
+| ext4 | 2 | 16 × 4 KiB | 0.829 | 1.819 | 1.586 |
+| ext4 | 8 | 16 × 4 KiB | 3.342 | 5.028 | 3.904 |
+| ext4 | 2 | 4 × 256 KiB | 2.150 | 2.290 | n/a |
+| ext4 | 2 | 1 × 4 MiB | 7.763 | 7.273 | n/a |
+| XFS | 2 | 16 × 4 KiB | 0.981 | 3.734 | 2.799 |
+| XFS | 8 | 16 × 4 KiB | 4.244 | 8.334 | 4.883 |
+| XFS | 2 | 4 × 256 KiB | 2.128 | 2.431 | n/a |
+| XFS | 2 | 1 × 4 MiB | 6.680 | 5.293 | n/a |
+
+Direct extraction was faster for both multi-file pairs. Disk replay was
+faster for the single 4 MiB file on both filesystems. Packed replay beat
+disk replay for every small layout but took longer than direct extraction
+in this job. The Linux threshold is a workload trade-off. The archive
+count alone cannot predict the faster path.
+
+The probe now also covers three aliases for every layout and four for
+small archives. A local Linux ext4 release build of the extraction module
+with Rust 1.101.0 ran five sets on an Intel Xeon Platinum 8573C. For
+three aliases of the 16-file layout the medians of the five run medians
+were 1.351 ms direct, 2.346 ms disk and 1.633 ms packed. Direct won
+all five comparisons at both three and four aliases on this layout.
+For three aliases of the single 4 MiB layout, disk replay won two of
+five comparisons. These synthetic archives compress unusually well.
+Test representative package contents before changing eligibility again.
 
 ### Temporary extraction limits (PERF-001)
 
@@ -1603,6 +1673,43 @@ cores respectively. npm took 309.69 ms. Offline trials made no registry
 connections. The 16-worker setting took 55.70 ms with 19.59 MiB peak
 memory versus 14.27 MiB for default scheduling. These results do not
 justify raising the default limit for every workload.
+
+### Sustained mixed-delay queues (PERF-010)
+
+```sh
+python3 tools/bench.py target/release/mod "$oracle" --compare-workers \
+  --count 257 --runs 3 --delay-ms 5 --delay-every 5 --resources
+```
+
+This workload extends the CPU probe beyond one scheduler batch. The
+registry delays every fifth response by 5 ms. The explicit limits
+synchronize only the first wave. Every cold explicit run must fetch each
+route exactly once and drain pending requests before the next validation
+batch. The probe checks the size of the final partial batch separately.
+
+The following Linux x86-64 development run used an Intel Xeon Platinum
+8573C, Ohm 1.100.0-dev and Node 24.24.0. The executable SHA-256 was
+`b8928228b43229aed01fa64287121ba13bb895a4c7f0b1ed0284af633e0b74d3`.
+Each column reports a separate median of three trials. Every cold run
+made 257 GETs. Every offline run made zero connections. All 42 trees
+and both locks matched npm.
+
+| CLI | Cold ms | Offline ms | Cold peak KiB | Offline peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| npm 12.2.3 | 4,292.03 | 2,009.41 | 157,696 | 116,988 |
+| mod default | 549.75 | 194.89 | 32,788 | 26,128 |
+| mod limit 1 | 2,526.66 | 391.41 | 26,164 | 25,696 |
+| mod limit 2 | 1,137.80 | 241.55 | 27,044 | 25,676 |
+| mod limit 4 | 732.74 | 178.77 | 27,880 | 25,900 |
+| mod limit 16 | 743.04 | 246.94 | 32,108 | 27,884 |
+| mod limit 32 | 1,392.94 | 232.72 | 32,108 | 27,976 |
+
+At requested limits of 16 and 32, the ceiling was 16 with batches of
+128, 128 and one. Pending GETs peaked at 16, 4 and 1 in each limit-16
+trial and at 16, 3 and 1 in each limit-32 trial. These peaks count
+requests waiting for response headers. They cannot identify the
+scheduler's internal worker count. The host was shared with builds,
+so compare timing and memory again in release CI before tuning limits.
 
 ### Listing installed trees (PERF-009)
 
@@ -1749,6 +1856,48 @@ Both jobs used Linux x86-64, four visible CPUs and Rust 1.100.1. The
 observed median peak fell by 19.2%. The hosts and other code changed
 between runs, and these measurements do not isolate individual edits.
 
+#### Same-host workspace memory (PERF-011)
+
+A same-host replay changed only Arborist between A (3053d48b) and B
+(354e0ac9). The historical `inventory-alloc.rs` sources were identical.
+Both Arborist libraries and examples used Rust 1.101.0 with optimization
+and debug information disabled and the same prebuilt development
+dependencies from the shared workspace at 46a1458a. This isolates the combined
+Arborist changes from concurrent updates in other crates. It does not
+measure individual edits or recreate the historical CI toolchain.
+
+After one warmup per build, six pairs alternated A/B and B/A on the same
+Linux x86-64 Intel Xeon Platinum 8573C. Each process built its own
+10,129-node tree and checked its graph and flags. Linux `wait4` measured
+each child's peak RSS. All allocation counts repeated exactly within
+each build.
+
+| Build | Peak RSS by pair (KiB) | Median KiB | Median ms | Load allocations | Flag check allocations |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A | 68,828 / 68,664 / 68,808 / 68,936 / 68,844 / 68,816 | 68,822 | 1,345.13 | 394,886 | 141,664 |
+| B | 55,520 / 55,456 / 55,408 / 55,640 / 55,652 / 55,640 | 55,580 | 874.82 | 333,900 | 626 |
+
+The median paired RSS change was −13,252 KiB. Peak memory fell in all
+six pairs. Loading the tree retained 32,435,246 bytes in A and 29,648,942
+bytes in B, matching the historical measurements. Elapsed time increased
+in two pairs under shared load, so the memory result is the basis for
+retaining this implementation.
+
+To repeat the comparison, use two scratch copies of the same workspace.
+In each, replace only `crates/arborist/src` and its `inventory-alloc.rs`
+example with the corresponding revision, build the example as above
+and set `A` and `B` to the absolute paths of the resulting executables.
+
+```sh
+"$B" --workspace-rss
+"$A" --workspace-rss
+for round in 1 2 3; do
+  for probe in "$A" "$B" "$B" "$A"; do
+    /usr/bin/time -f "probe=$probe peak_kib=%M elapsed_s=%e" "$probe" --workspace-rss
+  done
+done
+```
+
 ### Frozen planning and script review (PERF-011 and PERF-015)
 
 The same allocation probe builds a 512-dependency project on disk.
@@ -1830,6 +1979,11 @@ directory deduplication. These are allocation measurements only.
 | --- | ---: | ---: | ---: | ---: |
 | Flat | 8,217 / 5,144 | 2,051 / 2 | 589,878 / 233,358 | 60.4% |
 | Nested | 22,439 / 7,078 | 10,953 / 11 | 2,316,949 / 373,327 | 83.9% |
+
+The [release job 161872405373](https://github.com/mkusaka/modpkg/actions/runs/52337618534/job/161872405373)
+confirmed 5,144 flat and 7,078 nested comparison allocations in every
+trial. Requested bytes were 233,071 and 359,955 respectively. Path
+lengths and toolchains differ between the local and release probes.
 
 ### Manifest storage during installed-tree scans (PERF-011 and PERF-013)
 

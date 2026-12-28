@@ -43,15 +43,32 @@ class Registry(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
         body = server.data[self.path]
-        if first:
+        if first and server.failure == "EINTEGRITY":
             # Preserve the advertised length. Only the pinned SRI should reject it.
             body = bytes([body[0] ^ 1]) + body[1:]
         self.send_response(200)
         if not self.path.endswith(".tgz"):
             self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
+        # Deliver a complete, digest-correct .tgz under a longer HTTP
+        # Content-Length. Even a valid SRI cannot authorize a short response.
+        length = 4 * 1024 * 1024 + 1 if first and server.failure == "EFETCH" else len(body)
+        self.send_header("Content-Length", str(length))
         self.end_headers()
         self.wfile.write(body)
+
+
+def check_failed_cache(server, cache):
+    # A later retry must not mask a partial cache publication. The known-good
+    # sibling also checks that this probe examines the actual content store.
+    def content(path):
+        digest = hashlib.sha512(server.data[path]).hexdigest()
+        return cache / "_cacache/content-v2/sha512" / digest[:2] / digest[2:4] / digest[4:]
+
+    sibling = f"/{server.sibling}.tgz"
+    if content(sibling).read_bytes() != server.data[sibling]:
+        raise RuntimeError("Sibling cache entry differs from the delivered archive")
+    if os.path.lexists(content(server.held)):
+        raise RuntimeError("Failed transfer was published to the content store")
 
 
 def probe(binary, root, server):
@@ -90,6 +107,7 @@ def probe(binary, root, server):
         raise RuntimeError("Failed stage leaked or was published")
     if (root / "package-lock.json").read_bytes() != lock:
         raise RuntimeError("Failed install changed the public lock")
+    check_failed_cache(server, root / "cache")
     failed_paths = server.paths
     server.hold = False
     server.paths = []
@@ -109,7 +127,7 @@ def probe(binary, root, server):
         raise RuntimeError(f"Offline replay changed the recovered tree: {offline}, {server.paths}")
     print(json.dumps(dict(workers=2, held=server.held, extracted=server.sibling,
                           requests=len(failed_paths), packages=len(names), rollback=True,
-                          failure=server.failure, retry_requests=len(expected), offline=True)))
+                          failure=server.failure, rejected_uncached=True, retry_requests=len(expected), offline=True)))
 
 
 def snapshot(root):
@@ -198,6 +216,7 @@ def incremental(binary, root, server):
 
     if identities != file_identities(root):
         raise RuntimeError("Failed edit replaced or rewrote files despite restoring their contents")
+    check_failed_cache(server, root.parent / (root.name + "-cache"))
     failed = set(server.paths) & server.hold_paths
     expected = server.hold_paths.difference(failed) | {server.held}
     server.hold = False
@@ -211,7 +230,7 @@ def incremental(binary, root, server):
     check_installed([seed, *added])
     print(json.dumps(dict(command="install", held=server.held, extracted=server.sibling,
                           rollback=True, public_lock=True, hidden_lock=True, retry=True,
-                          failure=server.failure, retained_files=len(identities), changed_files=0,
+                          failure=server.failure, rejected_uncached=True, retained_files=len(identities), changed_files=0,
                           retry_requests=len(fetched),
                           failed_block_outputs=None if counters is None else after_blocks - counters)))
 
@@ -242,7 +261,7 @@ def main(binary):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            for failure in ("404", "EINTEGRITY"):
+            for failure in ("404", "EINTEGRITY", "EFETCH"):
                 server.failure = failure
                 server.hold = True
                 server.paths = []

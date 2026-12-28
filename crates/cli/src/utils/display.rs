@@ -9,6 +9,31 @@ use std::{
     io::{self, Write},
 };
 
+/// JS object keys that sort as array indices rather than by insertion.
+pub fn array_index(key: &str) -> Option<u32> {
+    if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
+        return None;
+    }
+    key.parse::<u32>().ok().filter(|&n| n != u32::MAX)
+}
+
+/// Merge buffered singleton objects as npm's getArrayOrObject does. Decide
+/// whether this is an array before replacing any duplicate package names.
+pub fn keyed_json(mut items: Vec<(String, Value)>) -> Value {
+    if !items.is_empty()
+        && items
+            .iter()
+            .enumerate()
+            .all(|(i, (key, _))| array_index(key).map(|n| n as usize) == Some(i))
+    {
+        return Value::Array(items.into_iter().map(|(_, value)| value).collect());
+    }
+    // JS own-property order puts canonical array indices first. Retain
+    // insertion order for all other keys, including 2^32 - 1.
+    items.sort_by_key(|(key, _)| array_index(key).unwrap_or(u32::MAX));
+    Value::Object(items.into_iter().collect())
+}
+
 fn index(level: &str) -> usize {
     match level {
         "error" => 1,
@@ -39,6 +64,19 @@ fn style(text: &str, role: &str, color: bool) -> String {
         _ => return text.to_owned(),
     };
     format!("\x1b[{code}m{text}\x1b[39m")
+}
+
+/// Style a log prefix without conflating a title with a message argument.
+pub fn log_prefix(heading: &str, level: &str, title: &str, color: bool) -> String {
+    [
+        style(&terminal(heading), "heading", color),
+        style(level, level, color),
+        style(&terminal(title), "title", color),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// A display owns one command's buffers, deduplication and streams. Dropping
@@ -100,15 +138,7 @@ impl<O: Write, E: Write> Display<O, E> {
         {
             return Ok(());
         }
-        let prefix = [
-            style(&self.heading, "heading", self.color),
-            style(level, level, self.color),
-            style(&terminal(title), "title", self.color),
-        ]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+        let prefix = log_prefix(&self.heading, level, title, self.color);
         for line in terminal(message).split('\n') {
             writeln!(self.stderr, "{prefix} {line}")?;
         }

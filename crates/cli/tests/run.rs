@@ -137,6 +137,16 @@ fn checks_dev_engines_before_running_scripts() {
     assert!(!blocked.status.success());
     assert!(String::from_utf8_lossy(&blocked.stderr).contains("EBADDEVENGINES"));
     assert!(blocked.stdout.is_empty());
+    for scope in ["--global", "--location=global"] {
+        let out = invoke(incompatible.clone(), &[scope, "test", "--silent"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ran");
+        assert!(out.stderr.is_empty());
+    }
+    let local = invoke(incompatible.clone(), &["-g", "test", "--local"]);
+    assert!(!local.status.success());
+    assert!(String::from_utf8_lossy(&local.stderr).contains("EBADDEVENGINES"));
+    assert!(local.stdout.is_empty());
     let forced = invoke(incompatible, &["--force", "test"]);
     assert!(forced.status.success(), "{forced:?}");
     assert!(String::from_utf8_lossy(&forced.stderr).contains("EBADDEVENGINES"));
@@ -574,4 +584,441 @@ fn direct_lifecycle_failures_report_numeric_json_but_workspace_failures_do_not()
             );
         }
     }
+}
+
+#[test]
+fn global_lifecycle_switches_preserve_local_script_resolution() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"local","scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_package_name, e.npm_config_global, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    for (args, global) in [
+        (vec!["-g", "t"], Some("true")),
+        (vec!["--global", "true", "tst", "--local"], None),
+        (vec!["--local", "run", "test", "--global"], Some("true")),
+        (vec!["-g", "test", "--no-global"], None),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env_remove("npm_config_global")
+            .args(["--prefix", "project", "--silent"])
+            .args(&args)
+            .args(["--", "--global", "--workspaces", "-w", "child"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!(["local", global, "--global", "--workspaces", "-w", "child"]),
+        );
+    }
+}
+
+#[test]
+fn workspace_lifecycle_uses_the_effective_location_before_launching() {
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(
+        root.path().join("package.json"),
+        r#"{"name":"root","workspaces":["child"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"child","scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("probe.cjs"),
+        "require('fs').writeFileSync('marker', process.env.npm_config_location)",
+    )
+    .unwrap();
+    let invoke = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root.path())
+            .args(["-L", "global", "t", "-w", "child", "--json", "--silent"])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let out = invoke(&["--local"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["error"]["summary"],
+        "Workspaces not supported for global packages"
+    );
+    assert!(!child.join("marker").exists());
+    let out = invoke(&["--location=project"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(child.join("marker")).unwrap(), "project");
+}
+
+#[test]
+fn colored_script_listings_close_and_restore_each_line() {
+    let root = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "name": "project",
+        "scripts": {"test": "one\r\ntwo\nthree\u{1b}[22mfour"}
+    });
+    fs::write(root.path().join("package.json"), pkg.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root.path())
+        .args(["run", "--color=always"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8(out.stdout).unwrap().ends_with(concat!(
+        "  test\n    \x1b[2mone\x1b[22m\n",
+        "\x1b[2mtwo\x1b[22m\n",
+        "\x1b[2mthree\x1b[22m\x1b[2mfour\x1b[22m\n",
+    )));
+}
+
+#[test]
+fn typed_lifecycle_booleans_preserve_child_options() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_all, e.npm_config_format_package_lock,
+  e.npm_config_omit_lockfile_registry_resolved, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args([
+            "--no-format-package-lock",
+            "true",
+            "t",
+            "--silent",
+            "-a",
+            "--omit-lockfile-registry-resolved",
+            "true",
+            "--",
+            "--no-all",
+            "--progress",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!(["true", "", "true", "--no-all", "--progress"])
+    );
+}
+
+#[test]
+fn typed_script_choices_do_not_become_commands_or_forwarded_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_audit_level, e.npm_config_install_strategy,
+  ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args([
+            "--audit-level",
+            "info",
+            "t",
+            "--silent",
+            "--install-strategy=nested",
+            "--audit-level=high",
+            "--",
+            "--install-strategy",
+            "hoisted",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!(["high", "nested", "--install-strategy", "hoisted"])
+    );
+}
+
+#[test]
+fn global_workspace_errors_precede_script_prefix_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    for scope in ["--global", "--location=global"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args([
+                "run",
+                "--workspaces",
+                "--audit=false",
+                "--no-fund",
+                "--fetch-retries=0",
+                "--registry",
+                "https://registry.example.invalid/",
+                "--cache",
+                "cache",
+                "--ignore-scripts",
+                scope,
+                "--prefix",
+                "missing",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("Workspaces not supported for global packages"));
+        assert!(!dir.path().join("missing").exists());
+    }
+}
+
+#[test]
+fn numeric_script_config_keeps_forwarded_flags_and_rejects_ambiguous_values() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("probe.cjs"),
+        r#"const e = process.env
+require('fs').writeFileSync('marker', 'ran')
+console.log(JSON.stringify([e.npm_config_maxsockets, e.npm_config_fetch_retries,
+  ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = invoke(&["test", "--maxsockets", "--ignore-scripts"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!dir.path().join("marker").exists());
+    let out = invoke(&[
+        "--maxsockets",
+        "4",
+        "t",
+        "--silent",
+        "--fetch-retries=0",
+        "--",
+        "--fetch-retries",
+        "3",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!(["4", "0", "--fetch-retries", "3"])
+    );
+}
+
+#[test]
+fn lifecycle_registry_exports_only_explicit_public_origins() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("probe.cjs"),
+        "console.log(process.env.npm_config_registry === undefined ? 'absent' : 'present')",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".npmrc"),
+        "registry=https://project.example.invalid/\n",
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env_remove("npm_config_registry")
+            .args(["test", "--silent"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let local = invoke(&["--registry", "http://127.0.0.1:43210/"]);
+    assert!(local.status.success(), "{local:?}");
+    assert_eq!(String::from_utf8_lossy(&local.stdout).trim(), "present");
+    for args in [
+        vec![],
+        vec!["--registry=https://user:placeholder@registry.example.invalid/"],
+        vec!["--registry=https://registry.example.invalid/path/../"],
+        vec!["--registry=https://registry.example.invalid/?key=placeholder"],
+        vec!["--registry=https://registry.example.invalid/#placeholder"],
+    ] {
+        let out = invoke(&args);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "absent");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("placeholder"));
+    }
+    let missing = invoke(&["--registry", "--ignore-scripts"]);
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
+}
+
+#[test]
+fn implicit_restart_reads_if_present_below_the_cli_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"stop":"echo stopped"}}"#,
+    )
+    .unwrap();
+    let invoke = |arg: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env_remove("npm_config_if_present")
+            .args(["restart", "--silent", arg])
+            .output()
+            .unwrap()
+    };
+    let required = invoke("--if-present");
+    assert_eq!(required.status.code(), Some(1), "{required:?}");
+    assert_eq!(String::from_utf8_lossy(&required.stdout).trim(), "stopped");
+    assert!(required.stderr.is_empty());
+    fs::write(dir.path().join(".npmrc"), "if-present=true\n").unwrap();
+    let optional = invoke("--no-if-present");
+    assert!(optional.status.success(), "{optional:?}");
+    assert_eq!(optional.stdout, required.stdout);
+    assert!(optional.stderr.is_empty());
+}
+
+#[test]
+fn listing_checks_the_launching_runtime_even_without_node_on_path() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"devEngines":{"runtime":{"name":"node","version":"^432"}},"scripts":{"test":"echo ok"}}"#,
+    )
+    .unwrap();
+    let invoke = |version: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env("PATH", dir.path())
+            .env("MODPKG_LAUNCHER_NODE_VERSION", version)
+            .args(["run", "--json"])
+            .output()
+            .unwrap()
+    };
+    let valid = invoke("v432.1.0");
+    assert!(valid.status.success(), "{valid:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&valid.stdout).unwrap(),
+        serde_json::json!({"test": "echo ok"})
+    );
+    let incompatible = invoke("v431.0.0");
+    assert!(!incompatible.status.success(), "{incompatible:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&incompatible.stdout).unwrap()["error"]["code"],
+        "EBADDEVENGINES"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn native_runtime_probe_omits_node_options_and_only_runs_when_needed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let probe = path.join("node");
+    fs::write(
+        &probe,
+        "#!/bin/sh\necho probe >> calls\ntest -z \"$NODE_OPTIONS\" || exit 1\necho v20.12.1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        path.join("package.json"),
+        r#"{"devEngines":{"runtime":{"name":"node","version":"^20"}}}"#,
+    )
+    .unwrap();
+    let invoke = |version: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(path)
+            .env("PATH", path)
+            .env("NODE_OPTIONS", "--no-warnings")
+            .env_remove("MODPKG_LAUNCHER_NODE_VERSION")
+            .args(["run", "--json"]);
+        if let Some(v) = version {
+            cmd.env("MODPKG_LAUNCHER_NODE_VERSION", v);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    invoke(Some("v20.12.1"));
+    assert!(!path.join("calls").exists());
+    invoke(None);
+    assert_eq!(fs::read_to_string(path.join("calls")).unwrap(), "probe\n");
+}
+
+#[test]
+fn script_listings_follow_javascript_array_index_order_without_rewriting_the_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("package.json");
+    let original =
+        r#"{"scripts":{"01":"a","10":"b","4294967295":"c","2":"d","0":"e","4294967294":"f"}}"#;
+    fs::write(&pkg, original).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args(["run", "--parseable"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout.as_slice(),
+        b"0:e\n2:d\n10:b\n4294967294:f\n01:a\n4294967295:c\n"
+    );
+    assert_eq!(fs::read_to_string(pkg).unwrap(), original);
+}
+
+#[test]
+fn zero_script_key_projects_an_array_without_allocating_huge_holes() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |scripts: &str| {
+        fs::write(
+            dir.path().join("package.json"),
+            format!(r#"{{"scripts":{scripts}}}"#),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["run", "--json"])
+            .output()
+            .unwrap()
+    };
+    let out = run(r#"{"2":"third","0":"first","other":"ignored"}"#);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"[\n  \"first\",\n  null,\n  \"third\"\n]\n");
+    let out = run(r#"{"0":"zero","4294967294":"last"}"#);
+    assert!(!out.status.success());
+    assert!(out.stdout.len() < 1024);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Invalid string length"),
+        "{out:?}"
+    );
 }

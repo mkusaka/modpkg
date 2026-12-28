@@ -25,6 +25,27 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+On 46a1458a, [stable Rust](https://github.com/mkusaka/modpkg/actions/runs/52337618503)
+passed 4,857 Linux, 4,744 macOS and 4,602 Windows tests without skips.
+[The reconciled ledger](https://github.com/mkusaka/modpkg/actions/runs/52337618503/job/161883203760)
+counts 4,719 literals backed by Nextest. The two other mapped literals
+are compile-fail doctests. All 3,255 reviewed dynamic inputs have passing
+tests. Nine known literal differences and five upstream skip sites remain
+outside those parity counts.
+[Linux installs](https://github.com/mkusaka/modpkg/actions/runs/52337618522)
+matched 2,880,906 entries over 261 runs on 87 projects, including 261 public
+and 256 hidden lock digests and five paired absences. All four
+[real builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52337618616)
+passed. The [workspace lifecycle](https://github.com/mkusaka/modpkg/actions/runs/52337618514)
+and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52337618558)
+also passed. The following global repair and multi-source link changes
+postdate this evidence.
+
+On fa8eccfb, [Linux](https://github.com/mkusaka/modpkg/actions/runs/52335225151)
+and [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52335225308)
+matched the earlier totals of 3,046,452 entries, 279 public locks, 270
+hidden locks and nine paired absences.
+
 [Full installation comparison on c8b98a1c](https://github.com/mkusaka/modpkg/actions/runs/52332474115)
 passed all 261 Linux runs across the 87 pinned repositories. The four
 shards checked 2,880,906 entries, 261 public lockfiles and 256 hidden
@@ -1221,29 +1242,35 @@ timings, peak memory and correctness checks. Record measured reasons for
 rejecting an optimization. Existing partial implementations stay open until
 verified. Use [bench.py](tools/bench.py) for the serial and parallel baseline.
 
-| ID | Priority | Task | Evidence still needed |
-| --- | --- | --- | --- |
-| PERF-001 | PERF-P0 | Extracted package cache | Integrity, invalidation and warm install timings |
-| PERF-002 | PERF-P0 | Copy-on-write materialization | Mutation isolation, filesystem support and copy fallback |
-| PERF-003 | PERF-P0 | Parallel fetch | Throughput and request limits under delay |
-| PERF-004 | PERF-P0 | Parallel extraction | Sibling concurrency, collisions and CPU scaling |
-| PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation |
-| PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors |
-| PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation |
-| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes |
-| PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts |
-| PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load |
-| PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees |
-| PERF-012 | PERF-P1 | String interning | Allocation counts and memory savings |
-| PERF-013 | PERF-P1 | JSON parsing | Parse cost, ordering and round trips |
-| PERF-014 | PERF-P1 | Streaming integrity verification | Large archives, truncation and corruption |
-| PERF-015 | PERF-P1 | Lockfile cache | Invalidation, stale inputs and warm startup |
-| PERF-016 | PERF-P1 | Startup latency | Repeated no-op and command startup |
-| PERF-017 | PERF-P2 | Allocator comparison | Throughput and peak RSS |
-| PERF-018 | PERF-P2 | PGO | Independent training and evaluation sets |
-| PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size |
-| PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency |
-| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles |
+The findings link to the measured workloads and revisions. “Restricted”
+identifies the supported path. “Decision measured” records a comparison
+that informed a release default. Neither label certifies broader coverage.
+Use the [benchmark index](tools/optimization-bench.md#performance-status)
+to locate the controls and platform limits.
+
+| ID | Priority | Task | Required evidence | Finding or remaining check |
+| --- | --- | --- | --- | --- |
+| PERF-001 | PERF-P0 | Extracted package cache | Integrity, invalidation and warm install timings | [Measured](tools/optimization-bench.md#small-repeated-archives-perf-001). Direct extraction won for multi-file pairs on ext4 and XFS. Disk replay won for the single 4 MiB file. |
+| PERF-002 | PERF-P0 | Copy-on-write materialization | Mutation isolation, filesystem support and copy fallback | [Measured](tools/optimization-bench.md#linux-snapshot-streaming-perf-021). Keep the copy path for filesystems without cloning. |
+| PERF-003 | PERF-P0 | Parallel fetch | Throughput and request limits under delay | [Measured](tools/optimization-bench.md#delayed-fetching-and-offline-extraction-perf-003-and-perf-004). The four-worker and larger limits apply to pending requests, independent of CPU use. |
+| PERF-004 | PERF-P0 | Parallel extraction | Sibling concurrency, collisions and CPU scaling | [Measured](tools/optimization-bench.md#delayed-fetching-and-offline-extraction-perf-003-and-perf-004). [Collision tests](crates/arborist/tests/reify_workers.rs) also require a clean rejection before worker writes. |
+| PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation | [Measured](tools/optimization-bench.md#in-flight-registry-archives-perf-005). Sampled RSS covers two blocked transfers. Use the rollback probe for cancellation and retry. |
+| PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). Check the release probe for the two authenticated paths after a 401. |
+| PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation | [Measured](tools/optimization-bench.md#tls-and-scoped-registry-pools). Serial TLS uses one connection per origin. Repeat when changing client or trust settings. |
+| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. Nested dependency edits still require full staging. |
+| PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts | [Measured](tools/optimization-bench.md#scoped-metadata-probes-perf-009). Keep syscall counts separate from untraced elapsed times. |
+| PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). Confirm the 257-package queue and its one-item final batch in release CI. |
+| PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees | [Measured](tools/optimization-bench.md#same-host-workspace-memory-perf-011). Six alternating pairs confirm lower RSS for the combined Arborist changes. |
+| PERF-012 | PERF-P1 | String interning | Allocation counts and memory savings | [Measured](tools/optimization-bench.md#ordered-inventory-groups-perf-011-and-perf-012). Allocation savings apply to repeated names. Keep the distinct-name control. |
+| PERF-013 | PERF-P1 | JSON parsing | Parse cost, ordering and round trips | [Measured](tools/optimization-bench.md#lock-parsing-and-validated-reuse-perf-013-and-perf-015). Keep byte-order checks for both lock versions and the hidden projection. |
+| PERF-014 | PERF-P1 | Streaming integrity verification | Large archives, truncation and corruption | [Measured](tools/optimization-bench.md#declared-archive-length-perf-011-and-perf-014). Combine declared-size, short-read and corruption tests with the large snapshot probe. |
+| PERF-015 | PERF-P1 | Lockfile cache | Invalidation, stale inputs and warm startup | [Restricted](tools/optimization-bench.md#lock-parsing-and-validated-reuse-perf-013-and-perf-015). Matching and stale references are tested within one invocation. No parsed state crosses processes. |
+| PERF-016 | PERF-P1 | Startup latency | Repeated no-op and command startup | [Measured](tools/optimization-bench.md#installed-launcher-overhead). Report the installed launcher separately from direct native startup. |
+| PERF-017 | PERF-P2 | Allocator comparison | Throughput and peak RSS | [Decision measured](tools/optimization-bench.md#perf-017-allocator). Keep the system allocator given higher jemalloc RSS and mixed elapsed times. |
+| PERF-018 | PERF-P2 | PGO | Independent training and evaluation sets | [Decision measured](tools/optimization-bench.md#perf-018-profile-guided-optimization). Keep PGO opt-in. The two release evaluations held out the same checkout project. |
+| PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size | [Decision measured](tools/optimization-bench.md#perf-019-bolt). Keep BOLT opt-in given binary growth and higher checkout RSS. |
+| PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency | [Decision measured](tools/optimization-bench.md#native-loopback-transport-comparison). Keep HTTP/3 experimental given the release results and UDP failure cost. |
+| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). All three platforms have release replays. The verified-copy optimization is Linux-specific. |
 
 ### PERF-005 overlap and failure probe
 
@@ -1910,12 +1937,15 @@ the fresh ideal parent has integrity and the installed parent lacks it.
 found that npm discarded local edits in this situation. Both complete prefixes including conflicting nested versions passed on d6e7c2e2. [Named updates at eaa0a703](https://github.com/mkusaka/modpkg/actions/runs/52288430020/job/161706731771)
 matched npm on dry-run, missing and invalid direct leaf repairs and
 retention of an older satisfying sibling. The nested case now checks
-incoming edges by source and request after hoisting. When a named package has no node_modules entry, matching dependency
+incoming edges by source and request after hoisting. When a package has no node_modules entry, matching dependency
 specifications and no installed integrity, an update with scripts disabled
 can replace the parent and restore a complete missing branch. The regression
 checks a hoisted dependency and a conflicting nested version, both in
 preview and on disk. The full replacement discards edits to the parent.
-Partially installed non-leaf branches, links and standalone binary repairs
+Named updates can also carry forward satisfying leaf siblings, including
+older allowed versions and edits. A failed sibling transfer restores the
+parent and already moved directories. Partially installed non-leaf
+branches, links and standalone binary repairs
 still need comparison. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
@@ -1924,8 +1954,11 @@ package is absent. An installed name is reused, matching the pinned npm
 link implementation. Identical requests collapse. For a missing name, a tag takes priority
 over version and range requests. Otherwise the last non-wildcard request
 wins. Conflicting distinct tags are rejected before installation since
-upstream order depends on asynchronous resolution. Atomic rollback across multiple global sources
-remains open. The Emacs viewer uses an
+upstream order depends on asynchronous resolution. Multiple missing registry names are staged together. An unavailable
+second package leaves neither the first package nor its binaries installed.
+A late conflict rolls back the staged entries already published. Mixed
+directory registrations, local link placement and manifest saves still
+need a common rollback boundary. The Emacs viewer uses an
 escaped Lisp string and the upstream literal spelling remains unmapped.
 
 The inventory workflow separately validates 26 CycloneDX and 16 SPDX

@@ -3,7 +3,9 @@
 Run with a release binary, optionally passing --compare path/to/another/mod
 from the same CLI version. Alternatively, pass an installed native binary
 and --installed-launcher /path/to/node_modules/.bin/mod to measure its
-packaged entry point. Both targets must emit byte-identical output.
+packaged entry point. Pass --runtime-probe to isolate the cost of probing
+Node during script listing, excluding launcher startup. Paired targets
+must emit byte-identical output.
 """
 import argparse
 import json
@@ -57,14 +59,25 @@ def environment(home):
     return env
 
 
-def launch(binary, case, home, env):
+def launch(binary, case, home, env, runtime=None):
     # Keep project and home paths stable without carrying state across runs.
     if home.exists():
         shutil.rmtree(home)
     project = home / "project"
     project.mkdir(parents=True)
-    (project / "package.json").write_bytes(b'{"name":"fixture","version":"1.0.0"}\n')
-    command = [binary, *CASES[case]]
+    if runtime is not None:
+        # Listing calls the same devEngines check as running a lifecycle
+        # command, but no script or extra shell is executed in either arm.
+        manifest = {
+            "name": "fixture", "version": "1.0.0",
+            "devEngines": {"runtime": {"name": "node", "version": runtime}},
+            "scripts": {"test": "echo listed"},
+        }
+        (project / "package.json").write_text(json.dumps(manifest))
+        command = [binary, "run", "--json"]
+    else:
+        (project / "package.json").write_bytes(b'{"name":"fixture","version":"1.0.0"}\n')
+        command = [binary, *CASES[case]]
     start = perf_counter_ns()
     child = subprocess.run(
         command, cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
@@ -74,6 +87,8 @@ def launch(binary, case, home, env):
         raise RuntimeError(f"{case} failed with status {child.returncode}: {child.stderr[:512]!r}")
     if case == "version" and not re.fullmatch(rb"\d+\.\d+\.\d+(?:[-+]\S+)?", child.stdout.strip()):
         raise RuntimeError("invalid mod version")
+    if runtime is not None and (json.loads(child.stdout) != manifest["scripts"] or child.stderr):
+        raise RuntimeError(f"{case} unexpected script listing")
     if case == "empty_install":
         result = json.loads(child.stdout)
         if any(result.get(field) != 0 for field in ("added", "removed", "changed")):
@@ -87,6 +102,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compare", type=binary_path)
     mode.add_argument("--installed-launcher", type=Path)
+    mode.add_argument("--runtime-probe", action="store_true")
     parser.add_argument("--runs", type=int, default=31)
     parser.add_argument("--warmups", type=int, default=2)
     args = parser.parse_args()
@@ -108,7 +124,18 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp) / "home"
         env = environment(home)
-        for case in CASES:
+        runtime = None
+        cases = CASES
+        if args.runtime_probe:
+            home.mkdir()
+            runtime = subprocess.check_output(
+                ["node", "--version"], env=env, cwd=home, text=True, timeout=10,
+            ).strip()
+            if not re.fullmatch(r"v\d+\.\d+\.\d+(?:[-+]\S+)?", runtime):
+                parser.error("expected a Node.js version string from node --version")
+            targets = [("node-probe", args.binary), ("launcher-version", args.binary)]
+            cases = ["run_dev_engines"]
+        for case in cases:
             if args.installed_launcher and case == "help_install":
                 # Keep manual lookup and the external viewer out of this profile.
                 continue
@@ -117,7 +144,10 @@ def main():
             for trial in range(-args.warmups, args.runs):
                 order = reversed(targets) if trial % 2 else targets
                 for label, path in order:
-                    elapsed, output = launch(path, case, home, env)
+                    process_env = env
+                    if label == "launcher-version":
+                        process_env = dict(env, MODPKG_LAUNCHER_NODE_VERSION=runtime)
+                    elapsed, output = launch(path, case, home, process_env, runtime)
                     if reference is None:
                         reference = output
                     if output != reference:
@@ -133,6 +163,7 @@ def main():
                     "median_ns": median(values), "p95_ns": values[math.ceil(0.95 * len(values)) - 1],
                     "stdout_bytes": len(reference[0]), "stderr_bytes": len(reference[1]),
                     "samples_ns": samples[label],
+                    **({"node_version": runtime} if runtime else {}),
                 }))
 
 

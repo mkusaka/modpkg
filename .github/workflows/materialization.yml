@@ -28,6 +28,8 @@ on:
       - 'tools/tree-parity.py'
       - 'tools/test-pipeline.py'
       - 'crates/pacote/src/extracted.rs'
+      - 'crates/pacote/src/inflight.rs'
+      - 'tools/identity-mtls.py'
       - 'crates/pacote/src/extracted/replay.rs'
       - 'crates/pacote/src/extracted/stage.rs'
       - 'crates/pacote/src/lib.rs'
@@ -56,7 +58,9 @@ jobs:
       - name: Record the Linux release benchmark environment
         run: python3 tools/bench-host.py target/release/mod release
       - name: Measure startup of the release CLI
-        run: python3 tools/bench-startup.py target/release/mod
+        run: |
+          python3 tools/bench-startup.py target/release/mod
+          python3 tools/bench-startup.py target/release/mod --runtime-probe
       - name: Count filesystem calls for complete installed inventories
         shell: bash
         run: |
@@ -100,6 +104,8 @@ jobs:
           cargo test --release --locked -p modpkg-pacote --lib measure_oversized_cache_candidate \
             -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/oversized.log"
           test "$(grep -c 'oversized_cache trial=' "$RUNNER_TEMP/oversized.log")" -eq 3
+      - name: Check queued registry identities after a denied download
+        run: cargo test --release --locked -p modpkg-pacote --lib verified_waiters -- --nocapture
       - name: Compare Linux snapshot copy calls and verified bytes
         run: cargo run --release --locked -p modpkg-cacache --example snapshot-io
       - name: Compare declared and unknown archive length allocation
@@ -210,9 +216,10 @@ jobs:
           results="$RUNNER_TEMP/pipeline.jsonl"
           python3 tools/test-pipeline.py target/release/mod | tee "$results"
           jq -se '
-            length == 4 and all(.[]; .rollback == true) and
+            length == 6 and all(.[]; .rollback == true and .rejected_uncached == true) and
             (map([(.command // "ci"), .failure]) | sort) ==
-              [["ci", "404"], ["ci", "EINTEGRITY"], ["install", "404"], ["install", "EINTEGRITY"]]
+              [["ci", "404"], ["ci", "EFETCH"], ["ci", "EINTEGRITY"],
+               ["install", "404"], ["install", "EFETCH"], ["install", "EINTEGRITY"]]
           ' "$results"
           {
             echo '### Release rollback and recovery'
@@ -236,6 +243,23 @@ jobs:
               jq -c --argjson mode "$offline" 'select(.offline == $mode)' "$results"
               echo '~~~'
             done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check sustained mixed-delay scheduling and short final batches
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            --compare-workers --count 257 --runs 3 --delay-ms 5 --delay-every 5 --resources \
+            | tee "$RUNNER_TEMP/windows.jsonl"
+          {
+            echo '### Mixed-delay queue (257 siblings)'
+            echo '~~~json'
+            jq -c '{cli, warm, median_ms, peak_pending, requests,
+                peak_kib: ([.resources[].max_rss_bytes] | sort | .[1] / 1024),
+                windows: (if .cli == "mod-workers-16" or .cli == "mod-workers-32"
+                          then .window_peaks else null end)}' "$RUNNER_TEMP/windows.jsonl"
+            echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Compare the installed npm launcher with its native release
         if: ${{ !cancelled() && steps.release.outcome == 'success' }}

@@ -276,10 +276,7 @@ fn execute_with_source(
     if let Some(value) = config.get("foreground-scripts") {
         opts.foreground = value == "true";
     }
-    let unicode = config.get("unicode").map_or_else(
-        || std::env::var("LANG").is_ok_and(|s| s.to_ascii_lowercase().contains("utf")),
-        |s| s == "true",
-    );
+    let unicode = config.unicode();
     opts.default_tag = config.get("tag").map(String::from);
     opts.default_access = config
         .get("access")

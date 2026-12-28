@@ -1,14 +1,14 @@
 //! Directory, tarball, Git and registry subset of npm/cli lib/commands/pack.js.
 pub(super) mod notices;
-use modpkg_libnpmpack::{Options, Package, Source};
-use serde_json::Map;
-use std::path::Path;
+use modpkg_libnpmpack::{Options, PackReporter, Package, Source};
+use std::{io::IsTerminal, path::Path};
 
 pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut destination = None;
     let mut dry_run = None;
     let mut ignore_scripts = None;
     let mut foreground = None;
+    let mut script_shell = None;
     let mut registry_args = vec![];
     let mut options = Options {
         workspace_prefix: None,
@@ -49,6 +49,15 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             continue;
         }
         match arg.as_str() {
+            "--script-shell" => {
+                script_shell = Some(
+                    iter.next()
+                        .filter(|s| !s.starts_with("--"))
+                        .ok_or("EUSAGE: missing script shell")?
+                        .as_str(),
+                );
+            }
+            s if s.starts_with("--script-shell=") => script_shell = inline,
             "--global-ignore-file" => {
                 options.global_ignore_file = Some(
                     iter.next()
@@ -59,7 +68,24 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             s if s.starts_with("--global-ignore-file=") => {
                 options.global_ignore_file = Some(s["--global-ignore-file=".len()..].into())
             }
-            "--unicode" | "--no-unicode" => registry_args.push(arg.clone()),
+            _ if key == Some("color") => {
+                if flag == "--color"
+                    && (inline == Some("always")
+                        || (inline.is_none() && iter.next_if(|s| *s == "always").is_some()))
+                {
+                    registry_args.push("--color=always".into());
+                } else {
+                    let enabled = super::config::boolean_operand(inline, &mut iter)?;
+                    registry_args.push(format!("--color={}", enabled != flag.starts_with("--no-")));
+                }
+            }
+            _ if key == Some("unicode") => {
+                let enabled = super::config::boolean_operand(inline, &mut iter)?;
+                registry_args.push(format!(
+                    "--unicode={}",
+                    enabled != flag.starts_with("--no-")
+                ));
+            }
             "--pack-destination" => {
                 destination = Some(
                     iter.next()
@@ -113,10 +139,14 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     options.foreground = foreground.unwrap_or(config.get("foreground-scripts") != Some("false"));
     let suppress_warnings = matches!(config.get("loglevel"), Some("silent" | "error"));
     let silent = suppress_warnings || config.get("loglevel") == Some("warn");
-    let unicode = config.get("unicode").map_or_else(
-        || std::env::var("LANG").is_ok_and(|s| s.to_ascii_lowercase().contains("utf")),
-        |s| s == "true",
-    );
+    let unicode = config.unicode();
+    let color = config.color_for_tty(std::io::stderr().is_terminal());
+    let prefix =
+        |level: &str, title: &str| modpkg_cli::display::log_prefix("mod", level, title, color);
+    let shell = script_shell
+        .or_else(|| config.get("script-shell"))
+        .filter(|s| !matches!(*s, "" | "null"))
+        .map(std::path::PathBuf::from);
     options.dry_run = dry_run.unwrap_or_else(|| config.get("dry-run") == Some("true"));
     options.ignore_scripts = ignore_scripts.unwrap_or(config.get("ignore-scripts") == Some("true"));
     if options.global_ignore_file.is_none() {
@@ -127,14 +157,6 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     }
     if roots.is_empty() {
         roots.push(".");
-    }
-    if !options.dry_run {
-        options.destination = options
-            .destination
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
-    } else if let Ok(path) = options.destination.canonicalize() {
-        options.destination = path;
     }
     let mut packages = Vec::new();
     let mut workspace_paths = Vec::new();
@@ -155,38 +177,62 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             }
         }
     } else if super::workspaces::requested(args, &config)? && !suppress_warnings {
-        eprintln!("mod warn Ignoring workspaces for specified package(s)");
+        eprintln!(
+            "{} Ignoring workspaces for specified package(s)",
+            prefix("warn", "")
+        );
     }
     for root in roots {
         let package = Source::load(root, Path::new("."), &config, super::ci::registry_download)?;
         packages.push(package);
     }
+    // The diagnostic names the output tarball, which requires the selected
+    // manifest. Validate the directory before running any local hooks.
+    if !options.dry_run
+        && let Some(package) = packages.first()
+    {
+        validate_destination(&mut options, package)?;
+    }
     let mut tarballs = Vec::with_capacity(packages.len());
-    // Keep lifecycle announcements on stderr, and keep child output out
-    // of the single JSON document emitted on stdout.
-    let announce = options.foreground && !silent;
-    options.foreground &= !json;
-    for mut package in packages {
-        if announce && let Source::Directory(pkg) = &mut package {
-            pkg.script_notice = Some(|line| {
-                let clean: String = line.chars().filter(|c| !c.is_control()).collect();
-                let safe = crate::utils::error_message::redact(&clean);
-                eprintln!("mod notice run {safe}");
-            });
+    // JSON buffers the tarball report. Inherited child streams remain
+    // independent and can print before the JSON document.
+    let verbose = matches!(config.get("loglevel"), Some("verbose" | "silly"));
+    let seen = std::cell::RefCell::new(std::collections::HashSet::new());
+    let run_notice = |line: &str| {
+        if verbose || seen.borrow_mut().insert(line.to_owned()) {
+            let clean: String = line.chars().filter(|c| !c.is_control()).collect();
+            let safe = crate::utils::error_message::redact(&clean);
+            eprintln!("{} {safe}", prefix("notice", "run"));
         }
-        tarballs.push(package.pack(&options, &workspace_paths)?);
+    };
+    let warning = |code: &str, message: &str| {
+        let clean: String = message.chars().filter(|c| !c.is_control()).collect();
+        let safe = crate::utils::error_message::redact(&clean);
+        eprintln!("{} {safe}", prefix("warn", code));
+    };
+    for package in packages {
+        let package = match package {
+            Source::Directory(pkg) => {
+                Source::Directory(pkg.with_script_context("pack", shell.clone()))
+            }
+            archive => archive,
+        };
+        let reporter = PackReporter {
+            script_notice: (options.foreground && !silent).then_some(&run_notice),
+            warning: (!suppress_warnings).then_some(&warning),
+        };
+        tarballs.push(package.pack_with_reporter(&options, &workspace_paths, reporter)?);
     }
     // npm only announces tarballs after all packing and hooks succeed.
-    let mut results = Map::new();
-    let mut seen = (!matches!(config.get("loglevel"), Some("verbose" | "silly")))
-        .then(std::collections::HashSet::new);
+    let mut results = Vec::new();
+    let mut seen = (!verbose).then(std::collections::HashSet::new);
     for data in tarballs {
         if json {
             let name = data["name"].as_str().ok_or("Invalid package name")?;
-            results.insert(name.to_owned(), data);
+            results.push((name.to_owned(), data));
         } else {
             if !silent {
-                notices::report_group(&data, unicode, &mut seen);
+                notices::report_group(&data, unicode, color, &mut seen);
             }
             let filename = data["filename"]
                 .as_str()
@@ -195,10 +241,41 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?
-        );
+        let mut display = modpkg_cli::display::Display::new(std::io::stdout(), std::io::stderr());
+        display
+            .buffer_json(&modpkg_cli::display::keyed_json(results))
+            .and_then(|()| display.flush())
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn validate_destination(options: &mut Options, package: &Source) -> Result<(), String> {
+    use std::io::ErrorKind;
+    let kind = match options.destination.canonicalize() {
+        Ok(directory) if directory.is_dir() => {
+            options.destination = directory;
+            return Ok(());
+        }
+        Ok(_) => ErrorKind::NotADirectory,
+        Err(error) => match error.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => error.kind(),
+            _ => return Err(error.to_string()),
+        },
+    };
+    let filename = match package {
+        Source::Directory(pkg) => pkg.filename(),
+        Source::Tarball { contents, .. } => contents["filename"]
+            .as_str()
+            .ok_or("Invalid package filename")?
+            .to_owned(),
+    };
+    let path = std::path::absolute(options.destination.join(filename))
+        .map_err(|error| error.to_string())?;
+    let message = if kind == ErrorKind::NotADirectory {
+        "ENOTDIR: not a directory"
+    } else {
+        "ENOENT: no such file or directory"
+    };
+    Err(format!("{message}, open '{}'", path.display()))
 }

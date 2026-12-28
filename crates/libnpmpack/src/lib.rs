@@ -26,6 +26,24 @@ pub struct Options {
     pub global_ignore_file: Option<PathBuf>,
 }
 
+// A pack command reads its complete packlist before replacing the output.
+// Archive consumers such as publish never include the output by implication.
+enum Output {
+    Pack,
+    // Repeated library calls must not recursively pack their own output.
+    ReproduciblePack,
+    Archive,
+}
+
+pub type PackWarning<'a> = &'a dyn Fn(&str, &str);
+
+/// Command-local display callbacks, independent of hook execution.
+#[derive(Default)]
+pub struct PackReporter<'a> {
+    pub script_notice: Option<&'a dyn Fn(&str)>,
+    pub warning: Option<PackWarning<'a>>,
+}
+
 pub struct Archive {
     pub contents: Value,
     pub manifest: Value,
@@ -100,6 +118,7 @@ impl Package {
         pkg: &Value,
         options: &Options,
         integrity: Option<&str>,
+        notice: Option<&dyn Fn(&str)>,
     ) -> io::Result<()> {
         if options.ignore_scripts {
             return Ok(());
@@ -113,15 +132,27 @@ impl Package {
         if options.dry_run {
             opts.env.insert("npm_config_dry_run".into(), "true".into());
         }
-        opts.env.insert(
-            "npm_package_resolved".into(),
-            self.root.to_string_lossy().into_owned(),
-        );
+        // libnpmpack passes tarball metadata to postpack, while pacote
+        // supplies the source directory for prepare. Neither adds these
+        // fields to prepack's manifest environment.
+        let packing = matches!(self.script_context, Some(("pack", _)));
+        if !packing || event != "prepack" {
+            let root = self.root.to_string_lossy();
+            let resolved = root.strip_prefix(r"\\?\").unwrap_or(&root);
+            opts.env
+                .insert("npm_package_resolved".into(), resolved.into());
+            if packing && event == "postpack" {
+                opts.env.insert(
+                    "npm_package_from".into(),
+                    format!("file:{}", resolved.replace('\\', "/")),
+                );
+            }
+        }
         if let Some(sri) = integrity {
             opts.env
                 .insert("npm_package_integrity".into(), sri.to_owned());
         }
-        if let Some(notice) = self.script_notice
+        if let Some(notice) = notice
             && let Some(command) = modpkg_run_script::script_command(&opts, pkg)
         {
             notice(&format!("{}@{} {event}", self.name, self.version));
@@ -144,28 +175,43 @@ impl Package {
 
     pub fn pack_workspaces(&self, options: &Options, workspaces: &[PathBuf]) -> io::Result<Value> {
         Ok(self
-            .build_archive(options, workspaces, !options.dry_run)?
+            .build_archive(
+                options,
+                workspaces,
+                Output::ReproduciblePack,
+                PackReporter::default(),
+            )?
             .contents)
     }
 
     /// Return the exact bytes covered by the integrity metadata without writing a tarball.
     pub fn archive(&self, options: &Options, workspaces: &[PathBuf]) -> io::Result<Archive> {
-        self.build_archive(options, workspaces, false)
+        self.build_archive(
+            options,
+            workspaces,
+            Output::Archive,
+            PackReporter::default(),
+        )
     }
 
     fn build_archive(
         &self,
         options: &Options,
         workspaces: &[PathBuf],
-        write: bool,
+        output: Output,
+        reporter: PackReporter<'_>,
     ) -> io::Result<Archive> {
+        let notice = reporter
+            .script_notice
+            .or_else(|| self.script_notice.as_ref().map(|f| f as &dyn Fn(&str)));
         modpkg_npm_packlist::check_bundle_overrides(&self.root, &self.manifest)?;
-        self.lifecycle("prepack", &self.manifest, options, None)?;
+        self.lifecycle("prepack", &self.manifest, options, None, notice)?;
         self.lifecycle(
             "prepare",
             &read_manifest(&self.root)?.content,
             options,
             None,
+            notice,
         )?;
         let mut current = read_manifest(&self.root)?;
         let mut report = modpkg_npm_packlist::packlist_report(
@@ -175,6 +221,11 @@ impl Package {
             options.workspace_prefix.as_deref(),
             &[],
         )?;
+        if let Some(warn) = reporter.warning {
+            for (code, message) in &report.warnings {
+                warn(code, message);
+            }
+        }
         let list = std::mem::take(&mut report.files);
         let bins = modpkg_npm_packlist::bins(&current.content);
         let strip = current
@@ -190,7 +241,7 @@ impl Package {
         let dest = options.destination.join(&filename);
         for path in list {
             let source = self.root.join(&path);
-            if source == dest
+            if (!matches!(output, Output::Pack) && source == dest)
                 || workspaces.iter().any(|ws| {
                     ws != &self.root && ws.starts_with(&self.root) && source.starts_with(ws)
                 })
@@ -238,12 +289,18 @@ impl Package {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        if write {
+        if !matches!(output, Output::Archive) && !options.dry_run {
             let mut temp = tempfile::NamedTempFile::new_in(&options.destination)?;
             temp.write_all(&bytes)?;
             temp.persist(&dest)?;
         }
-        self.lifecycle("postpack", &self.manifest, options, Some(&integrity))?;
+        self.lifecycle(
+            "postpack",
+            &self.manifest,
+            options,
+            Some(&integrity),
+            notice,
+        )?;
         crate::order::sort(&mut files);
         Ok(Archive {
             manifest: current.content,

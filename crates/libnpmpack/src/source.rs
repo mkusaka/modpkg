@@ -1,5 +1,5 @@
 //! Resolve pack arguments before running any directory lifecycle scripts.
-use super::{Options, Package};
+use super::{Options, PackReporter, Package};
 use modpkg_config::Config;
 use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::Value;
@@ -124,10 +124,35 @@ impl Source {
                 }
                 git_archive(config, &resolved).map_err(|e| e.to_string())?
             }
-            _ => {
-                return Err(
-                    "ENOTSUP: expected a local directory, tarball, Git or registry package".into(),
-                );
+            Kind::Remote => {
+                // The manifest is a root lookup but the tarball is a second,
+                // non-root request. Check its policy before any network I/O.
+                match config.get("allow-remote") {
+                    Some("all") => {}
+                    Some("root") => {
+                        return Err(
+                            "EALLOWREMOTE: Fetching non-root packages of type \"remote\" have been disabled"
+                                .into(),
+                        );
+                    }
+                    _ => {
+                        return Err(
+                            "EALLOWREMOTE: Fetching packages of type \"remote\" have been disabled"
+                                .into(),
+                        );
+                    }
+                }
+                // FileFetcher computes integrity from the response, never
+                // from package.json. Reopen only that verified content.
+                let manifest = modpkg_pacote::remote::manifest(config, &spec)?;
+                let resolved = manifest["resolved"].as_str().ok_or("Missing tarball URL")?;
+                if !modpkg_pacote::remote::matches_origin(&spec, resolved) {
+                    return Err("ERESOLVED: mismatched remote tarball URL".into());
+                }
+                let sri = manifest["integrity"].as_str().ok_or("Missing integrity")?;
+                let bytes = modpkg_pacote::remote::tarball(config, resolved, sri)
+                    .map_err(|e| e.to_string())?;
+                tarball(bytes, Some(&manifest))?
             }
         };
         Ok(package)
@@ -138,9 +163,20 @@ impl Source {
         options: &Options,
         workspace_paths: &[std::path::PathBuf],
     ) -> Result<Value, String> {
+        self.pack_with_reporter(options, workspace_paths, PackReporter::default())
+    }
+
+    /// Share a command-scoped reporter across multiple local packages.
+    pub fn pack_with_reporter(
+        self,
+        options: &Options,
+        workspace_paths: &[std::path::PathBuf],
+        reporter: PackReporter<'_>,
+    ) -> Result<Value, String> {
         Ok(match self {
             Source::Directory(package) => package
-                .pack_workspaces(options, workspace_paths)
+                .build_archive(options, workspace_paths, super::Output::Pack, reporter)
+                .map(|archive| archive.contents)
                 .map_err(|e| e.to_string())?,
             Source::Tarball { bytes, contents } => {
                 if !options.dry_run {

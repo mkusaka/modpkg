@@ -259,12 +259,15 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
 // Enumerate JS array-index names before the other own string properties.
 // The sentinel 2^32 - 1 is not itself an array index.
 fn property_order(key: &str) -> u32 {
-    if !key.as_bytes().first().is_some_and(u8::is_ascii_digit)
-        || (key.len() > 1 && key.starts_with('0'))
-    {
-        return u32::MAX;
+    modpkg_cli::display::array_index(key).unwrap_or(u32::MAX)
+}
+
+pub(super) fn order_properties(map: &mut serde_json::Map<String, Value>) {
+    if !map.keys().map(|key| property_order(key)).is_sorted() {
+        let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
+        entries.sort_by_key(|(key, _)| property_order(key));
+        map.extend(entries);
     }
-    key.parse().unwrap_or(u32::MAX)
 }
 
 // Normalize only output projections and new JSON values. Most objects have
@@ -272,11 +275,7 @@ fn property_order(key: &str) -> u32 {
 fn normalize_projection(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            if !map.keys().map(|key| property_order(key)).is_sorted() {
-                let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
-                entries.sort_by_key(|(key, _)| property_order(key));
-                map.extend(entries);
-            }
+            order_properties(map);
             map.values_mut().for_each(normalize_projection);
         }
         Value::Array(items) => items.iter_mut().for_each(normalize_projection),

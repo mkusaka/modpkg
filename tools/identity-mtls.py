@@ -136,6 +136,22 @@ class Identity(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_GET(self):
+        if self.server.inflight:
+            owner = self.path == "/owner/pkg.tgz"
+            scope = "owner" if owner else "waiter"
+            valid = (self.path == f"/{scope}/pkg.tgz"
+                     and self.headers.get_all("Authorization") == [f"Bearer fixture-{scope}"])
+            self.server.events.append((scope, valid))
+            if owner:
+                self.server.pending.set()
+                valid = valid and self.server.release.wait(15)
+            status = (401 if owner else 200) if valid else 403
+            data = self.server.archive if status == 200 else b""
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.server.profile:
             valid = self.path == "/team/-/npm/v1/user" and self.authorized()
             self.server.events.append(("GET", valid))
@@ -416,7 +432,8 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.profile = server.factor or sys.argv[2:] == ["profile-password"]
     if server.profile or server.create_token:
         server.expected = "Bearer old-fixture"
-    if server.login or server.profile or server.create_token:
+    server.inflight = sys.argv[1:] == ["inflight"]
+    if server.login or server.profile or server.create_token or server.inflight:
         context.verify_mode = ssl.CERT_OPTIONAL
     publishing = sys.argv[1] in ("oidc-fallback", "oidc-missing", "oidc-stage")
     if publishing:
@@ -443,6 +460,35 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.events = []
     server.redirect = False
     server.socket = context.wrap_socket(server.socket, server_side=True)
+    if server.inflight:
+        server.archive = (Path(__file__).resolve().parents[1]
+                          / "crates/pacote/tests/fixtures/abbrev-1.1.1.tgz").read_bytes()
+        server.pending = threading.Event()
+        server.release = threading.Event()
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        try:
+            print(root, flush=True)
+            print(f"127.0.0.1:{server.server_port}", flush=True)
+            if not server.pending.wait(15):
+                raise RuntimeError("owner request timed out")
+            print("pending", flush=True)
+            if input() != "release":
+                raise RuntimeError("missing owner release")
+            server.release.set()
+            if input() != "warm":
+                raise RuntimeError("missing cold boundary")
+            cold = len(server.events)
+            if input() != "done":
+                raise RuntimeError("missing warm boundary")
+        finally:
+            server.release.set()
+            server.shutdown()
+            thread.join()
+        if server.events != [("owner", True), ("waiter", True)]:
+            raise RuntimeError(f"unexpected request identities: {server.events}")
+        print(f"cold_gets={cold} warm_gets={len(server.events) - cold}", flush=True)
+        sys.exit(0)
     if publishing:
         scope = f"//127.0.0.1:{server.server_port}/team/"
         fallback = sys.argv[1] == "oidc-fallback"

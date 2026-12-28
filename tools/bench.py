@@ -104,6 +104,7 @@ class Registry(BaseHTTPRequestHandler):
                     if server.pending != 1:
                         server.overlap = True
                 server.seen += 1
+                server.paths.add(self.path)
                 server.window_peaks[-1] = max(server.window_peaks[-1], server.pending)
                 if server.pending == server.target:
                     gate.set()
@@ -150,6 +151,7 @@ def trial(command, base, warm, resources):
         server.gate = threading.Event() if server.target and not warm else None
         server.window = server.target * 8 if server.target > 1 else 1
         server.seen = 0
+        server.paths = set()
         server.window_peaks = []
         server.overlap = False
     before = [s.requests for s in servers]
@@ -187,7 +189,13 @@ def trial(command, base, warm, resources):
         raise RuntimeError(f"{base.name} started a new batch with requests still pending")
     if server.gate is not None:
         expected_windows = (unique + server.window - 1) // server.window
-        if len(server.window_peaks) != expected_windows or server.window_peaks[0] != server.target:
+        # A repeated route must never stand in for a missing sibling. A
+        # short final window cannot have more pending GETs than packages.
+        if server.paths != routes.keys() or server.seen != unique:
+            raise RuntimeError(f"{base.name} did not request every sibling exactly once")
+        if (len(server.window_peaks) != expected_windows or server.window_peaks[0] != server.target
+                or any(not 1 <= peak <= min(server.target, unique - i * server.window)
+                       for i, peak in enumerate(server.window_peaks))):
             raise RuntimeError(f"{base.name} unexpected request windows: {server.window_peaks}")
     return elapsed, sum(gets), sum(sockets), sample, server.peak_pending, gets, sockets, server.window_peaks
 

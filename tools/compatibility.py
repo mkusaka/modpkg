@@ -1681,6 +1681,71 @@ def lifecycle_omit_options(root):
     print("Matched seven legacy npm production selectors, warnings and build artifacts", flush=True)
 
 
+def lifecycle_implicit_restart(root):
+    """Check implicit stop/start and detect accidental native fallback to npm."""
+    bins = root / "node_modules" / ".bin"
+    bins.mkdir(parents=True)
+    home = root / "home"
+    home.mkdir()
+    (root / "package.json").write_text(json.dumps({"scripts": {"stop": "echo stopped"}}))
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false",
+               PINNED_NPM=oracle[1])
+    calls = root / "calls"
+    if os.name == "nt":
+        shim = bins / "npm.cmd"
+        shim.write_text('@echo off\necho %1>>calls\nif not defined PINNED_NPM exit /b 83\nnode "%PINNED_NPM%" %*\n')
+    else:
+        shim = bins / "npm"
+        shim.write_text('#!/bin/sh\necho "$1" >> calls\n[ -n "$PINNED_NPM" ] || exit 83\nexec node "$PINNED_NPM" "$@"\n')
+        shim.chmod(0o755)
+    for setting, flag, code in (("", "--if-present", 1), ("if-present=true", "--no-if-present", 0)):
+        (root / ".npmrc").write_text(setting)
+        results = []
+        for command in (oracle, [binary]):
+            calls.unlink(missing_ok=True)
+            case_env = env if command is oracle else dict(env, PINNED_NPM="")
+            out = subprocess.run([*command, "restart", "--silent", flag], cwd=root, env=case_env,
+                                 timeout=20, capture_output=True)
+            assert out.returncode == code, out
+            assert out.stdout.splitlines() == [b"stopped"] and not out.stderr, out
+            if command is oracle:
+                assert calls.read_text().splitlines() == ["stop", "start"]
+            else:
+                assert not calls.exists(), "native restart invoked the npm executable"
+            results.append((out.returncode, out.stdout, out.stderr))
+        assert results[0] == results[1], (flag, results)
+    print("Matched implicit restart layer precedence and verified native stop/start")
+
+
+def lifecycle_engine_scope(root):
+    """Only a local invocation checks development engines before the main event."""
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({
+        "name": "project", "version": "1.0.0",
+        "devEngines": {"packageManager": {"name": "npm", "version": "<1.0.0"}},
+        "scripts": {"test": "node hook.cjs"},
+    }))
+    (root / "hook.cjs").write_text("require('fs').writeFileSync('marker', 'ran')")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    marker = root / "marker"
+    for args, runs in ((["test"], False), (["-g", "t"], True),
+                       (["tst", "--location=global"], True),
+                       (["--global", "test", "--local"], False),
+                       (["-L", "global", "run", "test", "-L=project"], False)):
+        results = []
+        for cmd in (oracle, [binary]):
+            marker.unlink(missing_ok=True)
+            out = subprocess.run([*cmd, "--silent", *args], cwd=root, env=env,
+                                 timeout=20, capture_output=True)
+            assert out.returncode == (0 if runs else 1), out
+            assert (marker.read_bytes() if marker.exists() else None) == (b"ran" if runs else None), out
+            results.append((out.returncode, out.stdout, out.stderr))
+        assert results[0] == results[1], (args, results)
+    print("Matched lifecycle devEngines enforcement with global and local scope overrides")
+
+
 def lifecycle_alias_options(root):
     """Compare the environment and argv of all three lifecycle stages."""
     root.mkdir()
@@ -1692,11 +1757,15 @@ def lifecycle_alias_options(root):
         const e = process.env
         const keys = ['dry_run', 'package_lock_only', 'save', 'save_exact', 'save_dev',
                       'save_prod', 'save_optional', 'save_bundle', 'long', 'prefer_dedupe', 'yes',
-                      'tag', 'save_prefix']
+                      'tag', 'save_prefix', 'global', 'location', 'local_prefix',
+                      'all', 'format_package_lock', 'omit_lockfile_registry_resolved',
+                      'unicode', 'progress', 'install_strategy', 'audit_level', 'maxsockets',
+                      'fetch_retries', 'fetch_retry_factor', 'fetch_retry_maxtimeout',
+                      'fetch_retry_mintimeout', 'fetch_timeout', 'registry']
         console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_command,
           keys.map(key => e['npm_config_' + key]), process.argv.slice(2)]))
     """)
-    child = ["--save", "true", "--ignore-scripts", "a b", "", "--tag", "child", "--save-prefix="]
+    child = ["--global", "--save", "true", "--ignore-scripts", "a b", "", "--tag", "child", "--save-prefix="]
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_update_notifier="false",
                npm_config_registry="http://127.0.0.1:1/")
@@ -1705,6 +1774,22 @@ def lifecycle_alias_options(root):
                     ["--no-save", "rum", "test", "-S", "-P", "--prefer-dedupe"],
                     ["runScript", "test", "-O", "-B", "--ignore-scripts=true"],
                     ["urn", "test", "-l", "--no-save-exact"],
+                    ["--registry", "https://registry.example.invalid/", "t", "--audit=false"],
+                    ["tst", "--registry=http://127.0.0.1:43210/"],
+                    ["--maxsockets", "4", "t", "--fetch-retries=0", "--fetch-timeout", "12000"],
+                    ["--fetch-retries", "1", "run", "test", "--fetch-retry-factor", "3",
+                     "--fetch-retry-mintimeout=100", "--fetch-retry-maxtimeout", "333"],
+                    ["--audit-level", "info", "t", "--install-strategy=nested", "--audit-level=high"],
+                    ["--install-strategy", "shallow", "run", "test", "--audit-level", "none"],
+                    ["--progress", "true", "t", "--no-unicode", "-a"],
+                    ["--no-format-package-lock", "true", "run", "test", "--all=false",
+                     "--omit-lockfile-registry-resolved", "true"],
+                    ["-a", "false", "tst", "--unicode", "--progress=false"],
+                    ["-L", "global", "t"], ["t", "--location", "project"],
+                    ["--location=global", "run", "test", "-L=user"],
+                    ["-g", "t"], ["--global", "true", "tst", "--local"],
+                    ["--local", "run", "test", "--global"], ["test", "--no-global"],
+                    ["run", "test", "-g", "false"], ["--global=false", "t"],
                     ["--tag", "start", "tst", "--save-prefix=~"],
                     ["--save-prefix", "~", "run", "test", "--tag=next", "--tag", "stop"],
                     ["runScript", "test", "--save-prefix=", "--tag=beta"],
@@ -1775,6 +1860,9 @@ def lifecycle_workspace_filters(root):
     }))
     (root / ".npmrc").write_text("include-workspace-root=true\n")
     for flags, names in ((["-w", "missing"], ["project"]),
+                         (["-g", "-w", "child"], []),
+                         (["-L", "global", "--local", "-w", "child"], []),
+                         (["-L=global", "--location=project", "-w", "child"], ["project", "child"]),
                          (["-w", "missing", "-w", "child"], ["project", "child"]),
                          (["-w", "missing", "--no-include-workspace-root"], []),
                          (["--workspace=missing", "-w", "other", "--iwr=false"], []),
@@ -1812,7 +1900,43 @@ def lifecycle_script_listing(root):
             assert out.returncode == 0, (flags, out)
             results.append((out.stdout, out.stderr))
         assert results[0] == results[1], (flags, results)
-    print("Matched root and workspace script listings including whitespace")
+    # Restrict the title replacement to the single, known command label.
+    scripts = {"test": "one\r\ntwo\nthree\x1b[22mfour", "build": "npm run other"}
+    (root / "package.json").write_text(json.dumps({"name": "project", "scripts": scripts}))
+    for color in ("always", "false"):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "run", "--color=" + color], cwd=root,
+                                 env=env, timeout=20, capture_output=True)
+            assert out.returncode == 0, out
+            results.append((out.stdout, out.stderr))
+        expected, stderr = results[0]
+        title = (b"available via `\x1b[34mnpm run\x1b[39m`:\n" if color == "always"
+                 else b"available via `npm run`:\n")
+        assert expected.count(title) == 1, expected
+        expected = expected.replace(title, title.replace(b"npm run", b"mod run"), 1)
+        assert (expected, stderr) == results[1], (color, results)
+    numeric = {"01": "a", "10": "b", "4294967295": "c", "2": "d", "0": "e", "4294967294": "f"}
+    # A zero key switches npm to an array. Test the index boundary on
+    # objects and parseable output, and sparse JSON with a small index.
+    sparse = {"0": "first", "2": "third", "named": "ignored in arrays"}
+    for entries in (scripts, numeric, sparse, {k: v for k, v in numeric.items() if k != "0"}):
+        original = json.dumps({"name": "project", "scripts": entries})
+        (root / "package.json").write_text(original)
+        flags = ("--parseable",) if entries is numeric else ("--parseable", "--json")
+        for flag in flags:
+            results = []
+            for command in (oracle, [binary]):
+                out = subprocess.run([*command, "run", flag], cwd=root,
+                                     env=env, timeout=20, capture_output=True)
+                assert out.returncode == 0 and (root / "package.json").read_text() == original, out
+                results.append((out.stdout, out.stderr))
+            assert results[0] == results[1], (flag, results)
+            if flag == "--json":
+                assert json.loads(results[0][0]) == (["first", None, "third"] if entries is sparse else entries)
+            elif entries is scripts:
+                assert b"one\ntwo\nthree" in results[0][0]
+    print("Matched root and workspace listings including whitespace, color and script key order")
 
 
 def lifecycle_exit_json(root):
@@ -2405,6 +2529,8 @@ with tempfile.TemporaryDirectory() as alias_root:
     version_boundaries(Path(alias_root) / "version")
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
+    lifecycle_engine_scope(Path(alias_root) / "engine-scope")
+    lifecycle_implicit_restart(Path(alias_root) / "implicit-restart")
     lifecycle_unknown_options(Path(alias_root) / "unknown-hooks")
     lifecycle_workspace_filters(Path(alias_root) / "workspace-hooks")
     lifecycle_script_listing(Path(alias_root) / "script-listing")

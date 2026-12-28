@@ -6,6 +6,7 @@ use std::process::Command;
 fn version(tool: &str, arg: &str) -> Option<String> {
     Command::new(tool)
         .arg(arg)
+        .env_remove("NODE_OPTIONS")
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -13,6 +14,15 @@ fn version(tool: &str, arg: &str) -> Option<String> {
 }
 
 pub(crate) fn check(pkg: &Value, force: bool, silent: bool) -> Result<(), String> {
+    check_with_launcher(pkg, force, silent, None)
+}
+
+pub(super) fn check_with_launcher(
+    pkg: &Value,
+    force: bool,
+    silent: bool,
+    launcher: Option<&str>,
+) -> Result<(), String> {
     let Some(wanted) = pkg.get("devEngines") else {
         return Ok(());
     };
@@ -31,8 +41,13 @@ pub(crate) fn check(pkg: &Value, force: bool, silent: bool) -> Result<(), String
                 .as_array()
                 .is_some_and(|a| a.iter().any(|e| e.get("version").is_some()))
     };
+    // npm-install-checks reads process.version. A different Node executable
+    // on PATH should not replace the runtime that launched this command.
     if needs_version("runtime")
-        && let Some(node) = version("node", "--version")
+        && let Some(node) = launcher
+            .filter(|v| modpkg_node_semver::clean(v).is_some())
+            .map(str::to_owned)
+            .or_else(|| version("node", "--version"))
     {
         current["runtime"]["version"] = node.into();
     }
