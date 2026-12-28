@@ -232,7 +232,9 @@ pub fn publish(
             std::env::var_os(key).is_some_and(|value| !value.is_empty())
         }));
     }
-    if let Some(path) = &opts.provenance_file && (!opts.verifies_file() || registry.is_none()) {
+    if let Some(path) = &opts.provenance_file
+        && (!opts.verifies_file() || registry.is_none())
+    {
         let (_, subject) = provenance::read_bundle(path)?;
         // Build a local candidate without running any publish hooks or contacting the registry.
         let preview = Options {
@@ -472,7 +474,8 @@ fn destination(
         // npm warns for unknown extension keys. Never silently ignore a
         // supported policy, credential, scoped option or registry setting.
         if settings.keys().any(|key| {
-            if key == "provenance-file" && opts.verifies_file()
+            if key == "provenance-file"
+                && opts.verifies_file()
                 && settings[key].as_str().map(Path::new) == opts.provenance_file.as_deref()
             {
                 return false;

@@ -44,9 +44,10 @@
     "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
     "kind": "test",
     "rust": [
-      "tests/remote.rs::pinned_npm_mirror_retains_source_and_request_metadata"
+      "tests/remote.rs::pinned_npm_mirror_retains_source_and_request_metadata",
+      "tests/remote.rs::mirror_session_reuses_remote_packument_across_names"
     ],
-    "difference": "Mirror reuse requires an explicit integrity pin. The native client also identifies itself in the user agent."
+    "difference": "A mirror session shares the observed digest between named and anonymous requests. The user agent identifies the native client rather than reporting a Node.js runtime."
   },
   {
     "crate": "arborist",

@@ -2,10 +2,10 @@
 //! These checks cannot establish authenticity. Publishing still requires a trusted verifier.
 #[cfg(feature = "sigstore-tuf")]
 mod verified;
-#[cfg(feature = "sigstore-tuf")]
-pub use verified::Supplied;
 use super::*;
 use std::{fmt::Write, io::Read};
+#[cfg(feature = "sigstore-tuf")]
+pub use verified::Supplied;
 
 pub(super) fn read_bundle(path: &Path) -> Result<(Value, Value), String> {
     const INVALID: &str = "Invalid provenance provided";

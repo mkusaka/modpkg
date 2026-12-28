@@ -64,6 +64,40 @@ fn manifest_with_pin(
     modpkg_cacache::write(&config.cache(), &sri, &data).map_err(|e| e.to_string())?;
     Ok(pkg)
 }
+/// An explicit, operation-scoped cache for remote packument lookups through
+/// the selected registry. Never persist URL-to-digest bindings or share them
+/// across registry configurations. The first lookup validates the archive,
+/// and subsequent lookups recheck its content address before reading it.
+pub struct RegistryMirror<'a> {
+    config: &'a Config,
+    digests: std::collections::HashMap<String, String>,
+}
+
+impl<'a> RegistryMirror<'a> {
+    pub fn new(config: &'a Config) -> Self {
+        Self { config, digests: Default::default() }
+    }
+
+    pub fn packument(
+        &mut self,
+        spec: &PackageSpec,
+        tag: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Value, String> {
+        let mut fetcher = RemoteFetcher::new(self.config, spec)
+            .mirrored()?
+            .with_headers(headers);
+        let key = fetcher.mirror.clone().ok_or("Missing mirror URL")?;
+        if let Some(pin) = self.digests.get(&key) {
+            fetcher = fetcher.with_integrity(pin);
+        }
+        let result = fetcher.packument(tag)?;
+        let digest = fetcher.manifest()?["_integrity"].as_str().ok_or("Missing archive digest")?;
+        self.digests.insert(key, digest.to_owned());
+        Ok(result)
+    }
+}
+
 /// A direct tarball has no registry packument. Build metadata from its
 /// validated package.json and bind it to a single request, never to a
 /// persistent URL without an independent pin.
@@ -108,7 +142,12 @@ impl<'a> RemoteFetcher<'a> {
     /// Fetch a pinned public npm tarball through a caller-selected registry.
     /// This is an explicit operation: ordinary direct URLs never change
     /// origin, and no .npmrc or inherited environment can select the mirror.
-    pub fn with_registry_mirror(mut self, pin: &str) -> Result<Self, String> {
+    pub fn with_registry_mirror(self, pin: &str) -> Result<Self, String> {
+        Integrity::parse(pin).map_err(|e| e.to_string())?;
+        Ok(self.mirrored()?.with_integrity(pin))
+    }
+
+    fn mirrored(mut self) -> Result<Self, String> {
         let denied = "EALLOWREMOTE: expected a pinned npm tarball and explicit registry";
         let config = self.config;
         let original = self.spec.fetch_spec.as_deref().ok_or(denied)?;
@@ -120,7 +159,6 @@ impl<'a> RemoteFetcher<'a> {
             return Err(denied.into());
         }
         allowed(config, original).map_err(|e| e.to_string())?;
-        Integrity::parse(pin).map_err(|e| e.to_string())?;
         let registry = config.get("registry").ok_or(denied)?;
         let mode = config.get("replace-registry-host").unwrap_or("npmjs");
         let target = registry_resolved(original, registry, mode).ok_or(denied)?;
@@ -129,7 +167,7 @@ impl<'a> RemoteFetcher<'a> {
         }
         allowed(config, &target).map_err(|e| e.to_string())?;
         self.mirror = Some(target);
-        Ok(self.with_integrity(pin))
+        Ok(self)
     }
 
     pub fn manifest(&mut self) -> Result<&Value, String> {

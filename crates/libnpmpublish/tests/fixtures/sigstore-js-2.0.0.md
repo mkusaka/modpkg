@@ -1,0 +1,3 @@
+The [sigstore 2.0.0 npm provenance bundle](https://github.com/sigstore/sigstore-rust/blob/sigstore-verify-v0.18.0/crates/sigstore-verify/test_data/bundles/sigstore.js@2.0.0-provenance.sigstore.json) is an unchanged test fixture from sigstore-rust, licensed under the Apache License 2.0. See LICENSE.sigstore-rust.
+
+The independently pinned SHA-512 comes from [test_verify_github_actions_provenance_bundle](https://github.com/sigstore/sigstore-rust/blob/sigstore-verify-v0.18.0/crates/sigstore-verify/tests/verification_tests.rs). The offline test requires the specific GitHub workflow identity and issuer.

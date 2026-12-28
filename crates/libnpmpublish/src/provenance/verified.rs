@@ -46,10 +46,14 @@ impl Supplied {
     }
 
     pub(crate) fn verify(&self, archive: &Archive) -> Result<&Value, String> {
-        check_subject(&self.subject, &archive.contents)?;
+        self.verify_artifact(&archive.contents, archive.data.as_slice().into())
+    }
+
+    fn verify_artifact(&self, contents: &Value, artifact: sigstore_verify::types::Artifact<'_>) -> Result<&Value, String> {
+        check_subject(&self.subject, contents)?;
         let bundle = Bundle::from_json(&self.bundle.to_string()).map_err(|_| INVALID)?;
         let outcome = sigstore_verify::verify(
-            archive.data.as_slice(), &bundle, &self.policy, &self.root
+            artifact, &bundle, &self.policy, &self.root
         ).map_err(|_| INVALID)?;
         if !outcome.certificate_verified() || !outcome.sct_verified()
             || !outcome.tlog_verified() || !outcome.identity_policy_checked()
@@ -66,6 +70,35 @@ mod tests {
     use crate::{Options, build_metadata, read_tarball};
     use serde_json::json;
     use sigstore_verify::trust_root::SIGSTORE_PRODUCTION_TRUSTED_ROOT;
+
+    // The pinned verifier's official npm DSSE fixture includes a signed
+    // Rekor checkpoint. It is paired with an independently pinned artifact
+    // digest, so tests need neither a registry nor a TUF refresh.
+    #[test]
+    fn signed_npm_provenance_requires_the_exact_identity_issuer_and_artifact() {
+        use sigstore_verify::types::{ArtifactDigest, DigestBytes, HashAlgorithm};
+        const IDENTITY: &str = "https://github.com/sigstore/sigstore-js/.github/workflows/release.yml@refs/heads/main";
+        const ISSUER: &str = "https://token.actions.githubusercontent.com";
+        const DIGEST: &str = "RtTi90xIdzFmQAAKb9+Ki1nx4IR2Z5c+mFn3dN0xuPHgk3gTt3f7ZqKsZ9UFQP40ZAlm7un8LMyjhwgrTIXNPA==";
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bundle.json");
+        let fixture = include_str!("../../tests/fixtures/sigstore-js-2.0.0.json");
+        std::fs::write(&file, fixture).unwrap();
+        let load = |identity, issuer| Supplied::load(
+            &file, SIGSTORE_PRODUCTION_TRUSTED_ROOT.as_bytes(), identity, issuer
+        ).unwrap();
+        let contents = json!({"name":"sigstore","version":"2.0.0","integrity":format!("sha512-{DIGEST}")});
+        let digest = ArtifactDigest::new(HashAlgorithm::Sha2512, DigestBytes::new(STANDARD.decode(DIGEST).unwrap())).unwrap();
+        let supplied = load(IDENTITY, ISSUER);
+        let verified = supplied.verify_artifact(&contents, digest.clone().into()).unwrap();
+        let doc = super::super::attach(json!({"name":"sigstore","dist-tags":{"latest":"2.0.0"}}), verified, "latest").unwrap();
+        let data = doc["_attachments"]["sigstore-2.0.0.sigstore"]["data"].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(data).unwrap(), serde_json::from_str::<Value>(fixture).unwrap());
+        assert!(supplied.verify_artifact(&contents, b"different bytes".into()).is_err());
+        for policy in [load("alice@example.invalid", ISSUER), load(IDENTITY, "https://issuer.invalid")] {
+            assert!(policy.verify_artifact(&contents, digest.clone().into()).is_err());
+        }
+    }
 
     #[test]
     fn matching_digest_and_placeholder_certificate_cannot_authorize_an_attachment() {

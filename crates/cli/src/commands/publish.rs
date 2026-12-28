@@ -294,13 +294,20 @@ fn execute_with_source(
     // A preview must never refresh trust metadata or authorize a publication.
     #[cfg(feature = "sigstore-tuf")]
     if certificate_identity.is_some() || certificate_issuer.is_some() {
-        let (Some(identity), Some(issuer), Some(path)) =
-            (certificate_identity, certificate_issuer, opts.provenance_file.as_deref())
-        else {
+        let (Some(identity), Some(issuer), Some(path)) = (
+            certificate_identity,
+            certificate_issuer,
+            opts.provenance_file.as_deref(),
+        ) else {
             return Err("EUSAGE: supply --provenance-file, --provenance-identity and --provenance-issuer together".into());
         };
-        if preview || stage || use_workspaces || opts.registry_scope.is_some()
-            || !registry.as_deref().is_some_and(|raw| raw.starts_with("https://"))
+        if preview
+            || stage
+            || use_workspaces
+            || opts.registry_scope.is_some()
+            || !registry
+                .as_deref()
+                .is_some_and(|raw| raw.starts_with("https://"))
         {
             return Err("EUSAGE: verified provenance requires one direct HTTPS publish".into());
         }

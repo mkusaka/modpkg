@@ -74,13 +74,13 @@ impl Results {
         Some(text)
     }
 
-    fn print(
+    fn render(
         &mut self,
         json: bool,
         color: bool,
         include: bool,
         start: Instant,
-    ) -> Result<i32, String> {
+    ) -> Result<(i32, String), String> {
         if self.audited == 0 && self.verified.is_empty() {
             return Err(UNSUPPORTED.into());
         }
@@ -89,12 +89,10 @@ impl Results {
             items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         }
         if json {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&self.document(include)).unwrap()
-            );
-            return Ok(status);
+            let output = serde_json::to_string_pretty(&self.document(include)).unwrap();
+            return Ok((status, output));
         }
+        let mut lines = Vec::new();
         let paint = |s: &str, c: u8| {
             if color {
                 format!("\x1b[{c}m{s}\x1b[{}m", if c == 1 { 22 } else { 39 })
@@ -102,22 +100,25 @@ impl Results {
                 s.to_string()
             }
         };
-        println!(
+        lines.push(format!(
             "audited {} package{} in {}s",
             self.audited,
             if self.audited == 1 { "" } else { "s" },
             start.elapsed().as_secs()
-        );
+        ));
         if self.valid > 0 {
             let word = paint("verified", 1);
             if self.valid == 1 {
-                println!("\n1 package has a {word} registry signature");
+                lines.push(format!("\n1 package has a {word} registry signature"));
             } else {
-                println!("\n{} packages have {word} registry signatures", self.valid);
+                lines.push(format!(
+                    "\n{} packages have {word} registry signatures",
+                    self.valid
+                ));
             }
         }
         if let Some(summary) = self.attestation_summary(&paint("verified", 1), include) {
-            println!("\n{summary}");
+            lines.push(format!("\n{summary}"));
         }
         let (attestations, signatures): (Vec<_>, Vec<_>) = self
             .invalid
@@ -139,9 +140,12 @@ impl Results {
             }
             let word = paint(word, 91);
             if items.len() == 1 {
-                println!("\n1 package has {article} {word} {kind}{reason}:\n");
+                lines.push(format!("\n1 package has {article} {word} {kind}{reason}:\n"));
             } else {
-                println!("\n{} packages have {word} {kind}s{reason}:\n", items.len());
+                lines.push(format!(
+                    "\n{} packages have {word} {kind}s{reason}:\n",
+                    items.len()
+                ));
             }
             for item in items {
                 let id = format!(
@@ -149,11 +153,11 @@ impl Results {
                     item["name"].as_str().unwrap(),
                     item["version"].as_str().unwrap()
                 );
-                println!(
+                lines.push(format!(
                     "{} ({})",
                     paint(&id, 31),
                     item["registry"].as_str().unwrap()
-                );
+                ));
             }
         }
         if !self.invalid.is_empty() {
@@ -162,9 +166,11 @@ impl Results {
             } else {
                 "these packages since they were"
             };
-            println!("\nSomeone might have tampered with {subject} published on the registry!");
+            lines.push(format!(
+                "\nSomeone might have tampered with {subject} published on the registry!"
+            ));
         }
-        Ok(status)
+        Ok((status, lines.join("\n")))
     }
 }
 pub(super) fn audit(
@@ -179,7 +185,10 @@ pub(super) fn audit(
     let source = Some(&provider as &dyn TrustProvider);
     #[cfg(not(feature = "sigstore-tuf"))]
     let source = None;
-    audit_with_provider(cfg, selection, args, json, source)
+    let warn = |message: &str| eprintln!("mod warn audit {message}");
+    let (status, output) = audit_with_provider(cfg, selection, args, json, source, warn)?;
+    println!("{output}");
+    Ok(status)
 }
 
 fn audit_with_provider(
@@ -188,7 +197,8 @@ fn audit_with_provider(
     args: &[String],
     json: bool,
     provider: Option<&dyn TrustProvider>,
-) -> Result<i32, String> {
+    mut warn: impl FnMut(&str),
+) -> Result<(i32, String), String> {
     if cfg.get("global") == Some("true") {
         return Err("EAUDITGLOBAL: `npm audit signatures` does not support global packages".into());
     }
@@ -259,7 +269,7 @@ fn audit_with_provider(
                         registry,
                         provider,
                         || registry_keys(cfg, registry),
-                        |message| eprintln!("mod warn audit {message}"),
+                        &mut warn,
                     )?;
                     slot.insert(public_keys)
                 }
@@ -352,13 +362,19 @@ fn audit_with_provider(
     if !any {
         return Err("found no installed dependencies to audit".into());
     }
-    results.print(
+    results.render(
         json,
         matches!(cfg.get("color"), Some("always" | "true")),
         cfg.get("include-attestations") == Some("true"),
         start,
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/support/registry.rs"]
+mod registry;
+#[cfg(test)]
+mod upstream;
 
 #[cfg(test)]
 mod tests {

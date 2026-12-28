@@ -229,7 +229,10 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         "-S" => ("save", false),
         _ => {
             let key = key.strip_prefix("--")?;
-            (key.strip_prefix("no-").unwrap_or(key), key.starts_with("no-"))
+            (
+                key.strip_prefix("no-").unwrap_or(key),
+                key.starts_with("no-"),
+            )
         }
     };
     if !matches!(

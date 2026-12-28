@@ -691,3 +691,33 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
             .is_err()
     );
 }
+
+// npm/pacote test/remote.js:53, without an externally supplied digest.
+#[test]
+fn mirror_session_reuses_remote_packument_across_names() {
+    use modpkg_pacote::remote::RegistryMirror;
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, server) = serve_path("/abbrev.tgz", ABBREV.to_vec(), "200 OK");
+    let registry = url.strip_suffix("abbrev.tgz").unwrap();
+    let cfg = diagnostics_config(tmp.path(), registry);
+    let original = "https://registry.npmjs.org/abbrev.tgz";
+    let anonymous = resolve(None, original, tmp.path()).unwrap();
+    let named = resolve(Some("abbrev"), original, tmp.path()).unwrap();
+    let snapshot = include_str!("fixtures/abbrev-remote.json")
+        .replace("http://localhost:{PORT}/abbrev.tgz", &url);
+    let expected: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let mut session = RegistryMirror::new(&cfg);
+    let headers = [
+        ("npm-session", "foobarbaz"),
+        ("npm-scope", "@npmcli"),
+        ("not-referer", "http://example.com"),
+    ];
+    assert_eq!(session.packument(&anonymous, "latest", &headers).unwrap(), expected);
+    let request = server.join().unwrap();
+    for (key, value) in headers {
+        assert!(request.contains(&format!("\r\n{key}: {value}\r\n")));
+    }
+    assert_eq!(session.packument(&named, "latest", &[]).unwrap(), expected);
+    // No process-wide or disk index may pin a mutable URL to a stale digest.
+    assert!(RegistryMirror::new(&cfg).packument(&named, "latest", &[]).is_err());
+}

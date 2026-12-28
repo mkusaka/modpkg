@@ -36,5 +36,8 @@
   ["cli", "test/lib/commands/profile.js", 867, "errors when tfa is return null (not otpauth URL) and tfa is not setup already (with auth-only)", "src/commands/profile/two_factor.rs::null_challenge_auth_only"],
   ["cli", "test/lib/commands/profile.js", 909, "errors when tfa is return null (not otpauth URL) and tfa is not setup already", "src/commands/profile/two_factor.rs::null_challenge_default"],
   ["cli", "test/lib/commands/profile.js", 1064, "--otp config already set", "tests/login_terminal.rs::disable_with_configured_otp"],
-  ["cli", "test/lib/commands/profile.js", 691, "from token and set otp, retries on pending and verifies with qrcode", "src/commands/profile/two_factor.rs::pending_enrollment"]
+  ["cli", "test/lib/commands/profile.js", 691, "from token and set otp, retries on pending and verifies with qrcode", "src/commands/profile/two_factor.rs::pending_enrollment"],
+  ["cli", "test/lib/commands/profile.js", 520, "no bearer tokens returned by registry", "tests/login_terminal.rs::profile_registry_without_bearer_support"],
+  ["cli", "test/lib/commands/profile.js", 556, "from basic username/password auth", "tests/login_terminal.rs::profile_registry_without_bearer_support_separate_fields"],
+  ["cli", "test/lib/commands/profile.js", 600, "from basic auth, asks for otp", "tests/login_terminal.rs::profile_migrates_basic_login_and_confirms_new_mode"]
 ]

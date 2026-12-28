@@ -37,7 +37,9 @@ pub fn publish_with_identity<P: Publisher + ?Sized>(
     let temporary = oidc::Options::default();
     if opts.verifies_file() {
         // Keep the path private. Exchange only needs to know a file was supplied.
-        temporary.borrow_mut().insert("provenanceFile".into(), "supplied".into());
+        temporary
+            .borrow_mut()
+            .insert("provenanceFile".into(), "supplied".into());
     }
     let mut exchange = Exchange::default();
     exchange.publish(
