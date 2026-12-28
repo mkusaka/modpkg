@@ -1,4 +1,5 @@
 [
+  ["cli", "test/lib/commands/publish.js", 761, "bare _auth config scoped registry", "tests/publish.rs::bare_basic_auth_does_not_grant_scope_access"],
   ["cli", "test/lib/commands/publish.js", 122, "json", "tests/publish_upstream.rs::json_tarball_report"],
   ["cli", "test/lib/commands/publish.js", 202, "foreground-scripts can still be set to false", "tests/publish_upstream.rs::foreground_scripts"],
   ["cli", "test/lib/commands/publish.js", 233, "shows usage with wrong set of arguments", "tests/publish_upstream.rs::check_arguments_tags_and_package_extensions"],

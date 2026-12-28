@@ -75,6 +75,9 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
                 strategy = s.split_once('=').map(|(_, v)| v)
             }
             "--global" | "-g" | "--location=global" => global = true,
+            "--global=false" | "--location=user" | "--location=project" => {
+                registry_flags.push(arg.clone());
+            }
             "--prefix" => prefix = Some(args.next().ok_or("EUSAGE: missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
             "--" => {
@@ -113,15 +116,12 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
         super::ci::config_at(&registry_flags, &cwd)?
     };
     let mut releases = outdated::Releases::default();
+    global |= config.get("global") == Some("true") || config.get("location") == Some("global");
     let root = if global {
         if selection.workspace_prefix.is_some() {
             return Err("EUSAGE: Workspaces not supported for global packages".into());
         }
-        let prefix = cwd.join(
-            prefix
-                .or_else(|| config.get("prefix"))
-                .ok_or("EUSAGE: missing global prefix")?,
-        );
+        let prefix = super::prefix::inspection_prefix(&config, prefix)?;
         if cfg!(windows) {
             prefix
         } else {

@@ -20,7 +20,6 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let mut args = Vec::new();
-    let mut global = false;
     let mut prefix = None;
     let mut strategy = None;
     let mut color = None;
@@ -32,7 +31,7 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
         }
         match arg.as_str() {
             "--global" | "-g" => {
-                global = true;
+                cli.insert("global".into(), "true".into());
                 continue;
             }
             "--prefix" => {
@@ -75,24 +74,21 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     if args.is_empty() {
         return Err("EUSAGE: explain <package-spec> ...".into());
     }
+    let local = selection
+        .workspace_prefix
+        .clone()
+        .unwrap_or_else(|| selection.targets[0].1.clone());
+    let config = modpkg_config::Config::load_with_cli(&local, &cli).map_err(|e| e.to_string())?;
+    let global = config.get("global") == Some("true") || config.get("location") == Some("global");
     // npm explain passes npm.prefix directly to Arborist, even on Unix
     // where query instead resolves the parent of npm.dir.
     let root = if global {
         if selection.workspace_prefix.is_some() {
             return Err("EUSAGE: Workspaces not supported for global packages".into());
         }
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let config = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
-        cwd.join(
-            prefix
-                .or_else(|| config.get("prefix"))
-                .ok_or("EUSAGE: missing global prefix")?,
-        )
+        super::prefix::inspection_prefix(&config, prefix)?
     } else {
-        selection
-            .workspace_prefix
-            .clone()
-            .unwrap_or_else(|| selection.targets[0].1.clone())
+        local
     };
     let arborist = Arborist::new(&root);
     let mut tree = if global {
@@ -101,7 +97,6 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
         arborist.load_actual()
     }
     .map_err(|e| e.to_string())?;
-    let config = modpkg_config::Config::load_with_cli(&root, &cli).map_err(|e| e.to_string())?;
     if !global && strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;

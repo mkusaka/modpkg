@@ -589,6 +589,35 @@ def local_diffs(root, command):
     return results
 
 
+def inherited_inspection(root, command):
+    """Read three competing locations with global mode from the environment."""
+    prefix = root / "prefix"
+    for base, version in ((root, "1.0.0"), (prefix, "2.0.0"), (prefix / "lib", "3.0.0")):
+        child = base / "node_modules/demo"
+        child.mkdir(parents=True, exist_ok=True)
+        (child / "package.json").write_text(json.dumps({"name": "demo", "version": version}))
+    (root / "package.json").write_text(json.dumps({
+        "name": "local", "version": "1.0.0", "dependencies": {"demo": "1.0.0"},
+    }))
+    results = {}
+    for key, value, local in (("npm_config_global", "true", "--local"),
+                              ("npm_config_location", "global", "--location=project")):
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_prefix=str(prefix), npm_config_offline="true",
+                   npm_config_update_notifier="false")
+        env[key] = value
+        for name, target in (("ls", "demo"), ("why", "demo"), ("query", "[name=demo]")):
+            for flags in ((), (local,)):
+                out = subprocess.run([*command, name, target, "--json", *flags],
+                                     cwd=root, env=env, timeout=30, capture_output=True, check=True)
+                report = json.loads(out.stdout)
+                demo = report["dependencies"]["demo"] if name == "ls" else report[0]
+                wanted = "1.0.0" if flags else ("2.0.0" if name == "why" else "3.0.0")
+                assert demo["version"] == wanted, (key, name, flags, report)
+                results[key, name, flags] = report
+    return results
+
+
 def query_scope(root, command):
     """Resolve the same selector against distinct local and global installations."""
     results = {}
@@ -1416,6 +1445,11 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = local_diffs(Path(d) / "diff-options", [binary])
     assert found == expected, (found, expected)
     print("Matched npm local diff option parsing and file names")
+    expected = inherited_inspection(Path(d) / "inspection", oracle)
+    found = inherited_inspection(Path(d) / "inspection", [binary])
+    for key, report in expected.items():
+        assert found[key] == report, (key, found[key], report)
+    print("Matched npm inherited global and explicit local inspection reports")
     expected = query_scope(Path(d) / "query-scope", oracle)
     found = query_scope(Path(d) / "query-scope", [binary])
     for key, report in expected.items():

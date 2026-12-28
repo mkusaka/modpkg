@@ -224,3 +224,17 @@ fn configured_tags_respect_manifest_and_cli_precedence() {
     assert!(run(&[]).contains("tag canary and public"));
     assert!(run(&["--tag=next", "--access=restricted"]).contains("tag next and restricted"));
 }
+
+// npm/cli test/lib/commands/publish.js:761
+#[test]
+fn bare_basic_auth_does_not_grant_scope_access() {
+    let err = implicit_destination(
+        &["publish"],
+        "@npm/test-package",
+        "scope=@npm\nregistry=https://other.registry.npmjs.org\n_auth=dXNlcjpwYXNz\n",
+    );
+    assert!(err.contains("ENEEDAUTH"), "{err}");
+    let expected = "This command requires you to be logged in to https://other.registry.npmjs.org";
+    assert!(err.contains(expected), "{err}");
+    assert!(!err.contains("dXNlcjpwYXNz"));
+}

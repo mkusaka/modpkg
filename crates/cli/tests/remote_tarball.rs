@@ -866,3 +866,116 @@ fn missing_digest_is_computed_only_by_the_standalone_registry_fetcher() {
         assert!(dest.path().join("package.json").is_file());
     }
 }
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:3612,3642,3682,3722.
+// Replay the original packuments unchanged over one registry. Inspect each
+// input independently so rejecting an earlier required package cannot hide
+// another one. Only a separate, pinned archive may enter extraction.
+fn replay_host_metadata(mode: &str, custom: bool) {
+    use modpkg_arborist::registry_resolved::registry_resolved;
+    use modpkg_config::Config;
+    use modpkg_pacote::registry::{RegistryFetcher, from_packument};
+    use modpkg_pacote::remote::registry_tarball;
+    use std::collections::BTreeMap;
+
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let registry = TcpListener::bind("127.0.0.1:0").unwrap();
+    let original = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mirror = format!("http://{}", registry.local_addr().unwrap());
+    let origin = format!("http://{}", original.local_addr().unwrap());
+    let settings = BTreeMap::from([
+        ("cache".into(), root.join("cache").display().to_string()),
+        ("registry".into(), format!("{mirror}/")),
+        ("replace-registry-host".into(), mode.into()),
+        ("allow-remote".into(), "none".into()),
+        ("allow-git".into(), "none".into()),
+        ("fetch-retries".into(), "0".into()),
+        ("fetch-timeout".into(), "3000".into()),
+    ]);
+    let config = Config::load_from(root, &BTreeMap::new(), &settings, None).unwrap();
+    let read = |name: &str, url: &str| {
+        let doc = json!({
+            "_id":name,"_rev":"lkjadflkjasdf","name":name,"dist-tags":{"latest":"1.1.1"},
+            "versions":{"1.1.1":{"name":name,"version":"1.1.1","dist":{"tarball":url}}}
+        });
+        let worker = serve(
+            registry.try_clone().unwrap(),
+            &format!("/{name}"),
+            doc.to_string().into_bytes(),
+        );
+        let mut fetcher = RegistryFetcher::new(&config, name, "1.1.1", None).unwrap();
+        let received = fetcher.packument().unwrap();
+        worker.join().unwrap();
+        assert_eq!(received["versions"], doc["versions"]);
+        let error = from_packument(received, name, "1.1.1", &Default::default()).unwrap_err();
+        assert!(!error.contains(url));
+        error
+    };
+
+    let git = if custom {
+        "git+ssh://git@customgit.com:a/b/c.git#lkjadflkjasdf"
+    } else {
+        "git+ssh://git@github.com:a/b/c.git#lkjadflkjasdf"
+    };
+    assert!(read("gitssh", git).contains("dist.tarball"));
+    assert_eq!(registry_resolved(git, &mirror, mode).as_deref(), Some(git));
+    if custom {
+        return;
+    }
+    let invalid = "hey been trying to break this test";
+    assert!(read("notaurl", invalid).contains("dist.tarball"));
+    assert_eq!(registry_resolved(invalid, &mirror, mode), None);
+    let host = if mode == "always" {
+        "registry.garbage.org"
+    } else {
+        "registry.npmjs.org"
+    };
+    let source = format!("https://{host}{ABBREV_PATH}");
+    assert!(read("abbrev", &source).contains("EINTEGRITY"));
+    let planned = registry_resolved(&source, &mirror, mode).unwrap();
+    let (endpoint, listener) = if mode == "never" {
+        assert_eq!(planned, source);
+        (&origin, &original)
+    } else {
+        assert_eq!(planned, format!("{mirror}{ABBREV_PATH}"));
+        (&mirror, &registry)
+    };
+    // Map the selected registry to a loopback listener before handing the
+    // transport any URL. Never pass the external metadata URL to a client.
+    let url = format!("{endpoint}{ABBREV_PATH}");
+    let socket = listener.try_clone().unwrap();
+    let worker = serve(socket, ABBREV_PATH, ABBREV_111.to_vec());
+    let pin = from_data(ABBREV_111, "sha512").unwrap().to_string();
+    let bytes = registry_tarball(&config, endpoint, &url, &pin).unwrap();
+    worker.join().unwrap();
+    assert_eq!(bytes, ABBREV_111);
+    let dest = root.join("staging");
+    fs::create_dir(&dest).unwrap();
+    modpkg_pacote::extract(&bytes, &dest).unwrap();
+    let manifest = fs::read(dest.join("package.json")).unwrap();
+    let package: Value = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(package["name"], "abbrev");
+    assert_eq!(package["version"], "1.1.1");
+    assert!(!root.join("node_modules").exists());
+}
+
+#[test]
+fn custom_host_metadata_does_not_dispatch_git() {
+    replay_host_metadata("npmjs", true);
+}
+
+#[test]
+fn never_reads_original_packuments_on_loopback() {
+    replay_host_metadata("never", false);
+}
+
+#[test]
+fn npmjs_reads_original_packuments_on_loopback() {
+    replay_host_metadata("npmjs", false);
+}
+
+#[test]
+fn always_reads_original_packuments_on_loopback() {
+    replay_host_metadata("always", false);
+}

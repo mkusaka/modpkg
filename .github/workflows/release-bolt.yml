@@ -1,0 +1,48 @@
+name: Linux BOLT release comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-bolt.yml'
+      - 'tools/release-bolt.py'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install packaged BOLT from the runner's Ubuntu archives
+        run: |
+          set -euo pipefail
+          source_list=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$source_list" ]]; then source_list=/etc/apt/sources.list; fi
+          sources=(-o "Dir::Etc::sourcelist=$source_list" -o "Dir::Etc::sourceparts=-")
+          sudo apt-get "${sources[@]}" update
+          for major in 21 20 19 18; do
+            package="bolt-$major"
+            if apt-cache "${sources[@]}" show "$package" >/dev/null 2>&1; then
+              sudo apt-get "${sources[@]}" install -y --no-install-recommends "$package"
+              dpkg-query -W "$package"
+              root="/usr/lib/llvm-$major"
+              test -x "$root/bin/llvm-bolt"
+              test -x "$root/bin/merge-fdata"
+              test -s "$root/lib/libbolt_rt_instr.a"
+              echo "BOLT_ROOT=$root" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "No suitable Ubuntu BOLT package was available" >&2
+          exit 1
+      - name: Prepare the pinned installation reference
+        run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Verify ELF inputs and compare the rewritten binary
+        run: python3 tools/release-bolt.py "$BOLT_ROOT" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

@@ -58,9 +58,10 @@
     "rust": [
       "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
       "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::custom_git_host_is_preserved_in_the_extraction_plan"
+      "tests/reify_invalid_registry.rs::custom_git_host_is_preserved_in_the_extraction_plan",
+      "cli:tests/remote_tarball.rs::custom_host_metadata_does_not_dispatch_git"
     ],
-    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+    "difference": "The loopback fixture preserves the custom Git URL for planning. npm mocks a successful extraction and expects no warnings. Rust rejects a non-HTTP registry tarball before dispatching Git."
   },
   {
     "crate": "arborist",
@@ -72,9 +73,10 @@
     "rust": [
       "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
       "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::never_keeps_registry_source"
+      "tests/reify_invalid_registry.rs::never_keeps_registry_source",
+      "cli:tests/remote_tarball.rs::never_reads_original_packuments_on_loopback"
     ],
-    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+    "difference": "The loopback replay checks all three original packuments and the selected archive host. npm mocks Git extraction and tolerates an invalid URL. Rust rejects both required sources and requires a digest for installation. The verified archive is extracted independently."
   },
   {
     "crate": "arborist",
@@ -86,9 +88,10 @@
     "rust": [
       "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
       "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::npmjs_rewrites_public_registry_source"
+      "tests/reify_invalid_registry.rs::npmjs_rewrites_public_registry_source",
+      "cli:tests/remote_tarball.rs::npmjs_reads_original_packuments_on_loopback"
     ],
-    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+    "difference": "The loopback replay checks all three original packuments and the selected archive host. npm mocks Git extraction and tolerates an invalid URL. Rust rejects both required sources and requires a digest for installation. The verified archive is extracted independently."
   },
   {
     "crate": "arborist",
@@ -100,9 +103,10 @@
     "rust": [
       "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
       "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::always_rewrites_other_registry_source"
+      "tests/reify_invalid_registry.rs::always_rewrites_other_registry_source",
+      "cli:tests/remote_tarball.rs::always_reads_original_packuments_on_loopback"
     ],
-    "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
+    "difference": "The loopback replay checks all three original packuments and the selected archive host. npm mocks Git extraction and tolerates an invalid URL. Rust rejects both required sources and requires a digest for installation. The verified archive is extracted independently."
   },
   {
     "crate": "pacote",

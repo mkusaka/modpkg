@@ -127,6 +127,23 @@ on a busy shared machine. The opposing changes preclude a speed claim.
 
 ## PERF-019 BOLT
 
+The standalone Linux BOLT release comparison uses an Ubuntu 24.04
+disposable runner. It requires the distribution's BOLT optimizer,
+merge-fdata tool and instrumentation runtime from one LLVM package.
+It fails if the tools, ELF sections, cold or offline profiles, merged
+data or rewritten binary are missing. No executable is published.
+
+```sh
+python3 tools/release-bolt.py /usr/lib/llvm-18 "$oracle"
+```
+
+The two release builds share dependencies. Only the second CLI link
+retains relocation records. A five-package comparison checks that input
+against the regular binary and npm before instrumentation. The driver
+trains on 16 unscoped package names and then compares the rewritten
+binary with the unmodified release using the held-out 48-package scoped
+fixture and the fresh-process startup benchmark.
+
 Prepare and validate an ELF input on Linux using a linker that supports
 retained relocation records.
 

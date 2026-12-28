@@ -72,6 +72,10 @@ pub(super) fn dependency_option(
     let (key, inline) = flag
         .split_once('=')
         .map_or((flag, None), |(k, v)| (k, Some(v)));
+    if let ("global" | "location", Some(value)) = (key, inline) {
+        cli.insert(key.into(), value.into());
+        return Ok(true);
+    }
     if matches!(key, "omit" | "include" | "only" | "also") {
         let value = inline
             .or_else(|| iter.next().map(String::as_str))
@@ -212,13 +216,9 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
         .into_iter()
         .filter(|kind| config.dependency_omitted(kind))
         .collect::<HashSet<_>>();
+    global |= config.get("global") == Some("true") || config.get("location") == Some("global");
     if global {
-        let prefix = global_prefix
-            .or_else(|| config.get("prefix"))
-            .ok_or("Missing global prefix")?;
-        cwd = std::env::current_dir()
-            .map_err(|e| e.to_string())?
-            .join(prefix);
+        cwd = super::prefix::inspection_prefix(&config, global_prefix)?;
         if !cfg!(windows) {
             cwd.push("lib");
         }

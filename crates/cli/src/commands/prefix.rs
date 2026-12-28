@@ -6,6 +6,23 @@ pub fn local_prefix() -> Result<PathBuf, String> {
     modpkg_config::Config::local_prefix(&cwd, None).map_err(|e| e.to_string())
 }
 
+/// Inspection commands can inherit global mode after an explicit local
+/// prefix has already changed the process directory during CLI parsing.
+pub(super) fn inspection_prefix(
+    config: &modpkg_config::Config,
+    explicit: Option<&str>,
+) -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    if let Some(path) = explicit {
+        return Ok(cwd.join(path));
+    }
+    if crate::utils::cmd_list::invocation_directory().is_some() {
+        return Ok(cwd);
+    }
+    let prefix = config.get("prefix").ok_or("Missing global prefix")?;
+    Ok(cwd.join(prefix))
+}
+
 pub fn workspace_parent(prefix: &std::path::Path) -> Result<Option<(String, PathBuf)>, String> {
     // A normalized --prefix explicitly opts out of workspace discovery.
     if crate::utils::cmd_list::invocation_directory().is_some() {

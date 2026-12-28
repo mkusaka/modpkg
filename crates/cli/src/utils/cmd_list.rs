@@ -851,7 +851,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
-            let keep_local = dedupe || command == "outdated";
+            let keep_local = dedupe || inspect;
             end = normalize_global_scope(args, end, pkg, keep_local)?;
             prefixes.clear();
             i = 0;

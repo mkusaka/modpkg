@@ -883,7 +883,15 @@ client certificates. Keep auth.js:406 open for that difference.
 The offline audit snapshots use supplied relationship and repair data.
 Their upstream end-to-end cases remain open.
 
-The reviewed literal count is 4,616 of 4,730, leaving 114 unmapped.
+[Full Linux comparison at a188659](https://github.com/mkusaka/modpkg/actions/runs/52240395344)
+passed on 87 repositories across 261 script-disabled runs. All 2,880,906
+entries, 261 public locks and 256 hidden locks matched. Five pairs had no
+hidden lock. Every result row, including digests, matched the 5fd6307 run.
+The [ecc99e5 Linux suite](https://github.com/mkusaka/modpkg/actions/runs/52241138271/job/161550652470)
+passed all nine publish and stage TLS cases and both forceAuth cases.
+Two CLI argument tests failed in that run. Later changes require a rerun.
+
+The reviewed literal count is 4,617 of 4,730, leaving 113 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1172,3 +1180,9 @@ had no BOLT tool pair. No release defaults changed.
 passed for actions/checkout, typicode/lowdb and the Homebridge plugin template.
 Token listing preserves the upstream parseable column order and human row
 separators. Credentials, full keys and network ranges remain redacted.
+
+[Reusing unchanged records on 4ca33bd](https://github.com/mkusaka/modpkg/actions/runs/52242196710/job/161554008572)
+reduced the same reload to two allocations and two reallocations totaling
+16,163 requested bytes, with zero net retention. The fresh virtual probe
+was unchanged from e9919f5. The replay suite also exercised removal,
+reordering and restoration of edges.
