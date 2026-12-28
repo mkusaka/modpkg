@@ -17,7 +17,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 pub use with_lock::{release_locks_on_exit, with_lock};
 
-fn get_bin_from_manifest(pkg: &Value) -> Result<String, String> {
+/// Resolve the implicit command before installing a registry package and
+/// check it again against the installed manifest before running its shim.
+pub fn get_bin_from_manifest(pkg: &Value) -> Result<String, String> {
     let entries = bins(pkg);
     let name = pkg["name"].as_str().and_then(|s| s.rsplit('/').next());
     if let Some((key, path)) = entries.first()

@@ -564,8 +564,17 @@ fn workspace_bulk_requests_filter_the_virtual_inventory() {
     }
     let out = invoke(
         root,
-        &["audit", "-w", "empty", "--json", "--registry=http://127.0.0.1:9/"],
+        &[
+            "audit",
+            "-w",
+            "empty",
+            "--json",
+            "--registry=http://127.0.0.1:9/",
+        ],
     );
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(fs::read_to_string(root.join("package-lock.json")).unwrap(), lock);
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock
+    );
 }

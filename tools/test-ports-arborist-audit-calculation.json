@@ -1,4 +1,6 @@
 [
+  ["arborist", "test/arborist/audit.js", 168, "audit fix installs the highest safe version within the dependency range", "tests/audit_transitive.rs::audit_fix_installs_highest_safe_version_in_range"],
+  ["arborist", "test/arborist/audit.js", 232, "audit fix removes a vulnerable transitive dependency with a safe downgrade", "tests/audit_transitive.rs::audit_fix_prunes_transitive_dependency_after_downgrade"],
   ["arborist", "test/arborist/audit.js", 52, "audit fix reifies out the bad deps", "tests/audit_deprecated.rs::audit_fix_reifies_out_the_bad_deps"],
   ["arborist", "test/arborist/audit.js", 30, "audit finds the bad deps", "tests/audit_deprecated.rs::audit_finds_the_bad_deps"],
   ["arborist", "test/audit-report.js", 363, "audit report with a lying v5 lockfile", "tests/audit_v5.rs::audit_report_with_a_lying_v5_lockfile"],

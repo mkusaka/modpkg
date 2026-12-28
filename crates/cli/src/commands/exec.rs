@@ -247,7 +247,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                     return Err("ELOCKED: recursive exec of the same registry package set".into());
                 }
                 opts.env.insert(active, "1".into());
-                cached(&cfg, specs, |dir, names| {
+                cached(&cfg, specs, implicit, |dir, names| {
                     modpkg_libnpmexec::exec_installed_with_notice(
                         &path,
                         opts,
@@ -301,6 +301,7 @@ fn approvals(cfg: &modpkg_config::Config) -> Result<serde_json::Value, String> {
 fn cached(
     cfg: &modpkg_config::Config,
     specs: &[String],
+    implicit: bool,
     run: impl FnOnce(&std::path::Path, &[String]) -> Result<i32, String>,
 ) -> Result<i32, String> {
     use modpkg_arborist::Error;
@@ -324,13 +325,33 @@ fn cached(
         },
         reify,
     };
+    let manifest = |name: &str, spec: &str| {
+        modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(name))
+            .map_err(|e| Error::new("EREGISTRY", e.to_string()))?;
+        modpkg_pacote::registry::manifest(cfg, name, spec).map_err(|e| Error::new("EFETCH", e))
+    };
+    // libnpmexec resolves an implicit command before downloading archives.
+    // Reuse its manifest for the root edge. Explicit --package requests
+    // can supply a command even when no single default bin exists.
+    let mut selected = if implicit {
+        let spec = modpkg_npm_package_arg::npa(&specs[0], &dir).map_err(|e| e.to_string())?;
+        let name = spec.name.ok_or("Expected a registry package")?;
+        let pkg = manifest(&name, &spec.raw_spec).map_err(|e| e.to_string())?;
+        modpkg_libnpmexec::get_bin_from_manifest(&pkg)?;
+        Some((name, spec.raw_spec, pkg))
+    } else {
+        None
+    };
     cache.with_verified_install(
         specs,
         |edge| {
-            modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(&edge.name))
-                .map_err(|e| Error::new("EREGISTRY", e.to_string()))?;
-            modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
-                .map_err(|e| Error::new("EFETCH", e))
+            if edge.from.is_empty()
+                && let Some((_, _, pkg)) =
+                    selected.take_if(|(name, spec, _)| *name == edge.name && *spec == edge.spec)
+            {
+                return Ok(pkg);
+            }
+            manifest(&edge.name, &edge.spec)
         },
         (
             |node, dest| {

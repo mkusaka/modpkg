@@ -211,8 +211,22 @@ fn registry_requires_yes_and_uses_persistent_cache() {
     pkg["dist"] =
         json!({"tarball":format!("{base}/pkg.tgz"),"integrity":archive.contents["integrity"]});
     let meta = json!({"name":"demo","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":pkg}});
+    let ambiguous = json!({
+        "name": "ambiguous",
+        "dist-tags": {"latest": "1.0.0"},
+        "versions": {"1.0.0": {
+            "name": "ambiguous",
+            "version": "1.0.0",
+            "bin": {"a": "a.js", "b": "b.js"},
+            "dist": {
+                "tarball": format!("{base}/must-not-fetch.tgz"),
+                "integrity": archive.contents["integrity"]
+            }
+        }}
+    });
     let worker = thread::spawn(move || {
         for (path, body) in [
+            ("/ambiguous", ambiguous.to_string().into_bytes()),
             ("/demo", meta.to_string().into_bytes()),
             ("/pkg.tgz", archive.data),
         ] {
@@ -243,6 +257,16 @@ fn registry_requires_yes_and_uses_persistent_cache() {
             reader.get_mut().write_all(&body).unwrap();
         }
     });
+    let failed = call(&["--yes", "--silent", "--json", "--", "ambiguous@1"]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stderr.is_empty());
+    let error: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(
+        error["error"]["summary"],
+        "could not determine executable to run"
+    );
+    let key = modpkg_libnpmexec::cache::cache_key(&["ambiguous@1".into()]);
+    assert!(!root.join("cache/_npx").join(key).exists());
     for args in [
         vec!["--yes", "--", "demo@1", "a b", "--json"],
         vec![

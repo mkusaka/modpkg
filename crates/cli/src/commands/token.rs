@@ -1,4 +1,5 @@
-//! npm/cli lib/commands/token.js. Do not emit token material.
+//! npm/cli lib/commands/token.js. Listing never emits token material.
+mod create;
 use super::access::{endpoint, read};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -36,7 +37,8 @@ fn public_text<'a>(entry: &'a Value, key: &str) -> &'a str {
 }
 pub fn token(args: &[String], json: bool) -> Result<(), String> {
     if args.first().is_some_and(|s| s == "create") {
-        return validate_create(&args[1..]);
+        validate_create(&args[1..])?;
+        return create::execute(&args[1..], json);
     }
     let (cfg, fields, _) = super::access::membership_options(args)?;
     let (command, ids) = fields
@@ -222,8 +224,7 @@ fn revoke_ids(
     Ok(())
 }
 
-// Validate the public CIDR options before reporting unsupported creation.
-// No password is collected and no new credentials are requested.
+// Validate the CIDR list before prompting or making a request.
 fn validate_create(args: &[String]) -> Result<(), String> {
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -264,5 +265,5 @@ fn validate_create(args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    Err("ENOTSUP: token creation is unavailable".into())
+    Ok(())
 }

@@ -25,9 +25,12 @@ struct Fixtures {
 
 impl Fixtures {
     fn new() -> Self {
-        let cases: Value = serde_json::from_str(include_str!("fixtures/audit-lockfiles.json")).unwrap();
-        let nyc: Value = serde_json::from_str(include_str!("fixtures/audit-outdated.json")).unwrap();
-        let levels: Value = serde_json::from_str(include_str!("fixtures/audit-levels.json")).unwrap();
+        let cases: Value =
+            serde_json::from_str(include_str!("fixtures/audit-lockfiles.json")).unwrap();
+        let nyc: Value =
+            serde_json::from_str(include_str!("fixtures/audit-outdated.json")).unwrap();
+        let levels: Value =
+            serde_json::from_str(include_str!("fixtures/audit-levels.json")).unwrap();
         let mut packs = json!({"@isaacs/minimist-git-dep":cases["git"]});
         for name in ["minimist", "mkdirp"] {
             let history = &levels["histories"][name];
@@ -68,7 +71,10 @@ fn registry_and_git_locks_match_complete_snapshots() {
     for (case, top) in [
         ("minimist-git-dep", Some("minimist")),
         ("minimist-git-metadep", Some("@isaacs/minimist-git-dep")),
-        ("audit-missing-packument", Some("@isaacs/this-does-not-exist-at-all")),
+        (
+            "audit-missing-packument",
+            Some("@isaacs/this-does-not-exist-at-all"),
+        ),
         ("mkdirp-pinned", Some("mkdirp")),
         ("audit-one-vuln", None),
         ("audit-dep-vuln-with-own-advisory", None),
@@ -87,13 +93,24 @@ fn registry_and_git_locks_match_complete_snapshots() {
 fn detached_subtrees_are_absent_despite_the_original_bulk_reply() {
     let fixtures = Fixtures::new();
     let mut tree = load(&fixtures.nyc);
-    let locations: Vec<_> = tree.inventory.iter().map(|(key, _)| key.to_owned()).collect();
+    let locations: Vec<_> = tree
+        .inventory
+        .iter()
+        .map(|(key, _)| key.to_owned())
+        .collect();
     assert_eq!(locations.len(), 330);
     for key in locations {
         tree.inventory.delete(&key).unwrap();
     }
-    tree.inventory.add(Node::new("", json!({"dependencies":{"fooo":""}})).unwrap());
-    tree.inventory.add(Node::new("node_modules/fooo", json!({"name":"fooo","version":"1.2.3"})).unwrap());
+    tree.inventory
+        .add(Node::new("", json!({"dependencies":{"fooo":""}})).unwrap());
+    tree.inventory.add(
+        Node::new(
+            "node_modules/fooo",
+            json!({"name":"fooo","version":"1.2.3"}),
+        )
+        .unwrap(),
+    );
     tree.reload_edges().unwrap();
     let result = AuditReport::new(&tree, &[])
         .calculate(&fixtures.nyc["bulk"], 1, |_| panic!("unexpected lookup"))
@@ -117,7 +134,10 @@ fn filter_set_limits_the_report_to_two_exact_locations() {
     let result = fixtures.compare("filter", report);
     assert!(result.top_vulns.is_empty());
     assert!(result.json["vulnerabilities"].get("nyc").is_none());
-    assert_eq!(result.json["vulnerabilities"]["mkdirp"]["range"], "0.4.1 - 0.5.1");
+    assert_eq!(
+        result.json["vulnerabilities"]["mkdirp"]["range"],
+        "0.4.1 - 0.5.1"
+    );
 }
 
 fn alias(single: bool) -> Tree {
@@ -148,7 +168,10 @@ fn alias_and_release_window_match_registry_names() {
     let fixtures = Fixtures::new();
     let tree = alias(false);
     let result = fixtures.compare("alias", AuditReport::new(&tree, &[]));
-    assert_eq!(result.json["vulnerabilities"]["mkdirp"]["range"], "0.4.1 - 0.5.1");
+    assert_eq!(
+        result.json["vulnerabilities"]["mkdirp"]["range"],
+        "0.4.1 - 0.5.1"
+    );
     let tree = alias(true);
     let report = AuditReport::new(&tree, &[])
         .calculate_before(
@@ -158,7 +181,10 @@ fn alias_and_release_window_match_registry_names() {
             JAN_2020,
         )
         .unwrap();
-    assert_eq!(report.json["vulnerabilities"]["mkdirp"]["fixBlockedByReleaseAge"]["version"], "0.5.5");
+    assert_eq!(
+        report.json["vulnerabilities"]["mkdirp"]["fixBlockedByReleaseAge"]["version"],
+        "0.5.5"
+    );
 }
 
 // Lines 184, 201, 216, 234. Apply the same windows to the full dependent

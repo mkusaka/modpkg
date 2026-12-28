@@ -304,7 +304,11 @@ impl Arborist {
         let default = Options::default();
         let tree = self.build_ideal_tree_at(project, Some(&lock), &[], |edge| {
             let pack = packument(&edge.name)?;
-            let policy = if edge.name == name { &options } else { &default };
+            let policy = if edge.name == name {
+                &options
+            } else {
+                &default
+            };
             let manifest = pick_manifest(&pack, &edge.spec, policy)
                 .map_err(|e| Error::new(e.code, e.message))?;
             if manifest["name"] != edge.name {

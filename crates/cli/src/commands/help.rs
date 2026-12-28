@@ -218,8 +218,8 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "token",
-        "list\n  mod token revoke <id...> --registry url [--dry-run]",
-        "List redacted token metadata or revoke by public ID.",
+        "list\n  mod token revoke <id...> --registry url [--dry-run]\n  mod token create --name <name> --registry <https-url>",
+        "List redacted metadata, revoke by public ID or create a token with an interactive password prompt.",
     ),
     (
         "deprecate",

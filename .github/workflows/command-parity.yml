@@ -19,6 +19,7 @@ on:
       - 'crates/arborist/tests/audit_lockfiles.rs'
       - 'crates/cli/src/utils/cmd_list.rs'
       - 'crates/cli/src/commands/profile/**'
+      - 'crates/cli/src/commands/token/**'
       - 'crates/cli/src/commands/login/**'
       - 'crates/arborist/src/vuln.rs'
       - 'crates/arborist/tests/vuln.rs'
@@ -48,6 +49,9 @@ jobs:
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --no-fail-fast --test login_terminal --test audit --test exec --test exit_handler --test base_cmd --test unknown_command
+      - name: Check token requests against synthetic responses
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-cli --bin mod commands::token::create
       - name: Compare option handling with npm
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only

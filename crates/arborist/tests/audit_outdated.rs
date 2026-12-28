@@ -13,7 +13,8 @@ mod audit_packument;
 use audit_packument::packument;
 
 fn calculate(before: Option<i64>) -> AuditSummary {
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/audit-outdated.json")).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/audit-outdated.json")).unwrap();
     let releases: Value = serde_json::from_str(include_str!("fixtures/audit-levels.json")).unwrap();
     let lock = Shrinkwrap::from_json(fixture["lock"].clone()).unwrap();
     let tree = Arborist::load_from_shrinkwrap(lock, Some(fixture["manifest"].clone())).unwrap();
@@ -40,7 +41,10 @@ fn compare(summary: AuditSummary, expected: &str) {
     for (name, entry) in report["vulnerabilities"].as_object().unwrap() {
         assert_eq!(&entries[name], entry, "{name}");
     }
-    assert_eq!(serde_json::to_string_pretty(&summary.json).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_string_pretty(&summary.json).unwrap(),
+        expected
+    );
     assert_eq!(summary.top_vulns.len(), 1);
     assert_eq!(entries["nyc"]["range"], "6.2.0-alpha - 13.1.0");
     assert_eq!(entries["mkdirp"]["range"], "0.4.1 - 0.5.1");

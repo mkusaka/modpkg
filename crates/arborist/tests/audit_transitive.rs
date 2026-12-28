@@ -1,7 +1,7 @@
 //! npm/cli workspaces/arborist/test/arborist/audit.js:168,232 (ISC).
 //! Package-lock-only repairs with the pinned synthetic package histories.
 use modpkg_arborist::{audit_report::AuditReport, Arborist, Tree};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::fs;
 
 fn repair(nested: bool, candidate: bool) -> Result<Tree, modpkg_arborist::Error> {

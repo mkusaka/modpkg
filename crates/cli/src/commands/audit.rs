@@ -161,7 +161,11 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                 &bulk,
                 level,
                 |name| history(&cfg, name),
-                |name| modpkg_pacote::registry::pick_options(&cfg, name).ok()?.before,
+                |name| {
+                    modpkg_pacote::registry::pick_options(&cfg, name)
+                        .ok()?
+                        .before
+                },
             )
             .map_err(|e| e.to_string())?;
         (summary.json, summary.failed)

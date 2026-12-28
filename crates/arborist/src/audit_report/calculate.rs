@@ -260,7 +260,8 @@ impl AuditReport<'_> {
             let fix = record.repair(name, &packs[name]);
             if !record.top.is_empty() && fix != true {
                 top.insert(name.clone());
-            } else if let Some(reason) = before(name).and_then(|t| record.blocked(&packs[name], t)) {
+            } else if let Some(reason) = before(name).and_then(|t| record.blocked(&packs[name], t))
+            {
                 blocked.insert(name.clone(), reason);
             }
             graph.set_fix(name, fix);

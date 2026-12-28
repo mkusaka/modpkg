@@ -30,6 +30,9 @@ fn all_severity_levels() {
     for (name, entry) in report["vulnerabilities"].as_object().unwrap() {
         assert_eq!(&summary.json["vulnerabilities"][name], entry, "{name}");
     }
-    assert_eq!(serde_json::to_string_pretty(&summary.json).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_string_pretty(&summary.json).unwrap(),
+        expected
+    );
     assert_eq!(summary.top_vulns.len(), 2);
 }
