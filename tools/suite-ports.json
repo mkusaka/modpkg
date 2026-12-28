@@ -186,6 +186,14 @@
         "rust": [
           "src/node/initial_tree.rs::initial_load_with_some_deps"
         ]
+      },
+      {
+        "calls": [
+          [198, 5, "matchSnapshot"]
+        ],
+        "rust": [
+          "src/node/initial_tree.rs::move_meta_to_top_level"
+        ]
       }
     ]
   },

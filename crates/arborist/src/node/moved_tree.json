@@ -1,0 +1,461 @@
+[
+  {
+    "children": [
+      [
+        "prod",
+        "node_modules/prod"
+      ],
+      [
+        "bundled",
+        "node_modules/bundled"
+      ],
+      [
+        "dev",
+        "node_modules/dev"
+      ],
+      [
+        "optional",
+        "node_modules/optional"
+      ],
+      [
+        "peer",
+        "node_modules/peer"
+      ],
+      [
+        "extraneous",
+        "node_modules/extraneous"
+      ],
+      [
+        "meta",
+        "node_modules/meta"
+      ]
+    ],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [],
+    "edgesOut": [
+      [
+        "prod",
+        {
+          "peerConflicted": false
+        }
+      ],
+      [
+        "bundled",
+        {
+          "peerConflicted": false
+        }
+      ],
+      [
+        "missing",
+        {
+          "peerConflicted": false
+        }
+      ],
+      [
+        "optional",
+        {
+          "peerConflicted": false
+        }
+      ],
+      [
+        "optMissing",
+        {
+          "peerConflicted": false
+        }
+      ],
+      [
+        "dev",
+        {
+          "peerConflicted": false
+        }
+      ],
+      [
+        "overlap",
+        {
+          "peerConflicted": false
+        }
+      ]
+    ],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": null,
+    "inventory": [
+      [
+        "",
+        ""
+      ],
+      [
+        "node_modules/prod",
+        "node_modules/prod"
+      ],
+      [
+        "node_modules/prod/foo",
+        "node_modules/prod/foo"
+      ],
+      [
+        "node_modules/bundled",
+        "node_modules/bundled"
+      ],
+      [
+        "node_modules/dev",
+        "node_modules/dev"
+      ],
+      [
+        "node_modules/optional",
+        "node_modules/optional"
+      ],
+      [
+        "node_modules/peer",
+        "node_modules/peer"
+      ],
+      [
+        "node_modules/extraneous",
+        "node_modules/extraneous"
+      ],
+      [
+        "node_modules/meta",
+        "node_modules/meta"
+      ]
+    ],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "",
+    "name": "root",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root",
+    "resolved": null,
+    "sourceReference": null,
+    "tops": [
+      "node_modules/prod/foo"
+    ]
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [
+      {
+        "peerConflicted": false
+      }
+    ],
+    "edgesOut": [
+      [
+        "peer",
+        {
+          "peerConflicted": false
+        }
+      ],
+      [
+        "meta",
+        {
+          "peerConflicted": false
+        }
+      ]
+    ],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [
+      "node_modules/prod/foo"
+    ],
+    "inert": false,
+    "installLinks": false,
+    "integrity": "prod",
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/prod",
+    "name": "prod",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/prod",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/prod",
+    "resolved": "prod",
+    "sourceReference": null,
+    "tops": []
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [],
+    "edgesOut": [
+      [
+        "meta",
+        {
+          "peerConflicted": false
+        }
+      ]
+    ],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": null,
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/prod/foo",
+    "name": "foo",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/prod/foo",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/prod/foo",
+    "resolved": null,
+    "sourceReference": null,
+    "tops": []
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [
+      {
+        "peerConflicted": false
+      },
+      {
+        "peerConflicted": false
+      }
+    ],
+    "edgesOut": [
+      [
+        "meta",
+        {
+          "peerConflicted": false
+        }
+      ]
+    ],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": "bundled",
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/bundled",
+    "name": "bundled",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/bundled",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/bundled",
+    "resolved": "bundled",
+    "sourceReference": null,
+    "tops": []
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [
+      {
+        "peerConflicted": false
+      }
+    ],
+    "edgesOut": [],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": "dev",
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/dev",
+    "name": "dev",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/dev",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/dev",
+    "resolved": "dev",
+    "sourceReference": null,
+    "tops": []
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [
+      {
+        "peerConflicted": false
+      }
+    ],
+    "edgesOut": [],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": "opt",
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/optional",
+    "name": "optional",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/optional",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/optional",
+    "resolved": "opt",
+    "sourceReference": null,
+    "tops": []
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [
+      {
+        "peerConflicted": false
+      }
+    ],
+    "edgesOut": [],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": "peer",
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/peer",
+    "name": "peer",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/peer",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/peer",
+    "resolved": "peer",
+    "sourceReference": null,
+    "tops": []
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [],
+    "edgesOut": [],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": "extraneous",
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/extraneous",
+    "name": "extraneous",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/extraneous",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/extraneous",
+    "resolved": "extraneous",
+    "sourceReference": null,
+    "tops": []
+  },
+  {
+    "children": [],
+    "dev": true,
+    "devOptional": true,
+    "dummy": false,
+    "edgesIn": [
+      {
+        "peerConflicted": false
+      },
+      {
+        "peerConflicted": false
+      },
+      {
+        "peerConflicted": false
+      }
+    ],
+    "edgesOut": [
+      [
+        "bundled",
+        {
+          "peerConflicted": false
+        }
+      ]
+    ],
+    "errors": [],
+    "extraneous": true,
+    "fsChildren": [],
+    "inert": false,
+    "installLinks": false,
+    "integrity": "meta",
+    "inventory": [],
+    "isInStore": false,
+    "legacyPeerDeps": false,
+    "linksIn": [],
+    "location": "node_modules/meta",
+    "name": "meta",
+    "npmExtensionApplied": null,
+    "optional": true,
+    "packageExtensionsApplied": null,
+    "patched": null,
+    "path": "/home/user/projects/root/node_modules/meta",
+    "peer": true,
+    "queryContext": {},
+    "realpath": "/home/user/projects/root/node_modules/meta",
+    "resolved": "meta",
+    "sourceReference": null,
+    "tops": []
+  }
+]

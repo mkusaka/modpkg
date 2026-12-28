@@ -332,6 +332,10 @@ printf '{"name":"example"}' > package.json
 fn init_scoped_defaults_preserve_valid_fields_and_restore_missing_values() {
     let tmp = tempfile::tempdir().unwrap();
     let args = [
+        "--init-author-name",
+        "run",
+        "--init-license",
+        "MIT",
         "--scope",
         "team",
         "--init-type",
@@ -352,7 +356,7 @@ fn init_scoped_defaults_preserve_valid_fields_and_restore_missing_values() {
         ),
         (
             "repair",
-            Some(r#"{"version":"invalid","name":"@old/demo","type":""}"#),
+            Some(r#"{"version":"invalid","name":"@old/demo","type":"","author":"","license":""}"#),
             "2.3.4",
             "module",
         ),
@@ -380,9 +384,12 @@ fn init_scoped_defaults_preserve_valid_fields_and_restore_missing_values() {
         assert_eq!(manifest["name"], "@team/demo");
         assert_eq!(manifest["version"], version);
         assert_eq!(manifest["type"], kind);
+        assert_eq!(manifest["author"], "run");
+        assert_eq!(manifest["license"], "MIT");
         if folder == "repair" {
             let fields = manifest.as_object().unwrap().keys().map(String::as_str);
-            assert!(fields.take(3).eq(["name", "type", "version"]));
+            let keys = ["name", "type", "author", "license", "version"];
+            assert!(fields.take(5).eq(keys));
         }
         let preview = serde_json::to_string_pretty(&manifest).unwrap();
         let suffix = format!("package.json:\n\n{preview}\n\n\n");
@@ -392,6 +399,51 @@ fn init_scoped_defaults_preserve_valid_fields_and_restore_missing_values() {
             let mut npm = Command::new("node");
             npm.arg(oracle);
             assert_eq!(actual, run(npm), "{folder}");
+        }
+    }
+}
+
+// npm/cli test/lib/commands/init.js:523-602, including nopt's separated
+// operands and the pre-existing root manifest used by the workspace cases.
+#[test]
+fn init_private_operands_and_workspace_config() {
+    for (workspace, flags, expected) in [
+        (false, &[] as &[&str], None),
+        (false, &["--init-private", "true"], Some(true)),
+        (false, &["--init-private", "false"], Some(false)),
+        (false, &["--no-init-private=false"], Some(true)),
+        (false, &["--no-init-private", "true"], Some(false)),
+        (true, &[], None),
+        (true, &["--init-private", "true"], Some(true)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let run = |mut command: Command, name: &str| {
+            let root = tmp.path().join(name).join("example");
+            fs::create_dir_all(&root).unwrap();
+            command.args(["init", "--yes", "true", "--offline"]);
+            if workspace {
+                fs::write(root.join("package.json"), r#"{"name":"top-level"}"#).unwrap();
+                command.args(["-w", "a"]);
+            }
+            let result = command
+                .args(flags)
+                .current_dir(&root)
+                .env("HOME", &root)
+                .env("USERPROFILE", &root)
+                .env("npm_config_update_notifier", "false")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{flags:?}: {result:?}");
+            let dir = if workspace { root.join("a") } else { root };
+            let private = read(&dir).get("private").map(|v| v.as_bool().unwrap());
+            assert_eq!(private, expected);
+            fs::read(dir.join("package.json")).unwrap()
+        };
+        let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")), "mod");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, run(npm, "npm"), "{flags:?}");
         }
     }
 }

@@ -31,6 +31,11 @@ fn js_files(dir: &Path) -> Vec<String> {
     files
 }
 
+// The upstream defaults use JavaScript's logical OR for manifest fields.
+fn missing_default(value: &Value) -> bool {
+    matches!(value, Value::Null | Value::Bool(false)) || value == "" || value.as_f64() == Some(0.0)
+}
+
 fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String> {
     let basename = dir
         .file_name()
@@ -138,7 +143,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         }
         pkg["author"] = author.into();
     }
-    if pkg["author"].is_null()
+    if missing_default(&pkg["author"])
         && let Some(author) = setting(cfg, "author.name")
     {
         let mut value = author.to_owned();
@@ -164,16 +169,12 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         }
         pkg["author"] = value.into();
     }
-    if pkg["license"].is_null()
+    if missing_default(&pkg["license"])
         && let Some(license) = setting(cfg, "license").filter(|s| !s.is_empty())
     {
         pkg["license"] = license.into()
     }
-    let kind = &pkg["type"];
-    if matches!(kind, Value::Null | Value::Bool(false))
-        || kind == ""
-        || kind.as_f64() == Some(0.0)
-    {
+    if missing_default(&pkg["type"]) {
         pkg["type"] = setting(cfg, "type").unwrap_or("commonjs").into()
     }
     if pkg["private"].is_null()

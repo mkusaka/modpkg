@@ -143,7 +143,10 @@ fn older_peer_cycle_with_complete_group() {
         };
         assert_eq!(report.own, own);
     }
-    let expected = [(A.to_owned(), "b".to_owned()), (E.to_owned(), "a".to_owned())];
+    let expected = [
+        (A.to_owned(), "b".to_owned()),
+        (E.to_owned(), "a".to_owned()),
+    ];
     assert_eq!(overridden, expected);
     assert_eq!(json!(warnings), snapshots()["fresh"]);
     assert_graph(&tree, cycle("2", "1"));

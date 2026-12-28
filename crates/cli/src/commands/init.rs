@@ -135,38 +135,52 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
 
     let mut silent = false;
     let mut initializer = vec![];
-    let mut iter = args.iter();
+    let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
         let (flag, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
+        let key = match flag {
+            "-y" | "--no" | "-n" => "yes",
+            "-f" => "force",
+            _ => flag
+                .strip_prefix("--no-")
+                .or_else(|| flag.strip_prefix("--"))
+                .unwrap_or_default(),
+        };
+        if matches!(
+            key,
+            "yes"
+                | "force"
+                | "json"
+                | "include-workspace-root"
+                | "workspaces-update"
+                | "ignore-scripts"
+                | "strict-allow-scripts"
+                | "offline"
+                | "init-private"
+        ) {
+            // nopt binds only literal booleans, then applies --no-*.
+            // Any other positional word belongs to the initializer.
+            let operand = value.or_else(|| {
+                iter.next_if(|next| matches!(next.as_str(), "true" | "false"))
+                    .map(String::as_str)
+            });
+            let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
+            let enabled = match operand {
+                None | Some("true") => !negative,
+                Some("false") => negative,
+                Some(_) => return Err(format!("EUSAGE: expected a boolean for {flag}")),
+            };
+            if key == "include-workspace-root" {
+                include_root = enabled;
+            } else {
+                values.insert(key.into(), enabled.to_string());
+            }
+            continue;
+        }
         match flag {
-            "-y" | "--yes" | "-f" | "--force" | "--json" => {
-                let key = match flag {
-                    "-y" | "--yes" => "yes",
-                    "--json" => "json",
-                    _ => "force",
-                };
-                values.insert(key.into(), value.unwrap_or("true").into());
-            }
-            "--no-yes" | "--no-force" | "--no-json" => {
-                values.insert(flag[5..].into(), "false".into());
-            }
             "-s" | "--silent" => silent = true,
-            "--include-workspace-root" => include_root = value != Some("false"),
-            "--no-include-workspace-root" => include_root = false,
-            "--workspaces-update" | "--ignore-scripts" | "--strict-allow-scripts" | "--offline" => {
-                values.insert(flag[2..].into(), value.unwrap_or("true").into());
-            }
-            "--no-workspaces-update" | "--no-ignore-scripts" | "--no-strict-allow-scripts" => {
-                values.insert(flag[5..].into(), "false".into());
-            }
-            "--init-private" => {
-                values.insert("init-private".into(), value.unwrap_or("true").into());
-            }
-            "--no-init-private" => {
-                values.insert("init-private".into(), "false".into());
-            }
             "--script-shell"
             | "--registry"
             | "--cache"

@@ -161,3 +161,48 @@ fn initial_load_with_some_deps() {
         assert_eq!(actual, expected, "with_meta={with_meta}");
     }
 }
+
+fn move_meta(tree: &mut Tree, constructors: &mut Constructors) {
+    let old = "node_modules/prod/node_modules/meta";
+    let location = tree.move_node(old, "", true).unwrap();
+    assert_eq!(location, "node_modules/meta");
+    let mut meta = constructors.remove(old).unwrap();
+    meta.change_path(&Path::new(BASE).join(&location));
+    constructors.insert(location, meta);
+}
+
+// npm/cli workspaces/arborist/test/node.js:198
+#[test]
+fn move_meta_to_top_level() {
+    let expected: Value = serde_json::from_str(include_str!("moved_tree.json")).unwrap();
+    for with_meta in [false, true] {
+        let (mut tree, mut constructors) = initial_tree(with_meta);
+        move_meta(&mut tree, &mut constructors);
+        let actual = snapshot(&tree, &constructors);
+        assert_eq!(actual, expected, "with_meta={with_meta}");
+    }
+}
+
+#[test]
+fn refresh_links_and_children_before_moved_parent() {
+    let (mut tree, _) = initial_tree(false);
+    let prod = "node_modules/prod";
+    let target = tree.inventory.get(prod).unwrap();
+    let (link, _) = tree.link_from_target("node_modules/alias", target).unwrap();
+    tree.inventory.add(link);
+    let parent = "node_modules/dev";
+    let destination = tree.move_node(prod, parent, true).unwrap();
+    assert_eq!(destination, "node_modules/dev/node_modules/prod");
+    let alias = tree.link("node_modules/alias").unwrap();
+    assert_eq!(alias.target().location, destination);
+    let locations: Vec<_> = tree.inventory.iter().map(|(key, _)| key).collect();
+    assert_eq!(
+        &locations[locations.len() - 4..],
+        [
+            "node_modules/alias",
+            "node_modules/dev/node_modules/prod/foo",
+            "node_modules/dev/node_modules/prod/node_modules/meta",
+            "node_modules/dev/node_modules/prod",
+        ]
+    );
+}

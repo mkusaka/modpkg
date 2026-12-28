@@ -744,9 +744,10 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 204 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 205 calls to Rust tests.
 The profile setter checks the submitted full name for ordinary, JSON and
-parseable output using an isolated registry. The initial tree snapshot checks both metadata modes. This leaves 10 candidate calls.
+parseable output using an isolated registry. Both the initial and reparented tree snapshots check both metadata modes.
+This leaves 9 candidate calls.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures
