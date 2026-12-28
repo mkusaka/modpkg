@@ -38,48 +38,6 @@
   },
   {
     "crate": "cli",
-    "file": "test/lib/commands/unpublish.js",
-    "line": 424,
-    "name": "publishConfig no spec",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "src/commands/unpublish.rs::publish_config_without_spec",
-      "tests/unpublish_upstream.rs::preview_registry_selection",
-      "tests/publish_scoped.rs::unpublish_with_local_publish_config"
-    ],
-    "difference": "The CLI checks registry selection, authenticated GET, revision-specific DELETE and output over loopback TLS. Unlike npm, it also requires an explicit matching registry on the command line."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/unpublish.js",
-    "line": 489,
-    "name": "publishConfig with spec",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "src/commands/unpublish.rs::publish_config_with_spec",
-      "tests/unpublish_upstream.rs::preview_registry_selection",
-      "tests/publish_scoped.rs::unpublish_with_named_publish_config"
-    ],
-    "difference": "The CLI checks registry selection, authenticated GET, revision-specific DELETE and output over loopback TLS. Unlike npm, it also requires an explicit matching registry on the command line."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/unpublish.js",
-    "line": 519,
-    "name": "scoped registry config",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "src/commands/unpublish.rs::scoped_registry_for_another_package",
-      "tests/unpublish_upstream.rs::preview_registry_selection",
-      "tests/publish_scoped.rs::unpublish_another_package_with_scope_mapping"
-    ],
-    "difference": "The CLI checks registry selection, authenticated GET, revision-specific DELETE and output over loopback TLS. Unlike npm, it also requires an explicit matching registry on the command line."
-  },
-  {
-    "crate": "cli",
     "file": "test/lib/commands/publish.js",
     "line": 1570,
     "name": "default registry success github",

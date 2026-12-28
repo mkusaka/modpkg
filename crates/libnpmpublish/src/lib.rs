@@ -763,9 +763,14 @@ fn upload(
         Some(bytes) => bytes,
         None => prepare_metadata(base, archive, opts, tag, access)?,
     };
-    finish_upload(archive, target, opts.stage, &payload, transparency_log_url, |url, body, stage| {
-        upload_metadata(url, config, body, stage)
-    })
+    finish_upload(
+        archive,
+        target,
+        opts.stage,
+        &payload,
+        transparency_log_url,
+        |url, body, stage| upload_metadata(url, config, body, stage),
+    )
 }
 
 fn finish_upload(

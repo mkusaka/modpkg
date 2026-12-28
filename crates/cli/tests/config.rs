@@ -450,3 +450,31 @@ fn query_boolean_definitions_and_negations() {
         assert_eq!(negative.trim(), "false", "{key}");
     }
 }
+
+#[test]
+fn query_uses_leading_options_without_dispatching_their_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (options, key, expected) in [
+        (["-m", "run"], "message", "run"),
+        (["-c", "test"], "call", "test"),
+        (["--color", "always"], "color", "always"),
+        (
+            ["--include-attestations", "false"],
+            "include-attestations",
+            "false",
+        ),
+        (["--no-strict-ssl", "false"], "strict-ssl", "true"),
+        (["-n", "false"], "yes", "true"),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(options)
+            .args(["c", "get", key])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), expected);
+    }
+}

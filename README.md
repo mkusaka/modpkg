@@ -69,7 +69,10 @@ cargo test --workspace --locked --doc
   `mod publish --dry-run --ignore-scripts`. Publish previews without
   `--ignore-scripts` may run lifecycle scripts.
 - `mod publish --registry <url>` and `mod dist-tag add` or `rm` can write to
-  a registry. Publish and unpublish require an explicit registry for writes.
+  a registry. A single directory publish, stage or single-package unpublish
+  can also use a literal HTTPS registry in your user npmrc with credentials
+  scoped to that exact registry path. A project npmrc or publishConfig alone
+  cannot authorize a new destination. Use --dry-run to preview changes.
   A publish accepts one directory or archive. Removing the final version requires
   `--force`. Tests use loopback servers. No production publish has been tested.
 - Run `mod help` for the current command list and `mod help <command>` for usage.

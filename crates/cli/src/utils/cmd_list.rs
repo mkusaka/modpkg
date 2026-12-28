@@ -726,6 +726,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut usage_only = None;
     let mut leading_install = None;
     let mut leading_exec = None;
+    let mut leading_read = None;
     let mut leading_yes = None;
     let mut leading_location = None;
     let mut leading_path = None;
@@ -812,6 +813,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             "-s" | "--silent" | "--long" | "-l" | "--timing" | "--no-timing" | "--dry-run" => {
                 i += 1
             }
+            "--message" | "-m" => {
+                leading_read.get_or_insert(i);
+                i += 2;
+            }
+            s if s.starts_with("-m=") => {
+                leading_read.get_or_insert(i);
+                i += 1;
+            }
             s if s.starts_with("-c=") => {
                 leading_exec.get_or_insert(i);
                 i += 1;
@@ -881,6 +890,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 i += 1
             }
             _ if a.starts_with("--") && a.contains('=') => i += 1,
+            _ if a.strip_prefix("--").is_some_and(|key| {
+                key == "readonly" || modpkg_cli::npx::npm_boolean(key.trim_start_matches("no-"))
+            }) => {
+                leading_read.get_or_insert(i);
+                i += 1;
+                if args
+                    .get(i)
+                    .is_some_and(|v| matches!(v.as_str(), "true" | "false"))
+                {
+                    i += 1;
+                }
+            }
             _ if unknown_option(a).is_some() => {
                 leading_unknown.get_or_insert(i);
                 i += 1;
@@ -920,7 +941,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         i = index;
         prefixes.retain(|(range, _)| range.end <= i);
     }
+    let read = matches!(family, Some("config" | "get"));
+    if let Some(index) = leading_read
+        && !read
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_yes
+        && !read
         && !matches!(
             family,
             Some("exec" | "run" | "start" | "stop" | "test" | "restart")
@@ -929,6 +957,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_exec
+        && !read
         && family != Some("exec")
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -974,6 +1003,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_install
+        && (!read || args[index] != "--before")
         && family != Some("outdated")
         && !install
         && !matches!(
@@ -987,6 +1017,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query" | "outdated"));
     if let Some(index) = leading_color
+        && !read
         && !inspect
         && family != Some("search")
         && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))

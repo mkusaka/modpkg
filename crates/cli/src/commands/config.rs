@@ -112,6 +112,10 @@ fn read_flag(
         cli.insert(flag.into(), value.into());
         return Ok(true);
     }
+    if flag == "color" && inline.is_none() && iter.next_if(|s| *s == "always").is_some() {
+        cli.insert("color".into(), "always".into());
+        return Ok(true);
+    }
     // Color and browser also accept non-boolean values. Preserve those
     // assignments for the command's string option parser below.
     if !modpkg_cli::npx::npm_boolean(key)

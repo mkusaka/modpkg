@@ -924,6 +924,19 @@ def config_switches(root):
                 assert proc.returncode == 0, proc
                 outputs.append((proc.stdout, proc.stderr))
             assert outputs[0] == outputs[1], (args, outputs)
+    for options, key in ((["-m", "run"], "message"), (["-c", "test"], "call"),
+                         (["--include-attestations", "false"], "include-attestations"),
+                         (["--no-strict-ssl", "false"], "strict-ssl"),
+                         (["-n", "false"], "yes"), (["--readonly"], "read-only"),
+                         (["--color", "always"], "color"), (["--yes", "false"], "yes")):
+        args = [*options, "c", "get", key]
+        results = []
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
+                                  text=True, capture_output=True)
+            assert proc.returncode == 0, proc
+            results.append((proc.stdout, proc.stderr))
+        assert results[0] == results[1], (args, results)
     print(f"Matched {len(actual['shorthands'])} shorthands and "
           f"{len(actual['booleans']) * 7} nopt boolean combinations", flush=True)
 

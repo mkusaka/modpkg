@@ -333,7 +333,7 @@ fn execute_with_source(
             path.canonicalize().map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // Only caller-provided values can select a file and signing identity.
+    // Only caller-provided values can select the signing identity and issuer.
     // A preview must never refresh trust metadata or authorize a publication.
     #[cfg(feature = "sigstore-tuf")]
     if certificate_identity.is_some() || certificate_issuer.is_some() {
@@ -353,6 +353,18 @@ fn execute_with_source(
                 .is_some_and(|raw| raw.starts_with("https://"))
         {
             return Err("EUSAGE: verified provenance requires one direct HTTPS publish".into());
+        }
+        if explicit && !opts.provenance && opts.provenance_file.is_none()
+            && paths.len() == 1 && paths[0].is_dir()
+            && paths[0] == Path::new(".").canonicalize().map_err(|e| e.to_string())?
+        {
+            if paths[0].join("package.json").is_symlink() {
+                return Err("Refusing symlinked package.json".into());
+            }
+            let package = modpkg_package_json::PackageJson::load(&paths[0])?;
+            opts.provenance_file = modpkg_libnpmpublish::provenance::selected_file(
+                &paths[0], None, &package.content,
+            )?.map(Path::to_path_buf);
         }
         if let Some(path) = opts.provenance_file.as_deref() {
             let root = super::audit::sigstore_trusted_root(config.offline())?;

@@ -5,11 +5,9 @@ use serde_json::{json, Value};
 
 fn graph(ideal: bool, change_bundle: bool) -> Tree {
     let mut packages = json!({"":{"name":"a","integrity":"sha512-aaa"},"foo":{"name":"foo"}});
-    for (name, hash) in [
-        ("bar", "bar"),
-        ("baz", if ideal { "BAZ" } else { "baz" }),
-    ] {
-        packages[format!("foo/node_modules/{name}")] = json!({"integrity":format!("sha512-{hash}")});
+    for (name, hash) in [("bar", "bar"), ("baz", if ideal { "BAZ" } else { "baz" })] {
+        packages[format!("foo/node_modules/{name}")] =
+            json!({"integrity":format!("sha512-{hash}")});
     }
     if ideal {
         packages["foo/node_modules/boo"] = json!({"integrity":"sha512-BOO"});
@@ -25,7 +23,11 @@ fn graph(ideal: bool, change_bundle: bool) -> Tree {
     ] {
         let path = format!("node_modules/{}", name.replace('/', "/node_modules/"));
         let hash = name.rsplit('/').next().unwrap().repeat(3);
-        let hash = if ideal && changed { hash.to_uppercase() } else { hash };
+        let hash = if ideal && changed {
+            hash.to_uppercase()
+        } else {
+            hash
+        };
         packages[path] = json!({"integrity":format!("sha512-{hash}")});
     }
     packages["node_modules/x/node_modules/y/node_modules/z"] = json!({"resolved":"foobarbaz"});
@@ -36,13 +38,22 @@ fn graph(ideal: bool, change_bundle: bool) -> Tree {
         packages["node_modules/p"] = json!({"integrity":"sha512-ppp"});
         packages["node_modules/p/node_modules/q"] = json!({"integrity":"sha512-qqq"});
     }
-    let hash = if change_bundle { "sha512-new" } else { "sha512-bundler" };
+    let hash = if change_bundle {
+        "sha512-new"
+    } else {
+        "sha512-bundler"
+    };
     packages["node_modules/bundler"] = json!({"integrity":hash,"bundleDependencies":["bundled-a"]});
     if !ideal {
-        packages["node_modules/bundler/node_modules/bundled-a"] = json!({"dependencies":{"metabundled":""}});
+        packages["node_modules/bundler/node_modules/bundled-a"] =
+            json!({"dependencies":{"metabundled":""}});
         packages["node_modules/bundler/node_modules/metabundled"] = json!({"version":"1.2.3"});
     }
-    let hash = if ideal { "sha512-NOT-BUNDLED" } else { "sha512-not-bundled" };
+    let hash = if ideal {
+        "sha512-NOT-BUNDLED"
+    } else {
+        "sha512-not-bundled"
+    };
     packages["node_modules/bundler/node_modules/not-bundled"] = json!({"integrity":hash});
     packages["node_modules/should-have-bins"] = json!({
         "integrity":"sha512-should-have-bins","bin":{"should-exist":"should-exist.js"}
@@ -94,18 +105,23 @@ fn diff_two_trees() {
     assert_eq!(nodes[0].parent, None);
     assert_eq!(nodes[nodes[0].children[0]].parent, Some(0));
     assert_eq!(nodes[0].action, None);
-    let expected: Value = serde_json::from_str(include_str!("fixtures/diff-two-trees.json")).unwrap();
+    let expected: Value =
+        serde_json::from_str(include_str!("fixtures/diff-two-trees.json")).unwrap();
     assert_eq!(snapshot(0, &nodes, &actual, &ideal), expected);
 }
 
 #[test]
 fn changed_bundler_does_not_retain_children() {
     let dir = tempfile::tempdir().unwrap();
-    let diff = FilteredDiff::calculate(&graph(false, false), &graph(true, true), &[], dir.path()).unwrap();
-    assert_eq!(diff.removed, [
-        "node_modules/bundler/node_modules/bundled-a",
-        "node_modules/bundler/node_modules/metabundled",
-        "node_modules/p",
-        "node_modules/p/node_modules/q",
-    ]);
+    let diff =
+        FilteredDiff::calculate(&graph(false, false), &graph(true, true), &[], dir.path()).unwrap();
+    assert_eq!(
+        diff.removed,
+        [
+            "node_modules/bundler/node_modules/bundled-a",
+            "node_modules/bundler/node_modules/metabundled",
+            "node_modules/p",
+            "node_modules/p/node_modules/q",
+        ]
+    );
 }

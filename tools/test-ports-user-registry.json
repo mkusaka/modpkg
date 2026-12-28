@@ -1,0 +1,44 @@
+[
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    28,
+    "respects publishConfig.registry, runs appropriate scripts",
+    "tests/publish_scoped.rs::user_registry_with_exact_credentials"
+  ],
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    63,
+    "re-loads publishConfig.registry if added during script process",
+    "tests/publish_scoped.rs::user_registry_with_exact_credentials"
+  ],
+  [
+    "cli",
+    "test/lib/commands/stage/index.js",
+    243,
+    "respects publishConfig",
+    "tests/publish_scoped.rs::user_registry_with_exact_credentials"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    424,
+    "publishConfig no spec",
+    "tests/publish_scoped.rs::user_registry_with_exact_credentials"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    489,
+    "publishConfig with spec",
+    "tests/publish_scoped.rs::user_registry_with_exact_credentials"
+  ],
+  [
+    "cli",
+    "test/lib/commands/unpublish.js",
+    519,
+    "scoped registry config",
+    "tests/publish_scoped.rs::user_registry_with_exact_credentials"
+  ]
+]

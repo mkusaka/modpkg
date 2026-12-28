@@ -42,6 +42,18 @@
         "rust": [
           "tests/module_index.rs::reject_unknown_save_type"
         ]
+      },
+      {
+        "calls": [
+          [
+            24,
+            1,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "cli:tests/arborist_module.rs::caller_owned_packument_cache_is_shared"
+        ]
       }
     ]
   },
@@ -437,6 +449,33 @@
         ],
         "rust": [
           "tests/module_index.rs::link_requires_realpath_and_resolves_against_current_path"
+        ]
+      },
+      {
+        "calls": [
+          [
+            43,
+            1,
+            "equal"
+          ],
+          [
+            44,
+            1,
+            "same"
+          ],
+          [
+            46,
+            1,
+            "same"
+          ],
+          [
+            48,
+            1,
+            "same"
+          ]
+        ],
+        "rust": [
+          "tests/module_index.rs::link_cannot_acquire_physical_children"
         ]
       }
     ]

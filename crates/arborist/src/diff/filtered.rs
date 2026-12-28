@@ -111,10 +111,13 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
 // ideal parent before walking it. Keep both input trees immutable here.
 fn retained_bundle(actual: &Tree, ideal: &Tree, node: &Node, dir: &Path) -> Result<bool, Error> {
     let candidate = node.location.match_indices("/node_modules/").any(|(i, _)| {
-        ideal.inventory.get(&node.location[..i]).is_some_and(|parent| {
-            parent.package.get("bundleDependencies").is_some()
-                || parent.package.get("bundledDependencies").is_some()
-        })
+        ideal
+            .inventory
+            .get(&node.location[..i])
+            .is_some_and(|parent| {
+                parent.package.get("bundleDependencies").is_some()
+                    || parent.package.get("bundledDependencies").is_some()
+            })
     });
     if !candidate {
         return Ok(false);
@@ -125,10 +128,19 @@ fn retained_bundle(actual: &Tree, ideal: &Tree, node: &Node, dir: &Path) -> Resu
     let Some(next) = ideal.inventory.get(&owner.location) else {
         return Ok(false);
     };
-    let declarations = next.package.get("bundleDependencies")
+    let declarations = next
+        .package
+        .get("bundleDependencies")
         .unwrap_or(&next.package["bundledDependencies"]);
-    let bundled = declarations == true || declarations.as_array().is_some_and(|items| !items.is_empty());
-    Ok(!owner.is_top() && !owner.inert() && !next.inert() && bundled && !changed(actual, ideal, owner, next, dir)?)
+    let bundled = declarations == true
+        || declarations
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
+    Ok(!owner.is_top()
+        && !owner.inert()
+        && !next.inert()
+        && bundled
+        && !changed(actual, ideal, owner, next, dir)?)
 }
 
 impl FilteredDiff {
@@ -188,7 +200,9 @@ impl FilteredDiff {
             let new = ideal.inventory.get(loc).filter(|n| !n.inert());
             let bucket = match (old, new) {
                 (None, None) => continue,
-                (Some(node), None) if retained_bundle(actual, ideal, node, dir)? => &mut result.unchanged,
+                (Some(node), None) if retained_bundle(actual, ideal, node, dir)? => {
+                    &mut result.unchanged
+                }
                 (Some(_), None) => &mut result.removed,
                 (None, Some(node)) if ideal.is_archive_member(node) => &mut result.unchanged,
                 (None, Some(_)) => &mut result.added,
@@ -239,7 +253,11 @@ impl FilteredDiff {
                     let Some(parent) = node.in_node_modules() else {
                         continue;
                     };
-                    let installed = |path: &str| tree.inventory.get(path).is_some_and(|n| n.in_node_modules().is_some());
+                    let installed = |path: &str| {
+                        tree.inventory
+                            .get(path)
+                            .is_some_and(|n| n.in_node_modules().is_some())
+                    };
                     if direct != (parent.is_empty() || installed(parent)) {
                         continue;
                     }

@@ -42,9 +42,8 @@ fn fixture(build: Build, env: &[(&str, &str)], provider: &str) -> Value {
         use std::collections::BTreeMap;
         let root = tempfile::tempdir().unwrap();
         let settings = BTreeMap::from([("registry".to_owned(), base.to_string())]);
-        let cfg = modpkg_config::Config::load_from(
-            root.path(), &BTreeMap::new(), &settings, None,
-        ).unwrap();
+        let cfg = modpkg_config::Config::load_from(root.path(), &BTreeMap::new(), &settings, None)
+            .unwrap();
         crate::destination(base.as_str(), &cfg, &archive.manifest, &options).unwrap()
     };
     let mut posted = None;
@@ -60,7 +59,9 @@ fn fixture(build: Build, env: &[(&str, &str)], provider: &str) -> Value {
             posted = Some(serde_json::from_slice::<Value>(body).unwrap());
             Ok(b"{}".to_vec())
         },
-    ).unwrap().unwrap();
+    )
+    .unwrap()
+    .unwrap();
     let doc = posted.unwrap();
     let encoded = bundle.to_string();
     let version = json!({

@@ -547,6 +547,14 @@ verified. Use [bench.py](tools/bench.py) for the serial and parallel baseline.
 
 ### PERF-005 overlap and failure probe
 
+[Linux response buffering at 51ed2b2f](https://github.com/mkusaka/modpkg/actions/runs/52258639165/job/161606799961)
+held back one byte from each of two concurrent cold responses. With
+3 MiB per payload the process used no spool files and its high-water mark
+at that point was 16,068,608 bytes. For 8 and 24 MiB it used two private
+spools and measured 13,840,384 and 13,856,768 bytes respectively. These
+are observations before release, not maximum memory over extraction.
+The complete payloads and public lock were checked after installation.
+
 [Linux on 16ef953](https://github.com/mkusaka/modpkg/actions/runs/52227612086/job/161507772037)
 extracted dep-07 while the registry held dep-00. The first 16 of 24
 requests ran, the next eight were never sent and rollback succeeded.
@@ -886,14 +894,17 @@ PowerShell scripts byte for byte, changing only the npm/npx target name.
 They also verify substitution of the packaged mod entry. No npm or npx
 runtime command is installed by these fixtures.
 
-The publication certificate ports use a temporary HTTPS server and a
-user-scoped CA on Linux. They supply the registry explicitly on the command
-line. Selection from implicit registry configuration remains a difference.
+[Registry selection at 021b17e5](https://github.com/mkusaka/modpkg/actions/runs/52259062304/job/161608192763)
+checked publish, prepare, stage and three unpublish cases using a Linux
+loopback HTTPS registry and a user-scoped CA. The six cases ran without a
+registry flag, with a matching user registry and credentials. Project-only
+overrides and a parent-path credential did not authorize the operations.
+The same job matched 40 shorthands and 567 nopt boolean combinations.
 The Linux loopback tests in `publish_mtls.rs` exercise the upload
 payload after prepare, hook order and stage warnings from publish.js:28,63
-and stage/index.js:243. They still require a matching explicit registry.
-The manifest alone cannot redirect an upload. Keep these cases open until
-registry selection is equivalent.
+and stage/index.js:243. Single-package operations can also select the
+HTTPS registry and exact credentials paired in user config. A manifest
+alone cannot redirect an upload.
 
 The forceAuth tests use a loopback HTTPS fixture with a temporary CA and
 check the actual request headers, TLS peer and unchanged config after GET.
@@ -972,7 +983,7 @@ inputs. CLI listings redact active credentials before formatting.
 [Project checks at fbc23946](https://github.com/mkusaka/modpkg/actions/runs/52256623518)
 passed on actions/checkout, lowdb and the Homebridge template.
 
-The reviewed literal count is 4,708 of 4,730, leaving 22 unmapped.
+The reviewed literal count is 4,714 of 4,730, leaving 16 unmapped.
 304 dynamic sites have 3,253 reviewed cases tracked separately.
 Of 310 dynamic sites, 6 are unreviewed and 0 are partial with 0 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 2 test

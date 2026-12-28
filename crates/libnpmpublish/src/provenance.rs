@@ -13,6 +13,37 @@ use std::{fmt::Write, io::Read};
 #[cfg(feature = "sigstore-tuf")]
 pub use verified::Supplied;
 
+/// Resolve the source before OIDC inference. Only a caller with an explicit
+/// verification policy may opt into a manifest-specified file. Keep the
+/// original spelling so subsequent hooks cannot substitute another path.
+pub fn selected_file<'a>(
+    project: &Path,
+    explicit: Option<&'a Path>,
+    manifest: &'a Value,
+) -> Result<Option<&'a Path>, String> {
+    if let Some(path) = explicit {
+        return Ok(Some(path));
+    }
+    let Some(value) = manifest["publishConfig"].get("provenance-file") else {
+        return Ok(None);
+    };
+    let invalid = "EUSAGE: expected a provenance file inside the package";
+    let path = Path::new(value.as_str().ok_or(invalid)?);
+    let root = project.canonicalize().map_err(|_| invalid)?;
+    let full = project.join(path);
+    let relative = full.strip_prefix(project).or_else(|_| full.strip_prefix(&root)).map_err(|_| invalid)?;
+    if relative.file_name().is_none()
+        || relative.components().any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(invalid.into());
+    }
+    let parent = full.parent().ok_or(invalid)?;
+    if !parent.canonicalize().is_ok_and(|dir| dir.starts_with(&root)) || full.is_symlink() {
+        return Err(invalid.into());
+    }
+    Ok(Some(path))
+}
+
 pub(super) fn read_bundle(path: &Path) -> Result<(Value, Value), String> {
     const INVALID: &str = "Invalid provenance provided";
     const LIMIT: u64 = 8 * 1024 * 1024;
