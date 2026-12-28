@@ -117,6 +117,60 @@ fn empty_gnu_dump_markers_are_filtered_but_contiguous_files_are_extracted() {
 }
 
 #[test]
+fn npmignore_precedence_uses_archive_paths_before_stripping_and_normalization() {
+    use EntryType::Regular;
+    let d = tempfile::tempdir().unwrap();
+    let data = archive(&[
+        ("package/docs/./.npmignore", Regular, 0o644, b"first"),
+        ("package/docs/.gitignore", Regular, 0o644, b"second"),
+        ("package/lib/.npmignore", Regular, 0o644, b"explicit"),
+        ("other/lib/.gitignore", Regular, 0o644, b"other"),
+        ("package/src/.gitignore", Regular, 0o644, b"old"),
+        ("package/src/.gitignore", Regular, 0o644, b"new"),
+        ("package/bin/.npmignore", Regular, 0o644, b"initial"),
+        ("package/bin/.npmignore", Regular, 0o644, b"final"),
+        ("package/bin/.gitignore", Regular, 0o644, b"ignored"),
+    ]);
+    extract(&data, d.path()).unwrap();
+    for (name, content) in [
+        ("docs", "second"),
+        ("lib", "other"),
+        ("src", "new"),
+        ("bin", "final"),
+    ] {
+        let dir = d.path().join(name);
+        assert_eq!(fs::read_to_string(dir.join(".npmignore")).unwrap(), content);
+        assert!(!dir.join(".gitignore").exists());
+    }
+}
+
+#[test]
+fn pax_path_overrides_apply_before_npmignore_filtering() {
+    let mut tar = Builder::new(Vec::new());
+    for (i, (path, body)) in [
+        ("package/docs/.npmignore", b"explicit"),
+        ("package/docs/.gitignore", b"rejected"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tar.append_pax_extensions([("path", path.as_bytes())])
+            .unwrap();
+        let mut header = Header::new_ustar();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, format!("package/source-{i}"), &body[..])
+            .unwrap();
+    }
+    let d = tempfile::tempdir().unwrap();
+    extract(&tar.into_inner().unwrap(), d.path()).unwrap();
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+    let docs = d.path().join("docs");
+    assert_eq!(fs::read(docs.join(".npmignore")).unwrap(), b"explicit");
+    assert!(!docs.join(".gitignore").exists());
+}
+
+#[test]
 fn filter_links_and_prefer_explicit_npmignore_in_either_order() {
     use EntryType::*;
     let d = tempfile::tempdir().unwrap();

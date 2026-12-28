@@ -198,6 +198,26 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
     data.insert(key.into(), Value::Array(valid));
 }
 
+pub(crate) fn normalize_keywords(data: &mut Fields, changes: Option<&mut Vec<String>>) {
+    if let Some(raw) = data.get("keywords").and_then(Value::as_str) {
+        data.insert("keywords".into(), json!(keywords(raw)));
+    }
+    list(data, "keywords", changes);
+}
+
+pub(crate) fn normalize_people(data: &mut Fields) {
+    if let Some(value) = data.get_mut("author").filter(|v| present(v)) {
+        *value = person(value);
+    }
+    for key in ["maintainers", "contributors"] {
+        if let Some(people) = data.get_mut(key).and_then(Value::as_array_mut) {
+            for value in people {
+                *value = person(value);
+            }
+        }
+    }
+}
+
 pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<String>>) {
     const MISSING: &str = "ERROR: No README data found!";
     if data
@@ -235,10 +255,7 @@ pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<Str
         hosted.as_ref().and_then(|host| host.bugs()),
         changes.as_deref_mut(),
     );
-    if let Some(raw) = data.get("keywords").and_then(Value::as_str) {
-        data.insert("keywords".into(), json!(keywords(raw)));
-    }
-    list(data, "keywords", changes.as_deref_mut());
+    normalize_keywords(data, changes.as_deref_mut());
     if !data.get("bundleDependencies").is_some_and(present)
         && data.get("bundledDependencies").is_some_and(present)
         && let Some(items) = data.shift_remove("bundledDependencies")
@@ -278,16 +295,7 @@ pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<Str
         }
         _ => (),
     }
-    if let Some(value) = data.get_mut("author").filter(|v| present(v)) {
-        *value = person(value);
-    }
-    for key in ["maintainers", "contributors"] {
-        if let Some(people) = data.get_mut(key).and_then(Value::as_array_mut) {
-            for value in people {
-                *value = person(value);
-            }
-        }
-    }
+    normalize_people(data);
     for (key, suggestion) in TYPOS {
         if data.contains_key(*key) {
             change!(changes, "{key} should probably be {suggestion}.");

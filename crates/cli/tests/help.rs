@@ -303,7 +303,10 @@ fn installed_help_reports_spawn_errors_and_viewer_exit_codes() {
 
     // npm/cli test/lib/commands/help.js:213,221, using a real child.
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
+    // Pass the same absolute spelling to the executable and the viewer.
+    // macOS may expose the temporary directory through /var -> /private/var.
+    let canonical = tmp.path().canonicalize().unwrap();
+    let root = canonical.as_path();
     let (bin, man) = install_manual_fixture(root);
     let executable = bin.join("mod");
     fs::write(man.join("npm-whoami.1"), "fixture").unwrap();

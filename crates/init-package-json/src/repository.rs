@@ -40,12 +40,27 @@ pub(super) fn origin(root: &Path) -> Option<String> {
     None
 }
 
-pub(super) fn normalize(dir: &Path, repository: &mut Value) -> Result<(), String> {
-    // Apply the package-json repository normalizer in isolation to avoid
-    // unrelated repairs to a project's existing fields during init.
+pub(super) fn normalize(dir: &Path, data: &mut Value) -> Result<(), String> {
+    const FIELDS: [&str; 3] = ["repository", "bugs", "homepage"];
+    if FIELDS.iter().all(|key| data.get(*key).is_none()) {
+        return Ok(());
+    }
+    // normalizeData derives missing links from a hosted repository. Limit
+    // repairs to these fields and keep existing keys in their original order.
     let mut partial = PackageJson::create(dir);
-    partial.content["repository"] = repository.clone();
-    partial.fix()?;
-    *repository = partial.content["repository"].take();
+    for key in FIELDS {
+        if let Some(value) = data.get(key) {
+            partial.content[key] = value.clone();
+        }
+    }
+    partial.normalize_steps(&["normalizeData"], None)?;
+    let fields = data.as_object_mut().ok_or("Expected a package object")?;
+    for key in FIELDS {
+        if let Some(value) = partial.content.get_mut(key) {
+            fields.insert(key.into(), value.take());
+        } else {
+            fields.shift_remove(key);
+        }
+    }
     Ok(())
 }

@@ -5,6 +5,17 @@ use serde_json::Value;
 use std::{collections::HashSet, fs, io::Write, path::Path};
 
 impl Tree {
+    /// npm/cli shrinkwrap.js builds the project header during a public
+    /// save. A hidden-only commit retains the loaded header, including
+    /// absent keys, or starts without one when package-lock is disabled.
+    pub fn retain_unsaved_header(&mut self, reference: Option<&super::InstallReference<'_>>) {
+        self.unsaved_header = Some(
+            reference
+                .map(|r| r.original.header.clone())
+                .unwrap_or_default(),
+        );
+    }
+
     pub fn hidden_lockfile(&self) -> Result<Value, Error> {
         let flags = self.calc_dep_flags(crate::Flags::default());
         self.hidden_lockfile_for(&flags, &indexmap::IndexSet::new())

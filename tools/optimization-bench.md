@@ -40,7 +40,8 @@ python3 tools/release-optimizations.py "$oracle" --runs 5
 
 The driver checks for a system jemalloc and a matching pair of BOLT tools.
 A missing tool is reported as skipped. A failed experiment is an error.
-Allocator comparisons use 12 and 48 packages. PGO uses an explicit host
+Allocator comparisons use 12 and 48 packages plus the two pinned
+offline projects when their caches are supplied. PGO uses an explicit host
 target to include target dependencies and exclude host build scripts and
 proc macros. Both PGO and BOLT train on 16 names with eight unscoped
 archives, then evaluate 48 distinct scoped packages from two loopback
@@ -110,7 +111,7 @@ report. A single platform profile does not cover every host or project.
 | PERF-017 | Keep the system allocator | [Linux jemalloc trials](#perf-017-allocator) increased both wall time and peak RSS. |
 | PERF-018 | Keep PGO optional | [Six paired checkout trials](#perf-018-profile-guided-optimization) showed lower median time and RSS on one Linux host. |
 | PERF-019 | Keep BOLT optional | [Six paired checkout trials](#perf-019-bolt) showed higher memory use. The larger binary also slowed cold synthetic installs. |
-| PERF-020 | Keep the existing registry transport | The [curl and Caddy experiment](#perf-020-http3-negotiation) measured negotiation and fallback. There is no native HTTP/3 implementation or native transport comparison. |
+| PERF-020 | Keep the existing registry transport | The [curl and Caddy experiment](#perf-020-http3-negotiation) measured negotiation and fallback. A [native loopback comparison](#native-loopback-transport-comparison) covers fresh connections, pooled reuse and a UDP timeout. |
 | PERF-021 | Retain platform-specific I/O paths | [Linux, macOS and Windows replay](#pinned-project-replay-on-three-platforms) validates installation bytes on each host. The measurements do not identify which individual OS calls caused the timing differences. |
 
 ## PERF-016 release startup
@@ -198,6 +199,24 @@ of the Linux x86_64 or aarch64 locations reported by `doctor`. It checks
 loader mappings before starting. Both runs use the same dynamic loader.
 Only the candidate uses its per-executable `--preload` option.
 
+To isolate the offline allocator comparison, pass a directory containing
+the pinned package files and the seeded `cache/_cacache` for the project.
+
+```sh
+python3 tools/optimization-bench.py allocator-project "$work/base" "$oracle" \
+  typicode/lowdb "$projects/typicode/lowdb" --runs 6
+python3 tools/optimization-bench.py allocator-project "$work/base" "$oracle" \
+  actions/checkout "$projects/actions/checkout" --runs 6
+```
+
+Each project uses a fixed npm reference, one warm-up and an even number
+of measured pairs. In the replay report, `baseline` is system malloc
+and `mod` is jemalloc. The SHA-256 in the first record identifies the
+single native binary. The two runner hashes in the project report identify
+its temporary loader wrappers. Each trial checks the full npm tree,
+the hidden lock and the original package and public lock bytes. Both
+clients use the same dynamic loader and separate copies of the seed cache.
+
 [Release job 161549334596](https://github.com/mkusaka/modpkg/actions/runs/52240725542/job/161549334596)
 on 0276600b compared the same Linux x86-64 binary with system malloc and
 jemalloc using five trials per condition. Each entry gives the median
@@ -211,6 +230,29 @@ also favor keeping the default allocator.
 | 12 | Offline | 5.94 | 7.57 | 13,728 | 16,948 |
 | 48 | Cold | 32.02 | 34.82 | 16,520 | 21,288 |
 | 48 | Offline | 12.66 | 14.17 | 14,048 | 17,224 |
+
+### Offline allocator replay on lowdb
+
+A local x86-64 Linux run with the Ohm 1.100.0-dev debug build compared
+the same executable across six alternating pairs on
+`typicode/lowdb` at `6a6a4398d6c9ee72459491d89c81b818fc26e949`.
+All installations matched the 819-entry npm 12.2.3 reference,
+including both lockfiles. The executable SHA-256 was
+`063382ccd25ba0beb6062a07758da2c6b54f82d510bfaf58996d3c6ef395c27b`.
+The system jemalloc SHA-256 was
+`51952ffe97354b56197c9b765582023d435cfbe1930b0c03b778bdb5faa1fff5`.
+
+| Allocator | Median wall time (ms) | Median CPU time (ms) | Median peak RSS (KiB) |
+| --- | ---: | ---: | ---: |
+| System | 9,168.29 | 6,573.97 | 30,508 |
+| jemalloc | 8,447.08 | 7,722.01 | 33,194 |
+
+The median paired jemalloc minus system difference was
+-148.43 ms elapsed, -331.05 ms of combined user and system CPU time,
+and +2,630 KiB of peak RSS.
+jemalloc ran faster on three of six pairs and used more peak memory
+on all six. Other builds and tests shared this host. Retain the system allocator
+pending release measurements on additional hosts.
 
 ### Earlier development profile
 
@@ -420,7 +462,8 @@ binary measured 48,983,664 bytes. Three parity runs passed, with median
 cold/warm wall times of 131/148 ms against 213/85 ms. This was a separate
 workload from PGO. BOLT reported relocation warnings and skipped some
 assembly functions. The Linux release experiment above extends this result.
-Real BOLT workloads and portability remain open. Keep the rewritten executable out of release artifacts.
+The later held-out checkout run covers one real project. Portability
+remains open. Keep the rewritten executable out of release artifacts.
 
 ## PERF-020 HTTP/3 negotiation
 
@@ -482,8 +525,8 @@ UDP probe followed by HTTP/2 fallback. Timing includes the wait for
 the unresponsive UDP endpoint. These curl results provide no reason to
 change the native registry transport.
 
-The registry client uses ureq 3.6.0 with ureq-proto 0.7.2 and HTTP/1.1.
-The lockfile includes Quinn through a separate client, but no HTTP/3
+The registry client uses ureq 3.6.0 with ureq-proto 0.7.3 and HTTP/1.1.
+The production lockfile includes Quinn through another client, but no HTTP/3
 framing implementation. The [reqwest 0.13.5 feature list](https://github.com/seanmonstar/reqwest/blob/v0.13.5/Cargo.toml)
 requires the optional h3 and h3-quinn crates and the
 [unstable build flag](https://github.com/seanmonstar/reqwest/blob/v0.13.5/src/lib.rs).
@@ -493,6 +536,62 @@ to implement and test. Revisit this choice if a native comparison on
 representative links demonstrates a benefit, including on TCP-only hosts.
 Keep registry writes out of negotiation experiments to avoid replaying
 side effects.
+
+### Native loopback transport comparison
+
+The independent Cargo workspace in `tools/http3-native` runs the existing
+`modpkg-npm-registry-fetch` client against a Rust HTTP/3 client built
+with Quinn, h3 and h3-quinn. Its own lockfile leaves the application
+workspace and runtime unchanged. The **Native HTTP transport comparison**
+workflow runs on changes to this experiment and on manual dispatch.
+To repeat on Linux with stable
+Rust, Node 24, Caddy 2.6.2 and OpenSSL 3 on PATH, run the following.
+
+```sh
+cd tools/http3-native
+cargo +stable fmt --check
+cargo +stable clippy --locked --all-targets -- -D warnings
+node --test test.cjs
+cargo +stable build --release --locked
+node run.cjs target/release/modpkg-http3-native 10
+```
+
+Both clients use rustls with AWS-LC, a private temporary CA and an
+anonymous GET on the same IPv4 loopback fixture. Each must reject an
+untrusted CA. The fixture permits only GET on `/fixture` and responds
+with `Cache-Control: no-store`. Both clients compare all 38,646 bytes.
+The harness checks request count, method, protocol, client ports, status,
+size and absence of credential headers in Caddy's access log. One warm-up
+per protocol establishes the pooled sessions. Fresh sessions must use a
+different client port from the warm-up. The two measurements in each
+pair alternate order across trials.
+
+The TCP-only listener has a matching UDP sink. Each candidate must time
+out during QUIC negotiation and the sink must receive a datagram from
+that client's endpoint before the ordinary registry GET can start.
+The 75 ms probe budget is a benchmark parameter. No HTTP request is
+replayed. This deliberately measures the cost of a serial probe, which
+differs from a transport race or a cached protocol preference.
+
+The following local **debug** run used Rust 1.101.0, Node 24.24.0,
+Caddy 2.6.2 and OpenSSL 3.5.10 on Linux. It used `cargo +stable build
+--locked` and `target/debug/modpkg-http3-native` with debug symbols
+disabled. Medians cover ten trials per cell in one process, timed from
+the client call through payload verification. Configuration loading and
+server setup are outside the timed region.
+
+| Condition | Registry HTTP/1.1 (ms) | HTTP/3 or UDP probe then HTTP/1.1 (ms) |
+| --- | ---: | ---: |
+| Fresh | 22.385 | 17.777 |
+| Pooled | 3.194 | 3.821 |
+| TCP only | 23.543 | 108.633 |
+
+Fresh HTTP/3 completed sooner here. Pooled HTTP/3 took longer and
+the unavailable UDP path incurred a substantial delay. This shared-host
+debug run does not establish a release build, installation or WAN
+speedup. Keep the current registry transport. The H3 experiment has no
+credential, proxy, redirect, retry, conditional cache, archive or write
+support and must stay outside production request handling.
 
 ## PERF-021 platform I/O
 
@@ -1374,8 +1473,10 @@ directories, other errors and symbolic links still use the normal path checks.
 | --- | --- | ---: | ---: | ---: | ---: |
 | 128 flat | 3caba21f | 1,832 | 274 | 1,418 | 5.36 |
 | 128 flat | 9921c1ac | 1,192 | 402 | 650 | 4.13 |
+| 128 flat | eed7b958 | 675 | 402 | 3 | 3.94 |
 | 160 mixed | 3caba21f | 2,440 | 338 | 1,898 | 6.87 |
 | 160 mixed | 9921c1ac | 1,768 | 498 | 1,066 | 5.11 |
+| 160 mixed | eed7b958 | 899 | 498 | 3 | 5.27 |
 
 For the flat workload, 128 added metadata calls avoided 768 readlink
 calls. The mixed tree added 160 metadata calls and avoided 832 readlink
@@ -1383,7 +1484,12 @@ calls. The jobs ran on separate hosted runners with other changes between
 revisions, so their timing differences cannot isolate this edit. The
 3053d48b run above reproduced every listed candidate syscall count.
 
-The next Linux inventory change checks an absolute, normalized directory
+[The eed7b958 run](https://github.com/mkusaka/modpkg/actions/runs/52329557142/job/161844778190)
+recorded 130 successful openat2 calls on the flat layout and 194 on
+the mixed layout with no failures. Both layouts matched npm. The mixed
+median was higher than on 9921c1ac despite fewer filesystem calls.
+
+The Linux inventory now checks an absolute, normalized directory
 path in a single kernel walk using `openat2` with `RESOLVE_NO_SYMLINKS`.
 An unsupported syscall, a link anywhere in the path, or an error still
 uses realpath. The project boundary and approved external directories

@@ -44,6 +44,33 @@ fn missing_default(value: &Value) -> bool {
     matches!(value, Value::Null | Value::Bool(false)) || value == "" || value.as_f64() == Some(0.0)
 }
 
+// The prompt and the final manifest both use the short author string.
+// normalizeData parses it back into a person object between those steps.
+fn stringify_author(pkg: &mut Value) {
+    let Some(person) = pkg["author"].as_object() else {
+        return;
+    };
+    let field = |key: &str| {
+        person
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    // JavaScript's template literal stringifies an absent name as undefined.
+    let mut author = person
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("undefined")
+        .to_owned();
+    if let Some(email) = field("email").or_else(|| field("mail")) {
+        author.push_str(&format!(" <{email}>"));
+    }
+    if let Some(url) = field("url").or_else(|| field("web")) {
+        author.push_str(&format!(" ({url})"));
+    }
+    pkg["author"] = author.into();
+}
+
 fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String> {
     let basename = dir
         .file_name()
@@ -69,7 +96,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
             name.rsplit('/').next().unwrap_or_default()
         );
     }
-    pkg["name"] = name.clone().into();
+    pkg["name"] = name.into();
     if pkg.get("version").is_none() {
         pkg["version"] = setting(cfg, "version").unwrap_or("1.0.0").into();
     }
@@ -91,8 +118,8 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         && !dir.join("bin").is_symlink()
         && let Some(bin) = first_bin(&dir.join("bin"))
     {
-        let command = name.rsplit('/').next().unwrap_or(&name);
-        pkg["bin"] = json!({(command):format!("bin/{bin}")});
+        // Normalize the shorthand only once the prompt has chosen a name.
+        pkg["bin"] = format!("bin/{bin}").into();
     }
     // A plural match replaces its singular predecessor without moving the key.
     let mut directories = serde_json::Map::new();
@@ -123,7 +150,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         }
         pkg["scripts"] = json!({"test":command});
     }
-    if pkg["repository"].is_null()
+    if missing_default(&pkg["repository"])
         && let Some(url) = repository::origin(dir)
     {
         pkg["repository"] = url.into();
@@ -131,26 +158,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     if pkg["keywords"].is_null() {
         pkg["keywords"] = json!([])
     }
-    if let Some(person) = pkg["author"].as_object()
-        && let Some(name) = person.get("name").and_then(Value::as_str)
-    {
-        let mut author = name.to_owned();
-        if let Some(email) = person
-            .get("email")
-            .or_else(|| person.get("mail"))
-            .and_then(Value::as_str)
-        {
-            author.push_str(&format!(" <{email}>"));
-        }
-        if let Some(url) = person
-            .get("url")
-            .or_else(|| person.get("web"))
-            .and_then(Value::as_str)
-        {
-            author.push_str(&format!(" ({url})"));
-        }
-        pkg["author"] = author.into();
-    }
+    stringify_author(pkg);
     if missing_default(&pkg["author"])
         && let Some(author) = setting(cfg, "author.name")
     {
@@ -203,10 +211,10 @@ pub fn prepare(
     mut ask: impl FnMut(&str, &str) -> Result<String, String>,
 ) -> Result<PackageJson, String> {
     let mut pkg = load(dir)?;
-    let old = pkg.content.clone();
+    let old = interactive.then(|| pkg.content.clone());
     let data = &mut pkg.content;
     default_input(dir, cfg, data)?;
-    if interactive {
+    if let Some(old) = old {
         for (key, label) in [
             ("name", "package name"),
             ("version", "version"),
@@ -269,7 +277,7 @@ pub fn prepare(
             return Err("Invalid package name".into());
         }
     }
-    finalize(dir, pkg, &old)
+    finalize(dir, pkg)
 }
 
 fn load(dir: &Path) -> Result<PackageJson, String> {
@@ -282,6 +290,7 @@ fn load(dir: &Path) -> Result<PackageJson, String> {
     } else {
         PackageJson::create(dir)
     };
+    pkg.normalize()?;
     // init-package-json drops invalid versions before the prompt provider
     // sees the manifest. Replacing one in place would change preview order.
     if pkg.content["version"]
@@ -309,8 +318,7 @@ pub fn prepare_with_input(
         .file_name()
         .and_then(|v| v.to_str())
         .ok_or("Invalid package directory")?;
-    let old = pkg.content.clone();
-    let answers = input(basename, &old)?;
+    let answers = input(basename, &pkg.content)?;
     for (key, value) in answers.as_object().ok_or("Expected a package object")? {
         if !value.is_null() {
             pkg.content[key] = value.clone();
@@ -324,12 +332,14 @@ pub fn prepare_with_input(
                 .shift_remove(field);
         }
     }
-    finalize(dir, pkg, &old)
+    finalize(dir, pkg)
 }
 
-fn finalize(dir: &Path, mut pkg: PackageJson, old: &Value) -> Result<PackageJson, String> {
+fn finalize(dir: &Path, mut pkg: PackageJson) -> Result<PackageJson, String> {
+    pkg.normalize_steps(&["bundleDependencies", "scriptpath", "bin"], None)?;
     pkg.infer_init_metadata(dir)?;
     let data = &mut pkg.content;
+    stringify_author(data);
     if data["version"]
         .as_str()
         .and_then(modpkg_node_semver::valid)
@@ -337,23 +347,7 @@ fn finalize(dir: &Path, mut pkg: PackageJson, old: &Value) -> Result<PackageJson
     {
         return Err("Invalid version".into());
     }
-    if old.get("bin").is_none()
-        && let Some(bin) = data["bin"]
-            .as_object()
-            .and_then(|m| m.values().next())
-            .cloned()
-    {
-        let name = data["name"]
-            .as_str()
-            .unwrap_or_default()
-            .rsplit('/')
-            .next()
-            .unwrap_or_default();
-        data["bin"] = json!({(name):bin});
-    }
-    if data["repository"].is_string() && data["repository"] != "" {
-        repository::normalize(dir, &mut data["repository"])?;
-    }
+    repository::normalize(dir, data)?;
     let obj = data.as_object_mut().unwrap();
     for field in ["_id", "gitHead", "readme", "readmeFilename"] {
         obj.shift_remove(field);

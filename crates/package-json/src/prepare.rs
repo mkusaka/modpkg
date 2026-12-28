@@ -223,6 +223,10 @@ impl PackageJson {
                 data["description"] = crate::normalize::description(&text).into();
             }
         }
+        if let Some(fields) = data.as_object_mut() {
+            crate::normalize::normalize_keywords(fields, None);
+            crate::normalize::normalize_people(fields);
+        }
         Ok(())
     }
 

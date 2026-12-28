@@ -275,6 +275,7 @@ impl Arborist {
         }
         let original = lock.and_then(|tree| tree.original.clone());
         let mut tree = Tree {
+            unsaved_header: None,
             explicit_requests: Default::default(),
             unreviewed_scripts: Vec::new(),
             patch_recovery: None,

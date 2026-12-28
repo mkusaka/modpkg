@@ -105,6 +105,19 @@ def project(binary, args, name, runs, *, baseline=None):
         name, inputs, inputs / "cache", "--runs", str(runs), *options)
 
 
+def allocator(base, args):
+    if not TOOLS["system_allocator"]():
+        report(skipped="jemalloc", reason="system loader or jemalloc unavailable")
+        return
+    for count in (12, 48):
+        run(sys.executable, PROBE, "allocator", base, args.oracle,
+            "--count", str(count), "--runs", str(args.runs))
+    if args.projects:
+        for name in ("typicode/lowdb", "actions/checkout"):
+            run(sys.executable, PROBE, "allocator-project", base, args.oracle,
+                name, args.projects / name, "--runs", str(args.runs + args.runs % 2))
+
+
 def pgo(work, base, build, profdata, args):
     train = build("instrumented", f"-Cprofile-generate={work / 'generated'}")
     raw = work / "raw"
@@ -179,12 +192,7 @@ def main():
             args.projects = seed_projects(work, args.oracle)
         build, profdata = compiler(work)
         base = build("base")
-        if TOOLS["system_allocator"]():
-            for count in (12, 48):
-                run(sys.executable, PROBE, "allocator", base, args.oracle,
-                    "--count", str(count), "--runs", str(args.runs))
-        else:
-            report(skipped="jemalloc", reason="system loader or jemalloc unavailable")
+        allocator(base, args)
         pgo(work, base, build, profdata, args)
         bolt(work, base, build, args)
 

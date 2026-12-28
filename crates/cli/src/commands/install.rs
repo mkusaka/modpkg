@@ -711,26 +711,26 @@ pub(super) fn install_with_config(
                 let relative = if location.is_empty() {
                     target
                 } else {
-                    let member = members
-                        .get(name)
-                        .ok_or("ENOTSUP: directory edits require a workspace target")?;
-                    if member.canonicalize().map_err(|e| e.to_string())? != project.join(&target)
-                        || location == target
+                    // local_package validates in-project paths. A declared
+                    // workspace with this name must still be the exact target.
+                    if location == target
+                        || target.is_empty()
+                        || !Path::new(&target)
+                            .components()
+                            .all(|c| matches!(c, std::path::Component::Normal(_)))
                     {
-                        return Err("EINVALIDLOCATION: expected another declared workspace".into());
+                        return Err("EINVALIDLOCATION: expected another local package".into());
                     }
-                    // Both locations are canonical project-relative paths.
-                    // Write a portable file: request relative to the consumer.
-                    let common = location
-                        .split('/')
-                        .zip(target.split('/'))
-                        .take_while(|(a, b)| a == b)
-                        .count();
-                    let parents = location.split('/').skip(common).map(|_| "..");
-                    parents
-                        .chain(target.split('/').skip(common))
-                        .collect::<Vec<_>>()
-                        .join("/")
+                    if let Some(member) = members.get(name)
+                        && member.canonicalize().map_err(|e| e.to_string())?
+                            != project.join(&target)
+                    {
+                        return Err("EINVALIDLOCATION: conflicting workspace target".into());
+                    }
+                    modpkg_npm_package_arg::relative(&dir, &project.join(&target))
+                        .to_str()
+                        .ok_or("Invalid local directory path")?
+                        .replace('\\', "/")
                 };
                 save_dep(
                     &mut root,
@@ -986,7 +986,11 @@ pub(super) fn install_with_config(
             .inert(super::ci::options(&cfg, false))
             .map_err(|err| err.to_string())?;
     }
-    if !Arborist::should_save_ideal_tree(persist, cmd == "update") {
+    let save_ideal = Arborist::should_save_ideal_tree(persist, cmd == "update");
+    if !use_lock || !save_ideal {
+        ideal.retain_unsaved_header(reference.as_ref());
+    }
+    if !save_ideal {
         if lock_only {
             return Ok(cfg);
         }

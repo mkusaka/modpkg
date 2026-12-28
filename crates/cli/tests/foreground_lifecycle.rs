@@ -506,6 +506,15 @@ fs.appendFileSync(path.join(e.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
 // rebases a file spec against the workspace, but not its resolved URL.
 #[test]
 fn workspace_archive_add_and_clean_install_use_distinct_path_bases() {
+    workspace_local_add("sample.tgz", false);
+}
+
+#[test]
+fn workspace_directory_add_and_clean_install_link_an_in_project_nonmember() {
+    workspace_local_add("vendor/sample", true);
+}
+
+fn workspace_local_add(path: &str, link: bool) {
     let source = tempfile::tempdir().unwrap();
     let manifest = json!({"name":"sample","version":"1.2.3"});
     fs::write(source.path().join("package.json"), manifest.to_string()).unwrap();
@@ -516,7 +525,13 @@ fn workspace_archive_add_and_clean_install_use_distinct_path_bases() {
         let app =
             json!({"name":"app","version":"1.0.0","private":true,"workspaces":["packages/*"]});
         fs::write(root.join("package.json"), app.to_string()).unwrap();
-        fs::write(root.join("sample.tgz"), &bytes).unwrap();
+        if link {
+            fs::create_dir_all(root.join(path)).unwrap();
+            fs::write(root.join(path).join("package.json"), manifest.to_string()).unwrap();
+        } else {
+            fs::write(root.join(path), &bytes).unwrap();
+        }
+        let spec = format!("./{path}");
         for name in ["alpha", "beta"] {
             let dir = root.join("packages").join(name);
             fs::create_dir_all(&dir).unwrap();
@@ -528,13 +543,13 @@ fn workspace_archive_add_and_clean_install_use_distinct_path_bases() {
         let beta = read("packages/beta/package.json");
         let mut snapshots = Vec::new();
         for args in [
-            &["install", "./sample.tgz", "-w", "alpha", "--ignore-scripts"][..],
+            &["install", spec.as_str(), "-w", "alpha", "--ignore-scripts"][..],
             &["ci", "-w", "alpha", "--ignore-scripts"],
         ] {
             run(root, client(), args);
             let member = read("packages/alpha/package.json");
             let pkg: Value = serde_json::from_slice(&member).unwrap();
-            assert_eq!(pkg["dependencies"]["sample"], "file:../../sample.tgz");
+            assert_eq!(pkg["dependencies"]["sample"], format!("file:../../{path}"));
             assert_eq!(read("packages/beta/package.json"), beta);
             assert!(!root.join("node_modules/beta").exists());
             let public = read("package-lock.json");
@@ -542,12 +557,78 @@ fn workspace_archive_add_and_clean_install_use_distinct_path_bases() {
             for lock in [&public, &hidden] {
                 let value: Value = serde_json::from_slice(lock).unwrap();
                 let sample = &value["packages"]["node_modules/sample"];
-                assert_eq!(sample["resolved"], "file:sample.tgz");
+                if link {
+                    assert_eq!(sample["resolved"], path);
+                    assert_eq!(sample["link"], true);
+                    assert_eq!(value["packages"][path]["version"], "1.2.3");
+                    assert_eq!(
+                        root.join("node_modules/sample").canonicalize().unwrap(),
+                        root.join(path).canonicalize().unwrap()
+                    );
+                } else {
+                    assert_eq!(sample["resolved"], "file:sample.tgz");
+                }
             }
             let installed = read("node_modules/sample/package.json");
             snapshots.push((member, public, hidden, installed));
         }
         assert_eq!(snapshots[0], snapshots[1]);
+        snapshots
+    };
+    let actual = exercise(&native);
+    if let Some(npm) = oracle() {
+        assert_eq!(actual, exercise(&npm));
+    }
+}
+
+// npm/cli shrinkwrap.js only builds the project header on a public commit.
+#[test]
+fn hidden_only_installs_retain_the_loaded_header_or_leave_it_absent() {
+    let exercise = |client: &dyn Fn() -> Command| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("dep")).unwrap();
+        fs::write(
+            root.join("dep/package.json"),
+            r#"{"name":"dep","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","version":"1.2.3","dependencies":{"dep":"file:dep"}}"#,
+        )
+        .unwrap();
+        let public = root.join("package-lock.json");
+        let hidden = root.join("node_modules/.package-lock.json");
+        let mut snapshots = Vec::new();
+        let mut saved = None;
+        for (option, header) in [
+            ("--no-save", false),
+            ("--no-package-lock", false),
+            ("--save", true),
+            ("--no-package-lock", false),
+            ("--no-save", true),
+        ] {
+            run(root, client(), &["install", "--ignore-scripts", option]);
+            let bytes = fs::read(&hidden).unwrap();
+            let lock: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                lock.get("name").and_then(Value::as_str),
+                header.then_some("app"),
+                "{option}"
+            );
+            assert_eq!(
+                lock.get("version").and_then(Value::as_str),
+                header.then_some("1.2.3"),
+                "{option}"
+            );
+            assert_eq!(lock["packages"]["node_modules/dep"]["link"], true);
+            if option == "--save" {
+                saved = Some(fs::read(&public).unwrap());
+            }
+            assert_eq!(fs::read(&public).ok(), saved);
+            snapshots.push((bytes, saved.clone()));
+        }
         snapshots
     };
     let actual = exercise(&native);

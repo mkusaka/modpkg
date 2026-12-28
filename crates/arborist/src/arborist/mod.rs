@@ -310,6 +310,7 @@ pub struct Tree {
     pub(crate) legacy_peer_deps: bool,
     overlays: Overlays,
     pub(crate) original: Option<std::sync::Arc<crate::Shrinkwrap>>,
+    pub(crate) unsaved_header: Option<[Option<String>; 2]>,
     pub inventory: Inventory,
 }
 
@@ -359,6 +360,7 @@ impl Tree {
             overlays: Default::default(),
             inventory,
             original: None,
+            unsaved_header: None,
         }
     }
 

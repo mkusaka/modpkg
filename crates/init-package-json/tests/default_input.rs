@@ -236,6 +236,8 @@ fn repository() {
     let repository = json!({"type":"git","url":"git+https://github.com/npm/cli.git"});
     let mut expected = defaults("the-name");
     expected["repository"] = repository.clone();
+    expected["bugs"] = json!({"url":"https://github.com/npm/cli/issues"});
+    expected["homepage"] = "https://github.com/npm/cli#readme".into();
     assert_eq!(
         f.interactive(
             &[],
@@ -251,7 +253,10 @@ fn repository() {
             ".git/config",
             &format!("\n[remote \"origin\"]\n  url = {url}"),
         );
-        assert_eq!(f.yes(&[])["repository"], repository);
+        let manifest = f.yes(&[]);
+        assert_eq!(manifest["repository"], repository);
+        assert_eq!(manifest["bugs"], expected["bugs"]);
+        assert_eq!(manifest["homepage"], expected["homepage"]);
     }
     f.file(
         ".git/config",
@@ -388,4 +393,80 @@ fn silent_save() {
     assert!(output.is_empty());
     assert!(data.is_some());
     assert!(fixture.root.join("package.json").is_file());
+}
+
+#[test]
+fn normalize_people_and_keywords_before_stringifying_only_the_author() {
+    let f = Fixture::new("metadata");
+    f.existing(json!({
+        "keywords": "alpha,beta, gamma,  delta",
+        "author": "  A. Writer (https://example.org) <writer@example.org>",
+        "contributors": ["Coder <coder@example.org>"],
+        "maintainers": [{"name":"Maintainer","web":"https://example.org"}]
+    }));
+    let result = f.yes(&[]);
+    assert_eq!(result["keywords"], json!(["alpha,beta", "gamma", "delta"]));
+    assert_eq!(
+        result["author"],
+        "A. Writer <writer@example.org> (https://example.org)"
+    );
+    assert_eq!(
+        result["contributors"],
+        json!([{"name":"Coder","email":"coder@example.org"}])
+    );
+    assert_eq!(
+        result["maintainers"],
+        json!([{"name":"Maintainer","url":"https://example.org"}])
+    );
+    f.existing(json!({"keywords":["one", false, "", "two"]}));
+    assert_eq!(f.yes(&[])["keywords"], json!(["one", "two"]));
+}
+
+#[test]
+fn existing_project_links_override_hosted_repository_defaults() {
+    let f = Fixture::new("existing");
+    f.existing(json!({
+        "repository": {"url":"https://github.com/npm/cli.git","directory":"workspaces/cli"},
+        "bugs": "https://example.org/tickets",
+        "homepage": "https://example.org/docs"
+    }));
+    let manifest = f.yes(&[]);
+    assert_eq!(manifest["repository"]["directory"], "workspaces/cli");
+    assert_eq!(
+        manifest["bugs"],
+        json!({"url":"https://example.org/tickets"})
+    );
+    assert_eq!(manifest["homepage"], "https://example.org/docs");
+}
+
+#[test]
+fn init_normalizes_existing_scripts_bin_and_funding_before_saving() {
+    let f = Fixture::new("app");
+    f.existing(json!({
+        "name":"@scope/app", "_from":"stale", "overrides":{},
+        "scripts":{"test":"./node_modules/.bin/tester --mode ci","invalid":42},
+        "bin":"./bin/cli.js", "funding":"https://example.org/sponsor"
+    }));
+    let result = f.yes(&[]);
+    assert!(result.get("_from").is_none());
+    assert!(result.get("overrides").is_none());
+    assert_eq!(result["scripts"], json!({"test":"tester --mode ci"}));
+    assert_eq!(result["bin"], json!({"app":"bin/cli.js"}));
+    assert_eq!(result["funding"]["url"], "https://example.org/sponsor");
+}
+
+#[test]
+fn native_template_preserves_explicit_multiple_bin_names() {
+    let f = Fixture::new("app");
+    let pkg = modpkg_init_package_json::prepare_with_input(&f.root, |_, _| {
+        Ok(json!({
+            "name":"demo", "version":"1.0.0",
+            "bin":{"server":"./bin/start.js","client":"./bin/cli.js"}
+        }))
+    })
+    .unwrap();
+    assert_eq!(
+        pkg.content["bin"],
+        json!({"server":"bin/start.js","client":"bin/cli.js"})
+    );
 }

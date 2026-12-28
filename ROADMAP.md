@@ -25,6 +25,39 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The eed7b958 Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52329557268)
+matched npm in all 261 installations across 87 pinned projects. The
+2,880,906 entries and all public and hidden lock digests matched the
+9e86e503 comparison. All 261 public locks were present. Hidden locks
+were present for 256 installs and absent on both sides for five.
+[macOS and Windows](https://github.com/mkusaka/modpkg/actions/runs/52329557281)
+added 18 installations and 165,546 entries. Across all three platforms,
+279 comparisons covered 3,046,452 entries and 279 public lockfiles.
+There were 270 hidden files and nine matching absences. These corpus
+installs disable scripts. Lifecycle coverage is separate.
+
+[Linux on eed7b958](https://github.com/mkusaka/modpkg/actions/runs/52329557297/job/161844806404)
+passed all 4,818 Nextest cases with zero skips, also reproduced locally
+with stable Cargo. The later CLI comparison failed when an ancestor
+manifest changed which project npmrc was loaded during init. Check
+standalone and nested invocations separately, including the second
+invocation after the child manifest exists.
+[The workspace and archive job](https://github.com/mkusaka/modpkg/actions/runs/52329557318/job/161844778398)
+passed. An additional local comparison found different ignore-file
+precedence when a tar member included an explicit dot directory.
+The extraction tests now distinguish archive names from output paths.
+
+[Linux inventory tracing](https://github.com/mkusaka/modpkg/actions/runs/52329557142/job/161844778190)
+matched both npm graphs. PERF-009 reduced readlink calls to three on
+both layouts. The mixed layout showed no latency improvement. See
+[the measurements](tools/optimization-bench.md#listing-installed-trees-perf-009).
+[The lowdb allocator replay](tools/optimization-bench.md#offline-allocator-replay-on-lowdb)
+retained the 819-entry tree on 21 installs. jemalloc increased peak RSS
+on all six measured pairs and did not consistently improve elapsed time.
+The [native HTTP/3 experiment](tools/optimization-bench.md#native-loopback-transport-comparison)
+uses a separate workspace and loopback server. Pooled requests and UDP
+loss still favor the current client in the local debug measurements.
+
 [Dependency flags on 49e0c9a3](https://github.com/mkusaka/modpkg/actions/runs/52326319189/job/161833672634)
 matched the pinned Arborist on 400 five-node graphs. All eight omit sets
 were evaluated at each node (16,000 decisions). The same job compared

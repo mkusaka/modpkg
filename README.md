@@ -151,12 +151,27 @@ are not a coverage percentage.
 npm install --prefix target/oracle --ignore-scripts --no-audit --no-fund npm@12.2.3
 oracle=target/oracle/node_modules/npm/bin/npm-cli.js
 python3 tools/compatibility.py target/debug/mod "$oracle"
+python3 tools/tarball-parity.py target/debug/mod "$oracle"
 python3 tools/workspace-flags.py target/debug/mod "$oracle"
 MODPKG_NPM_ORACLE="$PWD/$oracle" cargo nextest run --locked -p modpkg-cli --test reify_workspace
 python3 tools/npm-monorepo.py target/debug/mod "$oracle" ../upstream/cli
 cargo +ohm build --release --locked --bin mod
 python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compare-serial
 ```
+
+The offline archive comparison generates local packages and compares file
+bytes, modes, launcher targets and both lockfiles. It exercises duplicate
+entries, legacy directories, CRLF hashbangs and disabled bin linking. The
+generated probe checks its own path, arguments and exit code. On Windows
+it runs through cmd, PowerShell and Git Bash.
+
+Windows launchers preserve the Node switches `--enable-source-maps`,
+`--trace-warnings` and `--trace-deprecation`. Other interpreter switches and
+environment assignments remain unsupported. The archive comparison passed
+on [Linux](https://github.com/mkusaka/modpkg/actions/runs/52329557318/job/161844778398),
+[macOS](https://github.com/mkusaka/modpkg/actions/runs/52329557281/job/161844778792)
+and [Windows](https://github.com/mkusaka/modpkg/actions/runs/52329557281/job/161844779401)
+at `eed7b958`.
 
 The workspace flags test seeds a loopback registry with synthetic packages,
 then stops it before running 88 offline comparisons. It checks full installed

@@ -1,0 +1,49 @@
+name: Native HTTP transport comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/http3-native.yml"
+      - "tools/http3-native/**"
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tools/http3-native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install loopback fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends caddy openssl
+          caddy version
+          openssl version
+          cargo +stable --version
+      - name: Validate the independent experiment
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          node --test test.cjs
+          cargo +stable build --release --locked
+      - name: Compare ten alternating pairs in each condition
+        run: |
+          node run.cjs target/release/modpkg-http3-native 10 > "$RUNNER_TEMP/native-http3.json"
+          cat "$RUNNER_TEMP/native-http3.json"
+          node -e '
+            const result = require(process.argv[1])
+            console.log("### Native loopback transport medians (ms)")
+            for (const [mode, ms] of Object.entries(result.median_ms)) {
+              console.log("- " + mode + " " + ms.toFixed(3))
+            }
+          ' "$RUNNER_TEMP/native-http3.json" >> "$GITHUB_STEP_SUMMARY"

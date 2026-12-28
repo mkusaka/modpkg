@@ -67,7 +67,7 @@ def run(args, root):
             "binary_sha256": digest(binary), "oracle_sha256": digest(oracle)}
     baseline = binary
     candidate = binary
-    if args.mode == "allocator":
+    if args.mode in ("allocator", "allocator-project"):
         paths = system_allocator()
         if not paths:
             raise SystemExit("Requires glibc and the system jemalloc library on Linux x86_64 or aarch64")
@@ -85,6 +85,16 @@ def run(args, root):
             else:
                 baseline = wrapper
         info.update(loader=loader, jemalloc=jemalloc, jemalloc_sha256=digest(Path(jemalloc)))
+        if args.mode == "allocator-project":
+            # Keep npm outside both dynamic loader wrappers. The replay
+            # validates pinned inputs, both locks and every installed entry.
+            print(json.dumps(info), flush=True)
+            subprocess.run([sys.executable, HERE / "bench-project.py", candidate, oracle,
+                            args.project, args.inputs, args.inputs / "cache", "--runs",
+                            str(args.runs), "--baseline", baseline], env=env, check=True)
+            if digest(binary) != info["binary_sha256"] or digest(Path(jemalloc)) != info["jemalloc_sha256"]:
+                raise SystemExit("Allocator binary or library changed during replay")
+            return
     elif args.mode == "compare":
         candidate = args.candidate.resolve(strict=True)
         info["candidate_sha256"] = digest(candidate)
@@ -122,10 +132,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("doctor", help="Report local LLVM tools and allocator paths")
-    for mode in ("allocator", "train", "compare"):
+    for mode in ("allocator", "allocator-project", "train", "compare"):
         sub = commands.add_parser(mode)
         sub.add_argument("binary", type=Path)
         sub.add_argument("oracle", type=Path)
+        if mode == "allocator-project":
+            sub.add_argument("project", choices=("typicode/lowdb", "actions/checkout"))
+            sub.add_argument("inputs", type=Path, help="Pinned files and dedicated cache/ directory")
+            sub.add_argument("--runs", type=int, choices=range(2, 11, 2), default=6)
+            continue
         if mode == "compare":
             sub.add_argument("candidate", type=Path)
         if mode == "train":

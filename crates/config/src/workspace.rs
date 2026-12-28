@@ -16,6 +16,11 @@ fn manifest(path: &Path) -> bool {
 }
 
 impl Config {
+    /// Discover the project npmrc without rebasing CLI paths or changing cwd.
+    pub fn discover_with_cli(cwd: &Path, cli: &Env) -> io::Result<Self> {
+        Self::discover_from(cwd, &super::loader::process_env(), cli, None, None)
+    }
+
     /// Use this when starting with an invocation directory. When the caller
     /// already has the project root, load_from avoids walking its ancestors.
     pub fn discover_from(

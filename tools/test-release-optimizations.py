@@ -29,6 +29,53 @@ class Profiles(unittest.TestCase):
                 driver["seed_projects"](self.work, "npm-cli.js")
             self.assertEqual([item.args[0][0] for item in run.call_args_list], ["git", "git"])
 
+    def test_balanced_allocator_project_replays_require_seeded_inputs(self):
+        args = SimpleNamespace(oracle="npm-cli.js", projects=self.work, runs=3)
+        with patch.dict(driver["TOOLS"], {"system_allocator": lambda: ("ld", "jemalloc")}), \
+                patch("subprocess.run") as run:
+            driver["allocator"](self.work / "base", args)
+            calls = [call.args[0] for call in run.call_args_list]
+            self.assertEqual([argv[2] for argv in calls],
+                             ["allocator", "allocator", "allocator-project", "allocator-project"])
+            for name, argv in zip(("typicode/lowdb", "actions/checkout"), calls[2:], strict=True):
+                self.assertEqual(argv[5:], (name, self.work / name, "--runs", "4"))
+            args.projects = None
+            run.reset_mock()
+            driver["allocator"](self.work / "base", args)
+            self.assertEqual(run.call_count, 2)
+
+    def test_allocator_applies_only_to_the_candidate_binary(self):
+        probe = driver["TOOLS"]
+        binary = self.work / "mod"
+        oracle = self.work / "npm-cli.js"
+        binary.touch()
+        oracle.touch()
+        library = self.work / "libjemalloc.so.2"
+        library.touch()
+        args = SimpleNamespace(mode="allocator-project", binary=binary, oracle=oracle,
+                               project="actions/checkout", inputs=self.work / "seed", runs=6)
+        tools = {"system_allocator": lambda: ("ld", str(library))}
+        with patch.dict(probe["run"].__globals__, tools), \
+                patch("subprocess.check_output", side_effect=["libc.so.6", "libc.so.6 libjemalloc.so.2"]), \
+                patch("subprocess.run") as run, patch("builtins.print"):
+            probe["run"](args, self.work)
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[3], oracle)
+            self.assertIn("--preload", argv[2].read_text())
+            self.assertNotIn("--preload", argv[argv.index("--baseline") + 1].read_text())
+            self.assertNotIn("LD_PRELOAD", run.call_args.kwargs["env"])
+            self.assertNotIn("--cold", argv)
+            self.assertEqual(argv[6], args.inputs / "cache")
+        with patch.dict(probe["run"].__globals__, tools), \
+                patch("subprocess.check_output", side_effect=["libc.so.6", "libc.so.6 libjemalloc.so.2"]), \
+                patch("subprocess.run", side_effect=lambda *a, **kw: binary.write_bytes(b"rebuilt")), \
+                patch("builtins.print"), self.assertRaisesRegex(SystemExit, "changed during replay"):
+            probe["run"](args, self.work)
+        with patch.dict(probe["run"].__globals__, tools), \
+                patch("subprocess.check_output", return_value="libc.so.6"), \
+                self.assertRaisesRegex(SystemExit, "candidate"):
+            probe["run"](args, self.work)
+
     def test_separate_training_and_evaluation(self):
         calls = []
         builds = []

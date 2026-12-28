@@ -134,7 +134,6 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
-    let mut include_root = false;
 
     let mut initializer = vec![];
     let mut iter = args.iter().peekable();
@@ -157,6 +156,11 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
                 | "json"
                 | "include-workspace-root"
                 | "workspaces-update"
+                | "audit"
+                | "fund"
+                | "bin-links"
+                | "package-lock"
+                | "package-lock-only"
                 | "ignore-scripts"
                 | "strict-allow-scripts"
                 | "offline"
@@ -174,11 +178,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
                 Some("false") => negative,
                 Some(_) => return Err(format!("EUSAGE: expected a boolean for {flag}")),
             };
-            if key == "include-workspace-root" {
-                include_root = enabled;
-            } else {
-                values.insert(key.into(), enabled.to_string());
-            }
+            values.insert(key.into(), enabled.to_string());
             continue;
         }
         match flag {
@@ -191,6 +191,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             "--userconfig"
             | "--globalconfig"
             | "--loglevel"
+            | "--lockfile-version"
             | "--script-shell"
             | "--registry"
             | "--cache"
@@ -222,7 +223,18 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             _ => initializer.push(arg.clone()),
         }
     }
-    let cfg = Config::load_with_cli(&cwd, &values).map_err(|e| e.to_string())?;
+    // A new subdirectory inherits the nearest project's npmrc. The template
+    // still writes to cwd, and explicit config paths are relative to cwd.
+    let cfg = if initializer.is_empty()
+        && workspaces.is_empty()
+        && crate::utils::cmd_list::invocation_directory().is_none()
+    {
+        Config::discover_with_cli(&cwd, &values)
+    } else {
+        Config::load_with_cli(&cwd, &values)
+    }
+    .map_err(|e| e.to_string())?;
+    let include_root = cfg.get("include-workspace-root") == Some("true");
     let silent = cfg.get("loglevel") == Some("silent");
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let update = !workspaces.is_empty()
@@ -256,9 +268,15 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     };
     let initialized = initialize_packages(&cwd, workspaces, include_root, silent, initialize)?;
     if initialized && update {
+        // update-workspaces always disables audit and funding for this reify,
+        // even when the caller enabled them for the outer init command.
         let mut flags = vec!["--no-audit".to_owned(), "--no-fund".to_owned()];
         for key in [
             "offline",
+            "bin-links",
+            "package-lock",
+            "package-lock-only",
+            "lockfile-version",
             "userconfig",
             "globalconfig",
             "loglevel",

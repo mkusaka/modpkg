@@ -1309,8 +1309,21 @@ def init_config_paths(root):
         (root / name).mkdir()
     (root / "docs").touch()
     (root / "main.js").touch()
+    (root / ".git").mkdir()
+    (root / ".git/config").write_text('[remote "origin"]\n\turl = git@github.com:npm/cli.git\n')
     manifest = root / "package.json"
-    existing = b'{"directories":{"custom":"src"},"main":""}'
+    existing = json.dumps({
+        "directories": {"custom": "src"}, "main": "",
+        "name": "@scope/app", "_from": "stale", "overrides": {},
+        "scripts": {"test": "./node_modules/.bin/tester --mode ci", "invalid": 42},
+        "bin": "./bin/cli.js", "funding": "https://example.org/sponsor",
+        "repository": {"url": "https://github.com/npm/cli.git", "directory": "workspaces/cli"},
+        "bugs": "https://example.org/tickets", "homepage": "https://example.org/docs",
+        "keywords": "alpha,beta, gamma,  delta",
+        "author": "  A. Writer (https://example.org) <writer@example.org>",
+        "contributors": ["Coder <coder@example.org>"],
+        "maintainers": [{"name": "Maintainer", "web": "https://example.org"}],
+    }).encode()
     for rc, args, version, source in (
         ("", ["init", "--loglevel", "error"], "2.0.0", None),
         ("init-version=3.0.0\n", ["create", "--silent"], "3.0.0", None),
@@ -1328,14 +1341,115 @@ def init_config_paths(root):
             assert out.returncode == 0 and manifest.exists(), (args, out)
             data = manifest.read_bytes()
             package = json.loads(data)
-            assert package["version"] == version, (args, package)
+            assert package["version"] == version, (argv, package)
             assert package["main"] == "main.js", (args, package)
             assert list(package["directories"].values()) == ["docs", "examples", "lib", "man", "tests"]
-            assert package["license"] == "MIT" and package["type"] == "module", (args, package)
+            assert package["license"] == "MIT" and package["type"] == "module", (argv, package)
             assert not (root / "node_modules").exists() and not (root / "package-lock.json").exists()
             results.append((data, out.stdout, out.stderr))
         assert results[0] == results[1], (args, results)
     print("Matched layered init defaults, previews and package.json bytes")
+
+
+def init_nested_config(root):
+    """A child inherits the outer project only until it has a manifest of its own."""
+    child = root / "child"
+    child.mkdir(parents=True)
+    home = root / "home"
+    home.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    parent = root / "package.json"
+    parent.write_bytes(b'{"name":"root"}')
+    (root / ".npmrc").write_text("init-version=3.4.5\n")
+    (child / ".npmrc").write_text("init-version=5.4.3\n")
+    (child / "start").write_text("init-license=MIT\n")
+    (child / "stop").write_text("init-type=module\n")
+    manifest = child / "package.json"
+    for source, version in ((None, "3.4.5"), (b"{}", "5.4.3")):
+        results = []
+        for command in (oracle, [binary]):
+            manifest.unlink(missing_ok=True)
+            if source:
+                manifest.write_bytes(source)
+            argv = [*command, "--userconfig", "start", "init", "-y", "--globalconfig=stop"]
+            out = subprocess.run(argv, cwd=child, env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=20)
+            assert out.returncode == 0 and manifest.is_file(), (argv, out)
+            data = manifest.read_bytes()
+            package = json.loads(data)
+            assert package["version"] == version, (argv, package)
+            assert package["license"] == "MIT" and package["type"] == "module", (argv, package)
+            assert parent.read_bytes() == b'{"name":"root"}'
+            results.append((data, out.stdout, out.stderr))
+        assert results[0] == results[1], (source, results)
+    print("Matched init nested project discovery and relative user and global paths")
+
+
+def init_workspace_options(base):
+    """Check the actual reify triggered by init -w, including hidden lock bytes."""
+    for index, (flags, public, linked, binary_link) in enumerate((
+        (["--no-package-lock", "--bin-links=false"], False, True, False),
+        (["--package-lock-only", "true"], True, False, False),
+        (["--lockfile-version", "2"], True, True, True),
+    )):
+        results = []
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            root = base / str(index) / label
+            member = root / "member"
+            member.mkdir(parents=True)
+            (root / "package.json").write_text('{"name":"root"}')
+            (member / "package.json").write_text(
+                '{"name":"member","version":"1.0.0","bin":{"demo":"cli.js"}}')
+            (member / "cli.js").write_text("#!/usr/bin/env node\n")
+            env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                       npm_config_offline="true", npm_config_update_notifier="false")
+            argv = [*command, "init", "-y", "-w", "member", "--ignore-scripts",
+                    "--no-audit", "--fund", "false", *flags]
+            out = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=20)
+            assert out.returncode == 0, (flags, out)
+            modules = root / "node_modules"
+            assert (root / "package-lock.json").is_file() == public, (flags, out)
+            assert (modules / "member").exists() == linked, (flags, out)
+            if linked:
+                assert (modules / "member").resolve() == member.resolve(), (flags, out)
+            assert (modules / ".bin/demo").exists() == binary_link, (flags, out)
+            paths = ("package.json", "member/package.json", "package-lock.json",
+                     "node_modules/.package-lock.json")
+            results.append({p: (root / p).read_bytes() for p in paths if (root / p).is_file()})
+        assert results[0] == results[1], (flags, results)
+    print("Matched init workspace manifests, binary links and public and hidden lock bytes")
+
+
+def init_workspace_root(base):
+    """User config may include the root template, but CLI negation takes precedence."""
+    for include in (True, False):
+        root = base / str(include)
+        root.mkdir(parents=True)
+        (root / "start").write_text(
+            "include-workspace-root=true\ninit-version=2.3.4\nworkspaces-update=false\n")
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false")
+        results = []
+        for command in (oracle, [binary]):
+            manifest = root / "package.json"
+            manifest.write_text('{"name":"root"}')
+            child = root / "child"
+            if child.exists():
+                shutil.rmtree(child)
+            argv = [*command, "--userconfig=start", "init", "-y", "-w", "child"]
+            if not include:
+                argv.append("--no-include-workspace-root")
+            out = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=20)
+            assert out.returncode == 0, (argv, out)
+            assert json.loads(manifest.read_bytes()).get("version") == ("2.3.4" if include else None)
+            assert not (root / "node_modules").exists() and not (root / "package-lock.json").exists()
+            results.append((manifest.read_bytes(), (child / "package.json").read_bytes(),
+                            out.stdout, out.stderr))
+        assert results[0] == results[1], (include, results)
+    print("Matched init root and member templates under layered workspace configuration")
 
 
 def lifecycle_config_paths(root):
@@ -2072,8 +2186,14 @@ with tempfile.TemporaryDirectory() as alias_root:
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
     lifecycle_omit_options(Path(alias_root) / "omit-hooks")
-    init_config_paths(Path(alias_root) / "init-config")
     lifecycle_config_paths(Path(alias_root) / "config-hooks")
+# Alias completion writes a parent package.json. Keep uninitialized projects
+# separate and exercise inherited project configuration explicitly.
+with tempfile.TemporaryDirectory() as init_root:
+    init_config_paths(Path(init_root) / "init-config")
+    init_nested_config(Path(init_root) / "init-nested")
+    init_workspace_options(Path(init_root) / "init-workspaces")
+    init_workspace_root(Path(init_root) / "init-root")
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

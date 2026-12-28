@@ -357,12 +357,20 @@ fn visit_archive(
             .checked_sub(entry.size())
             .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
         if rel.file_name().is_some_and(|n| n == ".npmignore") {
-            ignores.insert(rel.clone());
+            // pacote's filter runs before node-tar strips the package root
+            // and normalizes paths. Track the exact archive directory, even
+            // when different spellings write the same output file.
+            if let Some(parent) = raw_path.strip_suffix(b".npmignore") {
+                ignores.insert(parent.to_vec());
+            }
         } else if !matches!(mode, ArchiveMode::Checkout)
             && rel.file_name().is_some_and(|n| n == ".gitignore")
         {
             rel.set_file_name(".npmignore");
-            if ignores.contains(&rel) {
+            if raw_path
+                .strip_suffix(b".gitignore")
+                .is_some_and(|parent| ignores.contains(parent))
+            {
                 continue;
             }
         }

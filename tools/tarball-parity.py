@@ -55,6 +55,15 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
         ("first/.gitignore", b"unused", 0o644),
         ("second/.gitignore", b"unused", 0o644),
         ("second/.npmignore", b"native", 0o644),
+        ("docs/./.npmignore", b"first", 0o644),
+        ("docs/.gitignore", b"second", 0o644),
+        ("repeated-git/.gitignore", b"old", 0o644),
+        ("repeated-git/.gitignore", b"new", 0o644),
+        ("repeated-npm/.npmignore", b"initial", 0o644),
+        ("repeated-npm/.npmignore", b"final", 0o644),
+        ("repeated-npm/.gitignore", b"ignored", 0o644),
+        ("override/.npmignore", b"explicit", 0o644),
+        ("override/.gitignore", b"rejected", 0o644),
         ("docs/café.txt", "text 日本語".encode(), 0o644),
     ]
     if os.name == "nt":
@@ -68,6 +77,9 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
         tar.addfile(empty)
         for path, data, mode in files:
             entry = tarfile.TarInfo("package/" + path)
+            if fmt == tarfile.PAX_FORMAT and path.startswith("override/"):
+                entry.pax_headers["path"] = entry.name
+                entry.name = "package/fallback-" + path.split("/")[-1]
             entry.size = len(data)
             entry.mode = mode
             tar.addfile(entry, io.BytesIO(data))
@@ -140,7 +152,16 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
             raise AssertionError(f"Incorrect Windows archive filename at {encoded}")
     if any(os.path.lexists(base / name) for name in ("alias", "hard")):
         raise AssertionError("archive links must be omitted")
-    for folder, content in (("src", b"renamed"), ("first", b"native"), ("second", b"native")):
+    for fallback in ("fallback-.npmignore", "fallback-.gitignore"):
+        if os.path.lexists(base / fallback):
+            raise AssertionError(f"PAX override was not honored for {fallback}")
+    for folder, content in (
+        ("src", b"renamed"), ("first", b"native"), ("second", b"native"),
+        ("docs", b"second"), ("repeated-git", b"new"), ("repeated-npm", b"final"),
+        ("override", b"explicit"),
+    ):
+        if os.path.lexists(base / folder / ".gitignore"):
+            raise AssertionError(f"Unexpected .gitignore in {folder}")
         if (base / folder / ".npmignore").read_bytes() != content:
             raise AssertionError(f"Wrong ignore file in {folder}")
     bins = root / "node_modules/.bin"

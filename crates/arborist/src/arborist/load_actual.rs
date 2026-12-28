@@ -652,6 +652,7 @@ impl Arborist {
         }
         let original = None;
         let mut tree = Tree {
+            unsaved_header: None,
             explicit_requests: Default::default(),
             unreviewed_scripts: Vec::new(),
             patch_recovery: None,

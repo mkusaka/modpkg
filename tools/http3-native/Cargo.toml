@@ -1,0 +1,20 @@
+[package]
+name = "modpkg-http3-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "ISC"
+
+[workspace]
+
+[dependencies]
+bytes = "1"
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+http = "1"
+modpkg-config = { path = "../../crates/config" }
+modpkg-npm-registry-fetch = { path = "../../crates/npm-registry-fetch" }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }

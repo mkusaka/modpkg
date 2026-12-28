@@ -445,13 +445,25 @@ impl crate::Tree {
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing root"))?;
         let mut lock = Map::new();
-        for key in ["name", "version"] {
-            if meaningful(&root.package[key]) {
-                lock.insert(key.into(), root.package[key].clone());
+        let retained = self
+            .unsaved_header
+            .as_ref()
+            .filter(|_| matches!(table, PackageTable::Hidden));
+        if let Some(header) = retained {
+            for (key, value) in ["name", "version"].into_iter().zip(header) {
+                if let Some(value) = value {
+                    lock.insert(key.into(), value.clone().into());
+                }
             }
-        }
-        if !lock.contains_key("name") && !root.name.is_empty() {
-            lock.insert("name".into(), root.name.clone().into());
+        } else {
+            for key in ["name", "version"] {
+                if meaningful(&root.package[key]) {
+                    lock.insert(key.into(), root.package[key].clone());
+                }
+            }
+            if !lock.contains_key("name") && !root.name.is_empty() {
+                lock.insert("name".into(), root.name.clone().into());
+            }
         }
         lock.insert("lockfileVersion".into(), 3.into());
         lock.insert("requires".into(), true.into());
@@ -504,6 +516,9 @@ impl crate::Tree {
         }
         if let Some(sw) = &self.original {
             for (key, value) in &sw.extra {
+                if retained.is_some() && matches!(key.as_str(), "name" | "version") {
+                    continue;
+                }
                 if !lock.contains_key(key) {
                     lock.insert(key.clone(), value.clone());
                 }

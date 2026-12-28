@@ -506,3 +506,86 @@ fn init_replaces_directory_defaults_in_readdir_order_only_on_a_match() {
         r#"{"doc":"docs","example":"examples","lib":"lib","man":"man","test":"tests"}"#
     );
 }
+
+#[test]
+fn init_workspace_forwards_lock_and_link_settings_to_install() {
+    for (flags, public, linked, bin) in [
+        (
+            ["--no-package-lock", "--bin-links=false"],
+            false,
+            true,
+            false,
+        ),
+        (["--package-lock-only", "true"], true, false, false),
+        (["--lockfile-version", "2"], true, true, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::create_dir(root.join("member")).unwrap();
+        fs::write(
+            root.join("member/package.json"),
+            r#"{"name":"member","version":"1.0.0","bin":{"demo":"cli.js"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("member/cli.js"), "#!/usr/bin/env node\n").unwrap();
+        let mut args = vec!["-y", "-w", "member", "--offline", "--ignore-scripts"];
+        args.extend(flags);
+        init(root, &args, true);
+        assert_eq!(root.join("package-lock.json").is_file(), public);
+        assert_eq!(root.join("node_modules/member").exists(), linked);
+        assert_eq!(root.join("node_modules/.bin/demo").exists(), bin);
+        if flags[0] == "--lockfile-version" {
+            let lock = fs::read(root.join("package-lock.json")).unwrap();
+            let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+            assert_eq!(data["lockfileVersion"], 2);
+        }
+    }
+}
+
+#[test]
+fn init_workspace_root_uses_layered_configuration_and_cli_negation() {
+    for include in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(
+            root.join("start"),
+            "include-workspace-root=true\ninit-version=2.3.4\nworkspaces-update=false\n",
+        )
+        .unwrap();
+        let mut args = vec!["-y", "-w", "child", "--userconfig=start"];
+        if !include {
+            args.push("--no-include-workspace-root");
+        }
+        init(root, &args, true);
+        let manifest = read(root);
+        assert_eq!(manifest["version"].as_str(), include.then_some("2.3.4"));
+        assert_eq!(read(&root.join("child"))["version"], "2.3.4");
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+#[test]
+fn init_discovers_project_settings_without_changing_the_output_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    fs::write(root.join(".npmrc"), "init-version=3.4.5\n").unwrap();
+    fs::write(child.join(".npmrc"), "init-version=5.4.3\n").unwrap();
+    fs::write(child.join("start"), "init-license=MIT\n").unwrap();
+    fs::write(child.join("stop"), "init-type=module\n").unwrap();
+    let args = ["-y", "--userconfig", "start", "--globalconfig=stop"];
+    init(&child, &args, true);
+    let manifest = read(&child);
+    assert_eq!(manifest["version"], "3.4.5");
+    assert_eq!(manifest["type"], "module");
+    assert_eq!(manifest["license"], "MIT");
+    assert_eq!(read(root), serde_json::json!({"name":"root"}));
+    fs::write(child.join("package.json"), "{}").unwrap();
+    init(&child, &args, true);
+    assert_eq!(read(&child)["version"], "5.4.3");
+}
