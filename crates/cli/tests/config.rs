@@ -465,6 +465,11 @@ fn query_uses_leading_options_without_dispatching_their_values() {
         ),
         (["--no-strict-ssl", "false"], "strict-ssl", "true"),
         (["-n", "false"], "yes", "true"),
+        (["--no-browser", "run"], "browser", "true"),
+        (["-l", "false"], "long", "false"),
+        (["--No-engine-strict", "true"], "engine-strict", "false"),
+        (["--expect-results", "null"], "expect-results", "null"),
+        (["-n", "null"], "yes", "null"),
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(tmp.path())

@@ -23,8 +23,8 @@ fn static_words(previous: &[String]) -> Option<Vec<String>> {
         if arg.starts_with('-') {
             if modpkg_cli::npx::completion_takes_value(arg) {
                 args.next()?;
-            } else if modpkg_cli::npx::completion_boolean(arg) {
-                args.next_if(|word| matches!(word.as_str(), "true" | "false"));
+            } else {
+                args.next_if(|word| modpkg_cli::npx::boolean_operand(arg, word));
             }
             continue;
         }

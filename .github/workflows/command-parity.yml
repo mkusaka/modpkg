@@ -79,7 +79,7 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Check rollback and retained package identity on partial installs
-        run: cargo test --locked -p modpkg-arborist --lib 'reify::partial' 'reify::scheduler'
+        run: cargo test --locked -p modpkg-arborist --lib -- 'reify::partial' 'reify::scheduler'
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
@@ -111,6 +111,9 @@ jobs:
       - name: Check exec argument preparation
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod commands::exec::tests -- --nocapture
+      - name: Check the locally packed native launcher and optional dependency
+        if: ${{ !cancelled() }}
+        run: bash tools/smoke-npm.sh "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Compare option handling with npm
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only

@@ -21,7 +21,12 @@ const { spawnSync } = child
 try {
   process.argv = [process.execPath, launcher, ...args]
   child.spawnSync = (file, values, options) => {
-    calls.push([file, values, options])
+    // Never include the inherited environment in an assertion diff.
+    const { env, ...rest } = options
+    assert.ok(env.MODPKG_LAUNCHER_NODE_VERSION === process.version)
+    assert.ok(Object.keys(process.env).every(key =>
+      key === 'MODPKG_LAUNCHER_NODE_VERSION' || env[key] === process.env[key]))
+    calls.push([file, values, rest])
     return { status: 17 }
   }
   require(launcher)

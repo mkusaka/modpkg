@@ -743,6 +743,20 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         expand_prefix(&mut args[i..]);
         modpkg_config::normalize_cli_flag(&mut args[i])?;
         bind_workspace_switch(args, i);
+        // Consume mixed values before looking up a config command. In
+        // particular, a browser command can itself be an npm alias.
+        if args[i].starts_with('-')
+            && let Some(value) = args.get(i + 1)
+            && value != "--"
+            && modpkg_cli::npx::boolean_operand(&args[i], value)
+            && matches!(
+                args.get(i + 2).and_then(|name| deref(name)),
+                Some("config" | "get")
+            )
+        {
+            i += 2;
+            continue;
+        }
         // Keep yes/no aliases and boolean operands together while
         // looking for the command. Retain the previous boundary elsewhere.
         if let Some(("yes", _, width)) = exec_switch(&args[i..]) {
@@ -891,7 +905,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             _ if a.starts_with("--") && a.contains('=') => i += 1,
             _ if a.strip_prefix("--").is_some_and(|key| {
-                key == "readonly" || modpkg_cli::npx::npm_boolean(key.trim_start_matches("no-"))
+                let (name, _) = modpkg_cli::npx::npm_negation(key);
+                key == "readonly" || modpkg_cli::npx::npm_boolean(name)
             }) =>
             {
                 leading_read.get_or_insert(i);

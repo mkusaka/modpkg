@@ -1014,8 +1014,8 @@ flat Linux installs without lifecycle scripts.
 The reviewed literal count is 4,720 of 4,730, leaving 10 unmapped.
 305 dynamic sites have 3,255 reviewed cases tracked separately.
 Of 310 dynamic sites, 5 are unreviewed and 0 are partial with 0 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) now lists
-only explicit skips. This describes the detected registrations, not a
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 0 test inputs
+and lists only explicit skips. This describes the detected registrations, not a
 proof that all dynamically generated tests were discovered.
 [The f8652b6 Arborist job](https://github.com/mkusaka/modpkg/actions/runs/52239440044/job/161545303432)
 passed the five release-window cases and seven scheduler tests. The
@@ -1074,6 +1074,10 @@ a runtime-dependent reason. They cannot all occur together. Neither
 pending titles nor skips count as passing ports. The inventory checks
 site identity and partial counts. The expansion of each loop is manually
 reviewed against its pinned source and shown by `--pending-details`.
+Outside registered tests, 81 of 81 module calls and 42 of 42 helper
+calls have Rust selectors across 22 mixed files. Test execution and
+assertion equivalence are checked separately from these selector counts.
+
 The [mixed-file scan](https://github.com/mkusaka/modpkg/actions/runs/52257520430/job/161603158074)
 found 81 module-level calls and 42 helper calls across 22 files with
 registered tests. Count these as source locations only. Some are repeated

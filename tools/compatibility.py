@@ -947,6 +947,10 @@ def config_switches(root):
     for options, key in ((["-m", "run"], "message"), (["-c", "test"], "call"),
                          (["--include-attestations", "false"], "include-attestations"),
                          (["--no-strict-ssl", "false"], "strict-ssl"),
+                         (["--no-browser", "run"], "browser"), (["-l", "false"], "long"),
+                         (["--No-engine-strict", "true"], "engine-strict"),
+                         (["--expect-results", "null"], "expect-results"),
+                         (["-n", "null"], "yes"),
                          (["-n", "false"], "yes"), (["--readonly"], "read-only"),
                          (["--color", "always"], "color"), (["--yes", "false"], "yes")):
         args = [*options, "c", "get", key]
@@ -1077,6 +1081,9 @@ def script_alias_completion(root):
     }))
     for leading, alias in ((["--silent"], "rum"), (["--loglevel", "silent"], "run-script"),
                            (["--offline", "false"], "urn"), (["--json", "true"], "runScript"),
+                           (["--No-no-offline", "false"], "run"),
+                           (["--color", "always"], "rum"), (["--no-browser", "run"], "urn"),
+                           (["-n", "null"], "run-script"),
                            (["--offline"], "run-s"), ([], "run")):
         words = ["npm", *leading, alias, "b"]
         line = " ".join(words)

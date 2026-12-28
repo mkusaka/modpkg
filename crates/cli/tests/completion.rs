@@ -25,6 +25,10 @@ fn complete_without_executing_scripts() {
         &["mod", "--loglevel", "silent", "run-script", "b"],
         &["mod", "--offline", "false", "urn", "b"],
         &["mod", "--json", "true", "runScript", "b"],
+        &["mod", "--No-no-offline", "false", "run", "b"],
+        &["mod", "--color", "always", "rum", "b"],
+        &["mod", "--no-browser", "run", "urn", "b"],
+        &["mod", "-n", "null", "run-script", "b"],
     ] {
         assert_eq!(run(words), "build\nbuild:docs\n", "{words:?}");
     }

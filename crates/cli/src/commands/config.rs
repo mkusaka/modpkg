@@ -95,13 +95,7 @@ fn read_flag(
         [] if arg.starts_with("--") => name,
         _ => return Ok(false),
     };
-    let mut key = flag;
-    let mut negated = false;
-    // nopt is case-insensitive only for the negation prefixes.
-    while key.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("no-")) {
-        key = &key[3..];
-        negated = !negated;
-    }
+    let (key, negated) = modpkg_cli::npx::npm_negation(flag);
     if matches!(
         flag,
         "location" | "prefix" | "registry" | "before" | "call" | "message" | "workspace"
@@ -119,36 +113,26 @@ fn read_flag(
         return Ok(false);
     }
     let operand = inline.or_else(|| iter.peek().map(|s| s.as_str()));
-    if let Some(value) = operand {
-        let mixed = match key {
-            "color" => value == "always",
-            "browser" => {
-                !value.is_empty()
-                    && !matches!(value, "true" | "false")
-                    && (!value.starts_with('-') || value.starts_with("--") || value == "-")
+    if let Some(value) = operand
+        && modpkg_cli::npx::mixed_operand(key, value)
+    {
+        // Browser is [null, Boolean, String]. nopt consumes a string
+        // operand, then the first matching validator coerces it.
+        let value = if key == "browser" {
+            match value.trim() {
+                "null" => "null",
+                "" | "false" => "false",
+                s if s.parse::<f64>() == Ok(0.0) => "false",
+                _ => "true",
             }
-            "expect-results" | "optional" | "production" | "workspaces" | "yes" => value == "null",
-            _ => false,
+        } else {
+            value
         };
-        if mixed {
-            // Browser is [null, Boolean, String]. nopt consumes a string
-            // operand, then the first matching validator coerces it.
-            let value = if key == "browser" {
-                match value.trim() {
-                    "null" => "null",
-                    "" | "false" => "false",
-                    s if s.parse::<f64>() == Ok(0.0) => "false",
-                    _ => "true",
-                }
-            } else {
-                value
-            };
-            cli.insert(key.into(), value.into());
-            if inline.is_none() {
-                iter.next();
-            }
-            return Ok(true);
+        cli.insert(key.into(), value.into());
+        if inline.is_none() {
+            iter.next();
         }
+        return Ok(true);
     }
     let enabled = boolean_operand(inline, iter)?;
     cli.insert(key.into(), (enabled != negated).to_string());

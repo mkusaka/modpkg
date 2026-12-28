@@ -499,6 +499,12 @@ for file in mixed_files:
         raise ValueError(f"Stale outside calls: {key} {list(targets)}")
 if module_ports:
     raise ValueError(f"Stale outside mappings: {list(module_ports)}")
+if args.check_roadmap:
+    expected = (f"Outside registered tests, {outside_mapped['module']:,} of {outside['module']:,} "
+                f"module calls and {outside_mapped['helper']:,} of {outside['helper']:,} helper "
+                f"calls have Rust selectors across {len(mixed_files):,} mixed files.")
+    if expected not in " ".join(roadmap.split()):
+        raise ValueError(f"Update ROADMAP.md from the current module inventory: {expected}")
 if args.module_details:
     for file in mixed_files:
         print(json.dumps({"crate": file["crate"], "file": file["file"],

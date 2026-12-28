@@ -231,16 +231,52 @@ pub fn completion_takes_value(flag: &str) -> bool {
         && modpkg_config::Config::definition_names().any(|name| name == key)
 }
 
-/// nopt also consumes a separate true/false after boolean definitions.
-/// A shorthand expanding to a value pair already has its own operand.
-pub fn completion_boolean(flag: &str) -> bool {
+/// nopt ignores case for the negation prefixes, preserving the key itself.
+pub fn npm_negation(mut key: &str) -> (&str, bool) {
+    let mut negated = false;
+    while key.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("no-")) {
+        key = &key[3..];
+        negated = !negated;
+    }
+    (key, negated)
+}
+
+/// Non-boolean alternatives that nopt consumes after a boolean switch.
+pub fn mixed_operand(key: &str, value: &str) -> bool {
+    match key {
+        "color" => value == "always",
+        "browser" => {
+            !value.is_empty()
+                && !matches!(value, "true" | "false")
+                && (!value.starts_with('-') || value.starts_with("--") || value == "-")
+        }
+        "expect-results" | "optional" | "production" | "workspaces" | "yes" => value == "null",
+        _ => false,
+    }
+}
+
+fn completion_key(flag: &str) -> Option<&str> {
     let key = flag.trim_start_matches('-');
     let key = match npm_shorthand(key) {
         [] => key,
         [only] => only.trim_start_matches('-'),
-        _ => return false,
+        _ => return None,
     };
-    SWITCHES.contains(&key.strip_prefix("no-").unwrap_or(key))
+    Some(npm_negation(key).0)
+}
+
+/// nopt also consumes a separate true/false after boolean definitions.
+/// A shorthand expanding to a value pair already has its own operand.
+pub fn completion_boolean(flag: &str) -> bool {
+    completion_key(flag).is_some_and(|key| SWITCHES.contains(&key))
+}
+
+pub fn boolean_operand(flag: &str, value: &str) -> bool {
+    if matches!(value, "true" | "false") {
+        completion_boolean(flag)
+    } else {
+        completion_key(flag).is_some_and(|key| mixed_operand(key, value))
+    }
 }
 
 /// Render the npm flag table using the same expansions as the npx adapter.

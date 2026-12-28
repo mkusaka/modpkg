@@ -601,6 +601,30 @@
         "rust": [
           "tests/module_index.rs::link_cannot_acquire_physical_children"
         ]
+      },
+      {
+        "calls": [
+          [
+            42,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/module_index.rs::implicit_target_is_owned"
+        ]
+      },
+      {
+        "calls": [
+          [
+            65,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/module_index.rs::explicit_target_stays_with_its_existing_root"
+        ]
       }
     ]
   },

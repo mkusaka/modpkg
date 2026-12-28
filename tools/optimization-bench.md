@@ -630,3 +630,72 @@ timing. Windows runs the native executable directly. Compare the tools
 within a runner, since executable shims, modes, path handling, caches and
 resource counters vary across systems. The runner-specific npm tree is
 the reference for every condition on that runner.
+
+### In-flight registry archives (PERF-005)
+
+On [Linux release 51ed2b2](https://github.com/mkusaka/modpkg/actions/runs/52258639165/job/161606799961),
+`python3 tools/bench-buffering.py target/release/mod` held back the last byte
+of two concurrent responses from a loopback registry. The probe sampled
+the CLI process through `/proc` while neither archive could pass integrity
+verification. Both extracted files matched their deterministic source
+bytes after release. Each row is one cold process.
+
+| Payload per package | Bytes sent across both requests | Anonymous spool bytes | Peak RSS at sampling (bytes) |
+| --- | ---: | ---: | ---: |
+| 3 MiB | 6,293,941 | 0 | 16,068,608 |
+| 8 MiB | 16,782,893 | 16,782,893 | 13,840,384 |
+| 24 MiB | 50,347,547 | 50,347,547 | 13,856,768 |
+
+The probe observes compressed bytes in the child's private regular files.
+Peak RSS includes other CLI allocations and covers only the interval up
+to the sampling point. It excludes subsequent extraction and kernel file
+cache. The 4 MiB boundary itself is tested in
+`crates/cli/tests/pipeline_buffers.rs`.
+
+### Incremental dependency edits (PERF-008)
+
+Run `python3 tools/bench-incremental.py target/release/mod /path/to/npm-cli.js`
+with npm 12.2.3. A loopback registry seeds separate caches and a common
+public lock. The default fixture has 24 production packages and one dev
+package. In three offline trials the probe alternates client order and
+checks all installed paths, modes, file bytes, both locks and package.json
+against npm after each phase. It counts a production file as changed if
+its device, inode, modification timestamp or size changed. Linux block
+output counts come from `getrusage(RUSAGE_CHILDREN)` for one client at a
+time. These counters include writes outside node_modules.
+
+[Before partial publication](https://github.com/mkusaka/modpkg/actions/runs/52258639165/job/161606799961),
+the native CLI rewrote all 48 production files (1,573,896 bytes) when
+omitting or restoring one development package. Median block outputs on
+both ext4 and XFS were 3,280 for omission and 3,416 for restoration.
+
+[With serial verification](https://github.com/mkusaka/modpkg/actions/runs/52259812082/job/161610623500),
+both filesystems retained all 48 files across every edit. A separate
+same-length payload mutation triggered clean extraction and restored the
+expected bytes. In the table, times and output counts are medians from
+the same Linux runner. The npm client was 12.2.3.
+
+| Filesystem | Edit | npm ms | mod ms | npm output blocks | mod output blocks |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ext4 | Unchanged | 195.19 | 3.80 | 40 | 0 |
+| ext4 | Version only | 196.13 | 3.97 | 40 | 16 |
+| ext4 | Omit one | 198.88 | 9.28 | 40 | 16 |
+| ext4 | Restore one | 209.48 | 9.25 | 176 | 152 |
+| XFS | Unchanged | 198.93 | 3.78 | 40 | 0 |
+| XFS | Version only | 196.61 | 4.04 | 40 | 16 |
+| XFS | Omit one | 196.00 | 9.37 | 40 | 16 |
+| XFS | Restore one | 205.50 | 9.41 | 176 | 152 |
+
+The previous native omit and restore runs took 6.85–6.94 ms. Shared
+runner variation limits timing comparisons across jobs. The consistent
+change is the elimination of retained-file rewrites.
+
+Partial publication currently covers Linux offline installs with
+`--ignore-scripts` and a single dev package transition among flat,
+exactly pinned registry dependencies. Every existing package must pass
+registry checks, archive integrity, file comparison and mode checks.
+Unsupported inputs continue through normal staging. The transaction
+uses exclusive directory moves and a hidden lock exchange. The
+[rollback tests](../crates/arborist/src/arborist/reify/partial.rs) cover
+interrupted additions and removals, stale plans and conflicting changes
+to the package or lock during recovery.

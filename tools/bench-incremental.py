@@ -95,7 +95,8 @@ def run(args):
     optional = "only-development"
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, "1.0.0"),
                     devDependencies={optional: "1.0.0"})
-    tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [str(args.binary.resolve())]}
+    binary = str(args.binary.resolve())
+    tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [binary], "mod-serial": [binary]}
     with tempfile.TemporaryDirectory() as tmp, registry([*names, optional], args.bytes) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
@@ -108,26 +109,35 @@ def run(args):
             root = work / label
             cli = [*tools[label], command, "--cache", str(work / (label + "-cache")),
                    "--ignore-scripts", *options]
+            if label == "mod-serial":
+                cli.append("--maxsockets=1")
             output = subprocess.check_output([sys.executable, TOOLS / "measure-command.py", *cli],
                                              env=env, cwd=root, timeout=190)
             return json.loads(output)
 
-        # npm generates the canonical lock. Both clients seed a separate cache.
+        # npm generates the canonical lock. Each variant seeds a separate cache.
         npm = work / "npm"
         native = work / "mod"
         npm.mkdir()
-        native.mkdir()
         (npm / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         invoke("npm", "install")
-        for name in ("package.json", "package-lock.json"):
-            shutil.copyfile(npm / name, native / name)
-        invoke("mod", "ci")
-        if snapshot(npm) != snapshot(native):
-            raise RuntimeError("Seeded trees or locks differ")
+        variants = ("mod", "mod-serial")
+        oracle = snapshot(npm)
+        for label in variants:
+            root = work / label
+            root.mkdir()
+            for name in ("package.json", "package-lock.json"):
+                shutil.copyfile(npm / name, root / name)
+            invoke(label, "ci")
+            if snapshot(root) != oracle:
+                raise RuntimeError(f"{label}: seeded trees or locks differ")
         connections = server.connections
         records = {}
         for trial in range(args.runs):
-            labels = list(tools) if trial % 2 == 0 else list(reversed(tools))
+            # Rotate the first client. Each occupies each position once per three trials.
+            labels = list(tools)
+            offset = trial % len(labels)
+            labels = labels[offset:] + labels[:offset]
             for phase, flag in [("unchanged", "--include=dev"), ("version", "--include=dev"),
                                 ("omit-one", "--omit=dev"), ("restore-one", "--include=dev")]:
                 trees = {}
@@ -160,10 +170,11 @@ def run(args):
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
                                   public_lock_replaced=int(changed[-2]), hidden_lock_replaced=int(changed[-1]))
                     records.setdefault((label, phase), []).append(sample)
-                if trees["npm"] != trees["mod"]:
-                    diff = sorted(k for k in trees["npm"].keys() | trees["mod"].keys()
-                                  if trees["npm"].get(k) != trees["mod"].get(k))
-                    raise RuntimeError(f"{phase}: output differs at {diff[:8]}")
+                for label in variants:
+                    if trees["npm"] != trees[label]:
+                        diff = sorted(k for k in trees["npm"].keys() | trees[label].keys()
+                                      if trees["npm"].get(k) != trees[label].get(k))
+                        raise RuntimeError(f"{label} {phase}: output differs at {diff[:8]}")
         # Keep these mutation checks out of the timed samples. A matching
         # package.json is not proof that its archive payload remains safe.
         target = native / "node_modules" / names[0] / "asset.bin"
@@ -185,7 +196,8 @@ def run(args):
                 invoke(label, "install", "--offline", "--omit=dev" if i % 2 == 0 else "--include=dev")
             if (target.is_symlink() or target.stat().st_nlink != 1 or target.read_bytes() != payload
                     or external.read_bytes() != payload or external.stat().st_nlink != 1
-                    or snapshot(native) != snapshot(npm) or server.connections != connections):
+                    or any(snapshot(work / label) != snapshot(npm) for label in variants)
+                    or server.connections != connections):
                 raise RuntimeError(f"A {change} mutation survived or affected the offline edit")
         for (label, phase), samples in records.items():
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
