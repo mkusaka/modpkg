@@ -301,7 +301,15 @@ fn workspace(
             );
         }
         if !values.is_empty() {
-            emit(false, serde_json::to_string_pretty(&values).unwrap());
+            // Successful workspace reads buffer one singleton per result.
+            // Keep diagnostic objects representable even for numeric names.
+            let output = if failed {
+                super::pkg::order_properties(&mut values);
+                Value::Object(values)
+            } else {
+                modpkg_cli::display::keyed_json(values.into_iter().collect())
+            };
+            emit(false, serde_json::to_string_pretty(&output).unwrap());
         }
     }
     Ok(failed)

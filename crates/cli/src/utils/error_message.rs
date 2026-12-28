@@ -53,9 +53,28 @@ pub fn missing_manifest(file: &std::path::Path) -> String {
     )
 }
 
+/// A failed spawn identifies the executable in the syscall and the project
+/// in the path field. Do not include scripts, arguments or child variables.
+pub fn missing_shell(shell: &std::path::Path, cwd: &std::path::Path) -> String {
+    let clean = |path: &std::path::Path| {
+        let text: String = path
+            .to_string_lossy()
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
+        redact(&text).into_owned()
+    };
+    format!("ENOENT: spawn {} ENOENT\npath {}", clean(shell), clean(cwd))
+}
+
 /// Extract the syscall, path and printable error from native filesystem failures.
 pub fn missing_file(message: &str) -> Option<(&str, &str, &str)> {
     let summary = message.strip_prefix("ENOENT: ")?;
+    if summary.starts_with("spawn ")
+        && let Some((summary, path)) = summary.split_once("\npath ")
+    {
+        return Some((summary.strip_suffix(" ENOENT")?, path, summary));
+    }
     if let Some(path) = summary.strip_prefix("no such file or directory, open '") {
         return Some(("open", path.strip_suffix('\'')?, message));
     }

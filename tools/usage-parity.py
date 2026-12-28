@@ -32,6 +32,28 @@ def check(binary, oracle, root):
     def run(args, cwd=root):
         return subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=30, text=True)
 
+    explore = root / "explore"
+    demo = explore / "node_modules/demo"
+    demo.mkdir(parents=True)
+    (explore / "package.json").write_text("{}")
+    (demo / "package.json").write_text(json.dumps({
+        "name": "demo", "version": "1.2.3", "scripts": {"_explore": "exit 99"},
+    }))
+    (demo / "event.cjs").write_text(
+        "console.log(process.env.npm_command, process.env.npm_lifecycle_event, process.argv[2])")
+    for options in ([], ["--silent"], ["--loglevel=warn"]):
+        for child, status in ((["node", "event.cjs", "--silent"], 0), (["exit", "7"], 7)):
+            args = ["explore", "demo", "--logs-max=0", *options,
+                    *(["--json"] if status else []), "--", *child]
+            npm = run(["node", oracle, *args], cwd=explore)
+            native = run([binary, *args], cwd=explore)
+            err = npm.stderr.replace("npm notice run ", "mod notice run ").replace(
+                "npm error ", "mod error ")
+            if (npm.returncode != status or native.returncode != status
+                    or (npm.stdout, err) != (native.stdout, native.stderr)):
+                raise AssertionError((args, npm, native))
+    print("Matched 6 explore lifecycle notices, environments and failure reports")
+
     for parts in (["root"], ["prefix"], ["pkg", "get", "name"], ["list", "--json"]):
         for args in (
             ["--offline", *parts, "--ignore-scripts", "--no-audit", "--no-fund"],
@@ -220,6 +242,21 @@ def check(binary, oracle, root):
         return (code, out.replace(detail, detail.replace("npm", "mod")),
                 err.replace("npm error", "mod error").replace(detail, detail.replace("npm", "mod")))
 
+    (explore / "node_modules/empty").mkdir()
+    for name in ("absent", "empty"):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["explore", name, *flags, "--logs-max=0", "--", "echo", "ok"]
+            npm = run(["node", oracle, *args], cwd=explore)
+            native = run([binary, *args], cwd=explore)
+            detail = "This is related to npm not being able"
+            out = npm.stdout.replace(detail, detail.replace("npm", "mod"))
+            err = npm.stderr.replace("npm error", "mod error").replace(
+                detail, detail.replace("npm", "mod"))
+            if (npm.returncode != 254 or native.returncode != 254
+                    or (out, err) != (native.stdout, native.stderr)):
+                raise AssertionError((args, npm, native))
+    print("Matched 6 missing explore manifest diagnostics")
+
     for action in (["get", "name"], ["set", "name=demo"], ["delete", "name"], ["delete", ""], ["fix"]):
         for flags in ([], ["--json"], ["--silent", "--json"]):
             args = ["--prefix", str(empty), "pkg", *action, *flags]
@@ -229,6 +266,42 @@ def check(binary, oracle, root):
                     or manifest.read_bytes() != original):
                 raise AssertionError((args, expected, actual))
     print("Matched 15 missing manifest errors and verified no file was created")
+
+    for action in (["run"], ["run-script", "missing", "--if-present"], ["t", "--if-present"],
+                   ["start"], ["stop"], ["restart"], ["run", "-w", "missing"],
+                   ["run", "--workspaces"], ["test", "-w", "missing", "--if-present"]):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["--prefix", str(empty), *action, *flags]
+            expected = expected_missing_file(args)
+            actual = missing([binary], args)
+            if (expected[0] != 254 or actual != expected or (empty / "package.json").exists()
+                    or manifest.read_bytes() != original):
+                raise AssertionError((args, expected, actual))
+    print("Matched 27 missing lifecycle manifest errors including optional scripts")
+
+    absent = empty / "absent"
+    for action in (["run"], ["test"], ["start", "--if-present"]):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["--prefix", str(absent), *action, *flags]
+            expected = expected_missing_file(args)
+            actual = missing([binary], args)
+            if expected[0] != 254 or actual != expected or absent.exists():
+                raise AssertionError((args, expected, actual))
+    print("Matched 9 absent script prefix errors without creating directories")
+
+    shell_root = root / "absent-shell"
+    shell_root.mkdir()
+    (shell_root / "package.json").write_text(json.dumps({
+        "name": "demo", "version": "1.2.3", "scripts": {"test": "echo ok"},
+    }))
+    for flags in ([], ["--json"], ["--silent", "--json"]):
+        args = ["test", "--script-shell", str(shell_root / "missing-shell"), *flags]
+        code, out, err = expected_missing_file(args, cwd=shell_root)
+        expected = (code, out, err.replace("npm notice run ", "mod notice run "))
+        actual = missing([binary], args, cwd=shell_root)
+        if code != 254 or actual != expected:
+            raise AssertionError((args, expected, actual))
+    print("Matched 3 missing lifecycle shell diagnostics")
 
     index = empty / "index.js"
     try:

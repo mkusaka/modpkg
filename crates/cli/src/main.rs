@@ -231,6 +231,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if matches!(cmd.as_str(), "view" | "info" | "show" | "v") {
             return commands::view::view(tail, &mut exit.json);
         }
+        if cmd == "ping" {
+            return commands::ping::ping(tail, &mut exit.json);
+        }
         if cmd == "search" {
             return commands::search::search(tail, &mut exit.json);
         }
@@ -347,7 +350,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             commands::dist_tag::dist_tag(rest, json)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "whoami") => commands::whoami::whoami(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
         [a] if matches!(a.as_str(), "-v" | "--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"))
         }

@@ -1253,3 +1253,100 @@ fn implicit_restart_reloads_ignore_scripts_and_if_present_per_child() {
     .unwrap();
     assert_eq!(run().trim(), "after");
 }
+
+#[test]
+fn lifecycle_if_present_does_not_hide_a_missing_manifest_or_use_parent_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let empty = root.join("empty");
+    fs::create_dir(&empty).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"test":"echo unexpected > marker"}}"#,
+    )
+    .unwrap();
+    for args in [
+        &["test"][..],
+        &["start"],
+        &["stop"],
+        &["restart"],
+        &["run", "-w", "missing"],
+        &["run", "--workspaces"],
+        &["test", "-w", "missing"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--prefix", "empty"])
+            .args(args)
+            .args(["--if-present", "--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(if cfg!(windows) { -4058 } else { 254 }),
+            "{out:?}"
+        );
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(response["error"]["code"], "ENOENT");
+        let summary = response["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains("empty") && summary.contains("package.json"));
+        assert!(!root.join("marker").exists());
+        assert!(!empty.join("package.json").exists());
+    }
+}
+
+#[test]
+fn script_prefix_never_runs_parent_hooks_when_the_directory_is_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"test":"echo unexpected > marker"}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["test", "--prefix", "absent", "--silent", "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "ENOENT");
+    let summary = response["error"]["summary"].as_str().unwrap();
+    assert!(summary.contains("absent") && summary.contains("package.json"));
+    assert!(!root.join("absent").exists());
+    assert!(!root.join("marker").exists());
+}
+
+#[test]
+fn missing_script_shell_returns_spawn_diagnostics_without_the_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let shell = root.join("missing-shell");
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"test":"echo should-not-run > marker"}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["test", "--silent", "--json", "--script-shell"])
+        .arg(&shell)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(if cfg!(windows) { -4058 } else { 254 }),
+        "{out:?}"
+    );
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "ENOENT");
+    assert_eq!(
+        response["error"]["summary"],
+        format!("spawn {} ENOENT", shell.display())
+    );
+    assert!(!response.to_string().contains("should-not-run"));
+    assert!(!root.join("marker").exists());
+}

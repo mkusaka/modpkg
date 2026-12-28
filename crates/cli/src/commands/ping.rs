@@ -1,50 +1,76 @@
 //! npm/cli lib/commands/ping.js and lib/utils/ping.js.
 pub(super) use modpkg_npm_registry_fetch::endpoint;
 use serde_json::{Value, json};
+use std::io::{self, IsTerminal};
 use std::time::Instant;
 
-pub(super) fn registry_options(args: &[String]) -> Result<modpkg_config::Config, String> {
+fn registry_args(args: &[String]) -> Result<Vec<String>, String> {
     // Ping.exec() and Whoami.exec() ignore operands. A literal argument
     // after the option terminator must never select another registry.
     let end = args
         .iter()
         .position(|arg| arg == "--")
         .unwrap_or(args.len());
-    let options = super::workspaces::unscoped_args(&args[..end])?;
+    super::workspaces::unscoped_args(&args[..end])
+}
+
+pub(super) fn registry_options(args: &[String]) -> Result<modpkg_config::Config, String> {
+    let options = registry_args(args)?;
     let (cfg, _) = super::config::parse_options(&options)?;
     Ok(cfg)
 }
 
-pub fn ping(args: &[String], json: bool) -> Result<(), String> {
-    let cfg = registry_options(args)?;
+pub fn ping(args: &[String], exit_json: &mut bool) -> Result<(), String> {
+    let options = registry_args(args)?;
+    let (cfg, _) = super::config::parse_project_options(
+        &options,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+    )?;
+    super::config::log_discovery(&cfg);
+    *exit_json = cfg.get("json") == Some("true");
     let reg = cfg.get("registry").ok_or("Invalid registry")?;
     let url = endpoint(reg, "-/ping")?;
-    let notices = !matches!(cfg.get("loglevel"), Some("silent" | "error" | "warn"));
-    if notices {
-        eprintln!("mod notice PING {reg}");
-    }
+    let clean_registry = modpkg_cli::error_message::redact(reg);
+    let mut display = modpkg_cli::display::Display::new(io::stdout(), io::stderr());
+    display
+        .load(
+            "mod",
+            cfg.get("loglevel").unwrap_or("notice"),
+            cfg.color_for_tty(io::stderr().is_terminal()),
+        )
+        .map_err(|err| err.to_string())?;
+    display
+        .log("notice", "PING", &clean_registry)
+        .map_err(|err| err.to_string())?;
     let start = Instant::now();
     let bytes = modpkg_npm_registry_fetch::get_with_config(url.as_str(), &cfg)
         .map_err(|e| e.to_string())?;
     let details = serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| json!({}));
     let time = start.elapsed().as_millis();
-    if notices {
-        eprintln!("mod notice PONG {time}ms");
-    }
-    if json {
+    display
+        .log("notice", "PONG", &format!("{time}ms"))
+        .map_err(|err| err.to_string())?;
+    if *exit_json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({"registry":reg,"time":time,"details":details}))
-                .unwrap()
+            serde_json::to_string_pretty(
+                &json!({"registry":clean_registry,"time":time,"details":details})
+            )
+            .unwrap()
         );
-    } else if notices
-        && (details.as_object().is_some_and(|m| !m.is_empty())
-            || details.as_array().is_some_and(|a| !a.is_empty())
-            || details.as_str().is_some_and(|s| !s.is_empty()))
+    } else if details.as_object().is_some_and(|m| !m.is_empty())
+        || details.as_array().is_some_and(|a| !a.is_empty())
+        || details.as_str().is_some_and(|s| !s.is_empty())
     {
-        for line in serde_json::to_string_pretty(&details).unwrap().lines() {
-            eprintln!("mod notice PONG {line}");
-        }
+        display
+            .log(
+                "notice",
+                "PONG",
+                &serde_json::to_string_pretty(&details).unwrap(),
+            )
+            .map_err(|err| err.to_string())?;
     }
     Ok(())
 }

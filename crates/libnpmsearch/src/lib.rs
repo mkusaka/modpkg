@@ -1,5 +1,5 @@
 //! Rust port of npm/cli workspaces/libnpmsearch/lib/index.js.
-use chrono::{DateTime, SecondsFormat};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use modpkg_config::Config;
 use modpkg_npm_registry_fetch::endpoint;
 use serde_json::Value;
@@ -80,6 +80,30 @@ pub fn search_url(registry: &str, terms: &[String], options: &Options) -> Result
     ]);
     Ok(url)
 }
+// libnpmsearch converts truthy package dates to Date objects before
+// choosing detailed or package-only output. Date-only ISO values use UTC.
+fn search_date(value: &Value) -> Option<DateTime<Utc>> {
+    match value {
+        Value::String(s) if s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' => {
+            NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+                .map(|date| date.and_utc())
+        }
+        Value::String(s) => DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|date| date.to_utc()),
+        Value::Number(n) => {
+            let millis = n.as_f64()?;
+            if millis == 0.0 {
+                return None;
+            }
+            DateTime::from_timestamp_millis(millis.trunc() as i64)
+        }
+        _ => None,
+    }
+}
+
 fn results(
     mut response: Value,
     detailed: bool,
@@ -96,13 +120,8 @@ fn results(
             .get_mut("package")
             .filter(|p| p.is_object())
             .ok_or("missing search package")?;
-        if let Some(date) = pkg["date"].as_str()
-            && let Ok(parsed) = DateTime::parse_from_rfc3339(date)
-        {
-            pkg["date"] = parsed
-                .to_utc()
-                .to_rfc3339_opts(SecondsFormat::Millis, true)
-                .into();
+        if let Some(parsed) = search_date(&pkg["date"]) {
+            pkg["date"] = parsed.to_rfc3339_opts(SecondsFormat::Millis, true).into();
         }
         Ok(if detailed { obj } else { pkg.take() })
     }))
@@ -151,5 +170,36 @@ mod tests {
             .unwrap();
         assert_eq!(detail[0]["score"]["final"], 0.8);
         assert_eq!(detail[0]["package"], packages[0]);
+    }
+
+    #[test]
+    fn date_projection_matches_truthy_js_dates_in_both_shapes() {
+        let records = json!({"objects":[
+            {"package":{"date":"2024-02-29"}},
+            {"package":{"date":1704067200123_i64}},
+            {"package":{"date":-1.75}},
+            {"package":{"date":0}},
+            {"package":{"date":null}},
+            {"package":{}}
+        ]});
+        for detailed in [false, true] {
+            let packages = results(records.clone(), detailed)
+                .unwrap()
+                .map(|entry| {
+                    let entry = entry.unwrap();
+                    if detailed {
+                        entry["package"].clone()
+                    } else {
+                        entry
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(packages[0]["date"], "2024-02-29T00:00:00.000Z");
+            assert_eq!(packages[1]["date"], "2024-01-01T00:00:00.123Z");
+            assert_eq!(packages[2]["date"], "1969-12-31T23:59:59.999Z");
+            assert_eq!(packages[3]["date"], 0);
+            assert_eq!(packages[4], json!({"date":null}));
+            assert!(packages[5].get("date").is_none());
+        }
     }
 }

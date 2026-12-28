@@ -1458,3 +1458,208 @@ fn nested_conflict_update(newer: bool) {
         compare_prefix(&saved, &prefix);
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_complete_leaves_at_the_same_version() {
+    complete_leaves_update(CompleteUpdate::Plain);
+}
+
+#[test]
+fn current_global_parent_refreshes_missing_nested_executable_at_the_same_version() {
+    complete_leaves_update(CompleteUpdate::Executable);
+}
+
+#[test]
+fn current_global_parent_refreshes_a_named_missing_nested_executable() {
+    complete_leaves_update(CompleteUpdate::Named);
+}
+
+#[test]
+fn current_global_parent_refreshes_one_named_executable_but_keeps_its_sibling() {
+    complete_leaves_update(CompleteUpdate::NamedWithSibling);
+}
+
+#[test]
+fn current_global_parent_refreshes_a_named_executable_in_an_empty_bin_directory() {
+    complete_leaves_update(CompleteUpdate::NamedEmpty);
+}
+
+enum CompleteUpdate {
+    NamedEmpty,
+    Plain,
+    Executable,
+    Named,
+    NamedWithSibling,
+}
+
+fn complete_leaves_update(case: CompleteUpdate) {
+    let executable = !matches!(case, CompleteUpdate::Plain);
+    let named = matches!(
+        case,
+        CompleteUpdate::Named | CompleteUpdate::NamedWithSibling | CompleteUpdate::NamedEmpty
+    );
+    let sibling = matches!(
+        case,
+        CompleteUpdate::NamedWithSibling | CompleteUpdate::NamedEmpty
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let mut outer = json!({"name":"outer","version":"1.0.0","dependencies":{"tool":"1"}});
+    if !named || sibling {
+        outer["dependencies"]["keep"] = json!("1");
+    }
+    let keep = json!({"name":"keep","version":"1.0.0"});
+    let mut tool = json!({"name":"tool","version":"1.0.0"});
+    if executable {
+        tool["bin"] = json!({"tool":"bin.js"});
+    }
+    let registry = json!([outer, keep, tool]);
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        let nested = parent.join("node_modules");
+        for (dir, pkg) in [
+            (parent, &outer),
+            (nested.join("keep"), &keep),
+            (nested.join("tool"), &tool),
+        ] {
+            if named && !sibling && pkg["name"] == "keep" {
+                continue;
+            }
+            write_package(&dir, pkg);
+            fs::write(dir.join("local"), "edit").unwrap();
+        }
+        if matches!(case, CompleteUpdate::NamedEmpty) {
+            fs::create_dir(nested.join(".bin")).unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let mut reports = Vec::new();
+        for preview in [true, false] {
+            let mut args = vec!["update", "--json", "--long"];
+            if named {
+                args.push("outer");
+            }
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["added"], 0, "{report}");
+            assert_eq!(report["removed"], 0, "{report}");
+            assert_eq!(report["changed"], if named { 2 } else { 3 }, "{report}");
+            assert_eq!(report["change"][0]["to"]["name"], "outer");
+            reports.push(report);
+            if preview {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        if sibling {
+            assert_eq!(
+                fs::read_to_string(nested.join("keep/local")).unwrap(),
+                "edit"
+            );
+        } else {
+            assert!(!nested.join("keep/local").exists());
+        }
+        assert!(!parent.join("local").exists());
+        assert!(!nested.join("tool/local").exists());
+        if executable {
+            let bin = nested.join(".bin/tool");
+            assert!(bin.is_file());
+            #[cfg(unix)]
+            assert_eq!(fs::read_link(&bin).unwrap(), Path::new("../tool/bin.js"));
+            #[cfg(windows)]
+            for ext in ["cmd", "ps1"] {
+                assert!(bin.with_extension(ext).is_file());
+            }
+        }
+        reports
+    };
+    let actual = exercise(None);
+    let parent = modules(root).join("outer");
+    let change = |name: &str, path: &Path| {
+        let entry = json!({"name":name,"version":"1.0.0","path":path});
+        json!({"from":entry,"to":entry})
+    };
+    let mut changes = vec![
+        change("outer", &parent),
+        change("tool", &parent.join("node_modules/tool")),
+    ];
+    if !named {
+        changes.push(change("keep", &parent.join("node_modules/keep")));
+    }
+    let report = json!({
+        "added":0,"add":[],"changed":changes.len(),"change":changes,
+        "removed":0,"remove":[],"funding":0,"audited":0
+    });
+    assert_eq!(actual, [report.clone(), report]);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        let expected = exercise(Some(Path::new(&script)));
+        assert_eq!(actual.len(), expected.len());
+        for (mut report, npm) in actual.into_iter().zip(expected) {
+            // npm can return its two independent siblings in opposite
+            // orders between preview and publication. Keep the parent
+            // first and compare every field of both child events.
+            if matches!(case, CompleteUpdate::Plain | CompleteUpdate::Executable) && report != npm {
+                report["change"].as_array_mut().unwrap().swap(1, 2);
+            }
+            assert_eq!(report, npm);
+        }
+        compare_prefix(&saved, &prefix);
+    }
+}
+
+#[test]
+fn same_version_refresh_does_not_discard_untracked_module_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("outer");
+    let nested = parent.join("node_modules");
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"keep":"1"}});
+    let keep = json!({"name":"keep","version":"1.0.0"});
+    write_package(&parent, &outer);
+    write_package(&nested.join("keep"), &keep);
+    let sentinel = nested.join(".local");
+    fs::write(&sentinel, "untouched").unwrap();
+    let result = run(root, &json!([outer, keep]), &["update", "--json"], true);
+    assert!(result.status.success(), "{result:?}");
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["changed"], 0, "{report}");
+    assert_eq!(fs::read_to_string(sentinel).unwrap(), "untouched");
+}
+
+#[cfg(unix)]
+#[test]
+fn named_binary_refresh_keeps_existing_bin_directory_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("outer");
+    let nested = parent.join("node_modules");
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"tool":"1"}});
+    let tool = json!({"name":"tool","version":"1.0.0","bin":{"tool":"bin.js"}});
+    write_package(&parent, &outer);
+    write_package(&nested.join("tool"), &tool);
+    let original = root.join("bin");
+    fs::create_dir(&original).unwrap();
+    std::os::unix::fs::symlink(&original, nested.join(".bin")).unwrap();
+    let result = run(
+        root,
+        &json!([outer, tool]),
+        &["update", "outer", "--json"],
+        true,
+    );
+    assert!(result.status.success(), "{result:?}");
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["changed"], 0, "{report}");
+    assert_eq!(fs::read_link(nested.join(".bin")).unwrap(), original);
+    assert!(fs::read_dir(&original).unwrap().next().is_none());
+}

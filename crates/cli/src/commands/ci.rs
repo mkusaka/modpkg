@@ -597,6 +597,17 @@ pub(super) fn script_arborist_with_history(
         policy(cfg, &cwd, Mode::Project)?
     };
     let mut arb = Arborist::new(".").with_cli_root_scripts(super::run_script::owner_diagnostic);
+    if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
+        && !cfg.interpolated("script-shell")
+    {
+        arb = arb.with_missing_root_shell(|shell, root| {
+            let absolute = std::path::absolute(root);
+            let cwd = absolute.as_deref().unwrap_or(root);
+            crate::utils::error_message::missing_shell(shell, cwd)
+                .trim_start_matches("ENOENT: ")
+                .to_owned()
+        });
+    }
     if !matches!(cfg.get("loglevel"), Some("silent" | "error" | "warn"))
         && cfg.get("ignore-scripts") != Some("true")
         && matches!(

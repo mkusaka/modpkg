@@ -5,15 +5,24 @@ mod registry;
 use serde_json::{Value, json};
 use std::{fs, net::TcpListener, process::Command};
 
-fn run(mut command: Command, args: &[&str]) -> String {
+fn run(mut command: Command, args: &[&str], members: &[&str]) -> String {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("app");
     fs::create_dir(&root).unwrap();
-    fs::write(
-        root.join("package.json"),
-        r#"{"name":"app","version":"1.0.0"}"#,
-    )
-    .unwrap();
+    let mut manifest = json!({"name":"app","version":"1.0.0"});
+    if !members.is_empty() {
+        manifest["workspaces"] = json!(["packages/*"]);
+        for (index, name) in members.iter().enumerate() {
+            let member = root.join(format!("packages/pkg{index}"));
+            fs::create_dir_all(&member).unwrap();
+            fs::write(
+                member.join("package.json"),
+                json!({"name":name,"version":"1.0.0"}).to_string(),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
     let document = json!({
@@ -31,7 +40,24 @@ fn run(mut command: Command, args: &[&str]) -> String {
             }
         }
     });
-    let server = registry::serve(listener, vec![("200 OK", document)]);
+    let names: &[&str] = if members.is_empty() {
+        &["demo"]
+    } else {
+        members
+    };
+    let replies = names
+        .iter()
+        .map(|name| {
+            let mut metadata = document.clone();
+            metadata["_id"] = json!(name);
+            metadata["name"] = json!(name);
+            for row in metadata["versions"].as_object_mut().unwrap().values_mut() {
+                row["name"] = json!(name);
+            }
+            ("200 OK", metadata)
+        })
+        .collect();
+    let server = registry::serve(listener, replies);
     command.env_clear();
     for key in [
         "PATH",
@@ -61,16 +87,24 @@ fn run(mut command: Command, args: &[&str]) -> String {
         .output()
         .unwrap();
     assert!(output.status.success(), "{args:?} {output:?}");
-    assert_eq!(server.join().unwrap()[0].0, "GET /demo");
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), names.len());
+    for ((request, _), name) in requests.iter().zip(names) {
+        assert_eq!(request, &format!("GET /{name}"));
+    }
     String::from_utf8(output.stdout).unwrap()
 }
 
 fn compare(args: &[&str]) -> String {
-    let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")), args);
+    compare_members(args, &[])
+}
+
+fn compare_members(args: &[&str], members: &[&str]) -> String {
+    let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")), args, members);
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let mut npm = Command::new("node");
         npm.arg(fs::canonicalize(oracle).unwrap());
-        assert_eq!(actual, run(npm, args), "{args:?}");
+        assert_eq!(actual, run(npm, args, members), "{args:?}");
     }
     actual
 }
@@ -131,4 +165,22 @@ fn only_nonempty_person_fields_are_collapsed() {
         serde_json::from_str::<Value>(&output).unwrap(),
         json!([{"name":""},{"name":"Ada","email":""},{"name":"Ada","trustedPublisher":false},"Lee (https://example.test)"])
     );
+}
+
+#[test]
+fn workspace_labels_use_the_buffered_display_merge_rules() {
+    let args = &["view", ".", "name", "--workspaces", "--json"];
+    for (members, expected) in [
+        (&["0", "1"][..], json!([["0"], ["1"]])),
+        (&["z", "1", "0"][..], json!({"0":["0"],"1":["1"],"z":["z"]})),
+        (
+            &["0", "4294967295"][..],
+            json!({"0":["0"],"4294967295":["4294967295"]}),
+        ),
+    ] {
+        assert_eq!(
+            compare_members(args, members),
+            format!("{}\n", serde_json::to_string_pretty(&expected).unwrap())
+        );
+    }
 }

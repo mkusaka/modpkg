@@ -323,7 +323,12 @@ fn select_at_inner(
         });
     }
     let mut root = prefix.clone();
-    let mut pkg = PackageJson::load(&root)?.content;
+    let manifest = if scripts {
+        super::pkg::load_manifest(&root, false)?
+    } else {
+        PackageJson::load(&root)?
+    };
+    let mut pkg = manifest.content;
     if !matches!(lookup, Lookup::ConfiguredRoot) && pkg.get("workspaces").is_none() {
         for parent in prefix.ancestors().skip(1) {
             if !parent.join("package.json").is_file() {

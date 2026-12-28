@@ -92,6 +92,7 @@ enum Refresh {
     None,
     Upgrade(modpkg_node_semver::SemVer),
     All,
+    NamedBinary,
     Named(std::collections::BTreeSet<(String, String)>),
 }
 
@@ -293,7 +294,10 @@ fn install_tree(
     let mut replacements = Vec::new();
     let mut refresh_parent = false;
     let mut preserve = None;
-    let refresh_nested = matches!(refresh, Refresh::All | Refresh::Named(_));
+    let refresh_nested = matches!(
+        refresh,
+        Refresh::All | Refresh::Named(_) | Refresh::NamedBinary
+    );
     if refresh_nested {
         let actual = Arborist::new_global(base, &[])
             .and_then(|global| global.load_global_actual(|candidate| candidate == name))
@@ -342,7 +346,8 @@ fn install_tree(
                         && old["dependencies"] == next.package["dependencies"]
                 })
             });
-        refresh_parent = (matches!(refresh, Refresh::All) || fresh_branch)
+        let named_bin = matches!(refresh, Refresh::NamedBinary);
+        refresh_parent = (matches!(refresh, Refresh::All) || named_bin || fresh_branch)
             && options.ignore_scripts
             && previous
                 .as_ref()
@@ -367,6 +372,18 @@ fn install_tree(
                             .get(path)
                             .is_some_and(|next| next.package["name"] == node.package["name"]))
             });
+        // A fresh global update can replace installed leaves at the
+        // same version. Use Arborist's source and executable comparison.
+        let compare_sources = refresh_parent
+            && (matches!(refresh, Refresh::All) || named_bin)
+            && !options.no_bin_links
+            && retained::complete_leaves(&target, &top, &actual, &ideal, named_bin);
+        if named_bin {
+            preserve = retained::missing_bins(&target, &top, &actual);
+            if !compare_sources || preserve.is_none() {
+                return Ok((name, false));
+            }
+        }
         // A nested request may have moved due to hoisting. Compare its
         // source and specification before following the new destination.
         if let Refresh::Named(repairs) = &mut refresh {
@@ -402,7 +419,11 @@ fn install_tree(
                 continue;
             }
             let installed = actual.inventory.get(location);
-            if installed.is_some_and(|old| old.version == node.version) {
+            if installed.is_some_and(|old| old.version == node.version)
+                && (!compare_sources
+                    || !modpkg_arborist::FilteredDiff::changes_at(&actual, &ideal, location, base)
+                        .map_err(|e| e.to_string())?)
+            {
                 continue;
             }
             let mut parts = child.split("/node_modules/").peekable();
@@ -463,7 +484,7 @@ fn install_tree(
                     .ok_or("Missing global dependency version")?,
             });
         }
-        if fresh_branch && refresh_parent {
+        if (fresh_branch || compare_sources) && refresh_parent {
             // treeverse.depth visits each parent before its descendants,
             // with siblings popped from the end of the children list.
             // The resolver places the missing owner before its hoisted
@@ -802,6 +823,15 @@ fn verify_leaf(path: &Path, name: &str, version: &str) -> Result<bool, String> {
 }
 
 fn plain_manifest(path: &Path, name: &str, version: &str) -> Result<serde_json::Value, String> {
+    checked_manifest(path, name, version, &serde_json::Value::Null)
+}
+
+fn checked_manifest(
+    path: &Path,
+    name: &str,
+    version: &str,
+    bin: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
     if !path.symlink_metadata().map_err(io_error)?.is_dir()
         || !path
             .join("package.json")
@@ -812,7 +842,7 @@ fn plain_manifest(path: &Path, name: &str, version: &str) -> Result<serde_json::
         return Err("EINVALIDLOCATION: unexpected global subtree".into());
     }
     let pkg = PackageJson::load(path)?.content;
-    if pkg["name"] != name || pkg["version"] != version || !pkg["bin"].is_null() {
+    if pkg["name"] != name || pkg["version"] != version || &pkg["bin"] != bin {
         return Err("EMANIFESTMISMATCH".into());
     }
     Ok(pkg)
@@ -964,9 +994,18 @@ fn update_one(
                 }
             }
             if repairs.is_empty() {
-                return Ok(false);
+                let options = super::ci::options(cfg, false);
+                if !options.ignore_scripts
+                    || options.no_bin_links
+                    || name == "npm"
+                    || retained::missing_bins(&target, &top, &tree).is_none()
+                {
+                    return Ok(false);
+                }
+                Refresh::NamedBinary
+            } else {
+                Refresh::Named(repairs)
             }
-            Refresh::Named(repairs)
         };
         return install_tree(
             cfg,

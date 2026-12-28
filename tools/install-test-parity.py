@@ -36,11 +36,29 @@ def exercise(root, command):
         return [json.loads(line) for line in rows.splitlines()]
 
     results = []
+    label = "npm" if command[0] == "node" else "mod"
+    missing = root / "missing-shell"
+    missing.mkdir()
+    shell = str(missing / "absent")
+    (missing / "package.json").write_text(json.dumps(dict(
+        manifest, scripts={"preinstall": "echo forbidden > marker", "test": "echo ok"})))
+    invoke(missing, "install", "--package-lock-only", "--ignore-scripts")
+    for action in ("install", "ci", "it", "cit"):
+        out = subprocess.run([*command, action, "--silent", "--offline", "--no-fund",
+                              "--no-audit", "--json", "--script-shell", shell],
+                             cwd=missing, env=env, capture_output=True, timeout=30)
+        assert out.returncode == (0xFFFFF026 if os.name == "nt" else 254), out
+        assert not out.stderr and not (missing / "marker").exists(), out
+        assert json.loads(out.stdout) == {"error": {
+            "code": "ENOENT",
+            "summary": f"spawn {shell} ENOENT",
+            "detail": f"This is related to {label} not being able to find a file.",
+        }}, out
+    invoke(missing, "ci", "--ignore-scripts", "--script-shell", shell)
     banners = root / "banners"
     banners.mkdir()
     hooks = {event: f"echo {event}" for event in ("preinstall", "install", "postinstall")}
     (banners / "package.json").write_text(json.dumps(dict(manifest, scripts=hooks)))
-    label = "npm" if command[0] == "node" else "mod"
     for action in ("install", "ci"):
         for level in ("notice", "warn", "silent"):
             out = subprocess.run([*command, action, "--offline", "--no-audit", "--no-fund",

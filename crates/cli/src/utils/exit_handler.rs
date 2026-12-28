@@ -44,12 +44,18 @@ pub fn merge_error(
     Value::Object(output)
 }
 
-fn owner_failure(message: &str) -> Option<(i32, &str)> {
+fn owner_failure(message: &str) -> Option<(i32, &str, Option<&str>)> {
     let (status, command) = message
         .strip_prefix("ELIFECYCLE: command failed\ncode ")?
         .split_once("\ncommand ")?;
     let code = status.parse::<i32>().ok()?;
-    (code > 0 && !command.chars().any(char::is_control)).then_some((code, command))
+    let (command, path) = command
+        .split_once("\npath ")
+        .map_or((command, None), |(cmd, path)| (cmd, Some(path)));
+    (code > 0
+        && !command.chars().any(char::is_control)
+        && !path.is_some_and(|p| p.chars().any(char::is_control)))
+    .then_some((code, command, path))
 }
 
 pub(crate) fn report_shellout_exit(code: i32) {
@@ -103,7 +109,7 @@ impl ExitHandler {
                 _ if non_directory_open(message).is_some() => non_directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
-                _ => owner_failure(message).map_or(1, |(code, _)| code),
+                _ => owner_failure(message).map_or(1, |(code, _, _)| code),
             }
         } else {
             if self.shellout && self.status != 0 && self.json && !self.written {
@@ -159,7 +165,7 @@ impl ExitHandler {
             eprintln!("{}", error_message::terminal(message));
             return;
         }
-        if let Some((code, command)) = owner_failure(message) {
+        if let Some((code, command, path)) = owner_failure(message) {
             let safe = error_message::terminal(command);
             if self.json && !self.written {
                 let report =
@@ -168,7 +174,9 @@ impl ExitHandler {
             }
             if !self.silent {
                 eprintln!("mod error code {code}");
-                if let Ok(cwd) = std::env::current_dir() {
+                if let Some(path) = path {
+                    eprintln!("mod error path {}", error_message::terminal(path));
+                } else if let Ok(cwd) = std::env::current_dir() {
                     eprintln!(
                         "mod error path {}",
                         error_message::terminal(&cwd.to_string_lossy())

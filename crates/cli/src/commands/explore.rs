@@ -2,7 +2,7 @@
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, ScriptResult, run_script_pkg};
 use serde_json::Value;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 #[derive(Debug)]
 struct Failure {
@@ -55,24 +55,19 @@ fn outcome(result: std::io::Result<ScriptResult>) -> Result<(), Failure> {
 }
 
 fn manifest(
-    name: &str,
     dir: &Path,
     load: impl FnOnce(&Path) -> Result<PackageJson, String>,
 ) -> Result<PackageJson, String> {
-    let normalized = load(dir).and_then(|mut pkg| {
-        pkg.normalize()?;
-        Ok(pkg)
-    });
-    if normalized.is_err() {
-        eprintln!("It doesn't look like {name} is installed.");
-    }
-    normalized
+    let mut pkg = load(dir)?;
+    pkg.normalize()?;
+    Ok(pkg)
 }
 
 pub fn explore(args: &[String]) -> Result<i32, String> {
     const USAGE: &str = "EUSAGE: mod explore <package> [-- <command>]";
     let prefix = super::prefix::local_prefix()?;
     let args = super::workspaces::local_package_args(args, &prefix)?;
+    let mut cli = BTreeMap::new();
     let mut shell = None;
     let mut name = None;
     let mut command = vec![];
@@ -82,6 +77,28 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
             "--" => {
                 command.extend(iter.cloned());
                 break;
+            }
+            "--silent" | "-s" => {
+                cli.insert("loglevel".into(), "silent".into());
+            }
+            "--quiet" | "-q" => {
+                cli.insert("loglevel".into(), "warn".into());
+            }
+            "--loglevel" => {
+                cli.insert("loglevel".into(), iter.next().ok_or(USAGE)?.clone());
+            }
+            "--json" | "--color" => {
+                cli.insert(arg[2..].into(), "true".into());
+            }
+            "--no-json" | "--no-color" => {
+                cli.insert(arg[5..].into(), "false".into());
+            }
+            s if s.starts_with("--loglevel=")
+                || s.starts_with("--json=")
+                || s.starts_with("--color=") =>
+            {
+                let (key, value) = s[2..].split_once('=').unwrap();
+                cli.insert(key.into(), value.into());
             }
             "--shell" => shell = Some(iter.next().ok_or(USAGE)?.to_owned()),
             s if s.starts_with("--shell=") => shell = Some(s["--shell=".len()..].to_owned()),
@@ -98,8 +115,22 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
     let root = prefix.canonicalize().map_err(|e| e.to_string())?;
     modpkg_npm_package_arg::resolve(Some(name), "*", &root).map_err(|_| USAGE)?;
     let dir = root.join("node_modules").join(name);
-    let missing = || format!("It doesn't look like {name} is installed.");
-    let actual = dir.canonicalize().map_err(|_| missing())?;
+    let cfg = modpkg_config::Config::load_with_cli(&prefix, &cli).map_err(|e| e.to_string())?;
+    let report = || {
+        if cfg.get("loglevel") != Some("silent") {
+            let name = crate::utils::error_message::terminal(name);
+            eprintln!("mod error explore It doesn't look like {name} is installed.");
+        }
+    };
+    let missing = || crate::utils::error_message::missing_manifest(&dir.join("package.json"));
+    let actual = dir.canonicalize().map_err(|error| {
+        report();
+        if error.kind() == std::io::ErrorKind::NotFound {
+            missing()
+        } else {
+            error.to_string()
+        }
+    })?;
     if !actual.starts_with(&root)
         || actual == root
         || actual == root.join("node_modules")
@@ -107,9 +138,17 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
     {
         return Err("EINVALIDLOCATION: expected a package inside this project".into());
     }
-    let pkg = manifest(name, &actual, PackageJson::load)?;
+    let pkg = manifest(&actual, PackageJson::load).map_err(|error| {
+        report();
+        if matches!(actual.join("package.json").try_exists(), Ok(false)) {
+            missing()
+        } else {
+            error
+        }
+    })?;
     let mut opts = RunOptions::new(&dir, "_explore");
     opts.inherit = true;
+    opts.env = super::script_env::script_env(&cfg, &prefix, "explore");
     let script = command.join(" ");
     if command.is_empty() {
         println!(
@@ -130,10 +169,32 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
     } else {
         script.trim().into()
     });
+    let mut notice = super::run_script::run_notices(&cfg);
+    if let Some([title, line]) = modpkg_run_script::script_banner(&opts, &pkg.content) {
+        notice(&title);
+        notice(super::exec::notice_script(&line));
+    }
     let result = run_script_pkg(&opts, &pkg.content);
     let status = result.as_ref().map_or(1, |out| out.code);
     match finish(command.is_empty(), outcome(result)) {
         Ok(code) => Ok(code),
+        Err(error) if error.process_exit() && status > 0 => {
+            // Only the masked command enters diagnostics. Never use this
+            // representation to run a process or re-read package scripts.
+            if let Some(script) = &mut opts.cmd {
+                *script = super::exec::notice_script(script).to_owned();
+            }
+            let command = super::run_script::owner_diagnostic(&opts, &pkg.content);
+            let path: String = dir
+                .to_string_lossy()
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect();
+            let path = crate::utils::error_message::redact(&path);
+            Err(format!(
+                "ELIFECYCLE: command failed\ncode {status}\ncommand {command}\npath {path}"
+            ))
+        }
         Err(error) if error.process_exit() => Ok(status),
         Err(error) if error.status() == 1 => Err(error.message),
         Err(error) => {
@@ -190,7 +251,7 @@ mod tests {
     #[test]
     fn package_lookup_failure_preserves_message() {
         let dir = Path::new("node_modules/pkg");
-        let error = manifest("pkg", dir, |_| Err("plurple".into()));
+        let error = manifest(dir, |_| Err("plurple".into()));
         assert_eq!(error.err().as_deref(), Some("plurple"));
     }
 }

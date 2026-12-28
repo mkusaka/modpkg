@@ -3,7 +3,7 @@ use std::borrow::Cow;
 
 // Child argv is opaque. If it looks like it carries credentials, suppress
 // the entire line so quoting, whitespace and separate values stay private.
-fn notice_script(script: &str) -> &str {
+pub(super) fn notice_script(script: &str) -> &str {
     let lower = script.to_ascii_lowercase();
     if [
         "token",

@@ -119,7 +119,10 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
 
 // @npmcli/package-json wraps the filesystem error but preserves the
 // original syscall, absolute filename and libuv error number.
-fn load_manifest(path: &std::path::Path, parse_index: bool) -> Result<PackageJson, String> {
+pub(super) fn load_manifest(
+    path: &std::path::Path,
+    parse_index: bool,
+) -> Result<PackageJson, String> {
     let result = if parse_index {
         PackageJson::load_for_fix(path)
     } else {

@@ -10,6 +10,7 @@ pub(super) struct Leaf {
     dependencies: Value,
     hoisted: bool,
     nested: Option<(String, String)>,
+    repair_bin: Option<Value>,
     terminal: Option<String>,
 }
 
@@ -17,6 +18,15 @@ pub(super) type Leaves = BTreeMap<String, Leaf>;
 
 impl Leaf {
     fn matches(&self, path: &Path, name: &str) -> Result<bool, String> {
+        if let Some(bin) = &self.repair_bin {
+            let pkg = super::checked_manifest(path, name, &self.version, bin)?;
+            return Ok(ordinary_manifest(&pkg)
+                && pkg["dependencies"] == self.dependencies
+                && path
+                    .join("node_modules")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+        }
         if let Some((child, version)) = &self.nested {
             let pkg = super::plain_manifest(path, name, &self.version)?;
             let modules = path.join("node_modules");
@@ -86,10 +96,151 @@ fn registry_requests(tree: &Tree, node: &Node) -> bool {
         })
 }
 
+// A failed unlink can leave an empty .bin directory. Never follow
+// directory links or replace a directory that still contains a shim.
+fn empty_bin(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+        && fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+// A missing executable warrants replacement at the same version.
+// Keep non-executable siblings and restrict publication to the one
+// executable dependency. Validate all members again before moving.
+pub(super) fn missing_bins(parent: &Path, top: &str, tree: &Tree) -> Option<Leaves> {
+    let owner = tree.inventory.get(top)?;
+    let modules = parent.join("node_modules");
+    let bin = modules.join(".bin");
+    if !ordinary_manifest(&owner.package)
+        || !modules.symlink_metadata().ok()?.is_dir()
+        || !(bin
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            || empty_bin(&bin))
+    {
+        return None;
+    }
+    let mut leaves = Leaves::new();
+    let mut executable = false;
+    for edge in owner.edges_out.values() {
+        let child = tree.inventory.get(edge.to.as_deref()?)?;
+        if child.target.is_some()
+            || !child.errors.is_empty()
+            || !child.edges_out.is_empty()
+            || child.location != format!("{top}/node_modules/{}", edge.name)
+            || !registry_requests(tree, child)
+            || !ordinary_manifest(&child.package)
+        {
+            return None;
+        }
+        let bin = &child.package["bin"];
+        if !bin.is_null() {
+            if executable || modpkg_bin_links::bins(&child.package).is_empty() {
+                return None;
+            }
+            executable = true;
+        }
+        leaves.insert(
+            edge.name.clone(),
+            Leaf {
+                version: child.version.clone()?,
+                dependencies: child.package["dependencies"].clone(),
+                hoisted: true,
+                nested: None,
+                terminal: None,
+                repair_bin: (!bin.is_null()).then(|| bin.clone()),
+            },
+        );
+    }
+    executable.then_some(leaves)
+}
+
+// Only compare same-version sources for a complete, ordinary set of
+// direct dependencies. Replacing a parent with undeclared entries or
+// links could otherwise discard files outside the selected graph.
+pub(super) fn complete_leaves(
+    parent: &Path,
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    named_bin: bool,
+) -> bool {
+    let Some(old) = actual.inventory.get(top) else {
+        return false;
+    };
+    let Some(new) = ideal.inventory.get(top) else {
+        return false;
+    };
+    let Some(deps) = old.package["dependencies"].as_object() else {
+        return false;
+    };
+    if old.package["dependencies"] != new.package["dependencies"]
+        || deps.len() != old.edges_out.len()
+        || deps.len() != new.edges_out.len()
+        || !ordinary_manifest(&old.package)
+    {
+        return false;
+    }
+    let modules = parent.join("node_modules");
+    if !modules.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(&modules) else {
+        return false;
+    };
+    let mut count = 0;
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let Ok(name) = entry.file_name().into_string() else {
+            return false;
+        };
+        if named_bin && name == ".bin" && empty_bin(&entry.path()) {
+            continue;
+        }
+        if !deps.contains_key(&name)
+            || super::super::link::check(&name).is_err()
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+            || !entry
+                .path()
+                .join("package.json")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+            || !entry
+                .path()
+                .join("node_modules")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return false;
+        }
+        let path = format!("{top}/node_modules/{name}");
+        let Some(before) = actual.inventory.get(&path) else {
+            return false;
+        };
+        let Some(after) = ideal.inventory.get(&path) else {
+            return false;
+        };
+        if !ordinary_manifest(&before.package)
+            || before.version != after.version
+            || before.package["bin"] != after.package["bin"]
+            || !before.edges_out.is_empty()
+            || !after.edges_out.is_empty()
+            || !registry_requests(actual, before)
+            || !staged_registry(ideal, after)
+        {
+            return false;
+        }
+        count += 1;
+    }
+    count == deps.len()
+}
+
 fn staged_package(ideal: &Tree, node: &Node) -> bool {
+    node.package["bin"].is_null() && staged_registry(ideal, node)
+}
+
+fn staged_registry(ideal: &Tree, node: &Node) -> bool {
     node.target.is_none()
         && node.errors.is_empty()
-        && node.package["bin"].is_null()
         && node.package["integrity"].is_string()
         && node.package["bundleDependencies"].is_null()
         && node.package["bundledDependencies"].is_null()
@@ -222,7 +373,9 @@ fn nested_request(actual: &Tree, ideal: &Tree, old: &Node, new: &Node) -> Option
 // Its satisfying version is retained, so it must not appear as changed.
 pub(super) fn contains(leaves: &Leaves, path: &str) -> bool {
     let Some((owner, name)) = path.split_once("/node_modules/") else {
-        return leaves.contains_key(path);
+        return leaves
+            .get(path)
+            .is_some_and(|leaf| leaf.repair_bin.is_none());
     };
     leaves
         .get(owner)
@@ -253,6 +406,7 @@ pub(super) fn plan(parent: &Path, prefix: &str, actual: &Tree, ideal: &Tree) -> 
             version: version.clone(),
             dependencies: old.package["dependencies"].clone(),
             hoisted,
+            repair_bin: None,
             terminal: None,
             nested: nested_request(actual, ideal, old, new),
         };
@@ -358,6 +512,12 @@ fn publish_with(
             .file_name()
             .into_string()
             .map_err(|_| "EINVALIDLOCATION")?;
+        if key == ".bin"
+            && leaves.values().any(|leaf| leaf.repair_bin.is_some())
+            && empty_bin(&entry.path())
+        {
+            continue;
+        }
         let leaf = leaves.get(&key).ok_or("EEXIST: global subtree changed")?;
         if !leaf.matches(&entry.path(), &key)? {
             return Err("EEXIST: global subtree changed".into());
@@ -369,7 +529,13 @@ fn publish_with(
     if remaining != 0 {
         return Err("ENOENT: global subtree changed".into());
     }
-    for key in leaves.keys() {
+    let retained = || {
+        leaves
+            .iter()
+            .filter(|(_, leaf)| leaf.repair_bin.is_none())
+            .map(|(key, _)| key)
+    };
+    for key in retained() {
         fs::remove_dir_all(staged.join(key)).map_err(io_error)?;
     }
     let backup = tempfile::tempdir_in(base).map_err(io_error)?;
@@ -380,7 +546,7 @@ fn publish_with(
     let result = (|| {
         fs::rename(source, target)?;
         placed = true;
-        for key in leaves.keys() {
+        for key in retained() {
             let previous = old.join("node_modules").join(key);
             let current = installed.join(key);
             move_leaf(&previous, &current)?;
@@ -457,6 +623,7 @@ mod tests {
             version: "1.0.0".into(),
             dependencies,
             hoisted: true,
+            repair_bin: None,
             terminal: None,
             nested: None,
         };
@@ -485,6 +652,7 @@ mod tests {
             version: "1.0.0".to_owned(),
             dependencies: keep["dependencies"].clone(),
             hoisted: true,
+            repair_bin: None,
             terminal: None,
             nested: Some(("util".into(), "1.0.0".into())),
         };
@@ -524,6 +692,7 @@ mod tests {
                 Leaf {
                     version: "1.0.0".to_owned(),
                     dependencies: dependencies.clone(),
+                    repair_bin: None,
                     terminal: None,
                     nested: None,
                     hoisted: true,
@@ -569,6 +738,7 @@ mod tests {
                 Leaf {
                     version: "1.0.0".to_owned(),
                     dependencies: Value::Null,
+                    repair_bin: None,
                     terminal: None,
                     nested: None,
                     hoisted: false,

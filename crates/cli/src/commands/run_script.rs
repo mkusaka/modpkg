@@ -210,6 +210,11 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
 }
 
 pub fn run(input: &[String], command: &str) -> Result<i32, String> {
+    if let Some(prefix) = crate::utils::cmd_list::missing_script_prefix() {
+        return Err(crate::utils::error_message::missing_manifest(
+            &prefix.join("package.json"),
+        ));
+    }
     let selection = super::workspaces::select_for_scripts(input)?;
     let args = &selection.args;
     let prefix = selection
@@ -449,13 +454,13 @@ pub(super) fn run_selected(
     // npm checks development engines on local invocations only. Workspace
     // selection has already rejected global mode before any script can run.
     if selection.workspace_prefix.is_some() {
-        let pkg = modpkg_package_json::PackageJson::load(prefix)?;
+        let pkg = super::pkg::load_manifest(prefix, false)?;
         dev_engines::check(&pkg.content, &cfg)?;
     }
     let count = selection.targets.len();
     for (index, (workspace, root)) in selection.targets.into_iter().enumerate() {
         let last = index + 1 == count;
-        let mut manifest = modpkg_package_json::PackageJson::load(&root)?;
+        let mut manifest = super::pkg::load_manifest(&root, false)?;
         if workspace.is_none() && !global {
             dev_engines::check(&manifest.content, &cfg)?;
         }
@@ -753,7 +758,7 @@ fn run_at(
                     .insert("INIT_CWD".into(), root.to_string_lossy().into_owned());
                 // Each nested invocation reads its own package.json. Keep the
                 // original manifest for the outer postrestart hook.
-                let mut manifest = modpkg_package_json::PackageJson::load(root)?;
+                let mut manifest = super::pkg::load_manifest(root, false)?;
                 if flags.local {
                     dev_engines::check(&manifest.content, flags.config)?;
                 }
@@ -784,7 +789,17 @@ fn run_at(
         };
         notice(&title);
         notice(&line);
-        let result = run_foreground_pkg(&opts, pkg).map_err(|e| e.to_string())?;
+        let result = run_foreground_pkg(&opts, pkg).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound
+                && flags.local
+                && flags.config.source("script-shell") == Some(modpkg_config::Source::Cli)
+                && !flags.config.interpolated("script-shell")
+                && let Some(shell) = opts.script_shell.as_deref()
+            {
+                return crate::utils::error_message::missing_shell(shell, root);
+            }
+            error.to_string()
+        })?;
         if result.code != 0 {
             return Ok(Some(ScriptFailure {
                 code: result.code,

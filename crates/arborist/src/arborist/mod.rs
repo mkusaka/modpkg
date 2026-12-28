@@ -76,6 +76,7 @@ pub struct Arborist {
     foreground_scripts: bool,
     rebuild_sibling: Option<PathBuf>,
     clean_before_scripts: bool,
+    missing_root_shell: Option<fn(&Path, &Path) -> String>,
     root_script_diagnostic: Option<RootScriptDiagnostic>,
     root_script_notices: Option<RootScriptNotices>,
     rebuild_linked_owner: bool,
@@ -189,6 +190,13 @@ impl Arborist {
     /// or include commands in default library or dependency errors.
     pub fn with_cli_root_scripts(mut self, render: RootScriptDiagnostic) -> Self {
         self.root_script_diagnostic = Some(render);
+        self
+    }
+
+    /// Render a missing executable only for foreground project hooks with
+    /// an explicit CLI shell. The default diagnostic omits shell paths.
+    pub fn with_missing_root_shell(mut self, render: fn(&Path, &Path) -> String) -> Self {
+        self.missing_root_shell = Some(render);
         self
     }
 
@@ -306,6 +314,7 @@ impl Arborist {
             foreground_scripts: false,
             rebuild_sibling: None,
             clean_before_scripts: false,
+            missing_root_shell: None,
             root_script_diagnostic: None,
             root_script_notices: None,
             rebuild_linked_owner: false,

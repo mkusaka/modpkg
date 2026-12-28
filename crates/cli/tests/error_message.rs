@@ -165,3 +165,13 @@ fn missing_manifest_keeps_syscall_path_and_summary_separate() {
     );
     assert_eq!(describe(&message).0, summary);
 }
+
+#[test]
+fn missing_shell_separates_executable_and_project_without_control_lines() {
+    use std::path::Path;
+    let message = error_message::missing_shell(Path::new("no\nshell"), Path::new("project"));
+    assert_eq!(
+        error_message::missing_file(&message),
+        Some(("spawn noshell", "project", "spawn noshell ENOENT"))
+    );
+}

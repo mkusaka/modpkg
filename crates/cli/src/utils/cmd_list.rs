@@ -10,6 +10,14 @@ static INVOCATION_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 // Install validates options and config first, including read-only modes.
 static MISSING_INSTALL_PREFIX: OnceLock<PathBuf> = OnceLock::new();
 
+// Report a missing script package after log and usage options are applied.
+// Never fall back to running scripts from the invocation directory.
+static MISSING_SCRIPT_PREFIX: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn missing_script_prefix() -> Option<&'static std::path::Path> {
+    MISSING_SCRIPT_PREFIX.get().map(PathBuf::as_path)
+}
+
 pub fn missing_install_prefix() -> Option<&'static std::path::Path> {
     MISSING_INSTALL_PREFIX.get().map(PathBuf::as_path)
 }
@@ -757,9 +765,30 @@ fn inspection_boolean(flag: &str) -> bool {
     )
 }
 
+fn registry_switch(key: &str) -> bool {
+    matches!(
+        key,
+        "offline"
+            | "prefer-online"
+            | "prefer-offline"
+            | "color"
+            | "unicode"
+            | "parseable"
+            | "long"
+            | "json"
+    )
+}
+
+fn registry_flag(flag: &str) -> bool {
+    flag.strip_prefix("--no-")
+        .or_else(|| flag.strip_prefix("--"))
+        .is_some_and(registry_switch)
+}
+
 // Bind boolean values once before diagnostics and command dispatch. A
 // value-taking option and the child's argument tail are both opaque.
-fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, pkg: bool) {
+fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, command: &str) {
+    let registry = matches!(command, "view" | "outdated" | "search" | "ping");
     let mut read = 0;
     let mut write = 0;
     let mut skip_value = false;
@@ -776,12 +805,14 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, pkg: bool) 
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
-        let color = (run || inspect || pkg) && matches!(flag.as_str(), "--color" | "--no-color");
-        let boolean = if inspect {
-            inspection_boolean(flag)
-        } else {
-            project_boolean(flag)
-        };
+        let color = (run || inspect || command == "pkg" || registry)
+            && matches!(flag.as_str(), "--color" | "--no-color");
+        let boolean = (registry && registry_flag(flag))
+            || if inspect {
+                inspection_boolean(flag)
+            } else {
+                command != "ping" && project_boolean(flag)
+            };
         let bind = !opaque
             && (color || boolean)
             && args.get(read + 1).is_some_and(|s| {
@@ -805,15 +836,19 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, pkg: bool) 
             flag.push_str(&value);
             read += 1;
         }
-        // Workspace selection consumes positive assignments. nopt negates
-        // an explicit boolean after --no-* before selecting the projects.
-        if !opaque
-            && let Some(option) = args[write].strip_prefix("--no-")
-            && let Some((key, value)) = option.split_once('=')
-            && (matches!(key, "workspaces" | "include-workspace-root") || inspect)
-            && matches!(value, "true" | "false")
-        {
-            args[write] = format!("--{key}={}", value == "false");
+        // Bind explicit negated Booleans. Registry reads also need bare
+        // --no-* switches, because their loader takes positive assignments.
+        if !opaque && let Some(option) = args[write].strip_prefix("--no-") {
+            let pair = option.split_once('=');
+            let (key, value) = pair.unwrap_or((option, "true"));
+            let registry_flag = registry && registry_switch(key);
+            if matches!(value, "true" | "false")
+                && (registry_flag
+                    || (pair.is_some()
+                        && (matches!(key, "workspaces" | "include-workspace-root") || inspect)))
+            {
+                args[write] = format!("--{key}={}", value == "false");
+            }
         }
         write += 1;
     }
@@ -992,6 +1027,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_exec = None;
     let mut leading_read = None;
     let mut leading_script_config = None;
+    let mut fetch_numbers_only = true;
     let mut config_ahead = None;
     let mut leading_yes = None;
     let mut leading_location = None;
@@ -1004,6 +1040,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut selectors_only = true;
     let mut long_only = true;
     let mut json_only = true;
+    let mut registry_only = true;
     while i < args.len() {
         expand_group(args, i);
         expand_prefix(&mut args[i..]);
@@ -1055,6 +1092,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 first_value.get_or_insert(i);
                 let flag = args[i - 1].as_str();
                 long_only &= matches!(flag, "--long" | "--no-long");
+                registry_only &= registry_flag(flag);
                 json_only &= matches!(flag, "--json" | "--no-json");
                 let selector = flag
                     .strip_prefix("--no-")
@@ -1148,6 +1186,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     .is_some_and(modpkg_config::Config::script_number) =>
             {
                 leading_script_config.get_or_insert(i);
+                // The same transport options are accepted by registry reads.
+                // A missing or nonnumeric operand must not unlock a command.
+                fetch_numbers_only &= matches!(s, "--fetch-retries" | "--fetch-timeout")
+                    && args.get(i + 1).is_some_and(|value| {
+                        !value.trim().is_empty()
+                            && modpkg_config::typed_field::number(value).is_some()
+                    });
                 i += 2;
             }
             "--location" => {
@@ -1195,6 +1240,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 let (key, _) = modpkg_cli::npx::npm_negation(&a[2..]);
                 if modpkg_config::Config::script_boolean(key) {
                     leading_script_config.get_or_insert(i);
+                    fetch_numbers_only = false;
                 } else {
                     leading_read.get_or_insert(i);
                 }
@@ -1250,6 +1296,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if let Some(index) = leading_script_config
         && !read
         && !run
+        && !(fetch_numbers_only && matches!(family, Some("ping" | "view" | "search" | "outdated")))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -1332,7 +1379,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if let Some(index) = leading_color
         && !read
         && !inspect
-        && !matches!(family, Some("search" | "pkg" | "root" | "prefix"))
+        && !matches!(
+            family,
+            Some("search" | "view" | "ping" | "pkg" | "root" | "prefix")
+        )
         && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -1353,7 +1403,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     );
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
-    let selectors = selectors_only && inspect;
+    let selectors = (selectors_only && inspect)
+        || (registry_only && matches!(family, Some("ping" | "outdated")));
     let help = long_only && family == Some("help");
     let config = matches!(family, Some("config" | "get")) || (json_only && family == Some("set"));
     if !usage
@@ -1529,9 +1580,16 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     validate_global_script_prefix(&args[..end])?;
                 }
                 match change_directory(path) {
-                    Err(e) if command == "install" && e.kind() == std::io::ErrorKind::NotFound => {
+                    Err(e)
+                        if (run || command == "install")
+                            && e.kind() == std::io::ErrorKind::NotFound =>
+                    {
                         let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
-                        let _ = MISSING_INSTALL_PREFIX.set(prefix);
+                        if run {
+                            let _ = MISSING_SCRIPT_PREFIX.set(prefix);
+                        } else {
+                            let _ = MISSING_INSTALL_PREFIX.set(prefix);
+                        }
                     }
                     result => result.map_err(|e| e.to_string())?,
                 }
@@ -1546,8 +1604,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         ) {
             consume_install_preferences(args, local_config);
         }
-        if run || search || install || pkg || inspect || package {
-            project_options(args, run || search, inspect, pkg);
+        if run || search || install || pkg || inspect || package || command == "ping" {
+            project_options(args, run || search, inspect, &command);
         }
         if command == "pkg" {
             normalize_pkg(args);
@@ -2337,4 +2395,111 @@ fn version_lookahead_leaves_opaque_values_and_child_options_intact() {
     assert!(!take_version(&mut args, &mut versions));
     assert!(versions);
     assert_eq!(args, ["run", "mark"]);
+}
+
+#[cfg(test)]
+#[test]
+fn registry_reads_normalize_only_recognized_booleans() {
+    let parse = |args: &[&str]| {
+        let mut args = args.iter().map(|s| s.to_string()).collect();
+        normalize(&mut args).unwrap();
+        args
+    };
+    for command in ["ping", "view", "outdated", "search"] {
+        assert_eq!(
+            parse(&[
+                "--color",
+                "always",
+                command,
+                "--offline",
+                "--no-offline",
+                "--no-prefer-online=false",
+                "term"
+            ]),
+            [
+                command,
+                "--color=always",
+                "--offline",
+                "--offline=false",
+                "--prefer-online=true",
+                "term"
+            ]
+        );
+        assert_eq!(
+            parse(&[
+                command,
+                "--color",
+                "",
+                "--no-offline=unexpected",
+                "--prefer-offline=",
+                "--",
+                "--no-color",
+                "false"
+            ]),
+            [
+                command,
+                "--color",
+                "",
+                "--no-offline=unexpected",
+                "--prefer-offline=",
+                "--",
+                "--no-color",
+                "false"
+            ]
+        );
+        assert_eq!(
+            parse(&[
+                command,
+                "--tag",
+                "--no-color",
+                "--no-offline",
+                "false",
+                "term"
+            ]),
+            [command, "--tag", "--no-color", "--offline=true", "term"]
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn registry_fetch_numbers_before_commands_keep_non_reads_and_invalid_values_out() {
+    let parse = |args: &[&str]| {
+        let mut args = args.iter().map(|s| s.to_string()).collect();
+        normalize(&mut args).unwrap();
+        args
+    };
+    for (alias, cmd) in [
+        ("ping", "ping"),
+        ("info", "view"),
+        ("find", "search"),
+        ("outdated", "outdated"),
+    ] {
+        assert_eq!(
+            parse(&[
+                "--fetch-retries",
+                "0",
+                "--fetch-timeout",
+                "3000",
+                alias,
+                "demo"
+            ]),
+            [
+                cmd,
+                "--fetch-retries",
+                "0",
+                "--fetch-timeout",
+                "3000",
+                "demo"
+            ]
+        );
+    }
+    for args in [
+        ["--fetch-retries", "", "view"],
+        ["--fetch-timeout", "oops", "search"],
+        ["--fetch-retries", "0", "publish"],
+        ["--audit-level", "high", "ping"],
+    ] {
+        assert_eq!(parse(&args), args);
+    }
 }

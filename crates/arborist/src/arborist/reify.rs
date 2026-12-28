@@ -1200,11 +1200,19 @@ impl Arborist {
         // Only CLI owner hooks use foreground signal semantics. The
         // reify guard defers termination until transaction cleanup.
         let result = if inherit && self.root_script_diagnostic.is_some() {
-            modpkg_run_script::run_foreground_pkg(&opts, package)
+            modpkg_run_script::run_foreground_pkg(&opts, package).map_err(|e| {
+                if let (std::io::ErrorKind::NotFound, Some(render), Some(shell)) = (
+                    e.kind(),
+                    self.missing_root_shell,
+                    self.script_shell.as_deref(),
+                ) {
+                    return Error::new("ENOENT", render(shell, &self.path));
+                }
+                io_error(e)
+            })?
         } else {
-            modpkg_run_script::run_script_pkg(&opts, package)
-        }
-        .map_err(io_error)?;
+            modpkg_run_script::run_script_pkg(&opts, package).map_err(io_error)?
+        };
         if result.code != 0 {
             if let Some(render) = self
                 .root_script_diagnostic

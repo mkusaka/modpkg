@@ -703,3 +703,15 @@ fn json_code_is_inferred_only_from_a_leading_npm_error() {
     let explicit = merge_error([], Some("E401"), "authorization required", "");
     assert_eq!(explicit["error"]["code"], "E401");
 }
+
+#[test]
+fn missing_script_shell_preserves_the_signed_system_status() {
+    use std::path::Path;
+    let message = error_message::missing_shell(Path::new("missing shell"), Path::new("demo"));
+    let mut handler = ExitHandler::default();
+    handler.silent = true;
+    assert_eq!(
+        handler.finish(Err(message)),
+        if cfg!(windows) { -4058 } else { -2 }
+    );
+}

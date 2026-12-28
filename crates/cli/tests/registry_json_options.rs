@@ -5,7 +5,7 @@ mod registry;
 use serde_json::{Value, json};
 use std::{fs, net::TcpListener, process::Command};
 
-fn invoke(mut program: Command, args: &[&str], status: i32) -> String {
+fn invoke(mut program: Command, args: &[&str], status: i32, cwd: &str) -> String {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("app");
     fs::create_dir(&root).unwrap();
@@ -15,11 +15,42 @@ fn invoke(mut program: Command, args: &[&str], status: i32) -> String {
         r#"{"name":"app","version":"1.0.0"}"#,
     )
     .unwrap();
+    if cwd.starts_with("members/") {
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","version":"1.0.0","workspaces":["members/*"]}"#,
+        )
+        .unwrap();
+        let member = root.join("members/lib");
+        fs::create_dir_all(&member).unwrap();
+        fs::write(member.join(".npmrc"), "json=false\n").unwrap();
+        fs::write(
+            member.join("package.json"),
+            r#"{"name":"lib","version":"1.0.0"}"#,
+        )
+        .unwrap();
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let registry = if args.contains(&"demo") {
         let (path, data) = if args.contains(&"find") {
             ("GET /-/v1/search?", json!({"objects":[],"total":0}))
+        } else if args.contains(&"s") {
+            (
+                "GET /-/v1/search?",
+                json!({"objects":[
+                {"package":{"name":"demo","version":"1.0.0","maintainers":[],"date":1704067200123_i64,"keywords":["time"]}},
+                {"package":{"name":"day","version":"2.0.0","maintainers":[],"date":"2024-02-29","keywords":["date"]}}
+            ],"total":2}),
+            )
+        } else if args.contains(&"se") {
+            (
+                "GET /-/v1/search?",
+                json!({"objects":[{"package":{
+                "name":"demo","version":"1.0.0","maintainers":[{"username":"user"}],
+                "keywords":"one,\ttwo,,three  four"
+            }}],"total":1}),
+            )
         } else {
             (
                 "GET /demo",
@@ -31,7 +62,9 @@ fn invoke(mut program: Command, args: &[&str], status: i32) -> String {
     } else {
         None
     };
-    program.current_dir(root).env_clear();
+    let cwd = root.join(cwd);
+    fs::create_dir_all(&cwd).unwrap();
+    program.current_dir(cwd).env_clear();
     for key in [
         "PATH",
         "SystemRoot",
@@ -64,9 +97,13 @@ fn invoke(mut program: Command, args: &[&str], status: i32) -> String {
         assert!(requests[0].0.starts_with(path), "{:?}", requests[0].0);
     }
     if status != 0 {
+        let diagnostic = if args.contains(&"--workspace=lib") {
+            "ENOWORKSPACES"
+        } else {
+            "search must be called with arguments"
+        };
         assert!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains("search must be called with arguments"),
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
             "{output:?}"
         );
     }
@@ -74,11 +111,15 @@ fn invoke(mut program: Command, args: &[&str], status: i32) -> String {
 }
 
 fn compare(args: &[&str], status: i32) -> String {
-    let actual = invoke(Command::new(env!("CARGO_BIN_EXE_mod")), args, status);
+    compare_at(args, status, ".")
+}
+
+fn compare_at(args: &[&str], status: i32, cwd: &str) -> String {
+    let actual = invoke(Command::new(env!("CARGO_BIN_EXE_mod")), args, status, cwd);
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let mut npm = Command::new("node");
         npm.arg(fs::canonicalize(oracle).unwrap());
-        assert_eq!(actual, invoke(npm, args, status), "{args:?}");
+        assert_eq!(actual, invoke(npm, args, status, cwd), "{args:?}");
     }
     actual
 }
@@ -121,4 +162,95 @@ fn outdated_preserves_the_final_explicit_boolean() {
         compare(&["outdated", "--no-json", "--json=true"], 0),
         "{}\n"
     );
+}
+
+#[test]
+fn find_discovers_ancestor_config_unless_a_prefix_is_explicit() {
+    for cwd in ["src", "members/lib/src"] {
+        let output = compare_at(&["find", "demo"], 0, cwd);
+        assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
+    }
+    assert_eq!(
+        compare_at(&["--prefix", ".", "find", "demo"], 0, "src"),
+        "No matches found for \"demo\"\n"
+    );
+}
+
+#[test]
+fn search_json_keeps_raw_keywords_while_text_replaces_only_the_first_separator() {
+    let response = compare(&["se", "demo"], 0);
+    let data: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(data[0]["keywords"], "one,\ttwo,,three  four");
+    assert_eq!(
+        compare(&["se", "demo", "--json=false", "--parseable"], 0),
+        "demo\tprehistoric\t1.0.0\tone,two,,three,,four\n"
+    );
+    assert!(compare(&["se", "demo", "--no-json"], 0).contains("Keywords: one two,,three  four\n"));
+}
+
+#[test]
+fn search_projects_epoch_milliseconds_and_iso_days_before_display() {
+    let response = compare(&["s", "demo"], 0);
+    let data: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(data[0]["date"], "2024-01-01T00:00:00.123Z");
+    assert_eq!(data[1]["date"], "2024-02-29T00:00:00.000Z");
+    assert_eq!(
+        compare(&["s", "demo", "--no-json", "--parseable"], 0),
+        "demo\t2024-01-01\t1.0.0\ttime\nday\t2024-02-29\t2.0.0\tdate\n"
+    );
+}
+
+#[test]
+fn search_distinguishes_explicit_disabled_and_implicit_workspaces() {
+    let error = compare(&["search", "--offline", "--workspace=lib", "term"], 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&error).unwrap()["error"]["code"],
+        "ENOWORKSPACES"
+    );
+    let member = "members/lib/src";
+    let disabled = compare_at(&["find", "demo", "--no-workspaces"], 0, member);
+    assert_eq!(disabled, "No matches found for \"demo\"\n");
+    let literal = compare_at(&["find", "demo", "--", "--workspace=lib"], 0, member);
+    assert_eq!(serde_json::from_str::<Value>(&literal).unwrap(), json!([]));
+}
+
+#[test]
+fn read_switches_override_offline_without_consuming_unrelated_fields() {
+    let args = [
+        "--color",
+        "false",
+        "info",
+        "demo",
+        "--offline",
+        "--no-offline",
+        "name",
+    ];
+    assert_eq!(compare(&args, 0), "[\n  \"demo\"\n]\n");
+    let output = compare(
+        &["find", "demo", "--offline=true", "--no-offline", "true"],
+        0,
+    );
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
+    assert_eq!(
+        compare(&["info", "demo", "--color", "--", "--json"], 0),
+        "[\n  \"literal\"\n]\n"
+    );
+}
+
+#[test]
+fn leading_numeric_fetch_preferences_are_not_command_names() {
+    let output = compare(
+        &[
+            "--fetch-retries",
+            "0",
+            "--fetch-timeout",
+            "3000",
+            "show",
+            "demo",
+            "name",
+        ],
+        0,
+    );
+    assert_eq!(output, "[\n  \"demo\"\n]\n");
+    assert_eq!(compare(&["--fetch-retries", "0", "outdated"], 0), "{}\n");
 }

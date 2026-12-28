@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+Before merging ff8b5c1e into 1006c6ae, local Linux Nextest passed all
+5,082 tests without skips. After merging, 36 focused tests passed,
+including the eleven numeric object key spellings. The local workspace
+passed 13 doctests. These are local checks. The [Rust run for 1006c6ae](https://github.com/mkusaka/modpkg/actions/runs/52360460335)
+was cancelled.
+
+On Linux, the [usage comparison](tools/usage-parity.py) matched help
+and usage text for 68 commands, 56 aliases and 11 subcommands, including
+separate checks of 27 missing lifecycle manifests and nine nonexistent
+prefixes. Targeted comparisons also covered missing script shells and
+explore commands. The script tests use an isolated prefix to ensure
+that a missing package cannot run a parent lifecycle by mistake.
+
 The [Linux replay on c23b68e9](https://github.com/mkusaka/modpkg/actions/runs/52355831181)
 again matched all 2,880,906 entries in 261 installs of 87 projects.
 [Builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52355831176)
@@ -2122,10 +2135,12 @@ staged reification. Tests cover six rollback boundaries and the commit
 boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and SIGTERM through cleanup. Windows registers a scoped console handler for Ctrl+C and Ctrl+Break.
 The [live interruption check](tools/interrupt-install.py) holds back a
 loopback tarball while a real install owns the staging directory. It
-requires a signal diagnostic and preservation of the previous modules
-and locks. On Windows each event uses an isolated console containing
-only the driver and mod. Confirm the Windows CI result before closing
-this item.
+requires preservation of the previous modules and both locks. A local
+Linux run observed the original terminating signal for SIGINT, SIGTERM
+and SIGHUP with empty output and no staging or backup directories left.
+The Unix guard restores the default handler and raises the signal again
+after cleanup. On Windows each event uses an isolated console containing
+only the driver and mod. The Windows check requires a signal diagnostic.
 Structured error reports do not yet drive every exit path. Global update
 planning supports nested repairs in the Arborist API. An unqualified
 global CLI update can stage missing and changed leaf dependencies of a
@@ -2159,8 +2174,20 @@ terminal child, even when the registry offers a newer version in range.
 The named update replaces the parent, preserves both
 edited directories and adds the missing direct version. Publication
 rechecks directory membership, declarations and source markers before
-moving any sibling. Larger nested branches, links and standalone binary
-repairs still need comparison. Link preflight covers existing sources
+moving any sibling. For complete direct registry leaves at the same
+versions, update-all checks Arborist's source and binary diff with
+scripts disabled. It can restore a missing nested executable while
+replacing packages without installed integrity. Undeclared entries
+prevent this extra replacement. In the two-leaf comparisons with and
+without an executable, npm returned the sibling events in different orders between preview and
+publication. The test accepts both orders for that pair and checks every
+field. Both mod reports must equal the full expected JSON in fixed order.
+A named update can restore the missing binary directory for one
+executable dependency when the installed
+versions match the staged tree. Satisfying non-executable siblings
+retain local edits. Existing directory links are preserved. Larger
+nested branches, linked packages and multiple executable repairs
+still need comparison. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global

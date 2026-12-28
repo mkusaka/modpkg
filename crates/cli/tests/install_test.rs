@@ -1387,3 +1387,59 @@ fn composite_notices_share_one_history_without_skipping_repeated_scripts() {
         );
     }
 }
+
+#[test]
+fn missing_explicit_shell_returns_enoent_only_when_an_owner_hook_runs() {
+    for command in ["install", "ci", "it", "cit"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let shell = root.join("missing-shell");
+        fs::write(
+            root.join("package.json"),
+            r#"{"scripts":{"preinstall":"echo should-not-run > marker","test":"echo ok"}}"#,
+        )
+        .unwrap();
+        let lock = run(
+            root,
+            "install",
+            &["--ignore-scripts", "--package-lock-only"],
+        );
+        assert!(lock.status.success(), "{lock:?}");
+        let out = run(
+            root,
+            command,
+            &[
+                "--silent",
+                "--json",
+                "--no-fund",
+                "--no-audit",
+                "--script-shell",
+                shell.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(if cfg!(windows) { -4058 } else { 254 }),
+            "{command}: {out:?}"
+        );
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(response["error"]["code"], "ENOENT");
+        assert_eq!(
+            response["error"]["summary"],
+            format!("spawn {} ENOENT", shell.display())
+        );
+        assert!(!response.to_string().contains("should-not-run"));
+        assert!(!root.join("marker").exists());
+        let skipped = run(
+            root,
+            "ci",
+            &[
+                "--ignore-scripts",
+                "--script-shell",
+                shell.to_str().unwrap(),
+            ],
+        );
+        assert!(skipped.status.success(), "{skipped:?}");
+    }
+}

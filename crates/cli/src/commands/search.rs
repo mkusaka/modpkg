@@ -41,10 +41,16 @@ fn words(pkg: &Value) -> (String, Vec<String>) {
         .collect::<Vec<_>>()
         .join(" ");
     let keywords = if let Some(s) = pkg["keywords"].as_str() {
-        s.split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|s| !s.is_empty())
-            .map(plain)
-            .collect()
+        // format-search-stream uses a non-global /[,\s]+/ replacement
+        // followed by split(' '). Later commas and empty tokens survive.
+        let delimiter =
+            |c: char| c == ',' || c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}');
+        let mut keywords = s.to_owned();
+        if let Some(start) = s.find(delimiter) {
+            let end = s.len() - s[start..].trim_start_matches(delimiter).len();
+            keywords.replace_range(start..end, " ");
+        }
+        keywords.split(' ').map(plain).collect()
     } else {
         pkg["keywords"]
             .as_array()
@@ -148,9 +154,25 @@ pub fn search(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             _ => s.clone(),
         })
         .collect::<Vec<_>>();
-    let (cfg, mut terms) = super::config::parse_options(&args)?;
+    let options = super::workspaces::package_args(&args)?;
+    let (cfg, mut terms) = super::config::parse_project_options(
+        &options,
+        super::workspaces::explicit_switch(&args),
+        None,
+        None,
+    )?;
+    super::config::log_discovery(&cfg);
     let json = cfg.get("json") == Some("true");
     *exit_json = json;
+    // Search ignores the implicit workspace from prefix discovery. Explicit
+    // selectors at a project root are rejected before fetching metadata.
+    if cfg
+        .get_all_at(modpkg_config::Source::Default, "workspace")
+        .is_empty()
+        && super::workspaces::requested(&args, &cfg)?
+    {
+        return Err("ENOWORKSPACES: This command does not support workspaces.".into());
+    }
     if let Some(literal) = parts.next() {
         terms.extend_from_slice(literal);
     }

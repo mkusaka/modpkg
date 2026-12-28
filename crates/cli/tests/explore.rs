@@ -144,3 +144,75 @@ fn installed_commands_check_workspace_before_package_lookup() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "-w");
 }
+
+#[test]
+fn noninteractive_notices_and_failure_details_use_the_selected_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let pkg = root.join("node_modules/demo");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"demo","version":"1.2.3","scripts":{"_explore":"exit 99"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        pkg.join("event.cjs"),
+        "console.log(process.env.npm_command, process.env.npm_lifecycle_event, process.argv[2])",
+    )
+    .unwrap();
+    let out = run(root, &["demo", "--", "node", "event.cjs", "--silent"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "explore _explore --silent"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "mod notice run demo@1.2.3 _explore\nmod notice run node event.cjs --silent\n"
+    );
+    let out = run(root, &["demo", "--json", "--silent", "--", "exit", "7"]);
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], 7);
+    assert_eq!(report["error"]["summary"], "command failed");
+    let detail = report["error"]["detail"].as_str().unwrap();
+    assert!(detail.ends_with("exit 7"), "{detail}");
+    let out = run(
+        root,
+        &[
+            "demo",
+            "--json",
+            "--",
+            "echo --token=fixture > marker && exit 7",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("fixture"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("fixture"));
+}
+
+#[test]
+fn missing_installed_manifest_has_signed_enoent_status_and_no_shell() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("node_modules/empty")).unwrap();
+    for pkg in ["absent", "empty"] {
+        let out = run(
+            root,
+            &[pkg, "--silent", "--json", "--", "echo forbidden > marker"],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(if cfg!(windows) { -4058 } else { 254 }),
+            "{out:?}"
+        );
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOENT");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains(pkg) && summary.contains("package.json"));
+        assert!(!root.join("node_modules").join(pkg).join("marker").exists());
+    }
+}
