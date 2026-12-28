@@ -18,24 +18,40 @@ impl Tree {
             }
             cursor += 1;
         }
-        loop {
-            let mut changed = false;
-            let mut cursor = 0;
-            while cursor < deps.len() {
-                let node = &self.inventory.nodes[&deps[cursor]];
-                if node.edges_in.iter().any(|(from, name)| {
-                    !deps.contains(from) && filter(&self.inventory.nodes[from].edges_out[name])
-                }) {
-                    deps.shift_remove_index(cursor);
-                    changed = true;
-                } else {
-                    cursor += 1;
-                }
-            }
-            if !changed {
-                return deps;
+        // npm removes nodes with outside dependents until the set stops
+        // shrinking. Each removal can affect only its outgoing neighbors.
+        // Queue their indices and compact once to preserve discovery order.
+        let mut queue = Vec::new();
+        for (index, path) in deps.iter().enumerate() {
+            let node = &self.inventory.nodes[path];
+            if node.edges_in.iter().any(|(from, name)| {
+                !deps.contains(from) && filter(&self.inventory.nodes[from].edges_out[name])
+            }) {
+                queue.push(index);
             }
         }
+        if queue.is_empty() {
+            return deps;
+        }
+        let mut excluded = vec![false; deps.len()];
+        for &index in &queue {
+            excluded[index] = true;
+        }
+        while let Some(index) = queue.pop() {
+            let node = &self.inventory.nodes[&deps[index]];
+            for edge in node.edges_out.values() {
+                if let Some(target) = edge.to.as_ref().and_then(|path| deps.get_index_of(path))
+                    && !excluded[target]
+                    && filter(edge)
+                {
+                    excluded[target] = true;
+                    queue.push(target);
+                }
+            }
+        }
+        let mut flags = excluded.into_iter();
+        deps.retain(|_| !flags.next().unwrap());
+        deps
     }
 }
 
@@ -43,6 +59,100 @@ impl Tree {
 mod tests {
     use crate::{Arborist, Shrinkwrap};
     use serde_json::json;
+
+    // Direct transcription of npm's repeated scan for differential testing.
+    fn reference(
+        tree: &crate::Tree,
+        mut deps: indexmap::IndexSet<String>,
+        filter: impl Fn(&crate::Edge) -> bool,
+    ) -> (Vec<String>, usize) {
+        let mut cursor = 0;
+        while cursor < deps.len() {
+            for edge in tree.inventory.nodes[&deps[cursor]].edges_out.values() {
+                if let Some(to) = &edge.to
+                    && filter(edge)
+                {
+                    deps.insert(to.clone());
+                }
+            }
+            cursor += 1;
+        }
+        let mut visits = 0;
+        loop {
+            let before = deps.len();
+            let mut i = 0;
+            while i < deps.len() {
+                visits += 1;
+                let node = &tree.inventory.nodes[&deps[i]];
+                if node.edges_in.iter().any(|(from, name)| {
+                    !deps.contains(from) && filter(&tree.inventory.nodes[from].edges_out[name])
+                }) {
+                    deps.shift_remove_index(i);
+                } else {
+                    i += 1;
+                }
+            }
+            if deps.is_empty() || deps.len() == before {
+                return (deps.into_iter().collect(), visits);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_cycles_preserve_discovery_order_for_each_filter() {
+        let packages = json!({
+            "": {"dependencies":{"a":"*", "b":"*"}},
+            "node_modules/a": {"version":"1.0.0","dependencies":{"s":"*", "z":"*"}},
+            "node_modules/b": {"version":"1.0.0","dependencies":{"s":"*"}},
+            "node_modules/s": {"version":"1.0.0","dependencies":{"t":"*"}},
+            "node_modules/t": {"version":"1.0.0","dependencies":{"s":"*", "missing":"*"}},
+            "node_modules/z": {"version":"1.0.0"}
+        });
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for mask in 0..32 {
+            let roots: indexmap::IndexSet<_> = ["z", "t", "s", "b", "a"]
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, name)| format!("node_modules/{name}"))
+                .collect();
+            for ignore in ["", "s", "a", "t"] {
+                let filter = |e: &crate::Edge| !e.from.is_empty() && e.name != ignore;
+                let expected = reference(&tree, roots.clone(), filter).0;
+                let actual = tree.gather_dep_set(roots.clone(), filter);
+                assert_eq!(actual.into_iter().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn reverse_chain_propagates_each_exclusion_once() {
+        let mut packages = json!({"": {"dependencies":{"p0":"*"}}});
+        let mut roots = indexmap::IndexSet::new();
+        for i in (0..128).rev() {
+            let path = format!("node_modules/p{i}");
+            let mut pkg = json!({"version":"1.0.0"});
+            if i < 127 {
+                pkg["dependencies"] = json!({(format!("p{}", i + 1)):"*"});
+            }
+            packages[&path] = pkg;
+            roots.insert(path);
+        }
+        let data = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let (expected, visits) = reference(&tree, roots.clone(), |_| true);
+        assert_eq!(visits, 8256);
+        let filters = std::cell::Cell::new(0);
+        let actual = tree.gather_dep_set(roots, |_| {
+            filters.set(filters.get() + 1);
+            true
+        });
+        assert!(expected.is_empty() && actual.is_empty());
+        assert_eq!(filters.get(), 255);
+    }
 
     // npm/cli workspaces/arborist/test/gather-dep-set.js and TAP snapshots.
     #[test]

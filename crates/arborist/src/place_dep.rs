@@ -229,17 +229,16 @@ impl Tree {
             && matches!(action, Placement::Keep | Placement::Replace)
             && edge.kind == crate::EdgeType::Prod
             && edge.override_key.is_none()
-            && self.prune_placed_leaves(&location, policy)
+            && self.prune_placed_branches(&location, &edge.from, policy)
         {
             *requests = Requests::default();
         }
         Ok(location)
     }
 
-    // PlaceDep.pruneDedupable also visits filesystem children. Only prune
-    // ordinary leaves when the chosen root package is the next provider.
-    // Visiting all unrelated names here would restructure a valid lock.
-    fn prune_placed_leaves(&mut self, location: &str, policy: CanPlaceDep) -> bool {
+    // PlaceDep.pruneDedupable also visits filesystem children. Only try
+    // copies of this name whose next provider is the chosen root package.
+    fn prune_placed_branches(&mut self, location: &str, from: &str, policy: CanPlaceDep) -> bool {
         let provider = &self.inventory.nodes[location];
         let by_name = || self.inventory.query("name", Some(&provider.name));
         if provider.in_node_modules() != Some("")
@@ -247,11 +246,11 @@ impl Tree {
             || self.root().is_some_and(|root| {
                 root.package.get("overrides").is_some() || root.package.get("workspaces").is_some()
             })
-            || !self.registry_leaf(provider)
+            || !self.registry_branch_node(provider)
         {
             return false;
         }
-        let mut obsolete = std::collections::HashSet::new();
+        let mut obsolete = HashMap::new();
         for node in by_name() {
             let Some(parent) = self.parent_of(&node.location) else {
                 continue;
@@ -259,10 +258,15 @@ impl Tree {
             let Some(above) = self.ancestry(&parent.location).nth(1) else {
                 continue;
             };
-            if self.resolve(&above.location, &node.name).as_deref() != Some(location)
-                || !self.registry_leaf(node)
+            if node.location == from
+                || self.resolve(&above.location, &node.name).as_deref() != Some(location)
+                || !self.registry_branch_node(node)
                 || (node.version == provider.version
-                    && !crate::diff::same_source(&node.package, &provider.package))
+                    && (!crate::diff::same_source(&node.package, &provider.package)
+                        || !crate::diff::same_declarations(
+                            &node.package["dependencies"],
+                            &provider.package["dependencies"],
+                        )))
                 || !self.can_dedupe(
                     &node.location,
                     policy.prefer_dedupe,
@@ -271,42 +275,92 @@ impl Tree {
             {
                 continue;
             }
-            if !self
-                .inventory
-                .query("realpath", Some(&node.location))
-                .any(|other| other.target.is_some())
-            {
-                obsolete.insert(node.location.clone());
+            // The candidate may own private siblings as well as descendants.
+            // Never walk up to unrelated project packages or back through the
+            // candidate. Outside incoming edges keep shared dependencies alive.
+            let group = obsolete.len();
+            if node.edges_out.is_empty() {
+                obsolete.insert(node.location.clone(), group);
+                continue;
             }
+            let scope = format!("{}/node_modules/", parent.location);
+            let branch = self.gather_dep_set(
+                indexmap::IndexSet::from([node.location.clone()]),
+                |edge| {
+                    edge.to.as_deref().is_some_and(|to| {
+                        to != node.location && to.starts_with(&scope) && self.edge_valid(edge)
+                    })
+                },
+            );
+            if branch.iter().any(|path| {
+                let member = &self.inventory.nodes[path];
+                path == from
+                    || obsolete.contains_key(path)
+                    || (path != &node.location
+                        && (member.name == provider.name
+                            || !self.registry_branch_node(member)
+                            || member
+                                .edges_in
+                                .iter()
+                                .any(|(owner, _)| !branch.contains(owner))))
+            }) {
+                continue;
+            }
+            obsolete.extend(branch.into_iter().map(|path| (path, group)));
         }
         if obsolete.is_empty() {
             return false;
         }
-        // Even leaves can have extraneous physical children. Protect their
-        // ancestors in one inventory pass, including filesystem directories.
+        // A physical child outside the closure (even an extraneous directory)
+        // blocks its entire group. Never leave an orphaned inventory path.
+        let mut blocked = std::collections::HashSet::new();
         for (path, _) in self.inventory.iter() {
             for (index, _) in path.match_indices('/') {
-                obsolete.remove(&path[..index]);
+                let Some(group) = obsolete.get(&path[..index]) else {
+                    continue;
+                };
+                if obsolete.get(path) != Some(group) {
+                    blocked.insert(*group);
+                }
             }
         }
+        obsolete.retain(|_, group| !blocked.contains(group));
         if obsolete.is_empty() {
             return false;
         }
-        for path in obsolete {
+        for path in obsolete.into_keys() {
             self.inventory.delete(&path);
         }
         self.resolve_edges();
         true
     }
 
-    fn registry_leaf(&self, node: &Node) -> bool {
+    fn registry_branch_node(&self, node: &Node) -> bool {
         node.target.is_none()
             && node.errors.is_empty()
             && !node.inert()
             && node.version.is_some()
             && node.name == node.package_name()
-            && node.edges_out.is_empty()
             && node.package["inBundle"] != true
+            && node.package.get("bundleDependencies").is_none()
+            && node.package.get("bundledDependencies").is_none()
+            && !self
+                .inventory
+                .query("realpath", Some(&node.location))
+                .any(|other| other.target.is_some())
+            && node.edges_out.values().all(|edge| {
+                edge.kind == crate::EdgeType::Prod
+                    && edge.override_key.is_none()
+                    && modpkg_node_semver::Range::parse(&edge.spec).is_ok()
+                    && self.edge_valid(edge)
+                    && edge
+                        .to
+                        .as_deref()
+                        .and_then(|loc| self.inventory.get(loc))
+                        .is_some_and(|child| {
+                            child.target.is_none() && child.package["inBundle"] != true
+                        })
+            })
             && (node.package["resolved"].is_null()
                 || node.package["resolved"]
                     .as_str()

@@ -42,6 +42,34 @@ consumers = {name: archive(name, peerDependencies={"multi": spec})
 multi = {version: archive("multi", version) for version in ("1.0.0", "2.0.0")}
 
 
+# The old parent version owns a private chain. Both versions consume demo,
+# which is also required independently by the surviving consumer.
+prune_specs = {
+    "prune-consumer": {"1.0.0": {"demo": "1", "prune-parent": "^1.0.0"}},
+    "prune-parent": {
+        "1.0.0": {"demo": "1", "prune-branch": "1"},
+        "1.0.1": {"demo": "1"},
+    },
+    "prune-branch": {"1.0.0": {"demo": "1", "prune-leaf": "1"}},
+    "prune-leaf": {"1.0.0": {}},
+}
+prune_archives = {
+    f"/{name}-{version}.tgz": archive(name, version, **({"dependencies": deps} if deps else {}))
+    for name, releases in prune_specs.items() for version, deps in releases.items()
+}
+
+
+def prune_entry(registry, name, version):
+    filename = f"/{name}-{version}.tgz"
+    blob = prune_archives[filename]
+    entry = {"version": version, "resolved": registry.rstrip("/") + filename,
+             "integrity": "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode()}
+    deps = prune_specs[name][version]
+    if deps:
+        entry["dependencies"] = deps
+    return entry
+
+
 class Registry(BaseHTTPRequestHandler):
     requests = []
 
@@ -67,6 +95,22 @@ class Registry(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.requests.append(self.path)
+        name = self.path.removeprefix("/")
+        if name in prune_specs:
+            registry = url.rsplit("/", 1)[0]
+            versions = {}
+            for version in prune_specs[name]:
+                entry = prune_entry(registry, name, version)
+                dist = {"tarball": entry.pop("resolved"), "integrity": entry.pop("integrity")}
+                versions[version] = {"name": name, **entry, "dist": dist}
+            payload = json.dumps({"name": name, "versions": versions,
+                                  "dist-tags": {"latest": max(versions)}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path == "/multi":
             versions = {v: {"name": "multi", "version": v, "dist": {
                 "tarball": f"{url.rsplit('/', 1)[0]}/multi-{v}.tgz",
@@ -95,6 +139,7 @@ class Registry(BaseHTTPRequestHandler):
             return
         archives = {f"/multi-{v}.tgz": blob for v, blob in multi.items()}
         archives["/demo.tgz"] = data
+        archives.update(prune_archives)
         archives.update({f"/{name}.tgz": blob for name, blob in consumers.items()})
         if self.path not in archives:
             self.send_error(404)
@@ -502,6 +547,62 @@ def filtered_update(base, command, registry):
     return results
 
 
+def dedupe_chain(home, command, registry, operation):
+    """A valid shadowing copy must survive install until explicitly deduplicated."""
+    root = home / "app"
+    root.mkdir(parents=True)
+    manifest = {"name": "app", "version": "1.0.0",
+                "dependencies": {"prune-consumer": "1", "prune-parent": "1.0.1"}}
+    consumer = "node_modules/prune-consumer"
+    duplicate = consumer + "/node_modules/prune-parent"
+    branch = duplicate + "/node_modules/prune-branch"
+    leaf = branch + "/node_modules/prune-leaf"
+    shared = {"version": "1.0.0", "resolved": registry + "demo.tgz",
+              "integrity": "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()}
+    survivors = {
+        "node_modules/demo": shared,
+        consumer: prune_entry(registry, "prune-consumer", "1.0.0"),
+        "node_modules/prune-parent": prune_entry(registry, "prune-parent", "1.0.1"),
+    }
+    initial = {**survivors, duplicate: prune_entry(registry, "prune-parent", "1.0.0"),
+               branch: prune_entry(registry, "prune-branch", "1.0.0"),
+               leaf: prune_entry(registry, "prune-leaf", "1.0.0")}
+    lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
+            "packages": {"": manifest, **dict(sorted(initial.items()))}}
+    public = root / "package-lock.json"
+    hidden = root / "node_modules/.package-lock.json"
+    public.write_bytes((json.dumps(lock, indent=2) + "\n").encode())
+    package = root / "package.json"
+    original = (json.dumps(manifest, indent=2) + "\n").encode()
+    package.write_bytes(original)
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_userconfig=str(home / "user.npmrc"),
+               npm_config_globalconfig=str(home / "global.npmrc"),
+               npm_config_update_notifier="false", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    options = ["--registry", registry, "--cache", str(home / "cache"),
+               "--no-audit", "--no-fund", "--ignore-scripts"]
+    results = []
+    for args in [("install",), operation, ("ci", "--offline")]:
+        subprocess.run([*command, *args, *options], cwd=root, env=env, timeout=40,
+                       check=True, stdout=subprocess.PIPE)
+        expected = initial if args[0] == "install" else survivors
+        assert package.read_bytes() == original, args
+        for path, entries in [(public, {"": manifest, **expected}), (hidden, expected)]:
+            actual = json.loads(path.read_bytes())["packages"]
+            assert actual == entries, (args, path.name, actual, entries)
+        files = {p.relative_to(root).as_posix(): p.read_bytes()
+                 for p in (root / "node_modules").rglob("*") if p.is_file() and p != hidden}
+        assert set(files) == {f"{loc}/{file}" for loc in expected
+                              for file in ("package.json", "lib/index.js")}, (args, sorted(files))
+        for loc, entry in expected.items():
+            assert json.loads(files[f"{loc}/package.json"])["version"] == entry["version"], loc
+        if args[0] != "install":
+            for loc in (duplicate, branch, leaf):
+                assert not (root / loc).exists(), (args, loc)
+        results.append((public.read_bytes(), hidden.read_bytes(), files))
+    return results
+
+
 def named_peer_update(base, command, registry):
     """Only peer consumers request multi; no root dependency can trigger the update."""
     def entry(filename, blob, version="1.0.0", **fields):
@@ -673,6 +774,16 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
         assert actual == wanted, (i, actual, wanted)
     multi["1.0.1"] = archive("multi", "1.0.1")
+    # The same valid graph exercises two independent paths. An explicit
+    # exact install re-places the root version even though it already matches.
+    for operation in [("dedupe",), ("install", "prune-parent@1.0.1", "--save-exact")]:
+        label = "chain-" + operation[0]
+        expected = dedupe_chain(Path(d) / ("npm-" + label), oracle, registry, operation)
+        found = dedupe_chain(Path(d) / ("mod-" + label), [binary], registry, operation)
+        for step, actual, reference in zip(("install", operation, "ci --offline"),
+                                           found, expected, strict=True):
+            assert actual == reference, (label, step, actual, reference)
+        print("Matched npm duplicate subtree removal and shared dependency retention:", *operation)
     expected = named_peer_update(Path(d) / "npm-peer-update", oracle, registry)
     found = named_peer_update(Path(d) / "mod-peer-update", [binary], registry)
     for key, wanted in expected.items():

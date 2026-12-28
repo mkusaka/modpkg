@@ -103,3 +103,143 @@ fn keep_private_pins_and_link_targets() {
         assert!(tree.edge_valid(edge));
     }
 }
+
+// Ordinary registry analogue of place-dep.js:425-483. The candidate is
+// explicitly requested. This fixture does not simulate an advisory or
+// cleanup of dependencies dropped from the old root provider.
+#[test]
+fn replace_and_prune_private_branches_across_filesystem_children() {
+    let mut tree = graph(json!({
+        "":{"dependencies":{"x":"1","y":"1","z":"2"}},
+        "node_modules/x":{"version":"1.0.0","dependencies":{"y":"1.2","z":"2"}},
+        "node_modules/x/node_modules/y":{"version":"1.2.0","dependencies":{"z":"1"}},
+        "node_modules/x/node_modules/y/node_modules/z":{"version":"1.0.0","dependencies":{"tail":"1"}},
+        "node_modules/x/node_modules/y/node_modules/z/node_modules/tail":{"version":"1.0.0"},
+        "node_modules/y":{"version":"1.1.0","dependencies":{"z":"1"}},
+        "node_modules/y/node_modules/z":{"version":"1.0.0"},
+        "node_modules/z":{"version":"2.1.0"},
+        "k":{"name":"k","dependencies":{"y":"1.2"}},
+        "k/node_modules/y":{"version":"1.2.0","dependencies":{"z":"1"}},
+        "k/node_modules/z":{"version":"1.0.0"}
+    }));
+    let edge = tree.inventory.nodes["node_modules/x"].edges_out["y"].clone();
+    let dep = Node::new(
+        "node_modules/y",
+        json!({"version":"1.2.2","dependencies":{"z":"1"}}),
+    )
+    .unwrap();
+    let location = tree
+        .place_dep_with_options(
+            &edge,
+            &dep,
+            CanPlaceDep {
+                explicit_request: true,
+                ..Default::default()
+            },
+            InstallStrategy::Hoisted,
+        )
+        .unwrap();
+    assert_eq!(location, "node_modules/y");
+    assert_eq!(tree.inventory.nodes[&location].version(), "1.2.2");
+    for owner in ["node_modules/x", "k"] {
+        let edge = &tree.inventory.nodes[owner].edges_out["y"];
+        assert!(tree.edge_valid(edge));
+        assert_eq!(edge.to.as_deref(), Some("node_modules/y"));
+        let prefix = format!("{owner}/node_modules/");
+        assert!(!tree
+            .inventory
+            .iter()
+            .any(|(path, _)| path.starts_with(&prefix)));
+    }
+    assert_eq!(tree.resolve("", "z").as_deref(), Some("node_modules/z"));
+    assert_eq!(tree.inventory.nodes["node_modules/z"].version(), "2.1.0");
+    assert_eq!(
+        tree.resolve("node_modules/y", "z").as_deref(),
+        Some("node_modules/y/node_modules/z")
+    );
+}
+
+fn private_branch() -> Value {
+    json!({
+        "":{"dependencies":{"x":"1","y":"1"}},
+        "node_modules/y":{"version":"1.1.2"},
+        "node_modules/x":{"version":"1.0.0","dependencies":{"y":"1.1"}},
+        "node_modules/x/node_modules/y":{"version":"1.1.0","dependencies":{"z":"1"}},
+        "node_modules/x/node_modules/z":{"version":"1.0.0","dependencies":{"tail":"1"}},
+        "node_modules/x/node_modules/tail":{"version":"1.0.0"}
+    })
+}
+
+#[test]
+fn keep_provider_preserves_a_shared_sibling_and_its_dependencies() {
+    for shared in [false, true] {
+        let mut packages = private_branch();
+        if shared {
+            packages["node_modules/x"]["dependencies"]["z"] = "1".into();
+        }
+        let mut tree = graph(packages);
+        update_y(&mut tree);
+        assert_eq!(
+            tree.resolve("node_modules/x", "y").as_deref(),
+            Some("node_modules/y")
+        );
+        for name in ["z", "tail"] {
+            let path = format!("node_modules/x/node_modules/{name}");
+            assert_eq!(tree.inventory.get(&path).is_some(), shared);
+        }
+        for (_, node) in tree.inventory.iter() {
+            assert!(node.edges_out.values().all(|edge| tree.edge_valid(edge)));
+        }
+    }
+}
+
+#[test]
+fn unsafe_or_incomplete_branches_are_preserved_as_a_unit() {
+    const Y: &str = "node_modules/x/node_modules/y";
+    const Z: &str = "node_modules/x/node_modules/z";
+    const TAIL: &str = "node_modules/x/node_modules/tail";
+    for case in [
+        "link", "local", "extra", "alias", "optional", "bundle", "invalid", "workspace", "override",
+    ] {
+        let mut packages = private_branch();
+        match case {
+            "link" => packages["node_modules/alias"] = json!({"link":true,"resolved":TAIL}),
+            "local" => packages[TAIL]["resolved"] = "file:local.tgz".into(),
+            "extra" => packages[format!("{Z}/node_modules/extra")] = json!({"version":"1.0.0"}),
+            "alias" => packages[Z]["dependencies"]["tail"] = "npm:tail@1".into(),
+            "optional" => packages[Z]["optionalDependencies"] = json!({"tail":"1"}),
+            "bundle" => packages[Z]["inBundle"] = true.into(),
+            "invalid" => packages[TAIL]["version"] = "2.0.0".into(),
+            "workspace" => packages[""]["workspaces"] = json!(["packages/*"]),
+            "override" => packages[""]["overrides"] = json!({"other":"1"}),
+            _ => unreachable!(),
+        }
+        let mut tree = graph(packages);
+        update_y(&mut tree);
+        for path in [Y, Z, TAIL] {
+            assert!(tree.inventory.get(path).is_some(), "{case}: {path}");
+        }
+        assert_eq!(tree.resolve("node_modules/x", "y").as_deref(), Some(Y));
+    }
+}
+
+#[test]
+fn cyclic_siblings_are_pruned_only_when_private() {
+    for shared in [false, true] {
+        let mut packages = private_branch();
+        packages["node_modules/x/node_modules/tail"]["dependencies"] = json!({"z":"1"});
+        if shared {
+            packages["node_modules/x"]["dependencies"]["tail"] = "1".into();
+        }
+        let mut tree = graph(packages);
+        update_y(&mut tree);
+        for name in ["z", "tail"] {
+            let path = format!("node_modules/x/node_modules/{name}");
+            assert_eq!(tree.inventory.get(&path).is_some(), shared);
+        }
+        assert_eq!(
+            tree.resolve("node_modules/x", "y").as_deref(),
+            Some("node_modules/y")
+        );
+    }
+}
