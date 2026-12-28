@@ -163,7 +163,8 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         let (spec, manifest) = requested_package(&path, raw, force)?;
         let name = spec.name.as_deref().ok_or("EUSAGE: missing package name")?;
         if !dry {
-            if cfg.source("registry") != Some(modpkg_config::Source::Cli)
+            if (cfg.source("registry") != Some(modpkg_config::Source::Cli)
+                && (workspace.is_some() || modpkg_libnpmpublish::user_registry(&cfg).is_none()))
                 || cfg.interpolated("registry")
             {
                 return Err("ENOTSUP: use --dry-run or specify --registry".into());
@@ -199,7 +200,7 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
             // A forced project invocation can explicitly override
             // the manifest's generic registry. Scope selection and all
             // workspace destinations must still match the CLI destination.
-            if (!force || raw_specified || workspace.is_some())
+            if (!force || raw_specified || workspace.is_some() || cfg.source("registry") != Some(modpkg_config::Source::Cli))
                 && manifest["name"] == name
                 && let Some(other) = manifest["publishConfig"].get("registry")
                 && other.as_str().map(|s| s.trim_end_matches('/'))

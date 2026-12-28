@@ -27,7 +27,10 @@ impl<'a> Link<'a> {
     }
 
     pub fn resolved(&self) -> Option<String> {
-        resolved_link(Some(Path::new(&self.node.location)), Path::new(&self.target.location))
+        resolved_link(
+            Some(Path::new(&self.node.location)),
+            Path::new(&self.target.location),
+        )
     }
 }
 

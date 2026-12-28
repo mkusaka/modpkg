@@ -177,9 +177,10 @@ mod tests {
 
     #[test]
     fn exact_signed_statement_and_rekor_index() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../../../tests/fixtures/sigstore-js-2.0.0.json"))
-                .unwrap();
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/sigstore-js-2.0.0.json"
+        ))
+        .unwrap();
         let token = signing(Build::Github);
         let raw = STANDARD
             .decode(fixture["dsseEnvelope"]["payload"].as_str().unwrap())

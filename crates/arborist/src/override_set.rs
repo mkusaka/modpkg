@@ -320,7 +320,7 @@ impl Context {
         }))
     }
 
-    fn rule(&self) -> &Rule {
+    pub(crate) fn rule(&self) -> &Rule {
         self.rules.rule(self.id)
     }
 

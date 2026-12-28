@@ -21,6 +21,100 @@ pub struct Edge {
 }
 
 impl Edge {
+    /// Parse an external request, preserving npm's diagnostic order before
+    /// creating an unresolved edge. The empty location is a valid root.
+    pub fn from_request(
+        source: Option<&crate::Node>,
+        kind: &str,
+        name: Option<&str>,
+        spec: &str,
+    ) -> Result<Self, crate::Error> {
+        use EdgeType::*;
+        let invalid = |message| crate::Error::new("EINVALIDEDGE", message);
+        let kind = match kind {
+            "prod" => Prod,
+            "dev" => Dev,
+            "optional" => Optional,
+            "peer" => Peer,
+            "peerOptional" => PeerOptional,
+            "workspace" => {
+                use modpkg_npm_package_arg::{resolve, Kind};
+                if !resolve(None, spec, std::path::Path::new("."))
+                    .is_ok_and(|request| request.kind == Kind::Directory)
+                {
+                    return Err(invalid("workspace edges must be a symlink"));
+                }
+                Workspace
+            }
+            _ => return Err(crate::Error::new(
+                "EINVALIDEDGE",
+                format!("invalid type: {kind}\n(valid types are: prod, dev, optional, peer, peerOptional, workspace)"),
+            )),
+        };
+        let name = name.ok_or_else(|| invalid("must provide dependency name"))?;
+        let source = source.ok_or_else(|| invalid("must provide \"from\" node"))?;
+        Self::from_declaration(source, kind, name, spec)
+    }
+
+    pub(crate) fn from_declaration(
+        source: &crate::Node,
+        kind: EdgeType,
+        name: &str,
+        spec: &str,
+    ) -> Result<Self, crate::Error> {
+        if source.package["acceptDependencies"]
+            .get(name)
+            .is_some_and(|value| !value.is_string())
+        {
+            return Err(crate::Error::new(
+                "EINVALIDSPEC",
+                "accept field must be a string if provided",
+            ));
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            spec: crate::arborist::local::archive_request(&source.location, &source.package, spec)
+                .unwrap_or_else(|| spec.to_owned()),
+            raw_spec: spec.to_owned(),
+            override_key: None,
+            from: source.location.clone(),
+            to: None,
+            kind,
+        })
+    }
+
+    /// The standalone ArboristEdge projection uses effective specs and
+    /// omits unavailable locations. A root source is explicitly "".
+    pub fn printable(
+        &self,
+        source: &crate::Node,
+        from: Option<&str>,
+        error: Option<&str>,
+        peer_conflicted: bool,
+    ) -> serde_json::Value {
+        use serde_json::json;
+        let mut out = json!({"name": self.name, "spec": self.spec, "type": self.kind.as_str()});
+        if let Some(location) = from {
+            out["from"] = location.into();
+        }
+        if let Some(target) = self.to.as_deref().filter(|value| !value.is_empty()) {
+            out["to"] = target.into();
+        }
+        if let Some(error) = error {
+            out["error"] = error.into();
+        }
+        if peer_conflicted {
+            out["peerConflicted"] = true.into();
+        }
+        if let Some(context) = &source.override_context {
+            let rule = context.child(self);
+            if !rule.rule().value.is_empty() {
+                out["overridden"] = json!(rule.rule().value);
+            }
+        }
+        out
+    }
+
     pub(crate) fn reset_override(&mut self, package: &serde_json::Value) {
         // The effective file request remains relative to its containing archive
         // even when discarding overrides from an earlier ideal tree.

@@ -22,7 +22,10 @@ impl std::str::FromStr for SaveType {
             "prod" => Ok(Prod),
             "peerOptional" => Ok(PeerOptional),
             "peer" => Ok(Peer),
-            _ => Err(crate::Error::new("EUSAGE", format!("Invalid saveType {value}"))),
+            _ => Err(crate::Error::new(
+                "EUSAGE",
+                format!("Invalid saveType {value}"),
+            )),
         }
     }
 }

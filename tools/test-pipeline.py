@@ -119,6 +119,22 @@ def snapshot(root):
     }
 
 
+def file_identities(root):
+    files = {}
+    for path in root.rglob("*"):
+        if path.is_file():
+            info = path.stat()
+            files[path.relative_to(root)] = info.st_dev, info.st_ino, info.st_mtime_ns
+    return files
+
+
+def child_blocks():
+    if os.name == "posix":
+        import resource
+        return resource.getrusage(resource.RUSAGE_CHILDREN).ru_oublock
+    return None
+
+
 def incremental(binary, root, server):
     # Unlike ci, install should leave the existing tree in place on a failed fetch.
     origin = f"http://127.0.0.1:{server.server_port}/"
@@ -138,7 +154,7 @@ def incremental(binary, root, server):
 
     def install(names):
         args = [binary, "install", "--maxsockets=2", "--fetch-retries=0", "--ignore-scripts",
-                "--no-audit", "--no-fund", "--registry", origin, "--cache", str(root.parent / "edit-cache")]
+                "--no-audit", "--no-fund", "--registry", origin, "--cache", str(root.parent / (root.name + "-cache"))]
         env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", npm_config_registry=origin)
         return subprocess.run([*args, *(name + "@1.0.0" for name in names)], cwd=root,
                               env=env, capture_output=True, timeout=45)
@@ -163,12 +179,15 @@ def incremental(binary, root, server):
     # A fresh extraction of the seeded archive cannot reproduce this project-local file.
     (root / "node_modules" / seed / "local.bin").write_bytes(b"\x00\xff")
     before = snapshot(root)
+    identities = file_identities(root)
     server.paths = []
     server.held = server.sibling = None
     server.hold_paths = {f"/{name}.tgz" for name in added}
     server.hold = True
+    counters = child_blocks()
     result = install(added)
-    if result.returncode == 0 or b"404" not in result.stderr:
+    after_blocks = child_blocks()
+    if result.returncode == 0 or server.failure.encode() not in result.stderr:
         raise RuntimeError(result)
     if not server.sibling or server.held not in server.hold_paths:
         raise RuntimeError(f"No incremental fetch/extract overlap: {server.paths}")
@@ -177,13 +196,24 @@ def incremental(binary, root, server):
         changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
         raise RuntimeError(f"Failed incremental install changed the project: {changed}")
 
+    if identities != file_identities(root):
+        raise RuntimeError("Failed edit replaced or rewrote files despite restoring their contents")
+    failed = set(server.paths) & server.hold_paths
+    expected = server.hold_paths.difference(failed) | {server.held}
     server.hold = False
+    server.paths = []
     retry = install(added)
     if retry.returncode:
         raise RuntimeError(retry)
+    fetched = sorted(path for path in server.paths if path in server.hold_paths)
+    if fetched != sorted(expected):
+        raise RuntimeError(f"Incorrect incremental retry requests: {fetched}, expected {expected}")
     check_installed([seed, *added])
     print(json.dumps(dict(command="install", held=server.held, extracted=server.sibling,
-                          rollback=True, public_lock=True, hidden_lock=True, retry=True)))
+                          rollback=True, public_lock=True, hidden_lock=True, retry=True,
+                          failure=server.failure, retained_files=len(identities), changed_files=0,
+                          retry_requests=len(fetched),
+                          failed_block_outputs=None if counters is None else after_blocks - counters)))
 
 
 def main(binary):
@@ -220,8 +250,7 @@ def main(binary):
                 server.root = Path(tmp) / failure
                 server.root.mkdir()
                 probe(binary, server.root, server)
-            server.failure = "404"
-            incremental(binary, Path(tmp) / "project", server)
+                incremental(binary, Path(tmp) / ("project-" + failure), server)
         finally:
             server.shutdown()
             thread.join()

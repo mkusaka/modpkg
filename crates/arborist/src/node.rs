@@ -130,33 +130,9 @@ impl Node {
                 let spec = spec
                     .as_str()
                     .ok_or_else(|| Error::new("EINVALIDSPEC", "must provide string spec"))?;
-                if self.package["acceptDependencies"]
-                    .get(name)
-                    .is_some_and(|value| !value.is_string())
-                {
-                    return Err(Error::new(
-                        "EINVALIDSPEC",
-                        "accept field must be a string if provided",
-                    ));
-                }
+                let edge = Edge::from_declaration(self, kind, name, spec)?;
                 names.replace_variant(&mut self.edges_out, name);
-                let (index, previous) = self.edges_out.insert_full(
-                    name.clone(),
-                    Edge {
-                        name: name.clone(),
-                        spec: crate::arborist::local::archive_request(
-                            &self.location,
-                            &self.package,
-                            spec,
-                        )
-                        .unwrap_or_else(|| spec.to_owned()),
-                        raw_spec: spec.to_owned(),
-                        override_key: None,
-                        from: self.location.clone(),
-                        to: None,
-                        kind,
-                    },
-                );
+                let (index, previous) = self.edges_out.insert_full(name.clone(), edge);
                 if previous.is_some() {
                     let last = self.edges_out.len() - 1;
                     self.edges_out.move_index(index, last);

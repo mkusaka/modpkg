@@ -883,6 +883,51 @@ def unknown_cli_options(root, oracle, binary):
     assert not failures, failures
 
 
+def config_switches(root):
+    """Check the parser fixture with npm's bundled types, shorthands and nopt."""
+    fixture = Path(__file__).resolve().parents[1] / "crates/cli/tests/fixtures/config-switches.json"
+    expected = json.loads(fixture.read_text())
+    script = """
+        const req = require('node:module').createRequire(process.argv[1])
+        const {definitions, shorthands} = req('@npmcli/config/lib/definitions')
+        const nopt = req('nopt')
+        const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
+        const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
+        const assert = require('node:assert/strict')
+        for (const key of booleans) {
+          for (const [args, value] of [
+            [['--' + key], true], [['--no-' + key], false],
+            [['--' + key, 'false'], false], [['--no-' + key, 'false'], true],
+            [['--' + key + '=true'], true], [['--no-' + key + '=true'], false],
+            [['--no-no-' + key], true],
+          ]) {
+            const parsed = nopt(types, shorthands, args, 0)
+            assert.equal(parsed[key], value, key + ': ' + JSON.stringify(args))
+            assert.deepEqual(parsed.argv.remain, [])
+          }
+        }
+        console.log(JSON.stringify({booleans, shorthands}))
+    """
+    actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
+                                                text=True, timeout=20))
+    assert actual == expected, (actual, expected)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_update_notifier="false", npm_config_registry="http://127.0.0.1:1/")
+    for key in ("engine-strict", "strict-peer-deps", "legacy-peer-deps", "install-links",
+                "save-peer", "ignore-patch-failures", "provenance", "include-attestations"):
+        for value in ("true", "false"):
+            args = ["config", "get", key, "--no-" + key, value]
+            outputs = []
+            for command in (oracle, [binary]):
+                proc = subprocess.run([*command, *args], cwd=root, env=env,
+                                      timeout=15, text=True, capture_output=True)
+                assert proc.returncode == 0, proc
+                outputs.append((proc.stdout, proc.stderr))
+            assert outputs[0] == outputs[1], (args, outputs)
+    print(f"Matched {len(actual['shorthands'])} shorthands and "
+          f"{len(actual['booleans']) * 7} nopt boolean combinations", flush=True)
+
+
 def command_aliases(root):
     """Verify executable routing against npm's own command and prefix resolver."""
     cmd_list = Path(oracle[1]).parents[1] / "lib/utils/cmd-list.js"
@@ -1026,6 +1071,7 @@ def npx_boundaries():
 
 npx_boundaries()
 with tempfile.TemporaryDirectory() as alias_root:
+    config_switches(Path(alias_root))
     command_aliases(Path(alias_root))
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")

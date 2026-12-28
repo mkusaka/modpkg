@@ -108,13 +108,17 @@ fn remove_version(doc: &mut Value, version: &str) -> Result<(), String> {
 }
 
 fn check_destination(target: &Url, registry: &str, cfg: &Config) -> Result<(), String> {
-    if cfg.source("registry") != Some(Source::Cli)
+    if (cfg.source("registry") != Some(Source::Cli) && super::user_registry(cfg) != Some(registry))
         || cfg.get("registry") != Some(registry)
         || cfg.interpolated("registry")
     {
         return Err("EREGISTRY: unpublish requires an explicit --registry".into());
     }
     validate_remote_url(registry).map_err(|_| "EREGISTRY: unsafe registry URL")?;
+    if cfg.source("registry") == Some(Source::User) {
+        let base = Url::parse(&format!("{}/", registry.trim_end_matches('/'))).map_err(|_| "EREGISTRY")?;
+        super::scoped::authorize_routes(cfg, &base, target, false)?;
+    }
     if public_metadata(target.as_str(), cfg)
         .map_err(|_| "ENEEDAUTH: invalid registry credentials")?
         && !matches!(target.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))

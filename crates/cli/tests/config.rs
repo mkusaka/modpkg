@@ -429,3 +429,24 @@ fn explicit_scope_on_config_writes_updates_only_the_selected_layer() {
     assert_eq!(read(".npmrc").trim(), "tag=user");
     assert_eq!(read("project/.npmrc").trim(), "tag=project");
 }
+
+#[test]
+fn query_boolean_definitions_and_negations() {
+    let tmp = tempfile::tempdir().unwrap();
+    for key in [
+        "engine-strict",
+        "strict-peer-deps",
+        "legacy-peer-deps",
+        "install-links",
+        "save-peer",
+        "ignore-patch-failures",
+        "provenance",
+        "include-attestations",
+    ] {
+        let flag = format!("--no-{key}");
+        let positive = ok(tmp.path(), &["get", key, &flag, "false"]);
+        let negative = ok(tmp.path(), &["get", key, &flag, "true"]);
+        assert_eq!(positive.trim(), "true", "{key}");
+        assert_eq!(negative.trim(), "false", "{key}");
+    }
+}

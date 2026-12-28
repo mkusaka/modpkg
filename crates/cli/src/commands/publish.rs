@@ -285,7 +285,16 @@ fn execute_with_source(
     if opts.provenance && opts.provenance_file.is_some() {
         return Err("EUSAGE: provenance and provenance-file cannot be used together".into());
     }
+    let explicit = registry.is_some();
     if !preview {
+        if !explicit
+            && !selection.targets.iter().any(|(name, _)| name.is_some())
+            && Path::new(dir.unwrap_or(".")).is_dir()
+            && !opts.provenance
+            && opts.provenance_file.is_none()
+        {
+            registry = modpkg_libnpmpublish::user_registry(&config).map(str::to_owned);
+        }
         if registry.is_none() {
             if !selection.targets.iter().any(|(name, _)| name.is_some())
                 && let Some(error) = missing_login(Path::new(dir.unwrap_or(".")), &config)
@@ -382,7 +391,7 @@ fn execute_with_source(
     }
     // Only a direct, explicit npm registry upload may use the built-in CI
     // source. Injected sources own their own destination and transport.
-    let ci = if source.is_none()
+    let ci = if explicit && source.is_none()
         && opts.registry_scope.is_none()
         && upload.is_some_and(|(url, cfg)| {
             url.trim_end_matches('/')

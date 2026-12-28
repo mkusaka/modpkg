@@ -2,6 +2,7 @@
 //! and lib/commands/publish.js.
 mod identity;
 mod scoped;
+pub use scoped::user_registry;
 pub use identity::{PackageIdentity, publish_with_identity};
 pub mod provenance;
 mod unpublish;
@@ -482,7 +483,8 @@ fn destination(
     {
         return Err("ENOTSUP: provenance publishing is unavailable".into());
     }
-    if config.source("registry") != Some(modpkg_config::Source::Cli)
+    let user_bound = config.source("registry") != Some(modpkg_config::Source::Cli);
+    if (user_bound && (user_registry(config) != Some(raw) || opts.signs() || opts.verifies_file()))
         || config.interpolated("registry")
         || config.get("registry").map(|s| s.trim_end_matches('/'))
             != Some(raw.trim_end_matches('/'))
@@ -543,6 +545,12 @@ fn destination(
     let target = base.join(&route).map_err(|_| invalid)?;
     if target.origin() != base.origin() || !target.path().starts_with(base.path()) {
         return Err(invalid.into());
+    }
+    if user_bound {
+        if config.registry_for(name) != raw {
+            return Err("EREGISTRY: selected scope does not match user registry".into());
+        }
+        scoped::authorize_routes(config, &base, &target, stage)?;
     }
     Ok((base, target))
 }

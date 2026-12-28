@@ -250,6 +250,82 @@
         "rust": [
           "tests/edge_module.rs::bundled_dependency_explanation"
         ]
+      },
+      {
+        "calls": [
+          [
+            283,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            319,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            777,
+            1,
+            "match"
+          ]
+        ],
+        "rust": [
+          "tests/edge_module.rs::standalone_printable_edges"
+        ]
+      },
+      {
+        "calls": [
+          [
+            343,
+            1,
+            "notOk"
+          ],
+          [
+            345,
+            1,
+            "notOk"
+          ],
+          [
+            347,
+            1,
+            "ok"
+          ],
+          [
+            350,
+            1,
+            "notOk"
+          ]
+        ],
+        "rust": [
+          "tests/edge_module.rs::reload_override_context"
+        ]
+      },
+      {
+        "calls": [
+          [
+            632,
+            1,
+            "throws"
+          ],
+          [
+            639,
+            1,
+            "throws"
+          ],
+          [
+            645,
+            1,
+            "throws"
+          ],
+          [
+            651,
+            1,
+            "throws"
+          ]
+        ],
+        "rust": [
+          "tests/edge_module.rs::request_validation_order"
+        ]
       }
     ]
   },

@@ -86,6 +86,8 @@ def tls(root):
 
 
 def exercise(root, server, binary, case):
+    use_user = case.startswith("user-")
+    case = case.removeprefix("user-")
     server.events = []
     host = f"//127.0.0.1:{server.server_port}/"
     scope = host + "team/"
@@ -145,7 +147,11 @@ def exercise(root, server, binary, case):
         if scoped:
             rejected = invoke([*args, "--registry", url + "other/"], package)
             assert rejected.returncode and not server.events
-        result = invoke([*args, "--registry", url], package)
+        if use_user:
+            settings += f"registry={url}\n"
+            rejected = invoke(args, package, host)
+            assert rejected.returncode and not server.events
+        result = invoke(args if use_user else [*args, "--registry", url], package)
         assert result.returncode == 0, (result.stderr, server.events)
         assert result.stdout == f"- {target}\n"
         assert server.events == [
@@ -197,6 +203,12 @@ def exercise(root, server, binary, case):
         package["scripts"] = {hook: f"echo {hook} >> hooks" for hook in
                               ("prepublishOnly", "prepublish", "publish", "postpublish")}
     flags = ["--@npmcli:registry", url] if stage else [flag]
+    if use_user:
+        settings += f"registry={url}\n"
+        for credentials, override in [(host, ""), (None, ""), (scope, f"registry={url}\n")]:
+            rejected = invoke(command, package, credentials, override)
+            assert rejected.returncode and not server.events
+        flags = []
     result = invoke([*command, *flags], package)
     assert result.returncode == 0, (result.stderr, server.events)
     assert server.events == [("GET", LOOKUP, 404),

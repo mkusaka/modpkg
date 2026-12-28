@@ -1,5 +1,5 @@
 //! Port npm/cli test/lib/commands/publish.js:28,63 and stage/index.js:243.
-//! The destination is explicitly bound to the package scope on the CLI.
+//! The caller binds the exact registry on the CLI or in their user config.
 #![cfg(target_os = "linux")]
 
 use std::process::Command;
@@ -93,4 +93,18 @@ fn basic_auth_for_default_registry() {
             .is_none()
     );
     check("default-basic");
+}
+
+#[test]
+fn user_registry_with_exact_credentials() {
+    for case in [
+        "publish",
+        "prepare",
+        "stage",
+        "unpublish-local",
+        "unpublish-named",
+        "unpublish-scope",
+    ] {
+        check(&format!("user-{case}"));
+    }
 }

@@ -670,6 +670,16 @@ All offline trials used zero. See [measurements](tools/optimization-bench.md).
 
 ### Incremental scans and verified downloads
 
+[PERF-008 on f5cee718](https://github.com/mkusaka/modpkg/actions/runs/52258370912/job/161605909053)
+compared offline release installs against npm over three trials per case
+with 24 stable packages. For a version-only edit, median npm / mod wall
+times were 228.48 / 5.34 ms on ext4 and 229.62 / 5.43 ms on XFS.
+Neither replaced stable package files. Mod refreshed only the hidden
+lockfile and recorded 16 block outputs versus 40 for npm. An unchanged
+mod install had zero block outputs on both filesystems. Removing and
+restoring one dev dependency still rewrote 48 retained files in mod.
+Do not extrapolate these local-cache results to network installs.
+
 PERF-009 instrumentation on Linux compared Rust call sites against
 6f14fb2 for an unchanged 100-package install. Canonicalization calls
 fell from 304 to 203 and symlink metadata reads from 407 to 305.

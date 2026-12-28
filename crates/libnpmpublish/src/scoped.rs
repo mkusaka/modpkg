@@ -33,6 +33,44 @@ pub(super) fn authorize(
         return Err("EREGISTRY: expected explicit scoped HTTPS registry".into());
     }
 
+    authorize_routes(config, base, target, stage)
+}
+
+/// A registry and credential explicitly paired in the user's npmrc may be
+/// used for a single package. Neither project settings nor a manifest can
+/// select an additional destination. Never infer a signing or OIDC target.
+pub fn user_registry(config: &Config) -> Option<&str> {
+    let raw = config.get("registry")?;
+    if config.source("registry") != Some(Source::User)
+        || config.interpolated("registry")
+        || config.offline()
+        || config.source("cafile") == Some(Source::Project)
+        || config.get("strict-ssl") == Some("false")
+    {
+        return None;
+    }
+    let base = Url::parse(&format!("{}/", raw.trim_end_matches('/'))).ok()?;
+    if base.scheme() != "https"
+        || base.cannot_be_a_base()
+        || !base.username().is_empty()
+        || base.password().is_some()
+        || base.query().is_some()
+        || base.fragment().is_some()
+        || base.as_str().trim_end_matches('/') != raw.trim_end_matches('/')
+        || get_auth(base.as_str(), config).ok()?.is_none()
+    {
+        return None;
+    }
+    authorize_routes(config, &base, &base, false).ok()?;
+    Some(raw)
+}
+
+pub(super) fn authorize_routes(
+    config: &Config,
+    base: &Url,
+    target: &Url,
+    stage: bool,
+) -> Result<(), String> {
     // A host-wide token must not opt a separate path into publishing. Also
     // check the read and write routes for narrower, conflicting credentials.
     let denied = "ENEEDAUTH: exact user registry credentials required";

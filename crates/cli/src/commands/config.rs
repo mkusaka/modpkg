@@ -95,8 +95,16 @@ fn read_flag(
         [] if arg.starts_with("--") => name,
         _ => return Ok(false),
     };
-    let key = flag.strip_prefix("no-").unwrap_or(flag);
-    if matches!(flag, "location" | "prefix" | "registry" | "before") {
+    let mut key = flag;
+    let mut negated = false;
+    while let Some(rest) = key.strip_prefix("no-") {
+        key = rest;
+        negated = !negated;
+    }
+    if matches!(
+        flag,
+        "location" | "prefix" | "registry" | "before" | "call" | "message" | "workspace"
+    ) {
         let value = inline
             .or_else(|| iter.next().map(String::as_str))
             .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -104,40 +112,16 @@ fn read_flag(
         cli.insert(flag.into(), value.into());
         return Ok(true);
     }
-    if !matches!(
-        key,
-        "all"
-            | "audit"
-            | "bin-links"
-            | "description"
-            | "dry-run"
-            | "force"
-            | "fund"
-            | "global"
-            | "ignore-scripts"
-            | "json"
-            | "long"
-            | "offline"
-            | "package-lock"
-            | "package-lock-only"
-            | "parseable"
-            | "prefer-offline"
-            | "prefer-online"
-            | "read-only"
-            | "save"
-            | "save-bundle"
-            | "save-dev"
-            | "save-exact"
-            | "save-optional"
-            | "save-prod"
-            | "strict-npmrc"
-            | "unicode"
-            | "yes"
-    ) {
+    // Color and browser also accept non-boolean values. Preserve those
+    // assignments for the command's string option parser below.
+    if !modpkg_cli::npx::npm_boolean(key)
+        || (matches!(key, "browser" | "color")
+            && inline.is_some_and(|v| !matches!(v, "true" | "false")))
+    {
         return Ok(false);
     }
     let enabled = boolean_operand(inline, iter)?;
-    cli.insert(key.into(), (enabled == (flag == key)).to_string());
+    cli.insert(key.into(), (enabled != negated).to_string());
     Ok(true)
 }
 
@@ -643,4 +627,59 @@ pub fn config(args: &[String]) -> Result<(), String> {
     }
     println!("{}", lines.join("\n"));
     Ok(())
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+
+    #[test]
+    fn config_read_flags_follow_nopt() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json")).unwrap();
+        let names = fixture["booleans"].as_array().unwrap();
+        let mut actual: Vec<_> = Config::definition_names()
+            .filter(|key| modpkg_cli::npx::npm_boolean(key))
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(serde_json::json!(actual), fixture["booleans"]);
+        for name in names {
+            let key = name.as_str().unwrap();
+            for (arg, operand, expected) in [
+                (format!("--{key}"), None, true),
+                (format!("--no-{key}"), None, false),
+                (format!("--{key}"), Some("false"), false),
+                (format!("--no-{key}"), Some("false"), true),
+                (format!("--{key}=true"), None, true),
+                (format!("--no-{key}=true"), None, false),
+                (format!("--no-no-{key}"), None, true),
+            ] {
+                let mut cli = BTreeMap::new();
+                let mut args: Vec<_> = operand.into_iter().map(String::from).collect();
+                args.push("get".into());
+                let mut it = args.iter().peekable();
+                assert!(read_flag(&arg, &mut it, &mut cli).unwrap(), "{arg}");
+                assert_eq!(cli[key], expected.to_string(), "{arg}");
+                assert_eq!(it.next().unwrap(), "get");
+            }
+        }
+        for (alias, expansion) in fixture["shorthands"].as_object().unwrap() {
+            let options = modpkg_cli::npx::npm_shorthand(alias);
+            assert_eq!(serde_json::json!(options), *expansion, "{alias}");
+            let key = options[0].trim_start_matches('-');
+            let mut cli = BTreeMap::new();
+            let operands = ["sample".to_owned()];
+            let mut iter = operands.iter().peekable();
+            let dash = if alias.len() == 1 { "-" } else { "--" };
+            let arg = format!("{dash}{alias}");
+            assert!(read_flag(&arg, &mut iter, &mut cli).unwrap(), "{arg}");
+            let value = match options {
+                [_, level] => *level,
+                _ if key.starts_with("no-") => "false",
+                _ if modpkg_cli::npx::npm_boolean(key) => "true",
+                _ => "sample",
+            };
+            assert_eq!(cli[key.trim_start_matches("no-")], value, "{alias}");
+        }
+    }
 }
