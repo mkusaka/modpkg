@@ -351,3 +351,55 @@ fn ranking_is_stable_for_build_metadata_and_preserves_preference_order() {
         assert_eq!(result["_shouldAvoid"] == true, avoided);
     }
 }
+
+#[test]
+fn minute_precision_cutoff_includes_the_exact_prerelease_time() {
+    // Date.parse results used by npm-pick-manifest/lib/index.js isBefore.
+    let mut p = versions(&["1.0.0", "2.0.0-beta.1", "2.0.0-beta.2"]);
+    p["dist-tags"] = json!({"next":"2.0.0-beta.2"});
+    for date in [
+        "2020-05-06T10:21Z",
+        "2020-05-06T03:21-07:00",
+        "2020-05-06T03:21-0700",
+    ] {
+        p["time"] = json!({"2.0.0-beta.2":date});
+        let mut options = Options {
+            before: Some(1_588_760_460_000),
+            ..Default::default()
+        };
+        for selector in ["next", "2.0.0-beta.2", "^2.0.0-beta.1"] {
+            assert_eq!(version(&p, selector, &options), "2.0.0-beta.2");
+        }
+        assert_eq!(version(&p, "*", &options), "1.0.0");
+        options.before = Some(1_588_760_459_999);
+        assert_eq!(version(&p, "next", &options), "2.0.0-beta.1");
+        let err = pick_manifest(&p, "2.0.0-beta.2", &options).unwrap_err();
+        assert_eq!(err.code, "ETARGET");
+    }
+}
+
+#[test]
+fn invalid_time_and_withdrawn_tag_have_distinct_fallback_rules() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    p["time"] = json!({"1.1.0":"2020-05-06T03:21:60Z"});
+    let opts = Options::default();
+    for selector in ["*", "latest", "^1"] {
+        assert_eq!(version(&p, selector, &opts), "1.0.0");
+    }
+    let err = pick_manifest(&p, "1.1.0", &opts).unwrap_err();
+    assert_eq!(err.code, "ETARGET");
+
+    // An explicit tag with a missing target is not a wildcard. Only an
+    // out-of-window tag retries with a bounded range.
+    p["versions"].as_object_mut().unwrap().shift_remove("1.1.0");
+    p["time"]["1.1.0"] = "2020-05-06T10:21Z".into();
+    assert_eq!(version(&p, "*", &opts), "1.0.0");
+    let err = pick_manifest(&p, "latest", &opts).unwrap_err();
+    assert_eq!(err.code, "ETARGET");
+    let older = Options {
+        before: timestamp("2020-05-01"),
+        ..opts
+    };
+    assert_eq!(version(&p, "latest", &older), "1.0.0");
+}

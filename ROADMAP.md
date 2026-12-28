@@ -25,6 +25,38 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Results on 5b4ef39
+
+[Linux](https://github.com/mkusaka/modpkg/actions/runs/52211686750/job/161456852705)
+passed 3,991 Nextest tests without skips, then 41 in the subset with npm
+available. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52211686750)
+passed 3,874 and 3,989 Nextest tests. All 187 mapped parent calls had passing Rust targets. The
+[project jobs](https://github.com/mkusaka/modpkg/actions/runs/52211686714)
+passed. All 261 [Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52211686643)
+comparisons matched npm with unchanged digests since b4fc4fa. The format
+check reported two test files.
+
+The Linux interoperability check additionally compared 3,405 entries
+across eight installs including hidden locks. It checks modes, directory
+presence, symlink targets and file lengths and SHA-256 digests, without
+following links. These are repeated observations, not unique files.
+
+| Comparison | Entries per install |
+| --- | ---: |
+| React and TypeScript, incremental and clean | 245 each |
+| npm ci offline after mod added is-number | 250 |
+| Express and Vite, clean and incremental | 970 each |
+| Express with fresh resolution and seeded cache | 711 |
+| Public metadata seed and lock-free npm replay | 7 each |
+
+### Results on b4fc4fa
+
+[Linux and Windows](https://github.com/mkusaka/modpkg/actions/runs/52210655927)
+passed 3,987 and 3,870 Nextest tests, including archive-only metadata
+preparation and scoped cache listing. macOS was cancelled before execution.
+All 261 [Linux comparisons](https://github.com/mkusaka/modpkg/actions/runs/52210655899)
+matched npm.
+
 ### Results on 870ac90
 
 [Linux](https://github.com/mkusaka/modpkg/actions/runs/52208847606/job/161447659041)
@@ -34,7 +66,8 @@ script color flags. The [project jobs](https://github.com/mkusaka/modpkg/actions
 matched 50,999 entries and passed checkout's 128 tests, lowdb's 27 tests
 and the Homebridge build and registration check. The [Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52208847722)
 matched npm on 261 installations with unchanged tree and lock digests
-from b4a87ef. Formatting reported four files.
+from b4a87ef. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52208847606)
+passed 3,869 and 3,984 Nextest tests respectively. Formatting reported four files.
 
 ### Results on 49d3edb
 

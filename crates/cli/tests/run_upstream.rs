@@ -97,7 +97,9 @@ fn default_env_and_override() {
     let notices = String::from_utf8_lossy(&result.stderr).replace("\r\n", "\n");
     let out = success(result);
     let cmd = if cfg!(windows) { "SET" } else { "env" };
-    assert!(notices.contains(&format!("mod notice run x@1.2.3 env\nmod notice run {cmd}\n")));
+    assert!(notices.contains(&format!(
+        "mod notice run x@1.2.3 env\nmod notice run {cmd}\n"
+    )));
     for line in [
         "npm_lifecycle_event=env",
         "npm_package_name=x",
@@ -348,9 +350,14 @@ fn single_failed_workspace() {
     assert_eq!(out.status.code(), Some(17));
     let errors = String::from_utf8(out.stderr).unwrap().replace('\\', "/");
     assert!(
-        errors.contains("Lifecycle script `test` failed with error:\nmod error workspace c@1.0.0\nmod error location ")
+        errors.contains(
+            "Lifecycle script `test` failed with error:\nmod error code 17\nmod error path "
+        ),
+        "{errors}"
     );
-    assert!(errors.contains("/packages/c\nmod error code 17"));
+    assert!(errors.contains("/packages/c\nmod error workspace c@1.0.0\nmod error location "));
+    assert!(errors.contains("/packages/c\nmod error command failed\nmod error command "));
+    assert!(errors.ends_with(" node -e \"process.exit(17)\"\n"), "{errors}");
 }
 
 // The default restart script runs "npm stop --if-present && npm start".

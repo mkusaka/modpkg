@@ -1,5 +1,6 @@
 //! npm/cli lib/commands/run.js for single packages and workspaces.
 mod dev_engines;
+mod diagnostic;
 pub(super) mod engines;
 pub(super) use dev_engines::check as check_dev_engines;
 pub(super) mod did_you_mean;
@@ -19,15 +20,19 @@ struct Flags {
     env: std::collections::BTreeMap<String, String>,
 }
 
+fn log_color(cfg: &modpkg_config::Config) -> bool {
+    match cfg.get("color") {
+        Some("always") => true,
+        Some("false") => false,
+        _ => std::io::stderr().is_terminal(),
+    }
+}
+
 // npm/cli display.js sends run notices to stderr. Deduplication spans all
 // workspaces and lifecycle hooks in one command, including a nested restart.
 fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ {
     let level = cfg.get("loglevel");
-    let color = match cfg.get("color") {
-        Some("always") => true,
-        Some("false") => false,
-        _ => std::io::stderr().is_terminal(),
-    };
+    let color = log_color(cfg);
     let prefix = if color {
         "\x1b[1mmod\x1b[22m \x1b[96mnotice\x1b[39m \x1b[94mrun\x1b[39m"
     } else {
@@ -41,15 +46,7 @@ fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ {
         if !matches!(level, Some("verbose" | "silly")) && !seen.insert(message.to_owned()) {
             return;
         }
-        for line in message.split('\n') {
-            let clean: String = line.chars().filter(|c| !c.is_control()).collect();
-            let safe = crate::utils::error_message::redact(&clean);
-            if safe.is_empty() {
-                eprintln!("{prefix}");
-            } else {
-                eprintln!("{prefix} {safe}");
-            }
-        }
+        write_log(prefix, "", message);
     }
 }
 
@@ -283,43 +280,95 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
             continue;
         }
         let outcome = run_at(&root, &pkg, &pos[0], &pos[1..], &flags, &mut notice);
-        if let Some(name) = workspace {
-            match outcome {
-                Ok(0) => (),
-                failure => {
-                    let (code, detail) = match failure {
-                        Ok(code) => (code, format!("code {code}")),
-                        Err(e) => (1, e),
-                    };
-                    if !flags.silent {
-                        let id = pkg["_id"].as_str().unwrap_or(&name);
-                        eprintln!("mod error Lifecycle script `{}` failed with error:", pos[0]);
-                        eprintln!("mod error workspace {id}");
-                        eprintln!("mod error location {}", root.display());
-                        for line in detail.lines() {
-                            if line.is_empty() {
-                                eprintln!("mod error");
-                            } else {
-                                eprintln!("mod error {line}");
-                            }
-                        }
-                    }
-                    // npm uses an output separator outside its log-level
-                    // filter, even when lifecycle diagnostics are silent.
-                    if !last {
-                        eprintln!();
-                    }
-                    exit = code;
-                }
+        let Some(name) = workspace else {
+            return outcome.map(|failure| failure.map_or(0, |f| f.code));
+        };
+        let (code, detail) = match outcome {
+            Ok(None) => continue,
+            Ok(Some(failure)) => (failure.code, Ok(failure.command)),
+            Err(e) => (1, Err(e)),
+        };
+        if !flags.silent {
+            let id = pkg["_id"].as_str().unwrap_or(&name);
+            let color = log_color(&cfg);
+            let log = |key: &str, message: &str| workspace_error(color, key, message);
+            log(
+                "",
+                &format!("Lifecycle script `{}` failed with error:", pos[0]),
+            );
+            if detail.is_ok() {
+                log("code", &code.to_string());
+                log("path", &root.to_string_lossy());
             }
-        } else {
-            return outcome;
+            log("workspace", id);
+            log("location", &root.to_string_lossy());
+            match detail {
+                Ok(command) => {
+                    log("", "command failed");
+                    log("command", &command);
+                }
+                Err(message) => log("", &message),
+            }
         }
+        // npm uses an output separator outside its log-level filter.
+        if !last {
+            eprintln!();
+        }
+        exit = code;
     }
     if json && pos.is_empty() && !flags.silent {
         println!("{aggregate:#}")
     }
     Ok(exit)
+}
+
+fn workspace_error(color: bool, key: &str, message: &str) {
+    let prefix = if color {
+        "\x1b[1mmod\x1b[22m \x1b[31merror\x1b[39m"
+    } else {
+        "mod error"
+    };
+    let title = if key.is_empty() {
+        String::new()
+    } else if color {
+        format!(" \x1b[94m{key}\x1b[39m")
+    } else {
+        format!(" {key}")
+    };
+    write_log(prefix, &title, message);
+}
+
+fn write_log(prefix: &str, title: &str, message: &str) {
+    for line in message.split('\n') {
+        let clean: String = line.chars().filter(|c| !c.is_control()).collect();
+        let safe = crate::utils::error_message::redact(&clean);
+        if safe.is_empty() {
+            eprintln!("{prefix}{title}");
+        } else {
+            eprintln!("{prefix}{title} {safe}");
+        }
+    }
+}
+
+struct ScriptFailure {
+    code: i32,
+    command: String,
+}
+
+// Render promise-spawn's command diagnostic for the hook that failed.
+// This string is never evaluated by a shell.
+fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
+    let shell = opts.script_shell.clone().unwrap_or_else(|| {
+        if cfg!(windows) {
+            std::env::var_os("ComSpec")
+                .unwrap_or_else(|| "cmd.exe".into())
+                .into()
+        } else {
+            "sh".into()
+        }
+    });
+    let script = modpkg_run_script::script_command(opts, pkg).unwrap_or_default();
+    diagnostic::render(&shell.to_string_lossy(), script, &opts.args)
 }
 
 fn run_at(
@@ -329,7 +378,7 @@ fn run_at(
     args: &[String],
     flags: &Flags,
     notice: &mut dyn FnMut(&str),
-) -> Result<i32, String> {
+) -> Result<Option<ScriptFailure>, String> {
     let mut main = RunOptions::new(root, event);
     let mut restart = false;
     if pkg["scripts"].get(event).is_none()
@@ -338,7 +387,7 @@ fn run_at(
         match event {
             "restart" => restart = true,
             "env" => main.cmd = Some(if cfg!(windows) { "SET" } else { "env" }.into()),
-            _ if flags.if_present => return Ok(0),
+            _ if flags.if_present => return Ok(None),
             _ => {
                 let suggestions = did_you_mean::suggest(pkg, event);
                 let workspace = flags
@@ -373,9 +422,9 @@ fn run_at(
                 nested.if_present = command == "stop" || flags.if_present;
                 nested.env.insert("npm_command".into(), command.into());
                 let forwarded = if command == "start" { args } else { &[] };
-                let code = run_at(root, pkg, command, forwarded, &nested, notice)?;
-                if code != 0 {
-                    return Ok(code);
+                let failure = run_at(root, pkg, command, forwarded, &nested, notice)?;
+                if failure.is_some() {
+                    return Ok(failure);
                 }
             }
             continue;
@@ -390,8 +439,11 @@ fn run_at(
         notice(&line);
         let result = run_foreground_pkg(&opts, pkg).map_err(|e| e.to_string())?;
         if result.code != 0 {
-            return Ok(result.code);
+            return Ok(Some(ScriptFailure {
+                code: result.code,
+                command: failure_command(&opts, pkg),
+            }));
         }
     }
-    Ok(0)
+    Ok(None)
 }

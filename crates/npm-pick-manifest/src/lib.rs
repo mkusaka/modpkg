@@ -59,6 +59,30 @@ pub fn timestamp(date: &str) -> Option<i64> {
         })
 }
 
+// npm's isBefore uses Date.parse for packument times. ECMAScript accepts
+// zoned ISO dates with minute precision and rejects leap seconds. Keep
+// these rules local to selection, independent of the public timestamp parser.
+fn publication_time(date: &str) -> Option<i64> {
+    if matches!(date.as_bytes().get(10), Some(b'T' | b't' | b' '))
+        && date.as_bytes().get(13) == Some(&b':')
+    {
+        let (minute, suffix) = date.split_at_checked(16)?;
+        if suffix.starts_with(":60") {
+            return None;
+        }
+        if matches!(suffix, "Z" | "z")
+            || (matches!(suffix.len(), 5 | 6) && suffix.starts_with(['+', '-']))
+        {
+            if suffix.len() == 5 && suffix.is_ascii() {
+                let (hours, minutes) = suffix.split_at(3);
+                return timestamp(&format!("{minute}:00{hours}:{minutes}"));
+            }
+            return timestamp(&format!("{minute}:00{suffix}"));
+        }
+    }
+    timestamp(date)
+}
+
 fn engine_ok(manifest: &Value, o: &Options) -> bool {
     modpkg_npm_install_checks::check_engine(
         manifest,
@@ -167,7 +191,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     // when there is no cutoff. A configured cutoff includes its exact ms.
     let before = |v: &str| match pack["time"][v].as_str() {
         Some(date) if !date.is_empty() => {
-            timestamp(date).is_some_and(|ms| o.before.is_none_or(|limit| ms <= limit))
+            publication_time(date).is_some_and(|ms| o.before.is_none_or(|limit| ms <= limit))
         }
         _ => true,
     };

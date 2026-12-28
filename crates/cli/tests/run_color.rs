@@ -4,6 +4,15 @@ use serde_json::json;
 use std::{env, fs, path::Path, process::Command};
 
 fn streams(dir: &Path, oracle: Option<&Path>, args: &[&str]) -> (String, String) {
+    streams_with_status(dir, oracle, args, 0)
+}
+
+fn streams_with_status(
+    dir: &Path,
+    oracle: Option<&Path>,
+    args: &[&str],
+    status: i32,
+) -> (String, String) {
     let mut cmd = if let Some(path) = oracle {
         let mut cmd = Command::new("node");
         cmd.arg(path);
@@ -23,7 +32,7 @@ fn streams(dir: &Path, oracle: Option<&Path>, args: &[&str]) -> (String, String)
         .args(args)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{args:?} {oracle:?} {out:?}");
+    assert_eq!(out.status.code(), Some(status), "{args:?} {oracle:?} {out:?}");
     let normalize = |bytes| String::from_utf8(bytes).unwrap().replace("\r\n", "\n");
     (normalize(out.stdout), normalize(out.stderr))
 }
@@ -151,7 +160,14 @@ fn lifecycle_notices_are_deduplicated_on_stderr_with_independent_color() {
         ("false", "error"),
     ] {
         let args = [
-            "run", "build", "--color", color, "--loglevel", level, "--", "a b",
+            "run",
+            "build",
+            "--color",
+            color,
+            "--loglevel",
+            level,
+            "--",
+            "a b",
         ];
         let (stdout, stderr) = streams(root, None, &args);
         assert_eq!(stdout, "prebuild\nbuild\npostbuild\n");
@@ -212,4 +228,106 @@ fn verbose_notices_repeat_hooks_and_keep_credentials_out_of_the_log() {
     assert_eq!(stderr.matches("mod notice run node empty.cjs").count(), 3);
     assert!(stderr.contains("https://fixture:***@example.invalid/path"));
     assert!(!stderr.contains("fictional"));
+}
+
+#[test]
+fn failed_workspace_reports_the_actual_hook_and_runs_subsequent_members() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let oracle = pinned_oracle(root);
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        let dir = root.join("packages").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("fail.cjs"), "process.exit(17)").unwrap();
+        fs::write(
+            dir.join("pass.cjs"),
+            "console.log(process.env.npm_package_name)",
+        )
+        .unwrap();
+        let mut pkg = json!({
+            "name":name,"version":"1.0.0","scripts":{"build":"node pass.cjs"}
+        });
+        if name == "a" {
+            pkg["scripts"]["prebuild"] = json!("node fail.cjs");
+        }
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    for color in ["false", "always"] {
+        let args = [
+            "run",
+            "build",
+            "--workspaces",
+            "--color",
+            color,
+            "--loglevel=error",
+            "--",
+            "main argument",
+        ];
+        let (stdout, stderr) = streams_with_status(root, None, &args, 17);
+        assert_eq!(stdout, "b\n");
+        assert_eq!(stderr.contains('\x1b'), color == "always");
+        assert!(!stderr.contains("main argument"));
+        assert!(stderr.ends_with(" node fail.cjs\n\n"), "{stderr}");
+        if let Some(path) = oracle.as_deref() {
+            let (out, err) = streams_with_status(root, Some(path), &args, 17);
+            assert_eq!(stdout, out);
+            let expected = if color == "always" {
+                err.replace("\x1b[1mnpm\x1b[22m", "\x1b[1mmod\x1b[22m")
+            } else {
+                err.replace("npm error ", "mod error ")
+            };
+            assert_eq!(stderr, expected, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn failed_command_escapes_forwarded_arguments_and_redacts_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    let dir = root.join("member");
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","scripts":{"build":"node fail.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("fail.cjs"), "process.exit(17)").unwrap();
+    let (_, stderr) = streams_with_status(
+        root,
+        None,
+        &[
+            "run",
+            "build",
+            "-w",
+            "app",
+            "--no-color",
+            "--loglevel=error",
+            "--",
+            "a b",
+            "",
+            "https://fixture:fictional@example.invalid/path",
+        ],
+        17,
+    );
+    assert!(!stderr.contains("fictional"));
+    let suffix = if cfg!(windows) {
+        "/d /s /c node fail.cjs ^\"a^ b^\" \"\""
+    } else {
+        "-c node fail.cjs 'a b' ''"
+    };
+    assert!(
+        stderr.ends_with(&format!("{suffix} https://fixture:***@example.invalid/path\n")),
+        "{stderr}"
+    );
 }
