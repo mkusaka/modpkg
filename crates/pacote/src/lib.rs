@@ -366,6 +366,36 @@ fn visit_archive(reader: impl io::Read, dest: &Path, mode: ArchiveMode) -> io::R
     visit_entries(reader, dest, mode, &mut saw_entry).map(drop)
 }
 
+// npm/cli 7acc3775 node-tar pax.js: OldExtendedHeader uses byte lengths,
+// permits '=' inside values and merges successive records in order.
+// tar-rs handles ordinary PAX headers but leaves the old 'X' flag to us.
+fn old_pax_path(bytes: &[u8], path: &mut Option<String>) -> io::Result<()> {
+    for line in String::from_utf8_lossy(bytes).split('\n') {
+        let Some((length, fields)) = line.split_once(' ') else {
+            continue;
+        };
+        if length.parse::<usize>().ok() != Some(line.len() + 1) {
+            continue;
+        }
+        let Some((key, value)) = fields.split_once('=') else {
+            continue;
+        };
+        match key {
+            "path" => *path = Some(value.split('\0').next().unwrap_or_default().to_owned()),
+            // The streaming reader already uses the physical header's size.
+            // Do not silently extract bytes with a conflicting interpretation.
+            "size" | "type" | "linkpath" | "mode" => {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "unsupported old PAX member override",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 // node-tar parse.js MAYBEEND counts padding. CONSUMEBODY buffers
 // fewer than 512 bytes before its first write.
 fn truncated_member(expected: u64, available: u64) -> Error {
@@ -413,18 +443,22 @@ fn visit_entries(
         let kind = entry.header().entry_type();
         // npm/cli 7acc3775, node-tar parse.js: OldGnuLongPath ('N')
         // supplies the next member's path. tar-rs only folds 'L' itself.
-        if kind.as_byte() == b'N' && !mode.is_checkout() {
+        if matches!(kind.as_byte(), b'N' | b'X') && !mode.is_checkout() {
             let size = entry.size();
             if size > 1024 * 1024 {
-                return Err(Error::new(ErrorKind::InvalidData, "oversized GNU path"));
+                return Err(Error::new(ErrorKind::InvalidData, "oversized tar metadata"));
             }
             remaining = remaining
                 .checked_sub(size)
                 .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
             let mut bytes = vec![0; size as usize];
             io::Read::read_exact(&mut entry, &mut bytes)?;
-            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-            old_long_path = Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
+            if kind.as_byte() == b'X' {
+                old_pax_path(&bytes, &mut old_long_path)?;
+            } else {
+                let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+                old_long_path = Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
+            }
             continue;
         }
         if kind.is_pax_global_extensions() {
@@ -873,9 +907,21 @@ mod tests {
     }
 
     #[test]
+    fn old_pax_records_require_byte_lengths_and_preserve_the_last_path() {
+        let mut path = None;
+        old_pax_path(b"15 path=before\n1 path=bad\n", &mut path).unwrap();
+        assert_eq!(path.as_deref(), Some("before"));
+        old_pax_path("17 path=a=é.txt\n".as_bytes(), &mut path).unwrap();
+        assert_eq!(path.as_deref(), Some("a=é.txt"));
+        assert!(old_pax_path(b"10 size=1\n", &mut path).is_err());
+    }
+
+    #[test]
     fn old_gnu_path_names_one_member_and_uses_normal_ignore_rules() {
         let mut archive = tar::Builder::new(Vec::new());
         for (name, flag, payload) in [
+            ("package/pax", b'X', "35 path=package/old=pax/.gitignore\n"),
+            ("package/pax-fallback", b'0', "old rules"),
             ("package/meta", b'N', "package/docs/.gitignore\0"),
             ("package/fallback", b'0', "rules"),
             ("package/next", b'0', "next"),
@@ -891,7 +937,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bytes = archive.into_inner().unwrap();
         let files = extract_files(&bytes, dir.path()).unwrap();
-        assert_eq!(files.len(), 2);
+        assert_eq!(files.len(), 3);
+        let old = dir.path().join("old=pax/.npmignore");
+        assert_eq!(fs::read(old).unwrap(), b"old rules");
         let ignore = dir.path().join("docs/.npmignore");
         assert_eq!(fs::read(ignore).unwrap(), b"rules");
         assert_eq!(fs::read(dir.path().join("next")).unwrap(), b"next");

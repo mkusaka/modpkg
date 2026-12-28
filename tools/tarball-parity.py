@@ -94,7 +94,11 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
         if special:
             # node-tar's OldGnuLongPath overrides just the following header.
             long_path = b"package/" + b"docs/" * 20 + b".gitignore\0"
-            for name, kind, data in (("meta", b"N", long_path),
+            old_pax = b"35 path=package/old=pax/.gitignore\n"
+            for name, kind, data in (("pax-meta", b"X", old_pax),
+                                     ("pax-fallback", b"0", b"old rules"),
+                                     ("after-pax", b"0", b"ordinary"),
+                                     ("meta", b"N", long_path),
                                      ("fallback", b"0", b"rules"),
                                      ("after-long-path", b"0", b"next")):
                 entry = tarfile.TarInfo("package/" + name)
@@ -409,6 +413,9 @@ def replay_valid(mod, npm, mask, valid, members, checked, optional):
                 assert (base / "file-first/.npmignore").read_bytes() == b"first"
                 assert (base / "dir-first/.npmignore/child").read_bytes() == b"child"
                 assert not os.path.lexists(base / "legacy-unused")
+                assert (base / "old=pax/.npmignore").read_bytes() == b"old rules"
+                assert (base / "after-pax").read_bytes() == b"ordinary"
+                assert not os.path.lexists(base / "pax-fallback")
                 assert (base / "legacy/probe").read_bytes() == b"legacy member"
                 assert not os.path.lexists(base / "gnu-unused")
                 assert not any(os.path.lexists(base / entry) for entry in ("volume", "acl", "inode", "unknown"))

@@ -67,20 +67,37 @@ fn publication_time(date: &str) -> Option<i64> {
         && date.as_bytes().get(13) == Some(&b':')
     {
         let (minute, suffix) = date.split_at_checked(16)?;
+        // Date.parse accepts 24:00 as the next midnight, but only if
+        // every supplied second and fractional digit is zero.
+        if let Some(day) = minute.strip_suffix("24:00") {
+            let (seconds, zone) = suffix.split_at(suffix.find(['Z', 'z', '+', '-'])?);
+            if !matches!(seconds, "" | ":00")
+                && !seconds
+                    .strip_prefix(":00.")
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b == b'0'))
+            {
+                return None;
+            }
+            return minute_time(&format!("{day}00:00"), zone)?.checked_add(86_400_000);
+        }
         if suffix.starts_with(":60") {
             return None;
         }
         if matches!(suffix, "Z" | "z")
             || (matches!(suffix.len(), 5 | 6) && suffix.starts_with(['+', '-']))
         {
-            if suffix.len() == 5 && suffix.is_ascii() {
-                let (hours, minutes) = suffix.split_at(3);
-                return timestamp(&format!("{minute}:00{hours}:{minutes}"));
-            }
-            return timestamp(&format!("{minute}:00{suffix}"));
+            return minute_time(minute, suffix);
         }
     }
     timestamp(date)
+}
+
+fn minute_time(minute: &str, zone: &str) -> Option<i64> {
+    if zone.len() == 5 && zone.is_ascii() {
+        let (hours, minutes) = zone.split_at(3);
+        return timestamp(&format!("{minute}:00{hours}:{minutes}"));
+    }
+    timestamp(&format!("{minute}:00{zone}"))
 }
 
 fn engine_ok(manifest: &Value, o: &Options) -> bool {

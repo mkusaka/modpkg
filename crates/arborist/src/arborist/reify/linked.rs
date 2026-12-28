@@ -224,9 +224,13 @@ impl Layout<'_> {
                 continue;
             };
             for edge in node.edges_out.values() {
-                if edge.workspace() || !edge.spec.starts_with("file:") {
+                if edge.workspace() {
                     continue;
                 }
+                // npm tests the resolved link, even for ./ and ../ requests.
+                let Some(requested) = crate::arborist::local::edge_directory(edge) else {
+                    continue;
+                };
                 let Some(target) = edge
                     .to
                     .as_deref()
@@ -241,6 +245,7 @@ impl Layout<'_> {
                     && !target.inert()
                     && !tree.is_workspace(target)
                     && !loc.is_empty()
+                    && requested == loc
                     && crate::arborist::isolated_reifier::check_local(loc).is_ok()
                 {
                     packages[loc] = crate::Shrinkwrap::meta_from_node(target, Default::default())?;

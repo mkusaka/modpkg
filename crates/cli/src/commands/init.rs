@@ -48,7 +48,13 @@ Press ^C at any time to quit.");
 fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> {
     let mut args = args.to_vec();
     let name = &args[0];
-    let unsupported = || format!("EUNSUPPORTED: Unrecognized initializer: {name}");
+    let unsupported = || {
+        format!(
+            "EUNSUPPORTED: Unrecognized initializer: {name}\n\
+             For more package binary executing power check out `npx`:\n\
+             https://docs.npmjs.com/cli/commands/npx"
+        )
+    };
     let package = if name.starts_with('@') && !name.contains('/') {
         let (scope, version) = name[1..].split_once('@').unwrap_or((&name[1..], ""));
         let base = format!("@{scope}/create");

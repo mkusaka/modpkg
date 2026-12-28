@@ -378,6 +378,36 @@ fn minute_precision_cutoff_includes_the_exact_prerelease_time() {
     }
 }
 
+// npm-pick-manifest 32e5062c lib/index.js isBefore uses Date.parse.
+#[test]
+fn end_of_day_times_roll_over_before_applying_the_cutoff() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    for (date, cutoff) in [
+        ("2024-02-29T24:00Z", 1_709_251_200_000),
+        ("2024-02-29T24:00:00.000Z", 1_709_251_200_000),
+        ("2024-02-29T24:00-0430", 1_709_267_400_000),
+        ("2024-02-29T24:00:00-05:30", 1_709_271_000_000),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        let mut opts = Options {
+            before: Some(cutoff),
+            ..Default::default()
+        };
+        for selector in ["latest", "1.1.0", "^1"] {
+            assert_eq!(version(&p, selector, &opts), "1.1.0");
+        }
+        opts.before = Some(cutoff - 1);
+        assert_eq!(version(&p, "latest", &opts), "1.0.0");
+        let err = pick_manifest(&p, "1.1.0", &opts).unwrap_err();
+        assert_eq!(err.code, "ETARGET");
+    }
+    for date in ["2024-02-29T24:00:00.001Z", "2024-02-29T24:00:01Z"] {
+        p["time"] = json!({"1.1.0":date});
+        assert_eq!(version(&p, "*", &Options::default()), "1.0.0");
+    }
+}
+
 #[test]
 fn invalid_time_and_withdrawn_tag_have_distinct_fallback_rules() {
     let mut p = versions(&["1.0.0", "1.1.0"]);

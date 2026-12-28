@@ -714,6 +714,12 @@ fn linked_local_owner_uses_physical_metadata_for_its_aliased_child() {
 // but its target stays in the hidden lock even when the owner is omitted.
 #[test]
 fn linked_omitted_local_owner_keeps_nested_optional_target_metadata() {
+    for prefix in ["file:", ""] {
+        check_omitted_local_owner(prefix);
+    }
+}
+
+fn check_omitted_local_owner(prefix: &str) {
     use modpkg_arborist::{InstallStrategy, ReifyOptions};
     use std::fs;
 
@@ -722,9 +728,10 @@ fn linked_omitted_local_owner_keeps_nested_optional_target_metadata() {
     let packages = json!({
         "":{"name":"proj","version":"1.0.0","workspaces":["ws/*"],"dependencies":{"app":"*"}},
         "node_modules/app":{"resolved":"ws/app","link":true},
-        "ws/app":{"version":"1.0.0","devDependencies":{"kit":"file:../../kit"}},
+        "ws/app":{"version":"1.0.0","devDependencies":{"kit":format!("{prefix}../../kit")}},
         "node_modules/kit":{"resolved":"kit","link":true},
-        "kit":{"version":"1.0.0","dev":true,"optionalDependencies":{"alias-addon":"file:../addon"}},
+        "kit":{"version":"1.0.0","dev":true,
+               "optionalDependencies":{"alias-addon":format!("{prefix}../addon")}},
         "node_modules/alias-addon":{"resolved":"addon","link":true},
         "addon":{"name":"addon","version":"1.0.0","dev":true,"optional":true}
     });

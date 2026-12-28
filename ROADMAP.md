@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Archive replay on fbc1adf8](https://github.com/mkusaka/modpkg/actions/runs/52405108232/job/162103000196)
+matched the pinned npm diagnostics and unchanged public locks for eight
+truncated tar inputs. This includes complete files missing some or all
+of the final block padding, in both plain and gzip streams.
+[Real project verification on bf680184](https://github.com/mkusaka/modpkg/actions/runs/52404794154)
+passed checkout, labeler, homebridge-plugin-template and lowdb.
+
+The linked installer still differs when an omitted local owner has a
+required local child. A disposable npm 11.21.3 probe replaced an existing
+child directory and its contents under that owner. Preserve existing files
+until that path has explicit publication and rollback handling. The local
+probe does not establish pinned npm behavior on every platform.
+
 [The four Linux shards on a446fa2f](https://github.com/mkusaka/modpkg/actions/runs/52403069409)
 matched all 261 installations across 87 projects. All public locks matched,
 256 hidden locks matched and five were absent on both sides. The compared

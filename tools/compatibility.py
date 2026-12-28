@@ -3415,10 +3415,10 @@ with tempfile.TemporaryDirectory() as alias_root:
         workspace_save_booleans,
     )
 
-    def compare_group(label, cases):
+    def compare_group(label, base, cases):
         def compare_one(case):
             check, dirname = case
-            directory = Path(alias_root) / dirname
+            directory = Path(base) / dirname
             try:
                 if check is config_switches:
                     directory.mkdir()
@@ -3438,7 +3438,7 @@ with tempfile.TemporaryDirectory() as alias_root:
         if failed:
             raise AssertionError(f"{label} comparisons failed: {', '.join(failed)}")
 
-    compare_group("Config", [(check, check.__name__) for check in checks])
+    compare_group("Config", alias_root, [(check, check.__name__) for check in checks])
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")
@@ -3447,7 +3447,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     script_alias_completion(Path(alias_root))
     # script_alias_completion must finish writing the parent package
     # before any child observes its inherited settings.
-    compare_group("Lifecycle", (
+    compare_group("Lifecycle", alias_root, (
         (lifecycle_alias_options, "hooks"),
         (lifecycle_engine_scope, "engine-scope"),
         (lifecycle_implicit_restart, "implicit-restart"),
@@ -3469,13 +3469,15 @@ with tempfile.TemporaryDirectory() as alias_root:
 # Alias completion writes a parent package.json. Keep uninitialized projects
 # separate and exercise inherited project configuration explicitly.
 with tempfile.TemporaryDirectory() as init_root:
-    init_config_paths(Path(init_root) / "init-config")
-    init_nested_config(Path(init_root) / "init-nested")
-    init_force(Path(init_root) / "init-force")
-    init_forwarded_options(Path(init_root) / "init-forwarded")
-    init_workspace_options(Path(init_root) / "init-workspaces")
-    init_workspace_root(Path(init_root) / "init-root")
-    init_workspace_switches(Path(init_root) / "init-switches")
+    compare_group("Init", init_root, (
+        (init_config_paths, "init-config"),
+        (init_nested_config, "init-nested"),
+        (init_force, "init-force"),
+        (init_forwarded_options, "init-forwarded"),
+        (init_workspace_options, "init-workspaces"),
+        (init_workspace_root, "init-root"),
+        (init_workspace_switches, "init-switches"),
+    ))
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

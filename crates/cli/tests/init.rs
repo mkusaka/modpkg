@@ -998,3 +998,35 @@ fn interactive_init_validates_defaults_and_normalizes_the_accepted_version() {
     assert_eq!(pkg["license"], "MIT");
     assert_eq!(pkg["type"], "commonjs");
 }
+
+// npm/cli test/lib/commands/init.js "npm init tgz" and execCreate.
+#[test]
+fn init_rejects_tarball_with_one_json_summary_and_npx_guidance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["init", "something.tgz", "--offline", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let summary = concat!(
+        "Unrecognized initializer: something.tgz\n",
+        "For more package binary executing power check out `npx`:\n",
+        "https://docs.npmjs.com/cli/commands/npx"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report,
+        serde_json::json!({"error":{"code":"EUNSUPPORTED","summary":summary,"detail":""}})
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let message = summary.replace('\n', "\nmod error ");
+    assert!(
+        stderr.contains(&format!("mod error code EUNSUPPORTED\nmod error {message}\n")),
+        "{stderr}"
+    );
+    assert!(!root.join("package.json").exists());
+}
