@@ -178,7 +178,10 @@ fn global_diff_checks_prefix_commands_and_nested_local_shims() {
     let prefix = tmp.path().join("lib");
     let host = "node_modules/@scope/app";
     let nested = "node_modules/@scope/app/node_modules/child";
-    for (location, name, bin) in [(host, "@scope/app", "run-app"), (nested, "child", "run-child")] {
+    for (location, name, bin) in [
+        (host, "@scope/app", "run-app"),
+        (nested, "child", "run-child"),
+    ] {
         let path = prefix.join(location);
         fs::create_dir_all(&path).unwrap();
         let pkg = json!({"name":name,"version":"1.0.0","bin":{(bin):"cli.js"}});
@@ -195,7 +198,11 @@ fn global_diff_checks_prefix_commands_and_nested_local_shims() {
             fs::write(folder.join(format!("{name}.ps1")), "").unwrap();
         }
     };
-    let commands = if cfg!(windows) { prefix.clone() } else { tmp.path().join("bin") };
+    let commands = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        tmp.path().join("bin")
+    };
     shims(&prefix.join("node_modules/.bin"), "run-app");
     shims(&commands, "run-child");
     assert!(changed(host));

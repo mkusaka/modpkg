@@ -181,3 +181,26 @@ fn include_root_adds_root_dependencies_without_selecting_loose_root_entries() {
     assert!(root.join("node_modules/loose").exists());
     assert!(root.join("packages/a/node_modules/once").exists());
 }
+
+#[test]
+fn project_workspace_switch_applies_until_overridden() {
+    let temp = fixture();
+    let root = temp.path();
+    let all = plan(root, &["--workspaces"], true);
+    let disabled = plan(root, &["--workspaces=false"], true);
+    fs::write(root.join(".npmrc"), "workspaces=false\n").unwrap();
+    assert_eq!(plan(root, &["--workspaces"], true), all);
+    assert_eq!(plan(root, &[], true), disabled);
+    plan(root, &[], false);
+    assert!(root.join("node_modules/rootdep/package.json").is_file());
+    for name in ["a", "b"] {
+        let link = root.join("node_modules").join(name);
+        assert!(link.symlink_metadata().is_err());
+        assert!(
+            root.join("packages")
+                .join(name)
+                .join("package.json")
+                .is_file()
+        );
+    }
+}

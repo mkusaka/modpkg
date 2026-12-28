@@ -81,11 +81,17 @@ impl ExtractionCache {
                 .ok()?;
             #[cfg(not(unix))]
             let dir = tempfile::tempdir().ok()?;
-            let paths = super::extract_files(data, dir.path()).ok()?;
-            if paths.len() > 4096 {
+            const MAX_FILES: usize = 4096;
+            const MAX_BYTES: u64 = 32 * 1024 * 1024;
+            let mode = super::ArchiveMode::Cache {
+                bytes_left: MAX_BYTES,
+                max_files: MAX_FILES,
+            };
+            let paths = super::extract_with_mode(data, dir.path(), mode).ok()?;
+            if paths.len() > MAX_FILES {
                 return None;
             }
-            let mut remaining = 32 * 1024 * 1024_u64;
+            let mut remaining = MAX_BYTES;
             let mut files = Vec::with_capacity(paths.len());
             for path in paths {
                 // Capture the final mode after duplicate handling and umask.
@@ -179,7 +185,7 @@ pub fn extract_verified(
         ));
     }
     content.rewind()?;
-    super::unpack(io::BufReader::new(content), dest)?;
+    super::unpack(io::BufReader::new(content), dest, super::ArchiveMode::Extract)?;
     Ok(())
 }
 
@@ -358,6 +364,45 @@ mod tests {
         let private = slots[&hint].get().unwrap().as_ref().unwrap();
         assert_eq!(mode(private.dir.path()), 0o700);
         assert_eq!(private.files.len(), 8);
+    }
+
+    #[test]
+    fn cache_budgets_stop_before_writing_the_excess_file() {
+        use crate::{ArchiveMode, extract_with_mode};
+
+        let mut tar = tar::Builder::new(Vec::new());
+        for (path, bytes) in [
+            ("package/.gitignore", b"old"),
+            ("package/.npmignore", b"new"),
+            ("package/lib/file", b"end"),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_size(3);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, path, &bytes[..]).unwrap();
+        }
+        let raw = tar.into_inner().unwrap();
+        let mut gzip = flate2::read::GzEncoder::new(&raw[..], flate2::Compression::fast());
+        let mut compressed = Vec::new();
+        io::copy(&mut gzip, &mut compressed).unwrap();
+        for data in [&raw[..], &compressed[..]] {
+            for (bytes_left, max_files, reason) in [(9, 1, "file"), (8, 2, "size")] {
+                let mode = ArchiveMode::Cache { bytes_left, max_files };
+                let dir = tempfile::tempdir().unwrap();
+                let error = extract_with_mode(data, dir.path(), mode).unwrap_err();
+                assert_eq!(error.to_string(), format!("extraction cache {reason} limit exceeded"));
+                assert_eq!(fs::read(dir.path().join(".npmignore")).unwrap(), b"new");
+                assert!(!dir.path().join("lib").exists());
+            }
+            let mode = ArchiveMode::Cache {
+                bytes_left: 9,
+                max_files: 2,
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let files = extract_with_mode(data, dir.path(), mode).unwrap();
+            assert_eq!(files.len(), 2);
+            assert_eq!(fs::read(dir.path().join("lib/file")).unwrap(), b"end");
+        }
     }
 
     #[cfg(target_os = "linux")]

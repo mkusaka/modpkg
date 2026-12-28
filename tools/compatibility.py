@@ -1302,6 +1302,39 @@ def version_boundaries(root):
     print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
 
 
+def config_long_listing(root):
+    """Compare long output without replacing machine-specific config paths."""
+    home, project, bindir = root / "home", root / "project", root / "bin"
+    home.mkdir(parents=True)
+    project.mkdir()
+    bindir.mkdir()
+    # Resolve node-gyp from the same actual installation as the npm oracle.
+    # The native loader discovers this file on PATH without executing it.
+    node = Path(shutil.which("node")).resolve()
+    gyp = subprocess.check_output([
+        str(node), "-e",
+        "console.log(require('node:module').createRequire(process.argv[1]).resolve('node-gyp/bin/node-gyp.js'))",
+        oracle[1],
+    ], text=True).strip()
+    (bindir / "node").symlink_to(node)
+    (bindir / "node-gyp").symlink_to(gyp)
+    env = dict(PATH=str(bindir), HOME=str(home), PREFIX=str(root / "prefix"), LC_ALL="C",
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for package in ({}, {"publishConfig": {}}, {"publishConfig": {"tag": "beta", "access": "public"}}):
+        (project / "package.json").write_text(json.dumps(package))
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "config", "list", "--long"], cwd=project,
+                                 env=env, capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and not out.stderr, out
+            results.append(out.stdout)
+        if results[0] != results[1]:
+            import difflib
+            raise AssertionError("".join(difflib.unified_diff(
+                results[0].splitlines(True), results[1].splitlines(True), "npm", "mod")))
+    print("Matched complete long config output and publishConfig sections", flush=True)
+
+
 def config_public_defaults(root):
     """Compare the complete public settings table, including derived fields."""
     home, project = root / "home", root / "project"
@@ -1320,13 +1353,16 @@ def config_public_defaults(root):
         assert out.returncode == 0 and not out.stderr, out
         return out.stdout
 
-    npm = json.loads(read(oracle, "list", "--json"))
-    native = json.loads(read([binary], "list", "--json"))
+    npm_text = read(oracle, "list", "--json")
+    native_text = read([binary], "list", "--json")
+    npm = json.loads(npm_text)
+    native = json.loads(native_text)
     assert len(npm) == 190 and npm["npm-version"] == "12.2.3"
     assert npm.keys() == native.keys(), npm.keys() ^ native.keys()
     for key in npm:
         assert type(npm[key]) is type(native[key]) and npm[key] == native[key], (
             key, npm[key], native[key])
+    assert npm_text == native_text, (list(npm), list(native))
     # Explicit reads of credential slots remain protected in mod even when
     # their defaults are null. They are already checked above as JSON null.
     protected = {"cert", "key", "otp", "token-description"}
@@ -1338,6 +1374,48 @@ def config_public_defaults(root):
     assert expected == actual, [(a, b) for a, b in zip(expected.splitlines(), actual.splitlines())
                                 if a != b]
     print(f"Matched {len(npm)} public config fields and {len(keys)} get lines", flush=True)
+
+    (root / "prefix/etc").mkdir(parents=True)
+    (root / "prefix/etc/npmrc").write_text("init-license=MIT\nfetch-retries=3\n")
+    (home / ".npmrc").write_text("tag=user\n//example.invalid/:_authToken=hidden-value\naudit-level=high\n")
+    (project / ".npmrc").write_text("save-prefix=~\nfund=false\n")
+    args = ["list", "--save-exact=false", "--json", "--tag=cli", "--save-exact=true"]
+    expected = read(oracle, *args)
+    actual = read([binary], *args)
+    assert "hidden-value" not in expected and "hidden-value" not in actual
+    assert expected == actual, (list(json.loads(expected)), list(json.loads(actual)))
+    print("Matched full ordered npm config JSON for defaults and five override layers", flush=True)
+
+
+def config_write_order(root):
+    """Compare npmrc bytes after each duplicate, replacement and escaped value."""
+    root.mkdir()
+    rc = root / "config.ini"
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_userconfig=str(rc), npm_config_offline="true",
+               npm_config_update_notifier="false")
+    cases = [
+        ["set", "tag=one", "audit=false", "tag=two"],
+        ["set", "message=a;b#c", "tag=three", "all=true"],
+        ["set", "message", "a=b"],
+        ["set", "message", "[subject]"],
+        ["set", "message", "isn't"],
+        ["set", "message", "'quoted'"],
+        ["delete", "tag", "audit"],
+    ]
+    snapshots = []
+    for command in (oracle, [binary]):
+        rc.unlink(missing_ok=True)
+        for index, args in enumerate(cases):
+            out = subprocess.run([*command, "config", *args], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and not out.stdout and not out.stderr, out
+            data = rc.read_bytes()
+            if command == oracle:
+                snapshots.append(data)
+            else:
+                assert snapshots[index] == data, (args, snapshots[index], data)
+    print(f"Matched npmrc bytes after {len(cases)} ordered writes and deletions", flush=True)
 
 
 def config_set_choices(root):
@@ -1363,6 +1441,27 @@ def config_set_choices(root):
             logs.append(out.stderr)
         assert logs[0].replace("npm warn ", "mod warn ") == logs[1], (args, logs)
         assert bool(logs[0]) == (field.endswith("=foo") and not quiet), (args, logs)
+
+
+def config_warning_order(root):
+    """npm logs deprecated keys once per layer, in first-declaration order."""
+    home, project = root / "home", root / "project"
+    home.mkdir(parents=True)
+    project.mkdir()
+    (project / "package.json").write_text("{}")
+    (project / ".npmrc").write_text("init.version=1.2.0\ninit.license=MIT\n")
+    (home / ".npmrc").write_text("legacy-bundling=false\nglobal-style=false\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_offline="true",
+               npm_config_update_notifier="false", npm_config_production="false", npm_config_dev="true")
+    args = ["config", "get", "cache-min", "--cache-min=2", "--cache-max=20", "--cache-min=3"]
+    logs = []
+    for command in (oracle, [binary]):
+        out = subprocess.run([*command, *args], cwd=project, env=env, timeout=15,
+                             capture_output=True, text=True)
+        assert (out.returncode, out.stdout) == (0, "3\n"), out
+        logs.append(out.stderr)
+    assert logs[0].count("npm warn config ") == 8, logs
+    assert logs[0].replace("npm warn config ", "mod warn config ") == logs[1], logs
 
 
 def config_load_options(root):
@@ -1536,8 +1635,11 @@ with tempfile.TemporaryDirectory() as alias_root:
     config_path_bases(Path(alias_root) / "paths")
     config_json_types(Path(alias_root) / "config-json")
     config_load_options(Path(alias_root) / "config-load")
+    config_warning_order(Path(alias_root) / "warning-order")
     config_set_choices(Path(alias_root) / "config-set")
+    config_write_order(Path(alias_root) / "config-writes")
     config_public_defaults(Path(alias_root) / "public-defaults")
+    config_long_listing(Path(alias_root) / "config-long")
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")

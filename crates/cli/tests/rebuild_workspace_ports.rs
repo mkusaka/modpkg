@@ -64,6 +64,12 @@ fn workspace_rebuild_visits_hoisted_shared_and_nested_packages() {
     for path in skipped {
         assert!(!root.join(path).join("marker").exists(), "{path}");
     }
+    fs::write(root.join(".npmrc"), "workspaces=false\n").unwrap();
+    run(&[]);
+    let marker = root.join("node_modules/root-only/marker");
+    assert!(marker.is_file());
+    assert!(!root.join("node_modules/b-only/marker").exists());
+    fs::remove_file(marker).unwrap();
     run(&["--no-workspaces"]);
     assert!(root.join("node_modules/root-only/marker").exists());
     assert!(!root.join("node_modules/b-only/marker").exists());

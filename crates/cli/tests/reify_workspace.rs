@@ -256,3 +256,38 @@ fn newer_workspace_spec_retains_existing_version() {
         );
     }
 }
+
+#[test]
+fn project_config_and_cli_switches_select_the_same_frozen_and_editable_trees() {
+    for command in ["ci", "install"] {
+        for configured in [false, true] {
+            let p = Project::new(
+                json!({"dependencies":{"once":"1.4.0"},"workspaces":["packages/*"]}),
+                &[(
+                    "a",
+                    json!({"name":"a","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}}),
+                )],
+            );
+            p.run(&["install", "--package-lock-only"]);
+            let root = p.dir.path();
+            assert_eq!(
+                p.read("package-lock.json")["packages"]["node_modules/abbrev"]["version"],
+                "1.1.1"
+            );
+            fs::write(root.join(".npmrc"), format!("workspaces={configured}\n")).unwrap();
+            if configured {
+                p.run(&[command, "--no-workspaces"]);
+            } else {
+                p.run(&[command]);
+            }
+            p.version("node_modules/once", Some("1.4.0"));
+            p.version("node_modules/wrappy", Some("1.0.2"));
+            p.version("node_modules/abbrev", None);
+            p.version("node_modules/a", None);
+            p.run(&[command, "--workspaces", "--include-workspace-root"]);
+            p.version("node_modules/once", Some("1.4.0"));
+            p.version("node_modules/abbrev", Some("1.1.1"));
+            assert!(root.join("node_modules/a/package.json").is_file());
+        }
+    }
+}

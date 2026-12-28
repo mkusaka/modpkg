@@ -70,7 +70,7 @@ fn is_private(key: &str, value: &str) -> bool {
 }
 
 pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), String> {
-    parse(args, true)
+    parse(args, true, &mut Vec::new())
 }
 
 // A no- prefix selects boolean parsing even when the definition itself
@@ -124,10 +124,11 @@ fn negated_scalar(
 
 // Apply npm's shorthands and nopt boolean lookahead before an action
 // or during a read-only query.
-fn read_flag(
+fn read_flag_ordered(
     arg: &str,
     iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
     cli: &mut BTreeMap<String, String>,
+    order: &mut Vec<String>,
 ) -> Result<bool, String> {
     let Some(flag) = arg.strip_prefix('-') else {
         return Ok(false);
@@ -139,6 +140,7 @@ fn read_flag(
     let flag = match modpkg_cli::npx::npm_shorthand(name) {
         [only] => only.trim_start_matches('-'),
         ["--loglevel", level] if inline.is_none() => {
+            order.push("loglevel".into());
             cli.insert("loglevel".into(), (*level).into());
             return Ok(true);
         }
@@ -146,6 +148,9 @@ fn read_flag(
         _ => return Ok(false),
     };
     let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+    if !cli.contains_key(key) {
+        order.push(key.to_owned());
+    }
     if let Some(other) = Config::conflicting_cli_option(key, cli) {
         return Err(format!(
             "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
@@ -283,7 +288,11 @@ pub(super) fn boolean_operand(
     }
 }
 
-fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), String> {
+fn parse(
+    args: &[String],
+    validate: bool,
+    order: &mut Vec<String>,
+) -> Result<(Config, Vec<String>), String> {
     let mut unknown = vec![];
     let mut cli = BTreeMap::new();
     let mut fields = Vec::new();
@@ -307,12 +316,12 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
                 && !modpkg_cli::npx::boolean_operand(flag, value)
             {
                 let mut empty = args[..0].iter().peekable();
-                if read_flag(flag, &mut empty, &mut cli)? {
+                if read_flag_ordered(flag, &mut empty, &mut cli, order)? {
                     fields.push(value.to_owned());
                     continue;
                 }
             }
-            if read_flag(a, &mut iter, &mut cli)? {
+            if read_flag_ordered(a, &mut iter, &mut cli, order)? {
                 continue;
             }
         }
@@ -488,9 +497,10 @@ fn publish_config() {
     };
     let mut diagnostics = modpkg_config::Diagnostics::default();
     println!(
-        "\n; \"publishConfig\" from {}\n; This set of config values will be used at publish-time.\n",
+        "\n; \"publishConfig\" from {}\n; This set of config values will be used at publish-time.",
         prefix.join("package.json").display()
     );
+    let mut first = true;
     for (key, value) in config.iter().collect::<BTreeMap<_, _>>() {
         if key.chars().any(char::is_control) || key.contains(['@', '?', '#']) && !valid_option(key)
         {
@@ -506,6 +516,10 @@ fn publish_config() {
         } else {
             value.to_string()
         };
+        if first {
+            println!();
+            first = false;
+        }
         println!("{key} = {display}");
     }
     for warning in diagnostics.take_warnings() {
@@ -578,8 +592,60 @@ fn display_layers(cfg: &Config) -> BTreeMap<Source, BTreeMap<String, Value>> {
     layers
 }
 
-fn list(cfg: &Config, json: bool) -> Result<(), String> {
+// CLI and npmrc names were captured at parse time. npm reads environment
+// declarations in process order before applying case and underscore rules.
+fn visit_loaded_keys(cfg: &Config, source: Source, order: &[String], mut visit: impl FnMut(&str)) {
+    match source {
+        Source::Cli => order.iter().for_each(|key| visit(key)),
+        Source::Environment => {
+            let mut seen = std::collections::HashSet::new();
+            for (name, _) in std::env::vars_os() {
+                if let Some(key) = name.to_str().and_then(modpkg_config::environment_key)
+                    && !seen.contains(&key)
+                {
+                    visit(&key);
+                    seen.insert(key);
+                }
+            }
+        }
+        _ => cfg.file_keys(source).for_each(visit),
+    }
+}
+
+// npm iterates the prototype chain from CLI down to defaults. Order
+// only the entries that already passed the effective-source and privacy
+// checks. Looking up raw values here could disclose overridden credentials.
+fn list_json(
+    cfg: &Config,
+    order: &[String],
+    layers: BTreeMap<Source, BTreeMap<String, Value>>,
+) -> Result<(), String> {
     let mut public = serde_json::Map::new();
+    for (source, mut layer) in layers.into_iter().rev() {
+        let mut append = |key: &str| {
+            if let Some((name, value)) = layer.remove_entry(key) {
+                public.insert(name, value);
+            }
+        };
+        if source == Source::Default {
+            for (definition, _) in modpkg_config::definition::reference()? {
+                append(&definition.key);
+            }
+            append("npm-version");
+        } else {
+            visit_loaded_keys(cfg, source, order, append);
+        }
+        public.extend(layer);
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&public).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
+    let mut public = BTreeMap::new();
     let mut groups = BTreeMap::new();
     for (source, mut layer) in display_layers(cfg) {
         if !json && source == Source::Default && cfg.get("long") != Some("true") {
@@ -615,7 +681,10 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
             let private = !unset && private_value(&key, &value);
             if json {
                 if effective == source && !private {
-                    public.insert(key, value);
+                    public
+                        .entry(source)
+                        .or_insert_with(BTreeMap::new)
+                        .insert(key, value);
                 }
             } else {
                 let display = if private {
@@ -641,27 +710,28 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
         }
     }
     if json {
+        return list_json(cfg, order, public);
+    }
+    let long = cfg.get("long") == Some("true");
+    let mut groups = groups.into_iter().peekable();
+    while let Some((source, mut lines)) = groups.next() {
+        lines.sort_by_key(|line| !line.starts_with('_'));
         println!(
-            "{}",
-            serde_json::to_string_pretty(&public).map_err(|e| e.to_string())?
+            "; \"{}\" config from {}\n\n{}",
+            source_name(source),
+            source_description(cfg, source),
+            lines.join("\n")
         );
-    } else {
-        for (source, mut lines) in groups {
-            lines.sort_by_key(|line| !line.starts_with('_'));
-            println!(
-                "; \"{}\" config from {}\n\n{}\n",
-                source_name(source),
-                source_description(cfg, source),
-                lines.join("\n")
-            );
+        if !long || groups.peek().is_some() {
+            println!();
         }
-        if cfg.get("long") != Some("true") {
-            environment();
-            footer();
-        }
-        if cfg.get("global") != Some("true") && cfg.get("location") != Some("global") {
-            publish_config();
-        }
+    }
+    if !long {
+        environment();
+        footer();
+    }
+    if cfg.get("global") != Some("true") && cfg.get("location") != Some("global") {
+        publish_config();
     }
     Ok(())
 }
@@ -686,6 +756,7 @@ fn location(cfg: &Config) -> Result<Source, String> {
 fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     let source = location(cfg)?;
     let mut changes = BTreeMap::new();
+    let mut order = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let (key, value) = if delete {
@@ -718,13 +789,17 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         {
             return Err("protected options require registry-scoped credentials".into());
         }
-        changes.insert(key.to_owned(), value.to_owned());
+        if changes.insert(key.to_owned(), value.to_owned()).is_none() {
+            order.push(key);
+        }
     }
-    cfg.save(source, &changes).map_err(|e| e.to_string())?;
+    cfg.save_ordered(source, &changes, &order)
+        .map_err(|e| e.to_string())?;
     if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         return Ok(());
     }
-    for (key, value) in &changes {
+    for key in order {
+        let value = &changes[key];
         let Some(choices) = modpkg_config::typed_field::npm_choices(key) else {
             continue;
         };
@@ -768,10 +843,10 @@ pub fn config(args: &[String]) -> Result<(), String> {
             _ => a.clone(),
         })
         .collect::<Vec<_>>();
-    let (cfg, fields) = parse(&args, false)?;
-    deprecated::report(&cfg);
-    if cfg.get("force") == Some("true")
-        && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+    let mut order = Vec::new();
+    let (cfg, fields) = parse(&args, false, &mut order)?;
+    deprecated::report(&cfg, &order);
+    if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {
         eprintln!("mod warn using --force Recommended protections disabled.");
     }
@@ -790,8 +865,8 @@ pub fn config(args: &[String]) -> Result<(), String> {
         "fix" if keys.is_empty() => return fix::repair(&cfg),
         // npm get([]) calls list() directly. Only the explicit listing
         // actions select listJson(), and neither filters by positional keys.
-        "get" if keys.is_empty() => return list(&cfg, false),
-        "list" | "ls" => return list(&cfg, cfg.get("json") == Some("true")),
+        "get" if keys.is_empty() => return list(&cfg, false, &order),
+        "list" | "ls" => return list(&cfg, cfg.get("json") == Some("true"), &order),
         "set" if !keys.is_empty() => return update(&cfg, keys, false),
         "delete" | "del" | "rm" if !keys.is_empty() => return update(&cfg, keys, true),
         "get" => {}
@@ -850,6 +925,14 @@ pub fn config(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod option_tests {
     use super::*;
+
+    fn read_flag(
+        arg: &str,
+        iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+        cli: &mut BTreeMap<String, String>,
+    ) -> Result<bool, String> {
+        read_flag_ordered(arg, iter, cli, &mut Vec::new())
+    }
 
     #[test]
     fn config_abbreviations_follow_nopt() {

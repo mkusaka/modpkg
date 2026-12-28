@@ -486,7 +486,7 @@ pub(super) fn install_with_config(
     } else {
         Default::default()
     };
-    let scope = (!members.is_empty()).then(|| selection.scope(args));
+    let scope = (!members.is_empty()).then(|| selection.configured_scope(args, &cfg));
     // A project-wide update visits each declared workspace. A named update
     // can target a dependency found exclusively in a member manifest.
     let project_update = cmd == "update"

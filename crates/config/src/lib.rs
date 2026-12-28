@@ -74,32 +74,37 @@ impl std::fmt::Debug for Config {
     }
 }
 
+/// Map a process environment name to npm's configuration key.
+pub fn environment_key(name: &str) -> Option<String> {
+    if !name.get(..11)?.eq_ignore_ascii_case("npm_config_") {
+        return None;
+    }
+    let raw = &name[11..];
+    if raw.starts_with("//") {
+        return Some(raw.to_owned());
+    }
+    Some(
+        raw.chars()
+            .enumerate()
+            .map(|(i, c)| {
+                if i > 0 && c == '_' {
+                    '-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .collect(),
+    )
+}
+
 fn load_env(env: &Env) -> Env {
     let mut map = Env::new();
     for (name, v) in env {
-        if v.is_empty()
-            || !name
-                .get(..11)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("npm_config_"))
+        if !v.is_empty()
+            && let Some(key) = environment_key(name)
         {
-            continue;
+            map.insert(key, v.clone());
         }
-        let raw = &name[11..];
-        let key = if raw.starts_with("//") {
-            raw.to_owned()
-        } else {
-            raw.chars()
-                .enumerate()
-                .map(|(i, c)| {
-                    if i > 0 && c == '_' {
-                        '-'
-                    } else {
-                        c.to_ascii_lowercase()
-                    }
-                })
-                .collect()
-        };
-        map.insert(key, v.clone());
     }
     map
 }
@@ -209,7 +214,13 @@ impl Config {
             ),
             (
                 "globalconfig".into(),
-                vec![prefix.join("etc").join("npmrc").to_string_lossy().into_owned()],
+                vec![
+                    prefix
+                        .join("etc")
+                        .join("npmrc")
+                        .to_string_lossy()
+                        .into_owned(),
+                ],
             ),
         ]);
         self.layers.insert(Source::Default, defaults);
@@ -390,6 +401,15 @@ impl Config {
             .rev()
             .find_map(|(source, values)| values.contains_key(key).then_some(*source))
     }
+    /// Names in first-declaration order, including overridden entries.
+    pub fn file_keys(&self, source: Source) -> impl Iterator<Item = &str> {
+        self.file_key_order
+            .get(&source)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+
     /// Public definition names only. Never enumerate values, registry scopes
     /// or project-specific configuration when completing command arguments.
     pub fn definition_names() -> impl Iterator<Item = &'static str> {

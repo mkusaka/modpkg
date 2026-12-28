@@ -71,7 +71,6 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         args.to_owned()
     } else {
         let selection = super::workspaces::select_implicit(args)?;
-        filtered = !super::workspaces::enabled(args);
         if let Some(root) = &selection.workspace_prefix {
             std::env::set_current_dir(root).map_err(|e| e.to_string())?;
             filtered = true;
@@ -160,7 +159,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     let report = if global {
         let force = cfg.source("force") == Some(Source::Cli) && cfg.get("force") == Some("true");
         arb.rebuild_global_filtered_with_force(options, force, selected)
-    } else if filtered && specs.is_empty() {
+    } else if specs.is_empty() && (filtered || !super::workspaces::configured(args, &cfg)) {
         let members: Vec<_> = names.iter().map(String::as_str).collect();
         arb.rebuild_workspaces(options, &members, include_root)
     } else {

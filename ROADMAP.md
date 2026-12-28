@@ -25,6 +25,23 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Real projects at 354e0ac9](https://github.com/mkusaka/modpkg/actions/runs/52271986954)
+passed all three jobs. Both runners passed 128 checkout tests and 27 lowdb
+tests. The Homebridge template passed lint, build and local registration.
+[Archive and lifecycle checks](https://github.com/mkusaka/modpkg/actions/runs/52271986863/job/161650998392)
+also passed, including all twelve USTAR, GNU and PAX format, compression
+and umask combinations.
+
+[Windows at 3053d48b](https://github.com/mkusaka/modpkg/actions/runs/52270133484/job/161644782204)
+passed the six earlier failures. Of 4,421 Nextest cases, one new global
+leaf script test failed. The staged rebuild needs the resolver's integrity
+records to apply script policy. The fix requires a new run.
+
+[The Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52271986853/job/161650998252)
+checked public and hidden lock bytes and the graph after changing metadata
+allocation. Median peak RSS on 10,129 nodes moved from 69,192 to 55,940 KiB
+across separate hosts. See [measurement details](tools/optimization-bench.md).
+
 [Workspace comparison at 9921c1ac](https://github.com/mkusaka/modpkg/actions/runs/52268717838/job/161640060745)
 matched 64 complete offline trees and both lockfiles, including the
 selected beta workspace prune with dev dependencies omitted.

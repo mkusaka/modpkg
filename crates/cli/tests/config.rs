@@ -848,3 +848,139 @@ fn invalid_set_names_never_echo_values_or_registry_keys() {
         assert!(!tmp.path().join(".npmrc").exists());
     }
 }
+
+#[test]
+fn json_lists_use_layer_then_insertion_order_after_redaction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("etc")).unwrap();
+    fs::create_dir(root.join("project")).unwrap();
+    fs::write(root.join("project/package.json"), "{}").unwrap();
+    fs::write(root.join("etc/npmrc"), "init-license=MIT\nfetch-retries=3\n").unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "tag=user\n//example.invalid/:_authToken=hidden-value\naudit-level=high\n",
+    )
+    .unwrap();
+    fs::write(root.join("project/.npmrc"), "save-prefix=~\nfund=false\n").unwrap();
+    let text = ok(
+        root,
+        &[
+            "ls",
+            "--save-exact=false",
+            "--json",
+            "--tag=cli",
+            "--save-exact=true",
+        ],
+    );
+    assert!(!text.contains("hidden-value"));
+    let json: Value = serde_json::from_str(&text).unwrap();
+    let object = json.as_object().unwrap();
+    let keys: Vec<_> = object.keys().map(String::as_str).take(9).collect();
+    assert_eq!(
+        keys,
+        [
+            "save-exact",
+            "json",
+            "tag",
+            "save-prefix",
+            "fund",
+            "audit-level",
+            "init-license",
+            "fetch-retries",
+            "access",
+        ]
+    );
+    assert_eq!(json["tag"], "cli");
+    assert_eq!(json["save-exact"], true);
+}
+
+#[test]
+fn set_keeps_first_assignment_order_and_escapes_ini_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let rc = root.join(".npmrc");
+    ok(root, &["set", "tag=one", "audit=false", "tag=two"]);
+    assert_eq!(fs::read_to_string(&rc).unwrap(), "tag=two\naudit=false\n");
+    ok(root, &["set", "message=a;b#c", "tag=three", "all=true"]);
+    assert_eq!(
+        fs::read_to_string(&rc).unwrap(),
+        "tag=three\naudit=false\nmessage=a\\;b\\#c\nall=true\n"
+    );
+    assert_eq!(ok(root, &["get", "message"]), "a;b#c\n");
+    for (value, escaped) in [
+        ("a=b", "\"a=b\""),
+        ("[subject]", "\"[subject]\""),
+        ("isn't", "isn't"),
+        ("'quoted'", "\"'quoted'\""),
+    ] {
+        ok(root, &["set", "message", value]);
+        assert_eq!(
+            fs::read_to_string(&rc).unwrap(),
+            format!("tag=three\naudit=false\nmessage={escaped}\nall=true\n")
+        );
+        assert_eq!(ok(root, &["get", "message"]).trim(), value);
+    }
+}
+
+#[test]
+fn deprecated_notices_use_first_declaration_order_per_layer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("project")).unwrap();
+    fs::write(root.join("project/package.json"), "{}").unwrap();
+    fs::write(
+        root.join("project/.npmrc"),
+        "init.version=1.2.0\ninit.license=MIT\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "legacy-bundling=false\nglobal-style=false\n",
+    )
+    .unwrap();
+    let out = invoke(
+        root,
+        &[
+            "get",
+            "cache-min",
+            "--cache-min=2",
+            "--cache-max=20",
+            "--cache-min=3",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"3\n");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let names: Vec<_> = stderr
+        .lines()
+        .map(|line| line.split_whitespace().nth(3).unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "cache-min",
+            "cache-max",
+            "init.version",
+            "init.license",
+            "legacy-bundling",
+            "global-style",
+        ]
+    );
+}
+
+#[test]
+fn long_listing_uses_one_blank_line_between_sections_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let plain = ok(root, &["list", "--long"]);
+    assert!(plain.ends_with("long = true\n"), "{plain}");
+    let manifest = root.join("project/package.json");
+    fs::write(&manifest, r#"{"publishConfig":{"access":"public"}}"#).unwrap();
+    let listed = ok(root, &["list", "--long"]);
+    assert!(listed.starts_with(&format!("{plain}\n; \"publishConfig\" from ")));
+    assert!(listed.ends_with("publish-time.\n\naccess = \"public\"\n"));
+    fs::write(&manifest, r#"{"publishConfig":{}}"#).unwrap();
+    let empty = ok(root, &["list", "--long"]);
+    assert!(empty.ends_with("publish-time.\n"));
+}

@@ -55,6 +55,17 @@ impl Config {
         self.interpolated.contains(key)
     }
     pub fn save(&self, source: Source, changes: &BTreeMap<String, String>) -> io::Result<()> {
+        self.save_ordered(source, changes, &[])
+    }
+
+    /// CLI assignments keep existing keys in place and append new keys
+    /// in first-argument order. Only validated changes can be written.
+    pub fn save_ordered(
+        &self,
+        source: Source,
+        changes: &BTreeMap<String, String>,
+        order: &[&str],
+    ) -> io::Result<()> {
         let invalid = |msg| io::Error::new(ErrorKind::InvalidInput, msg);
         let path = self
             .paths
@@ -86,11 +97,24 @@ impl Config {
                 }
             }
         }
-        update(path, changes)
+        update(path, changes, order)
     }
 }
 
-fn update(path: &Path, changes: &BTreeMap<String, String>) -> io::Result<()> {
+// npm/cli node_modules/ini/lib/ini.js safe(). The CLI trims input
+// before validation, while existing comments and section text stay raw.
+fn ini_value(value: &str) -> io::Result<String> {
+    let quoted = value.len() > 1
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')));
+    if quoted || value.starts_with('[') || value.contains('=') || value.trim() != value {
+        Ok(serde_json::to_string(value)?)
+    } else {
+        Ok(value.replace(';', "\\;").replace('#', "\\#"))
+    }
+}
+
+fn update(path: &Path, changes: &BTreeMap<String, String>, order: &[&str]) -> io::Result<()> {
     let raw = match path.symlink_metadata() {
         Ok(meta) if !meta.is_file() => {
             return Err(io::Error::other("expected a regular npmrc file"));
@@ -100,6 +124,19 @@ fn update(path: &Path, changes: &BTreeMap<String, String>) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     let eol = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut pending = BTreeMap::new();
+    for (key, value) in changes {
+        if !value.is_empty() {
+            let quoted = if !order.is_empty() {
+                ini_value(value)?
+            } else if value.contains(['#', ';', '\\', '"', '\'']) || value.trim() != value {
+                serde_json::to_string(value)?
+            } else {
+                value.clone()
+            };
+            pending.insert(key.as_str(), format!("{key}={quoted}"));
+        }
+    }
     let mut output = Vec::new();
     let mut lines = raw.lines().peekable();
     while let Some(line) = lines.peek() {
@@ -108,21 +145,22 @@ fn update(path: &Path, changes: &BTreeMap<String, String>) -> io::Result<()> {
             break;
         }
         let key = unquote(trimmed.split_once('=').map_or(trimmed, |(k, _)| k));
-        if !changes.contains_key(key.strip_suffix("[]").unwrap_or(&key)) {
+        let key = key.strip_suffix("[]").unwrap_or(&key);
+        if !changes.contains_key(key) {
             output.push(line.to_string());
+        } else if !order.is_empty()
+            && let Some(line) = pending.remove(key)
+        {
+            output.push(line);
         }
         lines.next();
     }
-    for (key, value) in changes {
-        if !value.is_empty() {
-            let quoted = if value.contains(['#', ';', '\\', '"', '\'']) || value.trim() != value {
-                serde_json::to_string(value)?
-            } else {
-                value.clone()
-            };
-            output.push(format!("{key}={quoted}"));
+    for &key in order {
+        if let Some(line) = pending.remove(key) {
+            output.push(line);
         }
     }
+    output.extend(pending.into_values());
     output.extend(lines.map(String::from));
     let text = if output.is_empty() {
         String::new()

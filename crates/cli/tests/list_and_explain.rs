@@ -530,3 +530,44 @@ fn dependency_selection_filters_ls_root_edges_but_keeps_explanations() {
     assert_eq!(configured["dependencies"]["dev"]["version"], "1.0.0");
     assert!(configured["dependencies"].get("peer").is_none());
 }
+
+#[test]
+fn project_workspace_config_yields_to_explicit_read_command_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    manifest(root, "", json!({"name":"team","workspaces":["packages/*"]}));
+    manifest(
+        root,
+        "packages/member",
+        json!({"name":"member","version":"1.0.0","dependencies":{"leaf":"1"}}),
+    );
+    manifest(
+        root,
+        "node_modules/leaf",
+        json!({"name":"leaf","version":"1.0.0","funding":"https://example.org/leaf"}),
+    );
+    let link = root.join("node_modules/member");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../packages/member", link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(root.join("packages/member"), link).unwrap();
+
+    let check = |options: &[&str], include: bool| {
+        let mut args = vec!["ls"];
+        args.extend_from_slice(options);
+        let out = read_json(root, &args, true);
+        assert_eq!(out["dependencies"]["member"].is_object(), include, "{out}");
+        args[0] = "fund";
+        let funding = read_json(root, &args, true);
+        assert_eq!(funding["length"], u8::from(include), "{funding}");
+        args[0] = "explain";
+        args.push("leaf");
+        run(root, &args, include);
+    };
+    fs::write(root.join(".npmrc"), "workspaces=false\n").unwrap();
+    check(&[], false);
+    check(&["--workspaces"], true);
+    fs::write(root.join(".npmrc"), "workspaces=true\n").unwrap();
+    check(&[], true);
+    check(&["--no-workspaces"], false);
+}

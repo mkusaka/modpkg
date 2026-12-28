@@ -148,7 +148,6 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
     let mut rest = vec![];
     let (mut long, mut parseable, mut all) = (false, false, false);
     let selection = super::workspaces::select_implicit(args)?;
-    let scope = selection.scope(args);
     let mut omit = vec![];
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
@@ -175,6 +174,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let (cfg, names) = super::config::parse_options(&rest)?;
+    let scope = selection.configured_scope(args, &cfg);
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let color = matches!(cfg.get("color"), Some("true" | "always"));
     if omit.is_empty() {

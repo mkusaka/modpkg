@@ -270,16 +270,23 @@ fn omit_dev_follows_the_linked_project_root_but_stops_at_global_children() {
     use crate::{Flags, ReifyOptions};
 
     let mut tree = linked_root();
-    let target = Node::new("data/lib", json!({
-        "name":"lib","devDependencies":{"foo":"1"}
-    })).unwrap();
+    let target = Node::new(
+        "data/lib",
+        json!({
+            "name":"lib","devDependencies":{"foo":"1"}
+        }),
+    )
+    .unwrap();
     tree.inventory.add(target);
     tree.reload_edges().unwrap();
     let child = "data/lib/node_modules/foo";
     let flags = tree.calc_dep_flags(Flags::default());
     assert!(flags[child].dev && !flags[child].extraneous);
     let options = ReifyOptions {
-        omit: Flags { dev: true, ..Default::default() },
+        omit: Flags {
+            dev: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert!(tree.inert(options).unwrap().contains(child));
@@ -295,18 +302,23 @@ fn linked_project_root_and_global_top_stop_peer_placement() {
     let provider = "data/lib/node_modules/foo/node_modules/peer";
     for (location, pkg) in [
         (target, json!({"name":"lib","peerDependencies":{"foo":"1"}})),
-        (consumer, json!({"version":"1.0.0","peerDependencies":{"peer":"1"}})),
+        (
+            consumer,
+            json!({"version":"1.0.0","peerDependencies":{"peer":"1"}}),
+        ),
         (provider, json!({"version":"1.0.0"})),
     ] {
         tree.inventory.add(Node::new(location, pkg).unwrap());
     }
     tree.reload_edges().unwrap();
     let placement = |tree: &Tree, node: &str, name: &str| {
-        tree.deepest_nesting_target(node, name).unwrap().location.clone()
+        tree.deepest_nesting_target(node, name)
+            .unwrap()
+            .location
+            .clone()
     };
-    let error = |tree: &Tree| {
-        tree.edge_error(&tree.inventory.get(consumer).unwrap().edges_out["peer"])
-    };
+    let error =
+        |tree: &Tree| tree.edge_error(&tree.inventory.get(consumer).unwrap().edges_out["peer"]);
     assert_eq!(placement(&tree, target, "foo"), target);
     assert_eq!(placement(&tree, consumer, "peer"), target);
     assert_eq!(error(&tree), Some("PEER LOCAL"));
@@ -319,11 +331,16 @@ fn linked_project_root_and_global_top_stop_peer_placement() {
 fn global_bin_paths_follow_the_linked_prefix_target() {
     let mut tree = linked_root();
     let loc = "data/lib/node_modules/foo";
-    tree.inventory.add(Node::new(loc, json!({"bin":{"foo":"foo.js"}})).unwrap());
+    tree.inventory
+        .add(Node::new(loc, json!({"bin":{"foo":"foo.js"}})).unwrap());
     let node = tree.inventory.get(loc).unwrap();
     let project = Path::new("prefix");
     let global = tree.bin_paths(node, project, true).unwrap();
-    let folder = if cfg!(windows) { "data/lib" } else { "data/bin" };
+    let folder = if cfg!(windows) {
+        "data/lib"
+    } else {
+        "data/bin"
+    };
     assert_eq!(global[0], project.join(folder).join("foo"));
     let local = tree.bin_paths(node, project, false).unwrap();
     assert_eq!(local[0], project.join("data/lib/node_modules/.bin/foo"));

@@ -186,6 +186,72 @@ fn workspace_flags(leaves: usize, isolated: bool) {
     check("workspace_edit", "flags_edit", lock, edited, 1);
 }
 
+fn frozen_trees() {
+    use modpkg_arborist::ReifyOptions;
+    use std::fs;
+
+    const COUNT: usize = 512;
+    let project = tempfile::tempdir().unwrap();
+    let public = project.path().join("package-lock.json");
+    let manifest = project.path().join("package.json");
+    let pin = modpkg_ssri::from_data(b"frozen fixture", "sha512")
+        .unwrap()
+        .to_string();
+    let mut data = json!({
+        "lockfileVersion":3,
+        "packages":{"":{"name":"project","version":"1.0.0","dependencies":{}}}
+    });
+    for i in 0..COUNT {
+        let name = format!("frozen-{i}");
+        data["packages"][""]["dependencies"][&name] = json!("1.0.0");
+        data["packages"][format!("node_modules/{name}")] = json!({
+            "version":"1.0.0",
+            "resolved":format!("https://registry.npmjs.org/{name}/-/{name}-1.0.0.tgz"),
+            "integrity":pin,
+            "license":"MIT"
+        });
+    }
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&public, &bytes).unwrap();
+    let arb = Arborist::new(project.path());
+    for edited in [false, true] {
+        let mut root = data["packages"][""].clone();
+        if edited {
+            root["dependencies"]
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("frozen-0");
+        }
+        fs::write(&manifest, serde_json::to_vec(&root).unwrap()).unwrap();
+        let count = COUNT + 1 - usize::from(edited);
+        let load = |case, strict_allow_scripts| {
+            let tree = measure(case, count, count, || {
+                arb.frozen_tree_with_options(ReifyOptions {
+                    strict_allow_scripts,
+                    ..Default::default()
+                })
+                .unwrap()
+            });
+            assert_eq!(tree.inventory.iter().len(), count);
+            assert_eq!(tree.root().unwrap().edges_out.len(), count - 1);
+            assert_eq!(tree.inventory.get("node_modules/frozen-0").is_none(), edited);
+            let lock = tree.hidden_lockfile().unwrap();
+            for i in usize::from(edited)..COUNT {
+                let path = format!("node_modules/frozen-{i}");
+                assert_eq!(lock["packages"][&path], data["packages"][&path]);
+            }
+            serde_json::to_vec(&lock).unwrap()
+        };
+        let (ordinary, strict) = if edited {
+            ("frozen_edit", "strict_edit")
+        } else {
+            ("frozen_match", "strict_match")
+        };
+        assert_eq!(load(ordinary, false), load(strict, true));
+        assert_eq!(fs::read(&public).unwrap(), bytes);
+    }
+}
+
 fn project_tables() {
     const COUNT: usize = 2_000;
     let integrity = modpkg_ssri::from_data(b"synthetic archive", "sha512")
@@ -406,6 +472,7 @@ fn main() {
     virtual_tree();
     project_tables();
     workspace_flags(2_000, false);
+    frozen_trees();
     lockfile(2);
     lockfile(3);
     actual_tree();

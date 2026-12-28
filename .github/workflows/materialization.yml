@@ -21,6 +21,7 @@ on:
       - 'tools/tree-parity.py'
       - 'tools/test-pipeline.py'
       - 'crates/pacote/src/extracted.rs'
+      - 'crates/pacote/src/lib.rs'
       - 'crates/cacache/src/verified.rs'
       - 'crates/ssri/src/integrity_stream.rs'
 permissions:
@@ -76,6 +77,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cargo test --release --locked -p modpkg-pacote --lib cache_budgets_stop_before_writing_the_excess_file
           cargo test --release --locked -p modpkg-pacote --lib measure_oversized_cache_candidate \
             -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/oversized.log"
           test "$(grep -c 'oversized_cache trial=' "$RUNNER_TEMP/oversized.log")" -eq 3

@@ -19,6 +19,10 @@ on:
       - 'crates/arborist/tests/filtered_diff.rs'
       - 'crates/arborist/tests/prune_selected.rs'
       - 'crates/cli/src/commands/prune.rs'
+      - 'crates/cli/src/commands/workspaces.rs'
+      - 'crates/cli/src/commands/rebuild.rs'
+      - 'crates/cli/tests/prune_scope.rs'
+      - 'crates/cli/tests/rebuild_workspace_ports.rs'
       - 'crates/arborist/src/arborist/isolated_reifier.rs'
       - 'crates/arborist/src/arborist/reify.rs'
       - 'crates/arborist/src/arborist/reify/linked.rs'
@@ -56,6 +60,7 @@ jobs:
             cargo test --locked -p modpkg-arborist --test node_graph --test workspace_deps
           cargo test --locked -p modpkg-arborist --test isolated_omit --test filtered_diff --test prune_selected --test pruner
           cargo test --locked -p modpkg-arborist --lib omitted_tests
+          cargo test --locked -p modpkg-cli --test prune_scope --test rebuild_workspace_ports --test list_and_explain --test reify_workspace
       - name: Check workspace flags and complete offline installations
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 tools/workspace-flags.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

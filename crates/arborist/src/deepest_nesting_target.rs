@@ -4,7 +4,8 @@ use crate::{Edge, Node, Tree};
 impl Tree {
     pub(crate) fn is_global_top(&self, node: &Node) -> bool {
         self.inventory.global_root.is_some()
-            && node.in_node_modules()
+            && node
+                .in_node_modules()
                 .and_then(|parent| self.inventory.get(parent))
                 .is_some_and(|parent| self.is_project_root(parent))
     }

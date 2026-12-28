@@ -211,14 +211,17 @@ def main():
                         else:
                             assert not path.is_symlink() and not path.exists(), (phase, path)
             if "--workspace=beta" in options:
-                # A selected member owns ws-dev. The root keeps its own
-                # development packages and its unrelated extraneous child.
+                # Including the root adds its dependency edges, while
+                # unrelated root entries remain outside the filter.
                 selected = dict(expected)
                 selected["node_modules/root-extra"] = ("extraneous",)
-                if "--omit=dev" in options:
-                    del selected["node_modules/ws-dev"]
-                actual = flags(json.loads(npm_hidden))
-                assert actual == selected, (phase, options, actual, selected)
+                if "--include-workspace-root" in options:
+                    check_omission(selected, options, json.loads(npm_hidden))
+                else:
+                    if "--omit=dev" in options:
+                        del selected["node_modules/ws-dev"]
+                    actual = flags(json.loads(npm_hidden))
+                    assert actual == selected, (phase, options, actual, selected)
             elif "--install-strategy=linked" not in options:
                 check_omission(expected, options, json.loads(npm_hidden))
             else:
@@ -258,7 +261,9 @@ def main():
         # Give both commands the same npm installation, including real
         # workspace links. The untracked packages are absent from both seed locks.
         extras = ("node_modules/root-extra", "packages/beta/node_modules/member-extra")
-        for options in ([], ["--omit=dev"], ["--workspace=beta"], ["--workspace=beta", "--omit=dev"]):
+        selections = [[], ["--workspace=beta"], ["--workspace=beta", "--include-workspace-root"]]
+        for selection, omission in itertools.product(selections, [[], ["--omit=dev"]]):
+            options = selection + omission
             with tempfile.TemporaryDirectory(dir=root) as trial:
                 pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
                 for project, _ in pair:

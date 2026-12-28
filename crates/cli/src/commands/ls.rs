@@ -142,9 +142,8 @@ fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
     }
 }
 
-pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Result<(), String> {
-    let selection = super::workspaces::select_implicit(args)?;
-    let scope = selection.scope(args);
+pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> Result<(), String> {
+    let selection = super::workspaces::select_implicit(input)?;
     let args = &selection.args;
     let mut cli = BTreeMap::new();
     let mut display = Display::default();
@@ -212,6 +211,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
     let config = modpkg_config::Config::load_with_cli(&cwd, &cli).map_err(|e| e.to_string())?;
+    let scope = selection.configured_scope(input, &config);
     let omit = ["dev", "optional", "peer", "prod"]
         .into_iter()
         .filter(|kind| config.dependency_omitted(kind))

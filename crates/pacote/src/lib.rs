@@ -145,13 +145,21 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
 }
 
 fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
+    extract_with_mode(data, dest, ArchiveMode::Extract)
+}
+
+fn extract_with_mode(
+    data: &[u8],
+    dest: &Path,
+    mode: ArchiveMode,
+) -> io::Result<HashSet<PathBuf>> {
     if !dest.symlink_metadata()?.is_dir() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             "invalid extraction directory",
         ));
     }
-    unpack(data, dest)
+    unpack(data, dest, mode)
 }
 
 /// Decoding and tar parsing share an I/O stack. Preserve the original
@@ -218,19 +226,23 @@ impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
     }
 }
 
-fn unpack(mut reader: impl io::BufRead, dest: &Path) -> io::Result<HashSet<PathBuf>> {
+fn unpack(
+    mut reader: impl io::BufRead,
+    dest: &Path,
+    mode: ArchiveMode,
+) -> io::Result<HashSet<PathBuf>> {
     let prefix = reader.fill_buf()?;
     if !prefix.starts_with(&[0x1f, 0x8b]) {
         // npm/pacote's weird-pkg.tgz fixture is an uncompressed POSIX tar.
         if prefix.get(257..262) == Some(b"ustar") {
-            return visit_archive(reader, dest, ArchiveMode::Extract);
+            return visit_archive(reader, dest, mode);
         }
         return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
     }
     let mut decoder = ArchiveDecoder::new(reader);
     // tar may wrap read errors in a header or entry error. Preserve that
     // context, but do not classify malformed tar headers as zlib failures.
-    let result = visit_archive(&mut decoder, dest, ArchiveMode::Extract);
+    let result = visit_archive(&mut decoder, dest, mode);
     match (result, decoder.failure) {
         (Err(e), Some(kind)) => Err(Error::new(e.kind(), GzipError(e, kind))),
         (result, _) => result,
@@ -239,6 +251,7 @@ fn unpack(mut reader: impl io::BufRead, dest: &Path) -> io::Result<HashSet<PathB
 
 enum ArchiveMode {
     Extract,
+    Cache { bytes_left: u64, max_files: usize },
     Compare(bool),
     Checkout,
 }
@@ -248,7 +261,7 @@ enum ArchiveMode {
 fn visit_archive(
     reader: impl io::Read,
     dest: &Path,
-    mode: ArchiveMode,
+    mut mode: ArchiveMode,
 ) -> io::Result<HashSet<PathBuf>> {
     let mut archive = tar::Archive::new(reader);
     let mut remaining = 1024_u64 * 1024 * 1024;
@@ -298,6 +311,21 @@ fn visit_archive(
                 return Err(Error::other("duplicate archive entry"));
             }
             continue;
+        }
+        if let ArchiveMode::Cache {
+            bytes_left,
+            max_files,
+        } = &mut mode
+        {
+            // Bound temporary writes as well as retained contents. Charge
+            // every replacement to the byte budget, but count a normalized
+            // path only once. The caller falls back to ordinary extraction.
+            if files.len() >= *max_files && !files.contains(&rel) {
+                return Err(Error::other("extraction cache file limit exceeded"));
+            }
+            *bytes_left = bytes_left
+                .checked_sub(entry.size())
+                .ok_or_else(|| Error::other("extraction cache size limit exceeded"))?;
         }
         ensure_dirs(dest, rel.parent().unwrap(), &mut dirs)?;
         let path = dest.join(&rel);

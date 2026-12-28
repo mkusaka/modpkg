@@ -110,11 +110,18 @@ fn append_direct_extras_in_workspace_traversal_order() {
     }));
     let actual: Vec<_> = tree
         .workspace_dependency_set(&["b", "a", "b"], false, |_, msg| panic!("{msg}"))
-        .into_iter().collect();
-    assert_eq!(actual, [
-        "pkgs/b", "pkgs/a", "pkgs/b/node_modules/z",
-        "pkgs/b/node_modules/m", "pkgs/a/node_modules/extra"
-    ]);
+        .into_iter()
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            "pkgs/b",
+            "pkgs/a",
+            "pkgs/b/node_modules/z",
+            "pkgs/b/node_modules/m",
+            "pkgs/a/node_modules/extra"
+        ]
+    );
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let output = std::process::Command::new("node")
             .arg("-e")
@@ -156,11 +163,20 @@ fn root_dependency_order_follows_first_visit_through_shared_and_cyclic_edges() {
         "node_modules/right":{"version":"1.0.0"}
     });
     let tree = graph(packages.clone());
-    let actual: Vec<_> = tree.exclude_workspaces_dependency_set().into_iter().collect();
-    assert_eq!(actual, [
-        "node_modules/first", "node_modules/second", "node_modules/third",
-        "node_modules/left", "node_modules/right"
-    ]);
+    let actual: Vec<_> = tree
+        .exclude_workspaces_dependency_set()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            "node_modules/first",
+            "node_modules/second",
+            "node_modules/third",
+            "node_modules/left",
+            "node_modules/right"
+        ]
+    );
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let output = std::process::Command::new("node")
             .arg("-e")

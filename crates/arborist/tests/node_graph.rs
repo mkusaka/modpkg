@@ -450,10 +450,23 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    let snapshot = |tree: &Tree| tree.root().unwrap().edges_out.values()
-        .map(|edge| json!([edge.name, edge.kind.as_str(), edge.accept(tree.root().unwrap())])).collect::<Vec<_>>();
+    let snapshot = |tree: &Tree| {
+        tree.root()
+            .unwrap()
+            .edges_out
+            .values()
+            .map(|edge| {
+                json!([
+                    edge.name,
+                    edge.kind.as_str(),
+                    edge.accept(tree.root().unwrap())
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
     let alternate = Node::new("node_modules/other", json!({"version":"5.0.0"})).unwrap();
-    let accepts = |tree: &Tree| tree.satisfied_by(&tree.root().unwrap().edges_out["other"], &alternate);
+    let accepts =
+        |tree: &Tree| tree.satisfied_by(&tree.root().unwrap().edges_out["other"], &alternate);
     assert!(accepts(&tree));
     let original = order(&tree);
     let mut states = vec![snapshot(&tree)];

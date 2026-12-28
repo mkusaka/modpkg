@@ -238,6 +238,15 @@ pub struct Scope {
 
 impl Selection {
     pub fn scope(&self, args: &[String]) -> Scope {
+        self.scope_with(args, enabled(args))
+    }
+
+    pub(super) fn configured_scope(&self, args: &[String], cfg: &modpkg_config::Config) -> Scope {
+        let enabled = self.workspace_prefix.is_some() || configured(args, cfg);
+        self.scope_with(args, enabled)
+    }
+
+    fn scope_with(&self, args: &[String], enabled: bool) -> Scope {
         let names = self
             .targets
             .iter()
@@ -248,7 +257,6 @@ impl Selection {
             .workspace_prefix
             .as_ref()
             .is_none_or(|root| self.targets.iter().any(|(_, path)| path == root));
-        let enabled = enabled(args);
         Scope {
             // A removed member is no longer in the selected workspace map.
             // Retain literal selectors for comparison with the old lock.
@@ -443,7 +451,17 @@ mod arborist_cmd {
 #[cfg(test)]
 mod upstream;
 
-pub(super) fn enabled(args: &[String]) -> bool {
+fn enabled(args: &[String]) -> bool {
+    explicit_switch(args).unwrap_or(true)
+}
+
+// Selection consumes CLI workspace switches before loading project config.
+// An explicit invocation still takes precedence over npmrc and environment.
+pub(super) fn configured(args: &[String], cfg: &modpkg_config::Config) -> bool {
+    explicit_switch(args).unwrap_or_else(|| cfg.get("workspaces") != Some("false"))
+}
+
+fn explicit_switch(args: &[String]) -> Option<bool> {
     let end = args
         .iter()
         .position(|arg| arg == "--")
@@ -456,5 +474,4 @@ pub(super) fn enabled(args: &[String]) -> bool {
             "--workspaces" | "--workspaces=true" | "-ws" => Some(true),
             _ => None,
         })
-        .unwrap_or(true)
 }

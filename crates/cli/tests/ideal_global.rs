@@ -419,15 +419,11 @@ fn nested_update_runs_only_the_selected_leaf_and_rolls_back_on_failure() {
         let leaf = parent.join("node_modules/wrappy");
         let current = json!({
             "name":"once","version":"1.4.0","dependencies":{"wrappy":"1"},
-            "scripts":{"install":"node -e \"process.exit(17)\""}
+            "scripts":{"install":"exit 17"}
         });
         write_package(&parent, &current);
         write_package(&leaf, &json!({"name":"wrappy","version":"1.0.1"}));
-        let hook = if fail {
-            r#"node -e "process.exit(13)""#
-        } else {
-            r#"node -e "require('fs').writeFileSync('ran','leaf')""#
-        };
+        let hook = if fail { "exit 13" } else { "echo leaf>ran" };
         let registry = json!([current, {
             "name":"wrappy","version":"1.0.2","scripts":{"install":hook}
         }]);
@@ -438,12 +434,45 @@ fn nested_update_runs_only_the_selected_leaf_and_rolls_back_on_failure() {
             true,
         );
         assert_eq!(out.status.success(), !fail, "{out:?}");
+        let base = modules(root);
+        assert!(!base.parent().unwrap().join("package-lock.json").exists());
         if fail {
             assert_eq!(version(&leaf), "1.0.1");
             assert!(!leaf.join("ran").exists());
         } else {
             assert_eq!(version(&leaf), "1.0.2");
-            assert_eq!(fs::read_to_string(leaf.join("ran")).unwrap(), "leaf");
+            assert_eq!(
+                fs::read_to_string(leaf.join("ran"))
+                    .ok()
+                    .as_deref()
+                    .map(str::trim),
+                Some("leaf"),
+                "{out:?}"
+            );
         }
     }
+}
+
+#[test]
+fn global_leaf_refresh_does_not_infer_approval_from_staged_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("once");
+    let leaf = parent.join("node_modules/wrappy");
+    let current = json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}});
+    write_package(&parent, &current);
+    write_package(&leaf, &json!({"name":"wrappy","version":"1.0.1"}));
+    let registry = json!([current, {
+        "name":"wrappy","version":"1.0.2",
+        "scripts":{"install":"exit 13"}
+    }]);
+    let out = run(
+        root,
+        &registry,
+        &["update", "--ignore-scripts=false", "--strict-allow-scripts"],
+        true,
+    );
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("wrappy"));
+    assert_eq!(version(&leaf), "1.0.1");
 }

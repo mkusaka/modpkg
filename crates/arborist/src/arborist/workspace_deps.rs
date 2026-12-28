@@ -49,7 +49,10 @@ impl Tree {
             if !flags[location].extraneous {
                 continue;
             }
-            if let Some(position) = node.in_node_modules().and_then(|p| selected.get_index_of(p)) {
+            if let Some(position) = node
+                .in_node_modules()
+                .and_then(|p| selected.get_index_of(p))
+            {
                 extras.push((position, location));
             }
         }
@@ -156,10 +159,12 @@ impl Tree {
                 };
                 pending.push(dep);
                 let location = dep.location.as_str();
-                if !selected.contains(location) && !self.is_workspace(dep)
-                    && dep.edges_in.iter().any(|(from, _)| {
-                        from.is_empty() || selected.contains(from.as_str())
-                    })
+                if !selected.contains(location)
+                    && !self.is_workspace(dep)
+                    && dep
+                        .edges_in
+                        .iter()
+                        .any(|(from, _)| from.is_empty() || selected.contains(from.as_str()))
                 {
                     selected.insert(location);
                 }

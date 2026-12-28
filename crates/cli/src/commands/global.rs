@@ -294,6 +294,12 @@ fn install_tree(
     }
     // The staging tree also contains the current parent and unchanged
     // siblings. Only the replacements may run lifecycle hooks.
+    // Rebuild only authorizes scripts with matching source metadata. Keep
+    // the resolver's pins in the disposable project, never in the prefix.
+    let review_lock = (refresh_nested && !options.ignore_scripts)
+        .then(|| ideal.lockfile_v3())
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let mut staging = options;
     staging.ignore_scripts |= refresh_nested;
     let (mut tree, _) = arb
@@ -304,7 +310,8 @@ fn install_tree(
             extract,
         )
         .map_err(|e| e.to_string())?;
-    if refresh_nested && !options.ignore_scripts {
+    if let Some(lock) = review_lock {
+        fs::write(dir.join("package-lock.json"), lock.to_string()).map_err(io_error)?;
         let prefix = format!("node_modules/{name}/node_modules/");
         let modules = dir.join("node_modules").join(&name).join("node_modules");
         for leaf in &replacements {
@@ -315,9 +322,10 @@ fn install_tree(
         let report = arb
             .rebuild_filtered(options, |node, bundled| {
                 !bundled
-                    && node.location.strip_prefix(&prefix).is_some_and(|path| {
-                        replacements.iter().any(|leaf| leaf.name == path)
-                    })
+                    && node
+                        .location
+                        .strip_prefix(&prefix)
+                        .is_some_and(|path| replacements.iter().any(|leaf| leaf.name == path))
             })
             .map_err(|e| e.to_string())?;
         tree.unreviewed_scripts = report.unreviewed_scripts;

@@ -17,7 +17,7 @@ pub(super) fn check_set(key: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn report(cfg: &Config) {
+pub(super) fn report(cfg: &Config, order: &[String]) {
     if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         return;
     }
@@ -29,9 +29,19 @@ pub(super) fn report(cfg: &Config) {
         Source::User,
         Source::Global,
     ] {
-        for (key, message) in MESSAGES.iter() {
+        if source == Source::Environment
+            && MESSAGES
+                .keys()
+                .all(|key| cfg.get_all_at(source, key).is_empty())
+        {
+            continue;
+        }
+        super::visit_loaded_keys(cfg, source, order, |key| {
+            let Some(message) = MESSAGES.get(key) else {
+                return;
+            };
             if cfg.get_all_at(source, key).is_empty() {
-                continue;
+                return;
             }
             let message = message.trim().replacen("\n      ", "\n", 1);
             let mut lines = message.lines();
@@ -43,6 +53,6 @@ pub(super) fn report(cfg: &Config) {
                     eprintln!("mod warn config {line}");
                 }
             }
-        }
+        });
     }
 }

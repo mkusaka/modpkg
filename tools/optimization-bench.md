@@ -834,6 +834,37 @@ separate quantity. Explicit limits of 1, 2, 4, 16 and 32 must produce
 cold peaks of 1, 2, 4, 16 and 16. No minimum speedup is required.
 This workload does not isolate decompression or predict network scaling.
 
+[Release run on 3053d48b](https://github.com/mkusaka/modpkg/actions/runs/52270133509/job/161644781760)
+used Rust 1.100.1 on a four-vCPU AMD EPYC 9V74 runner. This initial
+version measured offline installs only after priming caches without added
+latency. All 84 cold and offline installations matched the npm fixture.
+Rows give medians across three runs, including the median of the individual
+CPU-to-wall-time ratios.
+
+| Visible CPUs | CLI | Wall ms | CPU ms | Average cores | Peak MiB |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | npm | 460.10 | 458.40 | 0.996 | 124.41 |
+| 1 | mod, limit 1 | 108.38 | 106.92 | 0.987 | 13.00 |
+| 1 | mod | 107.83 | 106.38 | 0.987 | 13.05 |
+| 1 | mod, limit 2 | 109.06 | 107.64 | 0.987 | 13.99 |
+| 1 | mod, limit 4 | 110.83 | 109.37 | 0.987 | 15.62 |
+| 1 | mod, limit 16 | 115.19 | 113.70 | 0.987 | 22.62 |
+| 1 | mod, limit 32 | 115.22 | 113.67 | 0.987 | 22.64 |
+| 2 | npm | 390.27 | 515.67 | 1.318 | 127.36 |
+| 2 | mod, limit 1 | 106.53 | 106.31 | 0.998 | 13.16 |
+| 2 | mod | 78.55 | 152.79 | 1.945 | 14.36 |
+| 2 | mod, limit 2 | 78.71 | 153.21 | 1.947 | 13.96 |
+| 2 | mod, limit 4 | 79.18 | 153.34 | 1.944 | 15.62 |
+| 2 | mod, limit 16 | 82.67 | 158.29 | 1.904 | 19.86 |
+| 2 | mod, limit 32 | 81.49 | 157.45 | 1.930 | 21.93 |
+
+With two available CPUs, default scheduling took 26.3% less wall time
+than the serial setting while consuming 43.7% more CPU time. With one
+CPU the wall-time difference was under 1%. Larger limits increased peak
+memory with no clear latency benefit on these inputs. Affinity was
+restricted before launching each suite. This does not reserve physical
+cores or control host contention.
+
 ### Listing installed trees (PERF-009)
 
 ```sh
@@ -865,7 +896,8 @@ directories, other errors and symbolic links still use the normal path checks.
 For the flat workload, 128 added metadata calls avoided 768 readlink
 calls. The mixed tree added 160 metadata calls and avoided 832 readlink
 calls. The jobs ran on separate hosted runners with other changes between
-revisions, so their timing differences cannot isolate this edit.
+revisions, so their timing differences cannot isolate this edit. The
+3053d48b run above reproduced every listed candidate syscall count.
 
 ### Virtual workspace and lock memory (PERF-011, PERF-013 and PERF-015)
 
@@ -888,3 +920,39 @@ dependency edge must resolve to its expected path. GNU time measures the
 whole process including fixture construction, loading, checking the lock
 and confirming the graph. The Cargo development profile and the counting
 allocator differ from a production release build.
+
+[Baseline A, 3053d48b](https://github.com/mkusaka/modpkg/actions/runs/52270133521/job/161644781471)
+and [candidate B, 354e0ac9](https://github.com/mkusaka/modpkg/actions/runs/52271986853/job/161650998252)
+both passed the complete projection and graph checks. B retains the
+parsed lock, borrows workspace records and validates links without
+allocating their targets' outgoing edge tables a second time. Public
+and hidden package maps reuse the metadata keys. Hidden locks still
+validate the root but skip copying its full declaration map.
+
+| Case | Calls A | Calls B | Requested bytes A | Requested bytes B | Net bytes A | Net bytes B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Virtual load, 2,001 nodes | 44,089 | 42,087 | 6,520,855 | 5,446,349 | 4,724,927 | 4,144,295 |
+| Public projection | 50,049 | 38,035 | 7,506,326 | 4,524,011 | 3,654,507 | 3,489,875 |
+| Hidden projection | 50,050 | 34,026 | 7,506,334 | 4,087,889 | 3,218,489 | 3,053,753 |
+| Matching workspaces | 82,568 | 69,710 | 10,483,069 | 8,560,915 | 7,210,418 | 6,513,074 |
+| Edited workspaces | 81,998 | 69,140 | 10,435,698 | 8,513,539 | 7,180,439 | 6,483,095 |
+| Check matching flags | 29,610 | 572 | 1,801,794 | 70,747 | 0 | 0 |
+| Check edited flags | 29,610 | 572 | 1,801,794 | 70,747 | 0 | 0 |
+| Load 10,129 nodes | 394,832 | 333,846 | 46,384,215 | 38,518,543 | 32,435,246 | 29,648,942 |
+| Check 10,129 flags | 141,610 | 572 | 8,414,978 | 70,747 | 0 | 0 |
+
+Calls exclude reallocations. For example, public projection also used
+4,021 reallocations in A and 2,011 in B. Net bytes subtract frees,
+including any inputs consumed during a measurement. The original
+workspace flag check copied the package table. In B the allocation
+counts for this check stayed constant as the number of leaves grew
+from 2,000 to 10,000 with the same 64 workspace declarations.
+
+| Build | CPU model | Peak RSS trials (KiB) | Median (KiB) |
+| --- | --- | --- | ---: |
+| A | Intel Xeon 6973P-C | 68,956 / 69,192 / 69,312 | 69,192 |
+| B | AMD EPYC 9V45 | 55,872 / 56,036 / 55,940 | 55,940 |
+
+Both jobs used Linux x86-64, four visible CPUs and Rust 1.100.1. The
+observed median peak fell by 19.2%. The hosts and other code changed
+between runs, and these measurements do not isolate individual edits.

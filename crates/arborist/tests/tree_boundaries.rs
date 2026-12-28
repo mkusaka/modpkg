@@ -187,10 +187,12 @@ fn external_link_retains_its_ancestors_but_not_its_descendants() {
         let lock = Shrinkwrap::from_json(json!({
             "lockfileVersion":3,
             "packages":{"":{"name":"project","dependencies":{"linked":format!("file:{target}")}}}
-        })).unwrap();
+        }))
+        .unwrap();
         let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
         for (location, name) in [("..", "near"), ("../..", "far")] {
-            tree.inventory.add(Node::new(location, json!({"name":name})).unwrap());
+            tree.inventory
+                .add(Node::new(location, json!({"name":name})).unwrap());
         }
         let mut link = Node::new("node_modules/linked", json!({"name":"linked"})).unwrap();
         link.target = Some(target.to_owned());
@@ -219,14 +221,20 @@ fn linked_subdirectory_uses_its_filesystem_parent_for_peer_placement() {
             (local):{"name":"local","version":"1.0.0","peerDependencies":{"provider":"1"}},
             (provider):{"version":"1.0.0"}
         }
-    })).unwrap();
+    }))
+    .unwrap();
     let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
     assert!(tree.parent_of(local).is_none());
     assert_eq!(tree.fs_parent_of(local).unwrap().location, host);
     let peer = &tree.inventory.get(local).unwrap().edges_out["provider"];
     assert_eq!(peer.to.as_deref(), Some(provider));
     assert_eq!(tree.edge_error(peer), None);
-    assert_eq!(tree.deepest_nesting_target(local, "provider").unwrap().location, host);
+    assert_eq!(
+        tree.deepest_nesting_target(local, "provider")
+            .unwrap()
+            .location,
+        host
+    );
 }
 
 #[test]
@@ -241,8 +249,14 @@ fn linked_filesystem_tops_load_dev_edges_but_store_payloads_do_not() {
         ("packages/fixture", true),
         ("node_modules/host/vendor/fixture", true),
         ("node_modules/host/node_modules/fixture", false),
-        ("node_modules/.store/fixture@1.0.0/node_modules/fixture", false),
-        ("node_modules/.store/fixture@1.0.0/node_modules/fixture/vendor", false),
+        (
+            "node_modules/.store/fixture@1.0.0/node_modules/fixture",
+            false,
+        ),
+        (
+            "node_modules/.store/fixture@1.0.0/node_modules/fixture/vendor",
+            false,
+        ),
     ] {
         let node = Node::new(location, manifest.clone()).unwrap();
         assert!(node.edges_out["prod"].prod(), "{location}");

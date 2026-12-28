@@ -48,7 +48,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         }
         arb.prune_selected(options, dry_run, &names, include_root)
     } else {
-        arb.prune_with_snapshot(options, dry_run, super::workspaces::enabled(args))
+        arb.prune_with_snapshot(options, dry_run, super::workspaces::configured(args, &cfg))
     }
     .map_err(|e| e.to_string())?;
     if silent {
