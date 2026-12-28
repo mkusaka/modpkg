@@ -22,3 +22,12 @@ fn semver_and_path() {
     assert!(validate_path(&mut data["somePath"], &home, &cwd));
     assert_eq!(data["somePath"], json!(cwd.join("false")));
 }
+
+#[test]
+fn exposes_type_definitions() {
+    let defs = modpkg_config::Config::TYPE_DEFS;
+    assert!(std::ptr::eq(defs, &modpkg_config::type_defs::TYPE_DEFS));
+    let mut version = json!("v1.2.3");
+    assert!((defs.semver)(&mut version));
+    assert_eq!(version, "1.2.3");
+}

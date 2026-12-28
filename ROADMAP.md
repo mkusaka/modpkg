@@ -1016,6 +1016,13 @@ a runtime-dependent reason. They cannot all occur together. Neither
 pending titles nor skips count as passing ports. The inventory checks
 site identity and partial counts. The expansion of each loop is manually
 reviewed against its pinned source and shown by `--pending-details`.
+The [mixed-file scan](https://github.com/mkusaka/modpkg/actions/runs/52257520430/job/161603158074)
+found 81 module-level calls and 42 helper calls across 22 files with
+registered tests. Count these as source locations only. Some are repeated
+in loops. The module ledgers bind each call to its revision, line, column,
+method and Rust test selectors. The Nextest evidence check includes them
+separately from registrations and parent calls.
+
 The 419 suites and 32 files without recognized
 registrations require separate accounting.
 Use `--suite-details` to inspect possible TAP assertions owned by a parent

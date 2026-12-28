@@ -36,3 +36,18 @@ pub(crate) fn platform_path(value: &str, home: &Path, cwd: &Path, windows: bool)
         cwd.join(value)
     }
 }
+
+/// Shared validators exposed by both the module and the Config entry point.
+pub struct TypeDefinitions {
+    pub semver: fn(&mut Value) -> bool,
+    pub path: fn(&mut Value, &Path, &Path) -> bool,
+}
+
+pub static TYPE_DEFS: TypeDefinitions = TypeDefinitions {
+    semver: validate_semver,
+    path: validate_path,
+};
+
+impl crate::Config {
+    pub const TYPE_DEFS: &'static TypeDefinitions = &TYPE_DEFS;
+}

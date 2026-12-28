@@ -589,3 +589,10 @@ fn json_post_selects_values_with_and_without_gzip() {
         assert_eq!(req.body, body.as_slice());
     }
 }
+
+#[test]
+fn default_registry_has_trailing_slash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = config(tmp.path(), &[]);
+    assert_eq!(cfg.get("registry"), Some("https://registry.npmjs.org/"));
+}

@@ -1825,3 +1825,56 @@ fn scoped_registries() {
     assert_eq!(serde_json::from_slice::<Value>(&data).unwrap(), hidden);
     assert_eq!(fs::read_to_string(public).unwrap(), lock.to_string());
 }
+
+#[test]
+fn root_metadata_change_refreshes_only_the_hidden_header() {
+    let p = Project::new("header");
+    let mut lock = lockfile();
+    let update = |lock: &mut Value, name: &str, version: &str| {
+        lock["name"] = json!(name);
+        lock["version"] = json!(version);
+        lock["packages"][""]["name"] = json!(name);
+        lock["packages"][""]["version"] = json!(version);
+        fs::write(
+            p.0.path.join("package.json"),
+            lock["packages"][""].to_string(),
+        )
+        .unwrap();
+        p.write(lock);
+    };
+    update(&mut lock, "old", "1.0.0");
+    let opts = modpkg_arborist::ReifyOptions {
+        ignore_scripts: true,
+        ..Default::default()
+    };
+    p.0.reify_incremental(p.0.load_virtual().unwrap(), opts, |_, dest| {
+        fs::write(dest.join("package.json"), r#"{"name":"a","version":"1.0.0"}"#).unwrap();
+        Ok(())
+    })
+    .unwrap();
+
+    let hidden = p.0.path.join("node_modules/.package-lock.json");
+    let saved = p.0.path.join("saved-lock");
+    fs::hard_link(&hidden, &saved).unwrap();
+    let old = fs::read(&hidden).unwrap();
+    let before: Value = serde_json::from_slice(&old).unwrap();
+    assert_eq!(before["version"], "1.0.0");
+    update(&mut lock, "new", "1.1.0");
+    let (_, reused) =
+        p.0.reify_incremental(p.0.load_virtual().unwrap(), opts, |_, _| {
+            panic!("root metadata changes do not affect installed dependencies")
+        })
+        .unwrap();
+    assert!(reused);
+    assert_eq!(fs::read(&saved).unwrap(), old);
+    let after: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+    assert_eq!(after["name"], "new");
+    assert_eq!(after["version"], "1.1.0");
+    assert_eq!(after["packages"], before["packages"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |file: &std::path::Path| file.metadata().unwrap().permissions().mode();
+        assert_eq!(mode(&hidden), mode(&saved));
+    }
+}

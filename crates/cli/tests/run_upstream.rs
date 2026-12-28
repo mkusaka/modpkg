@@ -608,3 +608,27 @@ fn lifecycle_project_flags_reach_hooks_without_consuming_child_arguments() {
     }
     assert!(!root.join("package-lock.json").exists());
 }
+
+#[test]
+fn lifecycle_prompt_options_are_not_script_names_or_child_flags() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(root, json!({"scripts":{"test":"node show.cjs"}}));
+    fs::write(
+        root.join("show.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_yes, ...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for (flags, expected) in [
+        (["-y", "false", "t"], ""),
+        (["--no", "false", "tst"], "true"),
+        (["test", "--yes", "true"], "true"),
+        (["-n", "true", "test"], ""),
+    ] {
+        let mut args = flags.to_vec();
+        args.extend(["--silent", "--", "--yes", "false"]);
+        let stdout = output(root, &args);
+        let row: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(row, json!([expected, "--yes", "false"]), "{args:?}");
+    }
+}

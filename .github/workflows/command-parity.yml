@@ -81,14 +81,21 @@ jobs:
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
+        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
+      - name: Exercise assertions outside TAP registration blocks
+        run: |
+          cargo test --locked -p modpkg-git --test index
+          cargo test --locked -p modpkg-config --test nerf_dart --test type_defs
+          cargo test --locked -p modpkg-package-json --test normalize_data --test changes
+          cargo test --locked -p modpkg-node-semver --test integration --test ranges --lib
+          cargo test --locked -p modpkg-npm-registry-fetch --lib default_registry_has_trailing_slash
       - name: Check registry account selection and transport isolation
         run: cargo test --locked -p modpkg-npm-registry-fetch --lib 'options::'
       - name: Compare cached remote packuments
         run: cargo test --locked -p modpkg-pacote --test remote --test registry
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --no-fail-fast --test token_upstream --test registry_accounts --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_upstream --test help --test npm_shim --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
+        run: cargo test --locked -p modpkg-cli --no-fail-fast --test token_upstream --test registry_accounts --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_upstream --test bin_cli --test update_notifier --test diff_upstream --test help --test npm_shim --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-config 'oidc::'

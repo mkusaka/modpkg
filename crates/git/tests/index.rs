@@ -33,3 +33,17 @@ fn public_api() {
     assert_eq!(GitError::Pathspec.class_name(), "GitPathspecError");
     assert_eq!(GitError::Unknown.class_name(), "GitUnknownError");
 }
+
+#[test]
+fn disabled_git_fails_before_spawning_status() {
+    let error = modpkg_git::spawn_configured(
+        &["status"],
+        Default::default(),
+        GitBinary::Disabled,
+        &Default::default(),
+        |_| panic!("disabled Git must never retry"),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(error.to_string(), "ENOGIT: No git binary found in $PATH");
+}

@@ -54,9 +54,18 @@ pub(crate) fn git(path: &std::path::Path, url: &Url) -> Result<Command> {
 }
 
 fn command_for(path: &std::path::Path, url: &Url, args: &[&str]) -> Result<Command> {
+    command_with_binary(path, url, args, crate::GitBinary::Auto)
+}
+
+fn command_with_binary(
+    path: &std::path::Path,
+    url: &Url,
+    args: &[&str],
+    binary: crate::GitBinary<'_>,
+) -> Result<Command> {
     // Run outside the caller's repository and disallow URL rewrites, prompts,
     // redirects and arbitrary transport helpers from ambient configuration.
-    let exe = crate::which(crate::GitBinary::Auto)
+    let exe = crate::which(binary)
         .map_err(|err| Error::new(ErrorKind::NotFound, format!("ENOGIT: {err}")))?;
     let mut command = Command::new(exe);
     command.current_dir(path).env_clear();
@@ -144,10 +153,21 @@ pub fn spawn_with_retry(
     retry: &RetryOptions,
     observe: impl FnMut(RetryEvent),
 ) -> Result<Vec<u8>> {
+    spawn_configured(args, options, crate::GitBinary::Auto, retry, observe)
+}
+
+/// The binary selector comes from the embedding caller, never repository data.
+pub fn spawn_configured(
+    args: &[&str],
+    options: SpawnOptions,
+    binary: crate::GitBinary<'_>,
+    retry: &RetryOptions,
+    observe: impl FnMut(RetryEvent),
+) -> Result<Vec<u8>> {
     let dir = tempfile::tempdir()?;
     let url =
         Url::from_directory_path(dir.path()).map_err(|_| Error::other("EGIT: invalid path"))?;
-    let mut command = command_for(dir.path(), &url, &options.arguments(args))?;
+    let mut command = command_with_binary(dir.path(), &url, &options.arguments(args), binary)?;
     command.env("GIT_ALLOW_PROTOCOL", "");
     run_git_with(command, retry, observe)
 }

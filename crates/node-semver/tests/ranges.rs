@@ -116,6 +116,7 @@ fn subset_matrix_with_preparsed_inputs() {
         };
         let left = Range::parse_with(a, o).unwrap();
         let right = Range::parse_with(b, o).unwrap();
+        assert_eq!(subset_with(a, b, o), Ok(expected), "{a} subset of {b}");
         assert_eq!(subset_with(&left, b, o), Ok(expected), "{a} subset of {b}");
         assert_eq!(subset_with(a, &right, o), Ok(expected), "{a} subset of {b}");
         assert_eq!(

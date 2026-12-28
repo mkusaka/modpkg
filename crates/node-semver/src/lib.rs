@@ -1,7 +1,7 @@
 //! Native port of npm/node-semver. See LICENSE and package.metadata.upstream.
 /// The legacy preload entry point exports the same API.
 pub use crate as preload;
-pub use internal::constants::SEMVER_SPEC_VERSION;
+pub use internal::constants::{MAX_LENGTH, MAX_SAFE_BUILD_LENGTH, MAX_SAFE_COMPONENT_LENGTH, MAX_SAFE_INTEGER, RELEASE_TYPES, SEMVER_SPEC_VERSION, WHITESPACE_CHARACTERS};
 pub use internal::debug::debug;
 pub use internal::identifiers::{compare_identifiers, rcompare_identifiers};
 pub use internal::parse_options::ParsedOptions;

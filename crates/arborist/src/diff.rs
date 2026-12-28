@@ -142,6 +142,12 @@ impl Arborist {
         }
         let stamp = metadata.modified().ok()?;
         let mut cached: Value = serde_json::from_slice(&fs::read(&hidden).ok()?).ok()?;
+        // The hidden table excludes the project root and all inert entries.
+        // Reject additions and removals before allocating the proposed table.
+        let expected_nodes = ideal.inventory.iter().len().checked_sub(inert.len())?;
+        if cached["packages"].as_object()?.len() != expected_nodes.checked_sub(1)? {
+            return None;
+        }
         let proposed = ideal.hidden_lockfile_for(flags, inert).ok()?;
         let migrate = cached["lockfileVersion"] == 2;
         if migrate {
@@ -179,7 +185,7 @@ impl Arborist {
         // Diff.calculate treats inert nodes as absent. Do not recompute
         // flags on a pruned ideal tree: shared dev/optional paths still
         // contribute to the metadata in the hidden lock.
-        if actual.inventory.iter().len() != ideal.inventory.iter().len().checked_sub(inert.len())? {
+        if actual.inventory.iter().len() != expected_nodes {
             return None;
         }
         let mut expected = HashSet::new();
@@ -312,13 +318,26 @@ impl Arborist {
                 }
             }
         }
-        if migrate {
+        // Unlike ci, install derives the header from the current project.
+        // A root rename or version bump alone does not require extraction.
+        if migrate
+            || ["name", "version", "requires"]
+                .into_iter()
+                .any(|key| cached[key] != proposed[key])
+        {
             // Replace the cache atomically only after checking every installed
             // package. Never truncate a hard-linked cache file in place.
             use std::io::Write;
             let reference = fs::read(root.join("package.json")).ok()?;
             let data = crate::Shrinkwrap::render(&proposed, &reference).ok()?;
-            let mut tmp = tempfile::NamedTempFile::new_in(&modules).ok()?;
+            let builder = &mut tempfile::Builder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = metadata.permissions().mode() & 0o666;
+                builder.permissions(fs::Permissions::from_mode(mode));
+            }
+            let mut tmp = builder.tempfile_in(&modules).ok()?;
             tmp.write_all(data.as_bytes()).ok()?;
             tmp.persist(hidden).ok()?;
         }

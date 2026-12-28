@@ -4,6 +4,7 @@ mod launcher_fixture;
 use std::{fs, process::Command};
 
 const LAUNCHER: &str = include_str!("../../../npm/cli/bin/mod.cjs");
+const INDEX: &str = include_str!("../../../npm/cli/index.js");
 const METADATA: &str = include_str!("../../../npm/cli/package.json");
 
 #[test]
@@ -74,6 +75,35 @@ assert.equal(calls, 1)
     assert_eq!(out.stdout, version.as_bytes());
 }
 
+// npm/cli test/index.js checks the package export before invoking the CLI.
+#[test]
+fn package_index_rejects_programmatic_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("node_modules/@modpkg/cli");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), METADATA).unwrap();
+    fs::write(package.join("index.js"), INDEX).unwrap();
+    let output = Command::new("node")
+        .current_dir(dir.path())
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .args(["--no-global-search-paths", "-e"])
+        .arg(
+            r#"
+const assert = require('node:assert/strict')
+const index = require.resolve('./node_modules/@modpkg/cli/index.js')
+assert.equal(require.resolve('@modpkg/cli'), index)
+assert.throws(() => require(index), {
+  message: 'The programmatic API was removed in npm v8.0.0',
+})
+"#,
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}
+
 // npm/cli test/index.js loads the package's executable entry point.
 #[test]
 fn index_loads_cli() {
@@ -83,6 +113,7 @@ fn index_loads_cli() {
     fs::create_dir(root.join("bin")).unwrap();
     launcher_fixture::install_helpers(root);
     fs::write(root.join("bin/mod.cjs"), LAUNCHER).unwrap();
+    fs::write(root.join("index.js"), INDEX).unwrap();
     let node = || {
         let mut command = Command::new("node");
         command
@@ -121,12 +152,21 @@ try {
     assert!(setup.status.success(), "{setup:?}");
     let package: serde_json::Value = serde_json::from_str(METADATA).unwrap();
     let output = node()
-        .arg(package["bin"]["mod"].as_str().unwrap())
+        .arg(package["main"].as_str().unwrap())
         .args(["ls", "-h", "--cache"])
         .arg(root.join("cache"))
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let bin = node()
+        .arg(package["bin"]["mod"].as_str().unwrap())
+        .args(["ls", "-h", "--cache"])
+        .arg(root.join("cache"))
+        .output()
+        .unwrap();
+    assert_eq!(bin.status, output.status);
+    assert_eq!(bin.stdout, output.stdout);
+    assert_eq!(bin.stderr, output.stderr);
     let stdout = String::from_utf8(output.stdout)
         .unwrap()
         .replace("\r\n", "\n");

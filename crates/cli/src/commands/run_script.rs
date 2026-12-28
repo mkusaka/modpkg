@@ -172,6 +172,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                     };
                     long.trim_start_matches('-')
                 };
+                let flag = if flag == "no" { "no-yes" } else { flag };
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
                 if !matches!(
                     key,
@@ -181,6 +182,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                         | "dry-run"
                         | "package-lock-only"
                         | "save"
+                        | "yes"
                         | "save-bundle"
                         | "save-dev"
                         | "save-exact"

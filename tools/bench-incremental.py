@@ -128,11 +128,20 @@ def run(args):
         records = {}
         for trial in range(args.runs):
             labels = list(tools) if trial % 2 == 0 else list(reversed(tools))
-            for phase, flag in [("unchanged", "--include=dev"), ("omit-one", "--omit=dev"),
-                                ("restore-one", "--include=dev")]:
+            for phase, flag in [("unchanged", "--include=dev"), ("version", "--include=dev"),
+                                ("omit-one", "--omit=dev"), ("restore-one", "--include=dev")]:
                 trees = {}
                 for label in labels:
                     root = work / label
+                    if phase == "version":
+                        # Simulate npm version updating the manifest and public lock.
+                        version = f"1.0.{trial + 1}"
+                        manifest["version"] = version
+                        (root / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+                        lock = root / "package-lock.json"
+                        data = json.loads(lock.read_text())
+                        data["version"] = data["packages"][""]["version"] = version
+                        lock.write_text(json.dumps(data, indent=2) + "\n")
                     before = observed(root, names)
                     sample = invoke(label, "install", "--offline", flag)
                     after = observed(root, names)
@@ -141,6 +150,10 @@ def run(args):
                     if present != (phase != "omit-one") or server.connections != connections:
                         raise RuntimeError(f"{label} {phase}: unexpected dependency or network activity")
                     changed = [a != b for a, b in zip(before, after)]
+                    if phase == "version":
+                        hidden = root / "node_modules" / ".package-lock.json"
+                        if json.loads(hidden.read_text())["version"] != version or any(changed[:-2]):
+                            raise RuntimeError(f"{label}: stale version or replaced dependency files")
                     sample.update(changed_files=sum(changed[:-2]),
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
                                   public_lock_replaced=int(changed[-2]), hidden_lock_replaced=int(changed[-1]))

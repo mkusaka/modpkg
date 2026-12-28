@@ -1,0 +1,73 @@
+[
+  {
+    "crate": "cli",
+    "file": "test/index.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [7, 1, "equal"],
+          [8, 1, "throws"]
+        ],
+        "rust": [
+          "tests/bin_cli.rs::package_index_rejects_programmatic_access"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/cli/update-notifier.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [71, 9, "fail"]
+        ],
+        "rust": [
+          "tests/update_notifier.rs::notification_snapshots",
+          "tests/update_notifier.rs::stat_error"
+        ]
+      },
+      {
+        "calls": [
+          [79, 7, "fail"]
+        ],
+        "rust": [
+          "tests/update_notifier.rs::notification_snapshots",
+          "tests/update_notifier.rs::flush_before_recording"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/diff.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [122, 5, "match"],
+          [123, 5, "match"],
+          [127, 5, "match"],
+          [128, 5, "match"],
+          [132, 5, "match"],
+          [133, 5, "match"],
+          [137, 5, "match"],
+          [138, 5, "match"]
+        ],
+        "rust": [
+          "tests/diff_upstream.rs::assert_foo"
+        ]
+      },
+      {
+        "calls": [
+          [146, 9, "rejects"]
+        ],
+        "rust": [
+          "tests/diff_upstream.rs::missing_project"
+        ]
+      }
+    ]
+  }
+]

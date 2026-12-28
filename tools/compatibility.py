@@ -943,7 +943,7 @@ def lifecycle_alias_options(root):
     (root / "hooks.cjs").write_text("""
         const e = process.env
         const keys = ['dry_run', 'package_lock_only', 'save', 'save_exact', 'save_dev',
-                      'save_prod', 'save_optional', 'save_bundle', 'long', 'prefer_dedupe']
+                      'save_prod', 'save_optional', 'save_bundle', 'long', 'prefer_dedupe', 'yes']
         console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_command,
           keys.map(key => e['npm_config_' + key]), process.argv.slice(2)]))
     """)
@@ -955,7 +955,9 @@ def lifecycle_alias_options(root):
                     ["tst", "--dry-run=false", "-D", "--save-exact", "true"],
                     ["--no-save", "rum", "test", "-S", "-P", "--prefer-dedupe"],
                     ["runScript", "test", "-O", "-B", "--ignore-scripts=true"],
-                    ["urn", "test", "-l", "--no-save-exact"]):
+                    ["urn", "test", "-l", "--no-save-exact"],
+                    ["-y", "false", "t"], ["--no", "false", "tst"],
+                    ["test", "--yes", "true"], ["-n", "true", "test"]):
         results = []
         for command in (oracle, [binary]):
             args = [*command, *leading, "--silent", "--", *child]

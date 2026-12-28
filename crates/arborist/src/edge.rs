@@ -42,6 +42,13 @@ impl Edge {
         matches!(self.kind, EdgeType::Peer | EdgeType::PeerOptional)
     }
 
+    /// Like npm's Edge.accept, an explicitly empty alternate range means
+    /// any version, while an absent range permits no fallback.
+    pub fn accept<'a>(&self, source: &'a crate::Node) -> Option<&'a str> {
+        let raw = source.package["acceptDependencies"][&self.name].as_str()?;
+        Some(if raw.is_empty() { "*" } else { raw })
+    }
+
     pub fn missing(&self) -> bool {
         self.to.is_none() && !self.optional()
     }

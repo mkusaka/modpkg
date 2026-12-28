@@ -1,0 +1,162 @@
+//! Module-level assertions from npm/cli workspaces/arborist/test/edge.js.
+use modpkg_arborist::{Arborist, Node, Shrinkwrap, Tree};
+use serde_json::{json, Value};
+
+fn graph(packages: Value) -> Tree {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+const A: &str = "node_modules/a";
+const B: &str = "node_modules/b";
+const C: &str = "node_modules/c";
+
+// edge.js:231-268
+#[test]
+fn accept_range_and_requested_name() {
+    for (accept, alternate) in [(None, None), (Some("2.x"), Some("2.x")), (Some(""), Some("*"))] {
+        let mut a = json!({"version":"1.2.3","dependencies":{"b":"1.x","c":"1.x"}});
+        if let Some(spec) = accept {
+            a["acceptDependencies"] = json!({"c":spec});
+        }
+        let tree = graph(json!({
+            "":{"name":"top","dependencies":{"a":"1.2.3"}},
+            (A):a,(B):{"version":"1.2.3"},(C):{"version":"2.3.4"}
+        }));
+        let source = tree.inventory.get(A).unwrap();
+        let b = tree.inventory.get(B).unwrap();
+        let c = tree.inventory.get(C).unwrap();
+        let edge = &source.edges_out["c"];
+        assert!(tree.satisfied_by(&source.edges_out["b"], b));
+        assert_eq!(edge.accept(source), alternate);
+        assert_eq!(tree.satisfied_by(edge, c), alternate.is_some());
+        assert!(!tree.satisfied_by(edge, b));
+    }
+}
+
+// edge.js:617,624
+#[test]
+fn invalid_spec_and_accept_are_rejected() {
+    for (package, message) in [
+        (
+            json!({"dependencies":{"yoinks":{"yoinks":"1.2.3"}}}),
+            "must provide string spec",
+        ),
+        (
+            json!({"dependencies":{"yoinks":"1.x"},"acceptDependencies":{"yoinks":{"yoinks":"2.2.3"}}}),
+            "accept field must be a string if provided",
+        ),
+    ] {
+        let error = Node::new("", package).unwrap_err();
+        assert_eq!(error.code, "EINVALIDSPEC");
+        assert_eq!(error.message, message);
+    }
+    // Only requests that actually create edges consume their acceptance field.
+    assert!(Node::new("", json!({"acceptDependencies":{"absent":false}})).is_ok());
+}
+
+// edge.js:299-304,327,556-557
+#[test]
+fn effective_override_and_original_request() {
+    for (overrides, raw, spec, matches) in [
+        (json!({"c":"2.x"}), "1.x", "2.x", true),
+        (json!({"b":"1.x"}), "2.x", "2.x", true),
+        (json!({"c":"1.x"}), "2.x", "1.x", false),
+    ] {
+        let tree = graph(json!({
+            "":{"name":"top","dependencies":{"a":"1.2.3"},"overrides":overrides},
+            (A):{"version":"1.2.3","dependencies":{"c":raw}},
+            (C):{"version":"2.3.4"}
+        }));
+        let edge = &tree.inventory.get(A).unwrap().edges_out["c"];
+        assert_eq!(edge.spec, spec);
+        assert_eq!(edge.raw_spec, raw);
+        assert_eq!(tree.satisfied_by(edge, tree.inventory.get(C).unwrap()), matches);
+        let why = edge.explain(Some(json!("a explanation")), false, tree.edge_error(edge));
+        assert_eq!(why["spec"], spec);
+        if raw == spec {
+            assert!(why.get("rawSpec").is_none());
+            assert!(why.get("overridden").is_none());
+        } else {
+            assert_eq!(why["rawSpec"], raw);
+            assert_eq!(why["overridden"], true);
+        }
+    }
+}
+
+// edge.js:482-497. The edge remains attached as the project declarations
+// change. Reload the child's override context from the current root package.
+#[test]
+fn override_reference_tracks_root_declarations() {
+    let tree = graph(json!({
+        "":{"name":"referenceTop","dependencies":{"referenceChild":"^1.0.0"},
+            "overrides":{"referenceGrandchild":"$referenceChild"}},
+        "node_modules/referenceChild":{"version":"1.2.3","dependencies":{"referenceGrandchild":"^2.0.0"}},
+        "node_modules/referenceGrandchild":{"version":"1.2.3"}
+    }));
+    let child = tree.inventory.get("node_modules/referenceChild").unwrap();
+    let edge = &child.edges_out["referenceGrandchild"];
+    assert_eq!(edge.spec, "^1.0.0");
+    assert!(tree.edge_valid(edge));
+
+    let mut root = Node::new("", tree.root().unwrap().package.clone()).unwrap();
+    root.load_root_overrides().unwrap();
+    root.package["dependencies"] = json!({});
+    let read = |root: &Node| {
+        let mut fresh = Node::new(&child.location, child.package.clone())?;
+        fresh.inherit_overrides(root, root)?;
+        Ok::<_, modpkg_arborist::Error>(fresh.edges_out["referenceGrandchild"].spec.clone())
+    };
+    assert_eq!(read(&root).unwrap_err().code, "EOVERRIDE");
+    for (field, range) in [
+        ("devDependencies", "^2.0.0"),
+        ("optionalDependencies", "^3.0.0"),
+        ("peerDependencies", "^4.0.0"),
+    ] {
+        root.package[field] = json!({"referenceChild":range});
+        assert_eq!(read(&root).unwrap(), range);
+        root.package.as_object_mut().unwrap().shift_remove(field);
+    }
+}
+
+// edge.js:589
+#[test]
+fn optional_edge_reloads_after_target_update() {
+    let mut tree = graph(json!({
+        "":{"name":"top","dependencies":{"a":"1.2.3"}},
+        (A):{"version":"1.2.3","optionalDependencies":{"b":"1.69.420-nice"}},
+        (B):{"version":"1.2.3"}
+    }));
+    let edge = &tree.inventory.get(A).unwrap().edges_out["b"];
+    assert_eq!(tree.edge_error(edge), Some("INVALID"));
+    let target = Node::new(B, json!({"version":"1.69.420-nice"})).unwrap();
+    tree.inventory.add(target);
+    tree.reload_edges().unwrap();
+    let edge = &tree.inventory.get(A).unwrap().edges_out["b"];
+    assert!(tree.edge_valid(edge));
+    assert_eq!(tree.edge_error(edge), None);
+}
+
+// edge.js:845-851
+#[test]
+fn bundled_dependency_explanation() {
+    let tree = graph(json!({
+        "":{"dependencies":{"bundle-parent":"5.6.7"}},
+        "node_modules/bundle-parent":{"version":"5.6.7","bundleDependencies":["bundle-child"],
+            "dependencies":{"bundle-child":"1.2.3"}},
+        "node_modules/bundle-parent/node_modules/bundle-child":{"version":"1.2.3","inBundle":true}
+    }));
+    let parent = tree.inventory.get("node_modules/bundle-parent").unwrap();
+    let edge = &parent.edges_out["bundle-child"];
+    let child = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
+    assert!(tree.satisfied_by(edge, child));
+    assert_eq!(parent.package["bundleDependencies"], json!(["bundle-child"]));
+    assert_eq!(edge.name, "bundle-child");
+    let bundled = parent.bundles(&edge.name);
+    assert!(bundled);
+    assert_eq!(
+        edge.explain(Some(json!("bundleParent explanation")), bundled, tree.edge_error(edge)),
+        json!({"type":"prod","name":"bundle-child","spec":"1.2.3","bundled":true,
+            "from":"bundleParent explanation"})
+    );
+}

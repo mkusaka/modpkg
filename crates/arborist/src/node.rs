@@ -129,7 +129,16 @@ impl Node {
                 }
                 let spec = spec
                     .as_str()
-                    .ok_or_else(|| Error::new("EINVALIDSPEC", format!("invalid {field}.{name}")))?;
+                    .ok_or_else(|| Error::new("EINVALIDSPEC", "must provide string spec"))?;
+                if self.package["acceptDependencies"]
+                    .get(name)
+                    .is_some_and(|value| !value.is_string())
+                {
+                    return Err(Error::new(
+                        "EINVALIDSPEC",
+                        "accept field must be a string if provided",
+                    ));
+                }
                 names.replace_variant(&mut self.edges_out, name);
                 let (index, previous) = self.edges_out.insert_full(
                     name.clone(),

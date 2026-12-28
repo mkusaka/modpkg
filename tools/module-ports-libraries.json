@@ -1,0 +1,286 @@
+[
+  {
+    "crate": "config",
+    "file": "test/index.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            94,
+            1,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "tests/type_defs.rs::exposes_type_definitions"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "config",
+    "file": "test/nerf-dart.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            44,
+            1,
+            "throws"
+          ]
+        ],
+        "rust": [
+          "tests/nerf_dart.rs::registry_identifier"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "git",
+    "file": "test/spawn.js",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
+    "targets": [
+      {
+        "calls": [
+          [
+            5,
+            1,
+            "rejects"
+          ]
+        ],
+        "rust": [
+          "tests/index.rs::disabled_git_fails_before_spawning_status"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/integration/comparator-normalization.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "targets": [
+      {
+        "calls": [
+          [
+            22,
+            3,
+            "equal"
+          ],
+          [
+            23,
+            3,
+            "equal"
+          ],
+          [
+            25,
+            5,
+            "equal"
+          ],
+          [
+            28,
+            5,
+            "equal"
+          ],
+          [
+            29,
+            5,
+            "equal"
+          ],
+          [
+            33,
+            3,
+            "equal"
+          ],
+          [
+            34,
+            3,
+            "equal"
+          ],
+          [
+            35,
+            3,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "tests/integration.rs::comparator_normalization"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/integration/long-identifiers.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "targets": [
+      {
+        "calls": [
+          [
+            32,
+            3,
+            "equal"
+          ],
+          [
+            33,
+            3,
+            "equal"
+          ],
+          [
+            34,
+            3,
+            "ok"
+          ],
+          [
+            35,
+            3,
+            "ok"
+          ],
+          [
+            36,
+            3,
+            "notOk"
+          ],
+          [
+            37,
+            3,
+            "notOk"
+          ],
+          [
+            38,
+            3,
+            "equal"
+          ],
+          [
+            39,
+            3,
+            "equal"
+          ],
+          [
+            40,
+            3,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "tests/integration.rs::long_identifiers"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/internal/constants.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "targets": [
+      {
+        "calls": [
+          [
+            6,
+            1,
+            "match"
+          ]
+        ],
+        "rust": [
+          "src/internal/constants.rs::exported_types_and_limits"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/ranges/subset.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "targets": [
+      {
+        "calls": [
+          [
+            113,
+            3,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "tests/ranges.rs::subset_matrix_with_preparsed_inputs"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "npm-registry-fetch",
+    "file": "test/index.js",
+    "revision": "5a6de21182ce45b6add3c02ae1a3c4903ca87c7c",
+    "targets": [
+      {
+        "calls": [
+          [
+            9,
+            1,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "src/upstream.rs::default_registry_has_trailing_slash"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/fix.js",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "targets": [
+      {
+        "calls": [
+          [
+            21,
+            5,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/changes.rs::fix_changes"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize-data.js",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "targets": [
+      {
+        "calls": [
+          [
+            16,
+            3,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/normalize_data.rs::normalize_data"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "package-json",
+    "file": "test/normalize.js",
+    "revision": "ebc5daff41dfcdf43299799d4b5e7bd85e2bb132",
+    "targets": [
+      {
+        "calls": [
+          [
+            10,
+            5,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/changes.rs::normalization_changes"
+        ]
+      }
+    ]
+  }
+]

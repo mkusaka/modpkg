@@ -399,7 +399,7 @@ impl Tree {
         let Some(source) = self.inventory.get(&edge.from) else {
             return false;
         };
-        let accept = source.package["acceptDependencies"][&edge.name].as_str();
+        let accept = edge.accept(source);
         let satisfies = |spec: &str| target.check_dependency(Some(spec), accept).unwrap_or(false);
         let Some(key) = edge.override_key.as_deref() else {
             return satisfies(&edge.spec);
