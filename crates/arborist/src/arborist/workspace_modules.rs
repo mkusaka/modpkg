@@ -349,7 +349,7 @@ impl Swap {
         Ok(())
     }
 
-    fn rollback(&self, ops: &mut impl Publication) -> Result<(), RestoreFailure> {
+    fn rollback(&self, ops: &mut impl Publication) -> Result<(), Box<RestoreFailure>> {
         let restore = |error: Error| RestoreFailure {
             failure: RollbackFailure {
                 path: self.current.clone(),
@@ -538,7 +538,7 @@ fn publish_with(
         let mut failures = Vec::new();
         for item in swaps.iter().rev().filter(|s| s.moved_old || s.moved_new) {
             if let Err(e) = item.rollback(ops) {
-                failures.push(e);
+                failures.push(*e);
             }
         }
         if !failures.is_empty() {
