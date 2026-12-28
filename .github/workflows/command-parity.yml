@@ -51,12 +51,12 @@ jobs:
 
           [features]
           sigstore-tuf = ["dep:tough", "dep:tokio"]
-          
+
           [dependencies.tough]
           version = "=0.24.1"
           features = ["http"]
           optional = true
-          
+
           [dependencies.tokio]
           version = "1"
           features = ["rt", "time", "net"]
@@ -87,7 +87,7 @@ jobs:
         run: cargo test --locked -p modpkg-cli --no-fail-fast --test publish_scoped --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-config oidc::
+        run: cargo test --locked -p modpkg-config 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile key_source commands::publish::exchange_tests
