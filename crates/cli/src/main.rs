@@ -124,7 +124,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     if args.first().is_some_and(|command| command == "doctor") {
         exit.silent = false;
     }
-    normalized?;
+    let ordinary_command = normalized?;
     if !exit.silent {
         warn_non_ascii_dash(&args[..end]);
     }
@@ -187,7 +187,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return Ok(());
         }
         if cmd == "config" {
-            return commands::config::config(cmd, tail);
+            return commands::config::config(cmd, tail, ordinary_command.as_deref());
         }
         if cmd == "prune" {
             return commands::prune::prune(tail, exit.json);
@@ -214,7 +214,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             }
         }
         if matches!(cmd.as_str(), "get" | "set") {
-            return commands::config::config(cmd, &args);
+            return commands::config::config(cmd, &args, None);
         }
         if cmd == "completion" {
             return commands::completion::completion(tail);
@@ -243,7 +243,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if cmd == "query" {
             // Query sets JSON unconditionally before workspace validation.
             exit.json = true;
-            exit.status = commands::query::query(tail, exit.json)?;
+            exit.status = commands::query::query(tail, &mut exit.json)?;
             return Ok(());
         }
         if matches!(cmd.as_str(), "explain" | "why") {

@@ -25,6 +25,42 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The [checkout test comparison on 7c9b42b](https://github.com/mkusaka/modpkg/actions/runs/52379842850/job/162018044313)
+matched all 128 named Jest assertions in ten suites. Its post-test file
+comparison failed with 108 differences. Checkout creates UUID filenames
+under the Git authentication fixture's runner-temp directories. The
+follow-up comparison groups those names by role and checks the contents,
+permissions and key/known-host pairings. This exception only applies to
+new fixture files after the tests. Both locks, installed files and
+compiler output keep their existing checks.
+
+Linux Nextest passed 708 selected tests on the integration before
+7c9b42b. In later Ohm builds, 55 config tests, 176 global installation
+tests and 37 inspection diagnostics passed. Another focused run passed
+17 help and five help-search tests. The linked and shared graph repairs
+are described under the installation checks below. The command parity
+workflow still needs a green run with these changes.
+
+For PERF-008, preflight keeps the validated set of hoisted locations
+for the lifetime of the immutable inventory. With a direct request count
+large enough to skip preflight, each newly discovered hoist still needs
+a production-edge check. All 36 partial publication tests passed on Linux.
+A repeat cycle smoke check (four production packages, 4 KiB payloads)
+retained eight files and made zero registry connections on both omission
+and restoration. The forced restage control replaced 16,728 bytes each
+time. Both locks and all installed files matched npm.
+
+A 574-case Linux run found three failures in the upstream ls fixtures.
+The mock supplies omit values directly, while npm ignores prod when
+it arrives as a command-line omit value. The three fixtures now supply
+the original array via project configuration and retain their snapshot
+assertions. All 139 listing tests and seven dispatch tests then passed.
+The dispatch suite checks the multiline org usage diagnostic and status.
+Separate comparisons against the pinned CLI passed for positional
+arguments after the separator, including an invalid tag, an invalid
+package name and a short-circuited second operand. These focused reruns
+do not constitute a passing workspace run.
+
 The Linux dependency flag comparison passed all 2,000 generated graphs
 against npm 12.2.3. Each of 400 edge combinations now also traverses a
 cycle through a directory link and through two links to the same target.
@@ -59,7 +95,7 @@ passed for lowdb, checkout, labeler and the Homebridge plugin template.
 The two checkout runs reported 128 passing assertions in ten suites.
 The two labeler runs matched all 130 assertions in five suites by name.
 The checkout comparison now also checks assertion names and multiplicity
-and compares the post-test trees. Its new checks await a live run.
+and compares the post-test trees. See the post-test comparison result above.
 
 Linux stable Nextest passed all 800 selected tests on the integration
 leading to 1325246. A separate focused run passed the final private
@@ -2475,6 +2511,21 @@ set of same-version, script-free direct leaves. The CLI checks for
 declared and implicit install hooks and rechecks the extracted manifests
 before publication. A hook omitted from the packument must cause the
 new script-free path to abort without running it or modifying the prefix.
+
+Named updates with scripts enabled also repair missing, script-free
+registry dependencies at flat, unscoped locations. The CLI checks each
+production request, counts a shared addition once and validates every
+staged manifest before replacing the parent. The
+[global update tests](crates/cli/tests/ideal_global.rs) exercise these
+cases with `MODPKG_NPM_ORACLE`. Local comparisons starting from npm
+12.2.3 installations matched the complete prefix and both
+`--long --json` reports for 11 missing-dependency graphs (three single
+leaves, four grouped or shared requests, and four chains or cycles).
+A separate `--ignore-scripts` chain with a missing `node_modules`
+directory also matched reverse placement order when path order differed.
+For both single and grouped repairs, an install hook omitted from
+registry metadata aborted publication and left the prefix unchanged.
+
 Dangling package links, deeper conflicting branches and mixed
 script-enabled repairs remain open.
 

@@ -536,6 +536,12 @@ fn takes_value(arg: &str) -> bool {
                 | "--include"
                 | "--lockfile-version"
                 | "--viewer"
+                | "--shell"
+                | "--sbom-format"
+                | "--sbom-type"
+                | "--to"
+                | "--edit-dir"
+                | "--patches-dir"
                 | "--searchlimit"
                 | "--searchopts"
                 | "--searchexclude"
@@ -572,6 +578,11 @@ pub fn checks_cli_options(command: &str) -> bool {
         "ls" | "ll"
             | "get"
             | "set"
+            | "help-search"
+            | "explore"
+            | "sbom"
+            | "patch"
+            | "diff"
             | "query"
             | "explain"
             | "pkg"
@@ -1085,20 +1096,23 @@ fn bind_negated_shell(args: &mut Vec<String>, index: usize) {
     }
 }
 
-pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
+/// Return the original config alias when it immediately followed an
+/// unbound CLI option. nopt warns about that token after loading loglevel.
+pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
+    let mut ordinary_command = None;
     if matches!(args.as_slice(), [flag] if help_flag(flag))
         || matches!(args.as_slice(), [flag, value] if help_flag(flag) && value == "true")
     {
         args.truncate(1);
         args[0] = "--help".into();
-        return Ok(());
+        return Ok(None);
     }
     if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-l" | "--long")) {
         args.insert(0, "help".into());
-        return Ok(());
+        return Ok(None);
     }
     if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-v" | "--version")) {
-        return Ok(());
+        return Ok(None);
     }
     let mut i = 0;
     let mut prefixes = Vec::new();
@@ -1120,6 +1134,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_search = None;
     let mut leading_diff = None;
     let mut leading_unknown = None;
+    let mut last_unbound = None;
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
@@ -1351,6 +1366,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             _ if unknown_option(a).is_some() => {
                 leading_unknown.get_or_insert(i);
+                if !a.contains('=') {
+                    last_unbound = Some(i);
+                }
                 i += 1;
                 if args
                     .get(i)
@@ -1364,7 +1382,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     }
     if leading_shell_reset && i == args.len() {
         args.clear();
-        return Ok(());
+        return Ok(None);
     }
     // nopt returns the first word after a leading -- as the command.
     // Keep the boundary in the argument list so forwarded flags are never
@@ -1381,11 +1399,43 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    // Preserve unknown options for commands with their own configuration
+    // validation, including help and completion which skip it by design.
     if let Some(index) = leading_unknown
         && !family.is_some_and(checks_cli_options)
         && !matches!(
             family,
-            Some("install" | "ci" | "docs" | "fund" | "search" | "view" | "cache")
+            Some(
+                "install"
+                    | "config"
+                    | "ci"
+                    | "update"
+                    | "uninstall"
+                    | "install-test"
+                    | "install-ci-test"
+                    | "docs"
+                    | "repo"
+                    | "bugs"
+                    | "fund"
+                    | "search"
+                    | "view"
+                    | "cache"
+                    | "help"
+                    | "completion"
+                    | "outdated"
+                    | "pack"
+                    | "prune"
+                    | "dedupe"
+                    | "find-dupes"
+                    | "audit"
+                    | "ping"
+                    | "rebuild"
+                    | "owner"
+                    | "org"
+                    | "team"
+                    | "access"
+                    | "dist-tag"
+            )
         )
     {
         family = None;
@@ -1542,6 +1592,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     }
     if i < args.len() {
         let mut command = args.remove(i);
+        if family == Some("config")
+            && let Some(index) = last_unbound.filter(|index| index + 1 == i)
+        {
+            // Removing the command would otherwise bind this option to
+            // "get" or to a boolean supplied after the command.
+            args[index].push_str("=true");
+            ordinary_command = Some(command.clone());
+        }
         if let Some(canonical) = family
             && canonical != command
         {
@@ -1744,7 +1802,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         args.insert(0, command);
     }
-    Ok(())
+    Ok(ordinary_command)
 }
 
 // Apply workspace validation before resolving an explicit script prefix.
@@ -2550,6 +2608,11 @@ fn unknown_flags_exclude_values_and_forwarded_operands() {
         ("exec", ["--package", "--literal", "tool", "--forwarded"]),
         ("exec", ["--call", "--literal", "--", "--forwarded"]),
         ("run", ["--script-shell", "--literal", "--", "--forwarded"]),
+        ("explore", ["--shell", "--literal", "--", "--forwarded"]),
+        ("sbom", ["--sbom-format", "--literal", "--", "--forwarded"]),
+        ("patch", ["--edit-dir", "--literal", "--", "--forwarded"]),
+        ("diff", ["--diff", "--literal", "--", "--forwarded"]),
+        ("help-search", ["--long", "false", "--", "--forwarded"]),
         ("pkg", ["get", "name", "--", "--forwarded"]),
         (
             "init",
@@ -2571,6 +2634,14 @@ fn bare_unknown_flags_leave_command_specific_validation_in_control() {
         ("add", "install"),
         ("ci", "ci"),
         ("home", "docs"),
+        ("help", "help"),
+        ("completion", "completion"),
+        ("rb", "rebuild"),
+        ("rm", "uninstall"),
+        ("up", "update"),
+        ("ddp", "dedupe"),
+        ("issues", "bugs"),
+        ("author", "owner"),
         ("fund", "fund"),
         ("search", "search"),
         ("view", "view"),

@@ -246,3 +246,53 @@ fn nested_query_uses_project_configuration_and_only_the_first_selector() {
         }
     }
 }
+
+#[test]
+fn result_count_distinguishes_explicit_null_and_invalid_values() {
+    for (flag, expected) in [
+        ("--expect-result-count", "1 result"),
+        ("--no-expect-result-count", "null results"),
+        ("--expect-result-count=false", "null results"),
+        ("--expect-result-count=null", "null results"),
+        ("--expect-result-count=1e3000", "Infinity results"),
+        ("--expect-result-count=-Infinity", "-Infinity results"),
+    ] {
+        check(
+            &[flag],
+            "",
+            Some(&format!("Expected {expected}, got 0")),
+            false,
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("package.json"),
+        r#"{"name":"app","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for flags in [
+        ["--expect-result-count=1", "--expect-result-count=bad"],
+        ["--no-expect-results", "--expect-result-count=bad"],
+    ] {
+        let run = |cmd| {
+            let output = query(cmd, root.path(), "#not-installed", &flags, 0);
+            assert_eq!(output.stdout, b"[]\n");
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .replace("npm warn ", "mod warn ")
+        };
+        let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")));
+        assert_eq!(
+            actual,
+            concat!(
+                "mod warn invalid config expect-result-count=\"bad\" set in command line options\n",
+                "mod warn invalid config Must be one of: null, numeric value\n",
+            )
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(fs::canonicalize(oracle).unwrap());
+            assert_eq!(actual, run(npm));
+        }
+    }
+}

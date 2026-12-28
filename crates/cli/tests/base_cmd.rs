@@ -85,7 +85,20 @@ fn strict_install() {
 #[test]
 fn aliases_report_unknown_options_without_values_in_json() {
     for command in [
-        "list", "la", "why", "query", "pkg", "rum", "x", "prefix", "root",
+        "list",
+        "la",
+        "why",
+        "query",
+        "pkg",
+        "rum",
+        "x",
+        "prefix",
+        "root",
+        "help-search",
+        "diff",
+        "explore",
+        "sbom",
+        "patch",
     ] {
         let args = [
             "--unknown-first",

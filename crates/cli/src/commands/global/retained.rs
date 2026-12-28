@@ -216,70 +216,190 @@ pub(super) fn script_free_parent(pkg: &Value, path: &Path) -> bool {
 }
 
 /// A named repair with scripts enabled can refresh the parent and add
-/// one missing plain leaf if every existing sibling stays in its slot.
-pub(super) fn script_free_addition(
+/// missing plain branches if every existing sibling stays in its slot.
+/// Return the number of distinct additions, not the number of requests.
+pub(super) fn script_free_additions(
     prefix: &str,
     actual: &Tree,
     ideal: &Tree,
     repairs: &BTreeSet<(String, String)>,
-) -> bool {
-    let Some((from, key)) = repairs.first() else {
-        return false;
-    };
-    if repairs.len() != 1 || key.contains('/') {
-        return false;
+) -> Option<usize> {
+    if repairs.is_empty() {
+        return None;
     }
-    let path = format!("{prefix}{key}");
-    let Some(added) = ideal.inventory.get(&path) else {
-        return false;
-    };
-    let Some(request) = actual
-        .inventory
-        .get(from)
-        .and_then(|owner| owner.edges_out.get(key))
-    else {
-        return false;
-    };
-    actual.edge_error(request) == Some("MISSING")
-        && actual.inventory.get(&path).is_none()
-        && added.edges_in.len() == 1
-        && registry_request(ideal, added, from, key)
-        && staged_package(ideal, added)
-        && no_runtime_entries(&added.package)
-        && script_free(&added.package, None)
-        && ideal.inventory.iter().all(|(location, node)| {
-            let Some(name) = location.strip_prefix(prefix) else {
-                return true;
-            };
-            location == path.as_str()
-                || (!name.contains('/')
-                    && node.package["bin"].is_null()
-                    && actual.inventory.get(location).is_some_and(|old| {
-                        old.version == node.version && ordinary_manifest(&old.package)
-                    }))
-        })
+    for (from, key) in repairs {
+        let request = actual.inventory.get(from)?.edges_out.get(key)?;
+        let added = ideal.inventory.get(&format!("{prefix}{key}"))?;
+        if key.contains('/')
+            || actual.inventory.get(&added.location).is_some()
+            || actual.edge_error(request) != Some("MISSING")
+            || !registry_request(ideal, added, from, key)
+        {
+            return None;
+        }
+    }
+    let mut additions = 0;
+    let mut names = BTreeSet::new();
+    for (location, node) in ideal.inventory.iter() {
+        let Some(name) = location.strip_prefix(prefix) else {
+            continue;
+        };
+        if name.contains('/') || !names.insert(name.to_ascii_lowercase()) {
+            return None;
+        }
+        if let Some(old) = actual.inventory.get(location) {
+            if !node.package["bin"].is_null()
+                || old.version != node.version
+                || !ordinary_manifest(&old.package)
+            {
+                return None;
+            }
+            continue;
+        }
+        // Each incoming request must be a known repair or come from
+        // another new owner. Placement checks reachability and order.
+        if !staged_package(ideal, node)
+            || !node.package["man"].is_null()
+            || !node.package["peerDependencies"].is_null()
+            || !node.package["optionalDependencies"].is_null()
+            || !script_free(&node.package, None)
+            || !node.edges_in.iter().all(|edge| {
+                repairs.contains(edge)
+                    || (edge.0.starts_with(prefix) && actual.inventory.get(&edge.0).is_none())
+            })
+            // An existing sibling can satisfy a new request when its
+            // registry slot is unchanged. The retention plan also checks
+            // every incoming edge against the installed manifest.
+            || !node.edges_out.iter().all(|(key, edge)| {
+                let Some(to) = edge.to.as_deref() else {
+                    return false;
+                };
+                to.strip_prefix(prefix) == Some(key.as_str())
+                    && (actual.inventory.get(to).is_none()
+                        || ideal.inventory.get(to).is_some_and(|target| {
+                            registry_request(ideal, target, &node.location, key)
+                        }))
+            })
+        {
+            return None;
+        }
+        additions += 1;
+    }
+    Some(additions)
+}
+
+/// Read the archive manifest separately. A new owner may have ordinary
+/// dependencies only when the registry supplied the identical requests.
+pub(super) fn script_free_archive(pkg: &Value, dir: &Path, planned: &Node) -> bool {
+    script_free_parent(pkg, dir)
+        && if planned.edges_out.is_empty() {
+            no_runtime_entries(pkg)
+        } else {
+            pkg["dependencies"] == planned.package["dependencies"]
+                && pkg["dependencies"]
+                    .as_object()
+                    .is_some_and(|deps| deps.len() == planned.edges_out.len())
+        }
 }
 
 /// Update-all can replace a whole same-version graph without running
-/// hooks only when every selected entry is a plain, script-free leaf.
+/// hooks when all members are plain, script-free registry packages.
+/// A hoisted member must keep its version and all incoming requests.
 pub(super) fn script_free_leaves(
     parent: &Path,
     top: &str,
     actual: &Tree,
     ideal: &Tree,
 ) -> Option<Leaves> {
-    if !complete_leaves(parent, top, actual, ideal, None, false) {
+    // This path never needs to resolve an installed command.
+    for edge in actual.inventory.get(top)?.edges_out.values() {
+        let child = actual.inventory.get(edge.to.as_deref()?)?;
+        if !child.package["bin"].is_null() {
+            return None;
+        }
+    }
+    let leaves = reachable_siblings(parent, top, actual, false)?;
+    if !complete_leaves(parent, top, actual, ideal, Some(&leaves), false) {
         return None;
     }
-    let leaves = complete_siblings(parent, top, actual, false)?;
-    for name in leaves.keys() {
+    for (name, leaf) in &leaves {
         let path = format!("{top}/node_modules/{name}");
-        let package = &ideal.inventory.get(&path)?.package;
-        if !no_runtime_entries(package) || !script_free(package, None) {
+        let node = ideal.inventory.get(&path)?;
+        if node.version.as_deref() != Some(leaf.version.as_str())
+            || leaf
+                .dependencies
+                .as_object()
+                .map_or(0, serde_json::Map::len)
+                != node.edges_out.len()
+            || !same_runtime_entries(&node.package, &leaf.dependencies)
+            || !script_free(&node.package, None)
+        {
             return None;
         }
     }
     script_free_files(parent, &leaves).ok()?.then_some(leaves)
+}
+
+/// In a partial update-all, npm also refreshes every existing unpinned
+/// sibling. Keep installed and absent members separate so publication can
+/// recheck the exact contents of both directories before swapping them.
+pub(super) fn partial_script_free(
+    parent: &Path,
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+) -> Option<(Leaves, Leaves, Placement)> {
+    let prefix = format!("{top}/node_modules/");
+    let mut repairs = BTreeSet::new();
+    for (from, node) in actual.inventory.iter() {
+        if from != top && !from.starts_with(&prefix) {
+            continue;
+        }
+        for edge in node.edges_out.values() {
+            if !edge.prod() {
+                return None;
+            }
+            match actual.edge_error(edge) {
+                Some("MISSING") => {
+                    repairs.insert((from.to_owned(), edge.name.clone()));
+                }
+                None => {}
+                _ => return None,
+            }
+        }
+    }
+    let count = script_free_additions(&prefix, actual, ideal, &repairs)?;
+    let (installed, order) = plan(parent, &prefix, actual, ideal)?;
+    if count == 0 || order.len() != count || !script_free_files(parent, &installed).ok()? {
+        return None;
+    }
+    for (name, leaf) in &installed {
+        let path = format!("{prefix}{name}");
+        let old = actual.inventory.get(&path)?;
+        let new = ideal.inventory.get(&path)?;
+        if !registry_requests(actual, old)
+            || !staged_package(ideal, new)
+            || !script_free(&new.package, None)
+            || !same_runtime_entries(&new.package, &leaf.dependencies)
+        {
+            return None;
+        }
+    }
+    let mut added = Leaves::new();
+    for name in order.keys() {
+        let node = ideal.inventory.get(&format!("{prefix}{name}"))?;
+        added.insert(
+            name.clone(),
+            Leaf {
+                version: node.version.clone()?,
+                dependencies: node.package["dependencies"].clone(),
+                hoisted: true,
+                nested: None,
+                action: Action::Keep,
+            },
+        );
+    }
+    Some((installed, added, order))
 }
 
 /// Load the actual manifests, since registry packuments can omit hooks.
@@ -299,9 +419,9 @@ pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, 
             return Ok(false);
         };
         let path = entry.path();
-        if !leaf_manifest(&path, &name, &leaf.version)?
-            .is_some_and(|pkg| no_runtime_entries(&pkg) && script_free_parent(&pkg, &path))
-        {
+        if !leaf_manifest(&path, &name, &leaf.version)?.is_some_and(|pkg| {
+            same_runtime_entries(&pkg, &leaf.dependencies) && script_free_parent(&pkg, &path)
+        }) {
             return Ok(false);
         }
         count += 1;
@@ -310,6 +430,12 @@ pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, 
 }
 
 pub(super) fn no_runtime_entries(pkg: &Value) -> bool {
+    same_runtime_entries(pkg, &Value::Null)
+}
+
+fn same_runtime_entries(pkg: &Value, expected: &Value) -> bool {
+    let empty =
+        |deps: &Value| deps.is_null() || deps.as_object().is_some_and(serde_json::Map::is_empty);
     [
         "bin",
         "man",
@@ -320,10 +446,8 @@ pub(super) fn no_runtime_entries(pkg: &Value) -> bool {
     ]
     .iter()
     .all(|field| pkg[*field].is_null())
-        && (pkg["dependencies"].is_null()
-            || pkg["dependencies"]
-                .as_object()
-                .is_some_and(serde_json::Map::is_empty))
+        && ((empty(expected) && empty(&pkg["dependencies"]))
+            || (expected.is_object() && &pkg["dependencies"] == expected))
 }
 
 fn registry_requests(tree: &Tree, node: &Node) -> bool {
@@ -480,9 +604,61 @@ pub(super) fn complete_siblings(
     (!leaves.is_empty() && entries.is_empty()).then_some(leaves)
 }
 
+/// A complete tree can include hoisted dependencies that have no direct
+/// request from the parent. Follow only valid production requests within
+/// this node_modules directory. Never adopt unrelated directory entries.
+pub(super) fn reachable_siblings(
+    parent: &Path,
+    top: &str,
+    tree: &Tree,
+    link: bool,
+) -> Option<Leaves> {
+    let mut leaves = complete_siblings(parent, top, tree, link)?;
+    let mut pending = Vec::new();
+    for edge in tree.inventory.get(top)?.edges_out.values() {
+        let child = tree.inventory.get(edge.to.as_deref()?)?;
+        pending.extend(child.edges_out.values());
+    }
+    while let Some(edge) = pending.pop() {
+        let target = edge.to.as_deref()?;
+        if !edge.prod()
+            || target != format!("{top}/node_modules/{}", edge.name)
+            || !tree.edge_valid(edge)
+        {
+            return None;
+        }
+        if leaves.contains_key(&edge.name) {
+            continue;
+        }
+        let child = tree.inventory.get(target)?;
+        if edge.name.contains('/')
+            || super::super::link::check(&edge.name).is_err()
+            || child.target.is_some()
+            || !child.errors.is_empty()
+            || !child.package["bin"].is_null()
+            || !registry_requests(tree, child)
+            || !ordinary_manifest(&child.package)
+        {
+            return None;
+        }
+        pending.extend(child.edges_out.values());
+        leaves.insert(
+            edge.name.clone(),
+            Leaf {
+                version: child.version.clone()?,
+                dependencies: child.package["dependencies"].clone(),
+                hoisted: true,
+                nested: None,
+                action: Action::Keep,
+            },
+        );
+    }
+    Some(leaves)
+}
+
 // Only compare same-version sources for a complete, ordinary set of
-// direct dependencies. Replacing a parent with undeclared entries or
-// links could otherwise discard files outside the selected graph.
+// dependencies. Replacing a parent with undeclared entries or links
+// could otherwise discard files outside the selected graph.
 pub(super) fn complete_leaves(
     parent: &Path,
     top: &str,
@@ -529,8 +705,10 @@ pub(super) fn complete_leaves(
         {
             continue;
         }
-        if !deps.contains_key(&name)
-            || super::super::link::check(&name).is_err()
+        if !siblings.map_or_else(
+            || deps.contains_key(&name),
+            |known| known.contains_key(&name),
+        ) || super::super::link::check(&name).is_err()
             || !entry.file_type().is_ok_and(|kind| kind.is_dir())
             || !entry
                 .path()
@@ -573,7 +751,7 @@ pub(super) fn complete_leaves(
         }
         count += 1;
     }
-    count == deps.len()
+    count == siblings.map_or(deps.len(), Leaves::len)
 }
 
 fn same_incoming(before: &Node, after: &Node) -> bool {
@@ -619,6 +797,12 @@ impl PartialOrd for Owner {
 }
 
 pub(super) type Placement = BTreeMap<String, usize>;
+
+// A missing node_modules directory has no retained owners to queue.
+// Order the parent's requests first, then visit newly placed owners.
+pub(super) fn fresh_placement(prefix: &str, actual: &Tree, ideal: &Tree) -> Option<Placement> {
+    placement(prefix, actual, ideal, &Leaves::new(), BTreeSet::new(), 0)
+}
 
 fn hoisted_order(prefix: &str, actual: &Tree, ideal: &Tree, leaves: &Leaves) -> Option<Placement> {
     let mut pending = BTreeSet::new();

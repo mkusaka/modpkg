@@ -70,7 +70,7 @@ fn is_private(key: &str, value: &str) -> bool {
 }
 
 pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), String> {
-    parse(args, true, &mut Vec::new())
+    parse(args, true, &mut Vec::new(), None)
 }
 
 // npm accepts both numeric and string literals for lockfile-version.
@@ -177,6 +177,18 @@ fn read_flag_ordered(
         return Err(format!(
             "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
         ));
+    }
+    // This union ends in String. nopt consumes even option-shaped values,
+    // negates only booleans, and validates the final value as text.
+    if key == "replace-registry-host" {
+        let raw = inline.or_else(|| iter.next_if(|arg| *arg != "--").map(String::as_str));
+        let value = match (raw, negated) {
+            (None | Some("true"), true) => "false",
+            (None, false) | (Some("false"), true) => "true",
+            (Some(value), _) => value,
+        };
+        cli.insert(key.into(), value.into());
+        return Ok(true);
     }
     if key != flag
         && let Some(value) = negated_scalar(key, negated, inline, iter)?
@@ -320,8 +332,9 @@ fn parse(
     args: &[String],
     validate: bool,
     order: &mut Vec<String>,
+    ordinary_command: Option<&str>,
 ) -> Result<(Config, Vec<String>), String> {
-    parse_with_loader(args, validate, order, |cli, _| {
+    parse_with_loader(args, validate, order, ordinary_command, |cli, _| {
         Config::load_with_cli(Path::new("."), &cli)
     })
 }
@@ -393,7 +406,7 @@ pub(super) fn parse_project_with_options(
     let options = parts.next().unwrap_or_default();
     let tail = parts.next().unwrap_or_default();
     let (cfg, mut fields) =
-        parse_with_loader(options, true, &mut Vec::new(), |mut cli, action| {
+        parse_with_loader(options, true, &mut Vec::new(), None, |mut cli, action| {
             cli.extend(bound);
             if !discover(action.or_else(|| tail.first().map(String::as_str))) {
                 return Config::load_with_cli(Path::new("."), &cli);
@@ -421,13 +434,14 @@ fn parse_with_loader(
     args: &[String],
     validate: bool,
     order: &mut Vec<String>,
+    ordinary_command: Option<&str>,
     load: impl FnOnce(BTreeMap<String, String>, Option<&str>) -> std::io::Result<Config>,
 ) -> Result<(Config, Vec<String>), String> {
     let mut unknown = vec![];
     let mut cli = BTreeMap::new();
     let mut fields = Vec::new();
     let mut workspace = false;
-    let mut ordinary_arguments = Vec::new();
+    let mut ordinary_arguments: Vec<_> = ordinary_command.into_iter().collect();
     // Preserve nopt's boolean operands separately from the literal strings
     // "true" and "false" until we render option diagnostics.
     let mut choice_booleans = BTreeMap::new();
@@ -1222,6 +1236,98 @@ fn location(cfg: &Config) -> Result<Source, String> {
         _ => Err("EUSAGE: invalid config location".into()),
     }
 }
+// npm's buildOmitList treats false and null as empty arrays. A truthy
+// scalar cannot be iterated or accept entries derived from legacy flags.
+pub(super) fn validate_dependency_lists(cfg: &Config) -> Result<(), String> {
+    for source in [Source::Global, Source::User, Source::Project] {
+        for key in ["omit", "include"] {
+            let Some(value) = cfg.dependency_list_literal(source, key) else {
+                continue;
+            };
+            let kind = match value {
+                Value::Bool(true) => "boolean true".to_owned(),
+                Value::Number(n) if n.as_f64() != Some(0.0) => format!("number {n}"),
+                _ => continue,
+            };
+            let last = |key| cfg.get_all_at(source, key).last().map(String::as_str);
+            let adds_entry = if key == "omit" {
+                matches!(last("only"), Some("prod" | "production"))
+                    || last("production") == Some("true")
+                    || last("optional") == Some("false")
+            } else {
+                matches!(last("also"), Some("dev" | "development"))
+                    || last("dev") == Some("true")
+                    || last("production") == Some("false")
+                    || last("optional") == Some("true")
+            };
+            if adds_entry {
+                return Err(format!("{key}.push is not a function"));
+            }
+            if key == "include"
+                && !cfg.get_all_at(source, "omit").is_empty()
+                && !matches!(
+                    cfg.dependency_list_literal(source, "omit"),
+                    Some(Value::Bool(false) | Value::Null)
+                )
+            {
+                return Err("include.includes is not a function".into());
+            }
+            return Err(format!(
+                "{kind} is not iterable (cannot read property Symbol(Symbol.iterator))"
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Reading an invalid list member from a loaded layer warns without
+// changing its value. CLI entries were validated separately by nopt.
+pub(super) fn report_dependency_sources(cfg: &Config) {
+    for source in [
+        Source::Environment,
+        Source::Project,
+        Source::User,
+        Source::Global,
+    ] {
+        if ["include", "omit"]
+            .iter()
+            .all(|key| cfg.get_all_at(source, key).is_empty())
+        {
+            continue;
+        }
+        visit_loaded_keys(cfg, source, &[], |key| {
+            if !matches!(key, "omit" | "include") {
+                return;
+            }
+            let literal = cfg.dependency_list_literal(source, key);
+            if literal.as_ref().is_some_and(|v| !v.is_array()) {
+                return;
+            }
+            for (index, value) in cfg.get_all_at(source, key).iter().enumerate() {
+                let Some(requirement) = invalid_requirement(key, value) else {
+                    continue;
+                };
+                let display = if cfg.interpolated(key) || is_private(key, value) {
+                    "(protected)".into()
+                } else if let Some(item) = literal
+                    .as_ref()
+                    .and_then(|v| v.get(index))
+                    .filter(|v| !v.is_string())
+                {
+                    item.to_string()
+                } else {
+                    invalid_display(key, value)
+                };
+                eprintln!(
+                    "mod warn invalid config {key}={display} set in {}",
+                    source_description(cfg, source)
+                );
+                eprintln!("mod warn invalid config Must be {requirement}");
+            }
+        });
+    }
+}
+
 pub(super) fn dependency_requirement(key: &str) -> &'static str {
     if key == "omit" {
         "one or more of: dev, optional, peer"
@@ -1232,7 +1338,7 @@ pub(super) fn dependency_requirement(key: &str) -> &'static str {
 
 // JSON has no representation for non-finite numbers. Keep their sign for
 // config get, but use JSON.stringify's null in both config list formats.
-fn infinite_number(raw: &str) -> Option<&'static str> {
+pub(super) fn infinite_number(raw: &str) -> Option<&'static str> {
     let raw = raw.trim();
     match raw {
         "Infinity" | "+Infinity" => Some("Infinity"),
@@ -1381,9 +1487,15 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn config(caller: &str, args: &[String]) -> Result<(), String> {
+pub fn config(caller: &str, args: &[String], ordinary_command: Option<&str>) -> Result<(), String> {
     let mut order = Vec::new();
-    let (cfg, fields) = parse(args, false, &mut order)?;
+    let (cfg, fields) = parse(args, false, &mut order, ordinary_command)?;
+    if matches!(
+        fields.first().map(String::as_str),
+        Some("get" | "list" | "ls")
+    ) {
+        validate_dependency_lists(&cfg)?;
+    }
     report_deprecated(&cfg, &order);
     if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {
@@ -1500,7 +1612,7 @@ mod option_tests {
                 .chain(["demo", "version"])
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            let (cfg, fields) = parse_with_loader(&args, true, &mut Vec::new(), |cli, _| {
+            let (cfg, fields) = parse_with_loader(&args, true, &mut Vec::new(), None, |cli, _| {
                 Config::load_from(root.path(), &Default::default(), &cli, None)
             })
             .unwrap();

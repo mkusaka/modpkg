@@ -1676,3 +1676,62 @@ fn set_alias_rejects_unknown_flags_before_editing_configuration() {
         assert_eq!(fs::read_to_string(&file).unwrap(), "tag=original\n");
     }
 }
+
+#[test]
+fn leading_bare_config_flags_warn_for_the_original_alias() {
+    let tmp = tempfile::tempdir().unwrap();
+    for command in ["config", "c"] {
+        for (arg, expected) in [
+            ("--example-option", "true\n"),
+            ("--no-example-option", "false\n"),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(tmp.path())
+                .env("HOME", tmp.path())
+                .env("USERPROFILE", tmp.path())
+                .env("npm_config_loglevel", "warn")
+                .args([arg, command, "get", "example-option"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(out.stdout, expected.as_bytes());
+            assert_eq!(
+                String::from_utf8(out.stderr).unwrap(),
+                format!(
+                    "mod warn \"{command}\" is being parsed as a normal command line argument.\n"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn replacement_host_cli_values_remain_strings_in_config_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join(".npmrc"), "replace-registry-host=false\n").unwrap();
+    for (flags, expected) in [
+        (&[][..], Value::Bool(false)),
+        (&["--replace-registry-host"][..], Value::from("true")),
+        (&["--no-replace-registry-host"][..], Value::from("false")),
+        (
+            &["--no-replace-registry-host=false"][..],
+            Value::from("true"),
+        ),
+        (
+            &["--no-replace-registry-host", "never"][..],
+            Value::from("never"),
+        ),
+        (
+            &["--replace-registry-host", "--offline"][..],
+            Value::from("--offline"),
+        ),
+        (&["--replace-registry-host=null"][..], Value::from("null")),
+        (&["--replace-registry-host="][..], Value::from("")),
+    ] {
+        let mut args = vec!["ls", "--json"];
+        args.extend_from_slice(flags);
+        let raw = ok(tmp.path(), &args);
+        let list: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(list["replace-registry-host"], expected, "{flags:?}");
+    }
+}

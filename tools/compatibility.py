@@ -937,6 +937,12 @@ def unknown_cli_options(root, oracle, binary):
         ["ci", "--dry-run"], ["add", "--dry-run"], ["home", "--browser=false"],
         ["fund"], ["prefix"], ["root"], ["search", "demo"], ["view", "demo"],
         ["cache", "ls", "demo"], ["init", "-y"], ["create", "-y"],
+        ["help-search"], ["explore", "demo"], ["diff"], ["help", "absent-topic"],
+        ["outdated"], ["pack", "--dry-run"], ["prune", "--dry-run"], ["ddp", "--dry-run"],
+        ["find-dupes"], ["audit"], ["ping"], ["sbom", "--sbom-format=spdx"], ["patch"],
+        ["author"], ["team"], ["org"], ["access"], ["dist-tag"], ["rb"],
+        ["up", "--dry-run"], ["rm", "demo", "--dry-run"], ["it", "--dry-run"],
+        ["cit", "--dry-run"], ["repo", "--browser=false"], ["issues", "--browser=false"],
     ]
     failures = []
     flag = "--unknown-cli-demo=private-value"
@@ -2699,7 +2705,9 @@ def config_usage_errors(root):
                  ["access", "set", "status=public", "npm"],
                  ["diff"], ["diff", "--diff=1.0.0", "--diff=2.0.0"],
                  ["diff", "--diff=a", "--diff=b", "--diff=c"],
-                 ["help-search"], ["help-search", "--long", "false"], ["explore"], ["explore", "."]):
+                 ["help-search"], ["help-search", "--long", "false"],
+                 ["help-search", "--offline", "false"], ["help-search", "--sbom-format=spdx"],
+                 ["explore"], ["explore", "."]):
         for flags in (["--silent", "--json"], ["--json"], []):
             results = []
             for command in (oracle, [binary]):
@@ -2736,6 +2744,12 @@ def config_unknown_reads(root):
         ["config", "get", "unknown-cli-demo", "--unknown-cli-demo=public"],
         ["config", "--unknown-cli-demo=one", "get", "unknown-cli-demo", "--unknown-cli-demo=two"],
         ["config", "--unknown-cli-demo", "get", "tag"],
+        ["--unknown-cli-demo", "config", "get", "tag"],
+        ["--unknown-cli-demo", "c", "get", "unknown-cli-demo"],
+        ["--no-unknown-cli-demo", "config", "get", "unknown-cli-demo"],
+        ["--unknown-cli-demo", "true", "config", "get", "tag"],
+        ["--unknown-cli-demo", "config", "get", "tag", "--silent"],
+        ["--unknown-cli-demo", "config", "--another-example", "get", "tag"],
         ["config", "--unknown-cli-demo", "--silent", "get", "tag"],
         ["config", "get", "unknown-cli-demo", "--unknown-cli-demo"],
         ["config", "get", "unknown-cli-demo", "--no-unknown-cli-demo"],
@@ -2752,7 +2766,7 @@ def config_unknown_reads(root):
             out = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True,
                                  text=True, timeout=15)
             assert "nonpublic-value" not in out.stdout + out.stderr
-            assert out.returncode == (0 if args[0] == "config" else 1), (args, out)
+            assert out.returncode == (0 if "config" in args or "c" in args else 1), (args, out)
             assert not (root / ".npmrc").exists(), args
             results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ")))
         assert results[0] == results[1], (args, results)
@@ -2807,6 +2821,26 @@ def config_path_operands(root):
             assert out.returncode == 0, (key, option, out)
             results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ")))
         assert results[0] == results[1], (key, option, results)
+
+
+def config_replace_host(root):
+    """The nopt String validator differs from ini coercion for boolean-looking values."""
+    root.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    (root / ".npmrc").write_text("replace-registry-host=false\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for flags in ([], ["--replace-registry-host"], ["--no-replace-registry-host"],
+                  ["--no-replace-registry-host=false"], ["--no-replace-registry-host", "never"],
+                  ["--replace-registry-host", "--offline"], ["--replace-registry-host=null"],
+                  ["--replace-registry-host="]):
+        values = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "config", "ls", "--json", *flags], cwd=root,
+                                 env=env, capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and not out.stderr, (flags, out.stderr)
+            values.append(json.loads(out.stdout)["replace-registry-host"])
+        assert values[0] == values[1], (flags, values)
 
 
 def config_lockfile_version(root):
@@ -3168,7 +3202,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     import traceback
     failed = []
     for check in (config_switches, config_path_bases, config_json_types, cache_clean_diagnostics,
-                  config_path_operands, config_lockfile_version, config_load_options, config_invalid_reads,
+                  config_path_operands, config_replace_host, config_lockfile_version, config_load_options, config_invalid_reads,
                   config_workspace_sources, config_unknown_reads, config_usage_errors,
                   config_warning_order, config_set_choices,
                   config_array_types, config_derived_fields, config_editor_args, config_write_order,

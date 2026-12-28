@@ -320,6 +320,8 @@ fn install_tree(
     let mut preserve = None;
     let mut checked_leaves = None;
     let mut script_free_all = false;
+    let mut staged_additions = retained::Leaves::new();
+    let mut plain_addition = false;
     let refresh_nested = matches!(
         refresh,
         Refresh::All | Refresh::Named(_) | Refresh::NamedComplete
@@ -332,7 +334,14 @@ fn install_tree(
         let prefix = format!("{top}/node_modules/");
         let mut placement = retained::Placement::new();
         let named_complete = matches!(refresh, Refresh::NamedComplete);
-        let plain_parent = !options.ignore_scripts
+        // The legacy update-all comparison accepts independent leaves.
+        // Shared siblings need the same complete graph checks even when
+        // scripts have been disabled explicitly.
+        let plain_parent = (!options.ignore_scripts
+            || (matches!(refresh, Refresh::All)
+                && actual.inventory.iter().any(|(location, node)| {
+                    location.starts_with(&prefix) && !node.edges_out.is_empty()
+                })))
             && name != "npm"
             && previous
                 .as_ref()
@@ -340,13 +349,33 @@ fn install_tree(
             && ideal.inventory.get(&top).is_some_and(|node| {
                 node.package["man"].is_null() && retained::script_free(&node.package, None)
             });
-        let plain_addition = plain_parent
-            && match &refresh {
-                Refresh::Named(repairs) => {
-                    retained::script_free_addition(&prefix, &actual, &ideal, repairs)
-                }
-                _ => false,
-            };
+        let addition_count = match &refresh {
+            Refresh::Named(repairs) if plain_parent => {
+                retained::script_free_additions(&prefix, &actual, &ideal, repairs)
+            }
+            // With no installed siblings, update-all and a named update
+            // have identical missing production requests. A dangling link
+            // or an untracked directory must not qualify as absent.
+            Refresh::All
+                if plain_parent
+                    && !options.ignore_scripts
+                    && target
+                        .join("node_modules")
+                        .symlink_metadata()
+                        .is_err_and(|err| err.kind() == io::ErrorKind::NotFound) =>
+            {
+                actual.inventory.get(&top).and_then(|owner| {
+                    let requests = owner
+                        .edges_out
+                        .keys()
+                        .map(|key| (top.clone(), key.clone()))
+                        .collect();
+                    retained::script_free_additions(&prefix, &actual, &ideal, &requests)
+                })
+            }
+            _ => None,
+        };
+        plain_addition = addition_count.is_some();
         // npm's global update-all starts from a fresh ideal tree. diff.js
         // considers an installed package without integrity changed when
         // the newly resolved node has integrity, even at the same version.
@@ -391,7 +420,25 @@ fn install_tree(
             preserve = Some(leaves);
             placement = order;
         }
+        if parent_only && !plain_parent {
+            return Ok((name, false));
+        }
+        if plain_parent && matches!(refresh, Refresh::All) {
+            checked_leaves = retained::script_free_leaves(&target, &top, &actual, &ideal);
+            if checked_leaves.is_none()
+                && !options.ignore_scripts
+                && !plain_addition
+                && let Some((installed, added, order)) =
+                    retained::partial_script_free(&target, &top, &actual, &ideal)
+            {
+                checked_leaves = Some(installed);
+                staged_additions = added;
+                placement = order;
+            }
+            script_free_all = checked_leaves.is_some();
+        }
         let fresh_branch = (preserve.is_some()
+            || !staged_additions.is_empty()
             || target
                 .join("node_modules")
                 .symlink_metadata()
@@ -402,13 +449,6 @@ fn install_tree(
                         && old["dependencies"] == next.package["dependencies"]
                 })
             });
-        if parent_only && !plain_parent {
-            return Ok((name, false));
-        }
-        if plain_parent && matches!(refresh, Refresh::All) {
-            checked_leaves = retained::script_free_leaves(&target, &top, &actual, &ideal);
-            script_free_all = checked_leaves.is_some();
-        }
         refresh_parent = (matches!(refresh, Refresh::All) || named_complete || fresh_branch)
             && (options.ignore_scripts || parent_only || script_free_all || plain_addition)
             && previous
@@ -442,7 +482,7 @@ fn install_tree(
             return Ok((name, false));
         }
         if named_complete {
-            preserve = retained::complete_siblings(&target, &top, &actual, !options.no_bin_links);
+            preserve = retained::reachable_siblings(&target, &top, &actual, !options.no_bin_links);
             if preserve.is_none() {
                 return Ok((name, false));
             }
@@ -597,6 +637,15 @@ fn install_tree(
                     .ok_or("Missing global dependency version")?,
             });
         }
+        if fresh_branch
+            && refresh_parent
+            && preserve.is_none()
+            && placement.is_empty()
+            && replacements.len() > 1
+            && let Some(order) = retained::fresh_placement(&prefix, &actual, &ideal)
+        {
+            placement = order;
+        }
         if (fresh_branch || compare_sources) && refresh_parent {
             // treeverse.depth visits each parent before its descendants,
             // with siblings popped from the end of the children list.
@@ -616,14 +665,16 @@ fn install_tree(
         }
         if checked_leaves
             .as_ref()
-            .is_some_and(|leaves| leaves.len() != replacements.len())
+            .is_some_and(|leaves| leaves.len() + staged_additions.len() != replacements.len())
         {
             // A whole-tree swap must not discard unselected siblings.
             return Ok((name, false));
         }
-        if plain_addition
+        if let Some(expected) = addition_count
             && refresh_parent
-            && (replacements.len() != 1 || replacements[0].previous.is_some())
+            && (replacements.len() != expected
+                || (expected > 1 && placement.len() != expected)
+                || replacements.iter().any(|leaf| leaf.previous.is_some()))
         {
             return Ok((name, false));
         }
@@ -766,7 +817,7 @@ fn install_tree(
             if manifest["name"] != name || manifest["version"] != old["version"] {
                 return Err("EMANIFESTMISMATCH".into());
             }
-            if refresh_parent && !options.ignore_scripts {
+            if refresh_parent && (!options.ignore_scripts || script_free_all) {
                 let installed = plain_manifest(
                     &target,
                     &name,
@@ -780,15 +831,16 @@ fn install_tree(
                     return Err("EMANIFESTMISMATCH".into());
                 }
             }
-            if refresh_parent && !options.ignore_scripts && matches!(refresh, Refresh::Named(_)) {
-                let [leaf] = replacements.as_slice() else {
-                    return Err("EMANIFESTMISMATCH: unexpected global addition count".into());
-                };
-                let dir = leaf.destination(&source)?;
-                if !leaf_manifest(&dir, &leaf.name, &leaf.wanted)?.is_some_and(|pkg| {
-                    retained::no_runtime_entries(&pkg) && retained::script_free_parent(&pkg, &dir)
-                }) {
-                    return Err("EMANIFESTMISMATCH: unexpected global addition".into());
+            if refresh_parent && plain_addition {
+                for leaf in &replacements {
+                    let dir = leaf.destination(&source)?;
+                    let path = format!("node_modules/{name}/node_modules/{}", leaf.path);
+                    let planned = tree.inventory.get(&path).ok_or("EMANIFESTMISMATCH")?;
+                    if !leaf_manifest(&dir, &leaf.name, &leaf.wanted)?
+                        .is_some_and(|pkg| retained::script_free_archive(&pkg, &dir, planned))
+                    {
+                        return Err("EMANIFESTMISMATCH: unexpected global addition".into());
+                    }
                 }
                 if preserve.is_none()
                     && !target
@@ -803,13 +855,18 @@ fn install_tree(
                 if let Some(leaves) = &preserve {
                     retained::publish(base, &target, &source, leaves)?;
                 } else {
-                    if let Some(leaves) = &checked_leaves {
-                        retained::validate_publication(&target, &source, leaves)?;
-                        if script_free_all
-                            && (!retained::script_free_files(&target, leaves)?
-                                || !retained::script_free_files(&source, leaves)?)
-                        {
-                            return Err("EMANIFESTMISMATCH: unexpected global leaf".into());
+                    if let Some(mut leaves) = checked_leaves {
+                        retained::validate_publication(&target, &source, &leaves)?;
+                        if script_free_all {
+                            if !retained::script_free_files(&target, &leaves)? {
+                                return Err(
+                                    "EMANIFESTMISMATCH: unexpected installed global leaf".into()
+                                );
+                            }
+                            leaves.append(&mut staged_additions);
+                            if !retained::script_free_files(&source, &leaves)? {
+                                return Err("EMANIFESTMISMATCH: unexpected global leaf".into());
+                            }
                         }
                     }
                     replace_installation(base, &target, &source, &old, &manifest, false)?;
@@ -1193,7 +1250,7 @@ fn update_one(
                     || name == "npm"
                     || !old["_integrity"].is_null()
                     || !old["bin"].is_null()
-                    || retained::complete_siblings(&target, &top, &tree, !options.no_bin_links)
+                    || retained::reachable_siblings(&target, &top, &tree, !options.no_bin_links)
                         .is_none()
                 {
                     return Ok(false);

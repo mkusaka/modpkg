@@ -693,3 +693,33 @@ fn separated_pack_flags_and_destination() {
         assert!(!cwd.join(filename).exists());
     }
 }
+
+#[test]
+fn reject_unknown_pack_flags_before_creating_archives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for args in [
+        ["--unknown-cli-demo", "pack"],
+        ["pack", "--unknown-cli-demo=nonpublic-value"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(args)
+            .args(["--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EUNKNOWNCONFIG");
+        assert!(!report.to_string().contains("nonpublic-value"));
+        assert!(out.stderr.is_empty());
+        assert!(!root.join("demo-1.0.0.tgz").exists());
+    }
+}

@@ -2097,6 +2097,36 @@ fn update_all_replaces_complete_script_free_leaves_with_scripts_enabled() {
 }
 
 #[test]
+fn update_all_replaces_a_shared_script_free_sibling_with_scripts_enabled() {
+    complete_leaves_update(CompleteUpdate::Shared { scripts: true });
+}
+
+#[test]
+fn update_all_replaces_a_script_free_sibling_cycle_with_scripts_enabled() {
+    complete_leaves_update(CompleteUpdate::Cycle { scripts: true });
+}
+
+#[test]
+fn update_all_replaces_a_shared_script_free_sibling_with_scripts_disabled() {
+    complete_leaves_update(CompleteUpdate::Shared { scripts: false });
+}
+
+#[test]
+fn update_all_replaces_a_script_free_sibling_cycle_with_scripts_disabled() {
+    complete_leaves_update(CompleteUpdate::Cycle { scripts: false });
+}
+
+#[test]
+fn update_all_replaces_a_script_free_chain_without_a_direct_request_for_the_leaf() {
+    complete_leaves_update(CompleteUpdate::Hoisted);
+}
+
+#[test]
+fn update_all_replaces_a_script_free_cycle_with_a_single_direct_request() {
+    complete_leaves_update(CompleteUpdate::HoistedCycle);
+}
+
+#[test]
 fn current_global_parent_refreshes_missing_nested_executable_at_the_same_version() {
     complete_leaves_update(CompleteUpdate::Executable);
 }
@@ -2267,6 +2297,10 @@ enum CompleteUpdate {
     NamedEmpty,
     Plain,
     ScriptFree,
+    Hoisted,
+    HoistedCycle,
+    Shared { scripts: bool },
+    Cycle { scripts: bool },
     Executable,
     Named,
     NamedWithSibling,
@@ -2277,14 +2311,26 @@ fn complete_leaves_update(case: CompleteUpdate) {
         case,
         CompleteUpdate::NamedNoLinksPlain | CompleteUpdate::NamedNoLinksTool
     );
-    let executable = !matches!(
+    let shared = matches!(
         case,
-        CompleteUpdate::Plain | CompleteUpdate::ScriptFree | CompleteUpdate::NamedNoLinksPlain
+        CompleteUpdate::Shared { .. } | CompleteUpdate::Cycle { .. }
     );
-    let named = !matches!(
-        case,
-        CompleteUpdate::Plain | CompleteUpdate::ScriptFree | CompleteUpdate::Executable
-    );
+    let hoisted = matches!(case, CompleteUpdate::Hoisted | CompleteUpdate::HoistedCycle);
+    let scripts = hoisted
+        || matches!(
+            case,
+            CompleteUpdate::ScriptFree
+                | CompleteUpdate::Shared { scripts: true }
+                | CompleteUpdate::Cycle { scripts: true }
+        );
+    let executable = !shared
+        && !scripts
+        && !matches!(
+            case,
+            CompleteUpdate::Plain | CompleteUpdate::NamedNoLinksPlain
+        );
+    let named =
+        !shared && !scripts && !matches!(case, CompleteUpdate::Plain | CompleteUpdate::Executable);
     let pair = matches!(
         case,
         CompleteUpdate::Pair | CompleteUpdate::PairEmpty | CompleteUpdate::PairMulti
@@ -2297,8 +2343,17 @@ fn complete_leaves_update(case: CompleteUpdate) {
     if !named || sibling {
         outer["dependencies"]["keep"] = json!("1");
     }
-    let keep = json!({"name":"keep","version":"1.0.0"});
+    let mut keep = json!({"name":"keep","version":"1.0.0"});
     let mut tool = json!({"name":"tool","version":"1.0.0"});
+    if hoisted {
+        outer["dependencies"] = json!({"keep":"1"});
+    }
+    if shared || matches!(case, CompleteUpdate::HoistedCycle) {
+        tool["dependencies"] = json!({"keep":"1"});
+    }
+    if hoisted || matches!(case, CompleteUpdate::Cycle { .. }) {
+        keep["dependencies"] = json!({"tool":"1"});
+    }
     if executable {
         tool["bin"] = json!({"tool":"bin.js"});
     }
@@ -2344,7 +2399,7 @@ fn complete_leaves_update(case: CompleteUpdate) {
         let mut reports = Vec::new();
         for preview in [true, false] {
             let mut args = vec!["update", "--json", "--long"];
-            if matches!(case, CompleteUpdate::ScriptFree) {
+            if scripts {
                 args.push("--ignore-scripts=false");
             }
             if named {
@@ -2443,9 +2498,10 @@ fn complete_leaves_update(case: CompleteUpdate) {
         let expected = exercise(Some(Path::new(&script)));
         assert_eq!(actual.len(), expected.len());
         for (mut report, npm) in actual.into_iter().zip(expected) {
-            // npm can return its two independent siblings in opposite
-            // orders between preview and publication. Keep the parent
-            // first and compare every field of both child events.
+            // npm has returned both sibling orders for independent
+            // and shared children, a hoisted chain and both cycles.
+            // Keep the parent first and compare every field. The native
+            // reports already matched the exact order above.
             if (!named || pair) && report != npm {
                 report["change"].as_array_mut().unwrap().swap(1, 2);
             }
@@ -3402,52 +3458,132 @@ fn standalone_update(requests: &[&str]) {
 
 #[test]
 fn standalone_refresh_rejects_an_install_hook_missing_from_the_packument() {
-    unexpected_install_hook(false, "outer", false);
+    unexpected_install_hook(&[], "outer", false);
 }
 
 #[test]
 fn named_parent_refresh_rejects_an_install_hook_missing_from_the_packument() {
-    unexpected_install_hook(true, "outer", false);
+    unexpected_install_hook(&["keep"], "outer", false);
 }
 
 #[test]
 fn update_all_rejects_a_child_install_hook_missing_from_the_packument() {
-    unexpected_install_hook(true, "keep", false);
+    unexpected_install_hook(&["keep"], "keep", false);
 }
 
 #[test]
 fn named_repair_rejects_a_missing_leaf_with_an_unexpected_install_hook() {
-    unexpected_install_hook(true, "keep", true);
+    unexpected_install_hook(&["keep"], "keep", true);
 }
 
-fn unexpected_install_hook(has_child: bool, selected: &str, missing: bool) {
+#[test]
+fn update_all_keeps_partial_siblings_when_an_archive_contains_an_unexpected_hook() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"keep":"1","tool":"1"}});
+    let keep = json!({"name":"keep","version":"1.0.0"});
+    for base in [root, &root.join("untouched")] {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &outer);
+        let child = parent.join("node_modules/keep");
+        write_package(&child, &keep);
+        fs::write(child.join("local"), "edit").unwrap();
+    }
+    reject_unexpected_hook(
+        root,
+        json!([outer, keep, {"name":"tool","version":"1.0.0"}]),
+        "tool",
+        false,
+    );
+}
+
+#[test]
+fn update_all_rejects_an_unexpected_install_hook_in_a_missing_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"tool":"1"}});
+    for base in [root, &root.join("untouched")] {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &outer);
+        fs::write(parent.join("local"), "edit").unwrap();
+    }
+    reject_unexpected_hook(
+        root,
+        json!([outer, {"name":"tool","version":"1.0.0"}]),
+        "tool",
+        false,
+    );
+}
+
+#[test]
+fn named_repair_checks_every_new_leaf_before_replacing_the_parent() {
+    // The reverse placement order stages tool before keep.
+    unexpected_install_hook(&["keep", "tool"], "keep", true);
+}
+
+#[test]
+fn named_repair_rejects_an_unexpected_install_hook_in_a_missing_chain() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"keep":"1"}});
+    for base in [root, &root.join("untouched")] {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &outer);
+        fs::write(parent.join("local"), "edit").unwrap();
+    }
+    let offered = json!([
+        outer,
+        {"name":"keep","version":"1.0.0","dependencies":{"tool":"1"}},
+        {"name":"tool","version":"1.0.0"}
+    ]);
+    reject_unexpected_hook(root, offered, "tool", true);
+}
+
+fn unexpected_install_hook(children: &[&str], selected: &str, missing: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let mut outer = json!({"name":"outer","version":"1.0.0"});
-    let child = json!({"name":"keep","version":"1.0.0"});
-    if has_child {
-        outer["dependencies"] = json!({"keep":"1"});
+    let mut offered = vec![];
+    for child in children {
+        outer["dependencies"][*child] = json!("1");
+        offered.push(json!({"name":child,"version":"1.0.0"}));
     }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
         write_package(&parent, &outer);
         fs::write(parent.join("local"), "edit").unwrap();
-        if has_child && !missing {
-            write_package(&parent.join("node_modules/keep"), &child);
+        if !missing {
+            for (name, child) in children.iter().zip(&offered) {
+                write_package(&parent.join("node_modules").join(name), child);
+            }
         }
     };
     let untouched = root.join("untouched");
     seed(root);
     seed(&untouched);
-    let mut offered = json!([outer, child]);
-    let index = usize::from(selected == "keep");
+    offered.push(outer);
+    reject_unexpected_hook(
+        root,
+        Value::Array(offered),
+        selected,
+        selected == "outer" || missing,
+    );
+}
+
+fn reject_unexpected_hook(root: &Path, mut offered: Value, selected: &str, named: bool) {
+    let index = offered
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|pkg| pkg["name"] == selected)
+        .unwrap();
     offered[index]["scripts"] = json!({
         "install": "node -e \"require('node:fs').writeFileSync(process.env.HOME + '/hook-marker', 'ran')\""
     });
     let registry = json!({"registry":offered,"omitScriptMetadata":[selected]});
     let allow = format!("--allow-scripts={selected}");
     let mut args = vec!["update", "--ignore-scripts=false", allow.as_str()];
-    if selected == "outer" || missing {
+    if named {
         args.push("outer");
     }
     let out = run(root, &registry, &args, true);
@@ -3457,7 +3593,7 @@ fn unexpected_install_hook(has_child: bool, selected: &str, missing: bool) {
         "{out:?}"
     );
     assert!(!root.join("hook-marker").exists());
-    compare_prefix(&root.join("prefix"), &untouched.join("prefix"));
+    compare_prefix(&root.join("prefix"), &root.join("untouched/prefix"));
 }
 
 #[test]
@@ -3468,6 +3604,71 @@ fn named_update_preserves_edits_in_an_installed_shared_graph() {
 #[test]
 fn named_update_retains_a_complete_shared_graph_with_scripts_enabled() {
     installed_shared_update(true);
+}
+
+#[test]
+fn named_update_retains_a_hoisted_child_without_a_direct_request() {
+    grouped_update(
+        &["keep", "tool"],
+        &[("outer", &["keep"]), ("keep", &["tool"])],
+        &[],
+    );
+}
+
+#[test]
+fn named_update_retains_a_hoisted_child_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep", "tool"],
+        &[("outer", &["keep"]), ("keep", &["tool"])],
+        &[],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_complete_hoisted_cycle_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep", "tool"],
+        &[
+            ("outer", &["keep"]),
+            ("keep", &["tool"]),
+            ("tool", &["keep"]),
+        ],
+        &[],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_keeps_unreachable_siblings_beside_a_complete_hoisted_chain() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let registry = json!([
+        {"name":"outer","version":"1.0.0","dependencies":{"keep":"1"}},
+        {"name":"keep","version":"1.0.0","dependencies":{"tool":"1"}},
+        {"name":"tool","version":"1.0.0"},
+        {"name":"extra","version":"1.0.0"}
+    ]);
+    for base in [root, &root.join("untouched")] {
+        let parent = modules(base).join("outer");
+        for pkg in registry.as_array().unwrap() {
+            let name = pkg["name"].as_str().unwrap();
+            let dir = if name == "outer" {
+                parent.clone()
+            } else {
+                parent.join("node_modules").join(name)
+            };
+            write_package(&dir, pkg);
+            fs::write(dir.join("local"), "edit").unwrap();
+        }
+    }
+    let out = run(root, &registry, &["update", "outer", "--json"], true);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["changed"], 0, "{report}");
+    compare_prefix(&root.join("prefix"), &root.join("untouched/prefix"));
 }
 
 #[test]
@@ -3668,6 +3869,15 @@ fn grouped_update(installed: &[&str], edges: &[(&str, &[&str])], additions: &[&s
 }
 
 #[test]
+fn named_update_reports_fresh_additions_by_placement_before_path_order() {
+    grouped_update(
+        &[],
+        &[("outer", &["tool"]), ("tool", &["keep"])],
+        &["keep", "tool"],
+    );
+}
+
+#[test]
 fn named_update_restores_a_missing_script_free_leaf_with_scripts_enabled() {
     grouped_update_with_options(&[], &[("outer", &["tool"])], &["tool"], &[], true);
 }
@@ -3688,6 +3898,131 @@ fn named_update_restores_a_missing_hoisted_leaf_with_scripts_enabled() {
     grouped_update_with_options(&["keep"], &[("keep", &["tool"])], &["tool"], &[], true);
 }
 
+#[test]
+fn named_update_preserves_an_installed_child_of_a_missing_owner_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("outer", &["keep", "tool"]), ("tool", &["keep"])],
+        &["tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_preserves_an_installed_cycle_member_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("keep", &["tool"]), ("tool", &["keep"])],
+        &["tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_the_middle_of_a_chain_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep", "third"],
+        &[("third", &["tool"]), ("tool", &["keep"])],
+        &["tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_chain_with_scripts_enabled() {
+    grouped_update_with_options(
+        &[],
+        &[("outer", &["keep"]), ("keep", &["tool"])],
+        &["tool", "keep"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_chain_beside_a_sibling_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["third"],
+        &[("outer", &["keep", "third"]), ("keep", &["tool"])],
+        &["tool", "keep"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_hoisted_chain_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["third"],
+        &[("third", &["keep"]), ("keep", &["tool"])],
+        &["tool", "keep"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_cycle_once_with_scripts_enabled() {
+    grouped_update_with_options(
+        &[],
+        &[
+            ("outer", &["keep"]),
+            ("keep", &["tool"]),
+            ("tool", &["keep"]),
+        ],
+        &["tool", "keep"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_multiple_missing_leaves_with_scripts_enabled() {
+    grouped_update_with_options(
+        &[],
+        &[("outer", &["keep", "tool"])],
+        &["tool", "keep"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_sibling_of_multiple_missing_leaves_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["third"],
+        &[("outer", &["keep", "tool", "third"])],
+        &["tool", "keep"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_shared_direct_request_once_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("outer", &["keep", "tool"]), ("keep", &["tool"])],
+        &["tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_shared_hoisted_request_once_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep", "third"],
+        &[("keep", &["tool"]), ("third", &["tool"])],
+        &["tool"],
+        &[],
+        true,
+    );
+}
+
 fn grouped_update_with_newer_offers(
     installed: &[&str],
     edges: &[(&str, &[&str])],
@@ -3703,6 +4038,58 @@ fn grouped_update_with_options(
     additions: &[&str],
     newer: &[&str],
     scripts: bool,
+) {
+    run_grouped_update(installed, edges, additions, newer, scripts, true);
+}
+
+#[test]
+fn update_all_restores_a_missing_script_free_branch() {
+    run_grouped_update(&[], &[("outer", &["tool"])], &["tool"], &[], true, false);
+}
+
+#[test]
+fn update_all_reports_a_missing_script_free_chain_in_placement_order() {
+    run_grouped_update(
+        &[],
+        &[("outer", &["tool"]), ("tool", &["keep"])],
+        &["keep", "tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_refreshes_a_sibling_of_a_missing_script_free_leaf() {
+    run_grouped_update(
+        &["keep"],
+        &[("outer", &["keep", "tool"])],
+        &["tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_refreshes_the_owner_of_a_missing_hoisted_script_free_leaf() {
+    run_grouped_update(
+        &["keep"],
+        &[("keep", &["tool"])],
+        &["tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+fn run_grouped_update(
+    installed: &[&str],
+    edges: &[(&str, &[&str])],
+    additions: &[&str],
+    newer: &[&str],
+    scripts: bool,
+    named: bool,
 ) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -3770,12 +4157,22 @@ fn grouped_update_with_options(
             })
             .collect();
         let outer = json!({"name":"outer","version":"1.0.0","path":parent});
+        let mut changes = vec![json!({"from":outer,"to":outer})];
+        if !named {
+            for name in installed {
+                let child = json!({"name":name,"version":"1.0.0","path":nested.join(name)});
+                changes.push(json!({"from":child,"to":child}));
+            }
+        }
         let expected = json!({
             "added":entries.len(),"add":entries, "removed":0,"remove":[],
-            "changed":1,"change":[{"from":outer,"to":outer}],"audited":0,"funding":0
+            "changed":changes.len(),"change":changes,"audited":0,"funding":0
         });
         for preview in [true, false] {
-            let mut args = vec!["update", "outer", "--long", "--json"];
+            let mut args = vec!["update", "--long", "--json"];
+            if named {
+                args.push("outer");
+            }
             if scripts {
                 args.push("--ignore-scripts=false");
             }
@@ -3793,10 +4190,12 @@ fn grouped_update_with_options(
         assert!(!parent.join("local").exists());
         for name in installed {
             assert_eq!(version(&nested.join(name)), manifest(name)["version"]);
-            assert_eq!(
-                fs::read_to_string(nested.join(name).join("local")).unwrap(),
-                *name
-            );
+            let edit = nested.join(name).join("local");
+            if named {
+                assert_eq!(fs::read_to_string(edit).unwrap(), *name);
+            } else {
+                assert!(!edit.exists());
+            }
         }
         for name in additions {
             assert_eq!(version(&nested.join(name)), "1.0.0");

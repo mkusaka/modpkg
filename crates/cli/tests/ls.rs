@@ -58,7 +58,7 @@ fn case(site: &str) {
     } else {
         global.join("lib")
     };
-    let args = test["args"]
+    let mut args = test["args"]
         .as_array()
         .unwrap()
         .iter()
@@ -70,6 +70,20 @@ fn case(site: &str) {
         if is_global { &lib } else { &project },
         &DATA["fixtures"][test["fixture"].as_str().unwrap()],
     );
+    // npm/cli ls.js:686,2098,3354 inject the array into the mock config.
+    // The nopt CLI instead discards --omit=prod as an invalid option value.
+    if args.contains(&"--omit=prod") {
+        let mut config = String::new();
+        args.retain(|arg| {
+            if let Some(kind) = arg.strip_prefix("--omit=") {
+                config.push_str(&format!("omit[]={kind}\n"));
+                false
+            } else {
+                true
+            }
+        });
+        fs::write(project.join(".npmrc"), config).unwrap();
+    }
     let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
     command
         .current_dir(&project)

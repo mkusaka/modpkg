@@ -102,6 +102,8 @@ pub fn separate_code(code: &str) -> bool {
             | "ENOWORKSPACES"
             | "EPKGGLOBAL"
             | "EINVALIDCIDR"
+            | "EINVALIDTAGNAME"
+            | "EINVALIDPACKAGENAME"
             | "EINVALIDSYNTAX"
             | "EOVERRIDEVALUE"
             | "ENOAPPEND"

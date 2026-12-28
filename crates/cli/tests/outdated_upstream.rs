@@ -198,7 +198,7 @@ fn outdated_349_outdated_omit_prod() {
     // to exercise that exact snapshot without nopt filtering the list.
     check_snapshot(
         "349",
-        &[],
+        &["--loglevel=error"],
         Some(("npm_config_omit", "prod")),
         Some("--omit=prod"),
     );

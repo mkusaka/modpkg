@@ -211,7 +211,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let json = cfg.get("json") == Some("true");
     *exit_json = json;
     super::config::log_discovery(&cfg);
-    options.report(&cfg, args);
+    options.report(&cfg, args)?;
     let selection = match super::workspaces::select_for_package(args, &cfg)? {
         Some(selection) => selection,
         None => super::workspaces::select(args)?,

@@ -59,7 +59,7 @@ fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<
 // Direct-only inventories keep the constant-time count check. If there
 // are extra entries, reject unsupported shapes in memory before scanning
 // node_modules. The full plan still verifies every payload and edge.
-fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
+fn checked_hoists<'a>(tree: &'a Tree, root: &Value) -> Option<BTreeSet<&'a str>> {
     let nodes = tree.inventory.iter().len();
     let requests: usize = ["dependencies", "devDependencies"]
         .into_iter()
@@ -67,16 +67,28 @@ fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
         .map(|requests| requests.len())
         .sum();
     if nodes < 3 || requests == 0 {
-        return false;
+        return None;
     }
-    nodes - 1 <= requests
-        || tree.inventory.iter().all(|(loc, node)| {
-            loc.is_empty()
-                || (node.location.strip_prefix("node_modules/") == Some(node.name.as_str())
-                    && (root["dependencies"][&node.name].is_string()
-                        || root["devDependencies"][&node.name].is_string()
-                        || hoisted_production(tree, node)))
-        })
+    let mut checked = BTreeSet::new();
+    if nodes - 1 > requests {
+        for (loc, node) in tree.inventory.iter() {
+            if loc.is_empty() {
+                continue;
+            }
+            let name = node.name.as_str();
+            if node.location.strip_prefix("node_modules/") != Some(name) {
+                return None;
+            }
+            if !root["dependencies"][name].is_string() && !root["devDependencies"][name].is_string()
+            {
+                if !hoisted_production(tree, node) {
+                    return None;
+                }
+                checked.insert(node.location.as_str());
+            }
+        }
+    }
+    Some(checked)
 }
 
 fn top_level(name: &str) -> bool {
@@ -573,11 +585,11 @@ impl Plan {
             || !arb.retained_links.is_empty()
             || !root["patchedDependencies"].is_null()
             || !root["packageExtensions"].is_null()
-            // Reject impossible plans before scanning node_modules and scopes.
-            || !fits_direct_requests(tree, root)
         {
             return None;
         }
+        // Reuse the preflight result while the same immutable tree is borrowed.
+        let mut hoisted = checked_hoists(tree, root)?;
         let current = arb.path.join("node_modules");
         let mut stamps = BTreeMap::new();
         stamps.insert(current.clone(), stamp(&current)?);
@@ -592,7 +604,6 @@ impl Plan {
         let mut retained = Vec::new();
         let mut edits = BTreeMap::new();
         let mut removed = 0;
-        let mut hoisted = BTreeSet::new();
         for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
             let name = &node.name;
             let dev = &root["devDependencies"][name];
@@ -603,10 +614,13 @@ impl Plan {
                 (Value::Null, Value::Null)
                     if entries.contains(name)
                         && !inert.contains(loc)
-                        && flags[loc] == Flags::default()
-                        && hoisted_production(tree, node) =>
+                        && flags[loc] == Flags::default() =>
                 {
-                    hoisted.insert(node.location.as_str());
+                    // A count-only preflight can still encounter a hoist when
+                    // root requests overlap or are absent from the lock.
+                    if hoisted.insert(node.location.as_str()) && !hoisted_production(tree, node) {
+                        return None;
+                    }
                     version
                 }
                 _ => return None,
@@ -967,13 +981,15 @@ mod tests {
             Arborist::load_from_shrinkwrap(lock, None).unwrap()
         };
         let tree = load(data.clone());
-        assert!(!fits_direct_requests(&tree, &tree.root().unwrap().package));
+        assert!(checked_hoists(&tree, &tree.root().unwrap().package).is_none());
         data["packages"]
             .as_object_mut()
             .unwrap()
             .remove("node_modules/@scope/parent/node_modules/leaf");
         let flat = load(data);
-        assert!(fits_direct_requests(&flat, &flat.root().unwrap().package));
+        assert!(checked_hoists(&flat, &flat.root().unwrap().package)
+            .unwrap()
+            .is_empty());
 
         // The Linux syscall probe compares the same on-disk inventory.
         // The flat control scans it before rejecting incomplete metadata.
@@ -1015,7 +1031,7 @@ mod tests {
             })).unwrap();
             let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
             assert_eq!(
-                fits_direct_requests(&tree, &tree.root().unwrap().package),
+                checked_hoists(&tree, &tree.root().unwrap().package).is_some(),
                 fits
             );
         }
@@ -1054,13 +1070,23 @@ mod tests {
     }
 
     #[test]
+    fn count_only_preflight_does_not_certify_unexamined_hoists() {
+        let tree = shared_tree("^1", "1", "other");
+        let mut root = tree.root().unwrap().package.clone();
+        let normal = checked_hoists(&tree, &root).unwrap();
+        assert_eq!(normal, BTreeSet::from(["node_modules/leaf"]));
+        root["dependencies"]["missing"] = "1".into();
+        assert!(checked_hoists(&tree, &root).unwrap().is_empty());
+    }
+
+    #[test]
     fn only_hoisted_leaves_with_direct_production_parents_are_retained() {
         let tree = shared_tree("^1", "1", "other");
         let parent = tree.inventory.get("node_modules/parent").unwrap();
         let leaf = tree.inventory.get("node_modules/leaf").unwrap();
         assert!(hoisted_production(&tree, leaf));
-        assert!(fits_direct_requests(&tree, &tree.root().unwrap().package));
-        let allowed = BTreeSet::from([leaf.location.as_str()]);
+        let allowed = checked_hoists(&tree, &tree.root().unwrap().package).unwrap();
+        assert_eq!(allowed, BTreeSet::from([leaf.location.as_str()]));
         let none = IndexSet::new();
         assert!(retained_edges(&tree, parent, &none, &none, &allowed).is_some());
         for name in ["parent", "leaf"] {

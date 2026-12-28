@@ -45,7 +45,8 @@ fn search_multiple_terms_long_output_and_misses() {
     let first = text.lines().nth(2).unwrap();
     assert!(first.contains("DEPENdencies:") && first.contains("offline:"));
     assert!(text.lines().filter(|s| s.starts_with("mod help ")).count() <= 10);
-    let text = invoke(&["help-search", "--long", "--sbom-format"], true);
+    invoke(&["help-search", "--long", "--sbom-format"], false);
+    let text = invoke(&["help-search", "--long", "--", "--sbom-format"], true);
     assert!(text.contains("mod help sbom"));
     assert!(text.contains("software bill of materials"));
     assert_eq!(
@@ -340,4 +341,31 @@ fn installed_help_reports_spawn_errors_and_viewer_exit_codes() {
     check("help process exited with code: 7");
     fs::write(&viewer, "#!/bin/sh\nkill -TERM $$\n").unwrap();
     check("command failed");
+}
+
+#[test]
+fn help_consumes_options_once_before_falling_back_to_search() {
+    let usage = invoke(&["help"], true);
+    for flags in [
+        &["help", "--offline", "false"][..],
+        &["help", "--unknown-cli-demo=opaque"],
+        &["help", "--loglevel", "silent"],
+    ] {
+        assert_eq!(invoke(flags, true), usage);
+    }
+    let out = invoke(
+        &[
+            "help",
+            "--silent",
+            "--json",
+            "--unknown-cli-demo=opaque",
+            "absent-topic",
+        ],
+        false,
+    );
+    assert!(out.contains("EUNKNOWNCONFIG") && !out.contains("opaque"));
+    assert_eq!(
+        invoke(&["help", "--", "--offline"], true),
+        invoke(&["help-search", "--", "--offline"], true)
+    );
 }

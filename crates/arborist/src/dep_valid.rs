@@ -50,9 +50,12 @@ fn satisfies(version: Option<&str>, spec: &str) -> bool {
 impl Node {
     /// Check an npm package argument, including the requested install name.
     pub fn satisfies(&self, request: &str) -> bool {
-        modpkg_npm_package_arg::npa(request, Path::new(".")).is_ok_and(|p| {
-            p.name.as_deref().is_none_or(|name| name == self.name) && self.valid_spec(&p)
-        })
+        modpkg_npm_package_arg::npa(request, Path::new(".")).is_ok_and(|p| self.satisfies_spec(&p))
+    }
+
+    /// Check a pre-parsed positional argument against this node.
+    pub fn satisfies_spec(&self, spec: &PackageSpec) -> bool {
+        spec.name.as_deref().is_none_or(|name| name == self.name) && self.valid_spec(spec)
     }
 
     pub fn dep_valid(&self, requested: &str) -> bool {

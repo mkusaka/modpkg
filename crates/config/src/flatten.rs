@@ -40,6 +40,17 @@ fn split_entries<'a>(entries: impl IntoIterator<Item = &'a str>) -> Vec<&'a str>
         .filter(|s| !s.is_empty())
         .collect()
 }
+// CLI callers may still serialize repeated flags as a comma-delimited
+// string. File and environment layers already contain one value per entry.
+// A comma within such an entry is literal, including in invalid settings.
+fn dependency_entries(source: crate::Source, entries: &[String]) -> Vec<&str> {
+    if source == crate::Source::Cli {
+        split_entries(entries.iter().map(String::as_str))
+    } else {
+        entries.iter().map(String::as_str).collect()
+    }
+}
+
 fn unique(values: &mut Vec<&str>) {
     let mut seen = std::collections::BTreeSet::new();
     values.retain(|&v| seen.insert(v));
@@ -220,10 +231,10 @@ impl crate::Config {
             // Each explicitly assigned list replaces only that list. The
             // sibling list can contain entries derived from earlier flags.
             if let Some(values) = layer.get("include") {
-                lists.include = split_entries(values.iter().map(String::as_str));
+                lists.include = dependency_entries(source, values);
             }
             if let Some(values) = layer.get("omit") {
-                lists.omit = split_entries(values.iter().map(String::as_str));
+                lists.omit = dependency_entries(source, values);
             }
             let last = |key: &str| {
                 self.layers
@@ -713,6 +724,45 @@ mod tests {
                 json!([])
             };
             assert_eq!(cfg.flat_at(0)["omit"], expected);
+        }
+    }
+
+    #[test]
+    fn omission_plans_preserve_source_entries_and_lifecycle_decisions() {
+        use crate::{Config, Layer, Source};
+        for source in [Source::Environment, Source::User, Source::Project] {
+            let mut cfg = Config::default();
+            cfg.insert_layer(
+                source,
+                Layer::from([(
+                    "omit".into(),
+                    vec!["dev,optional".into(), "peer".into(), "peer".into()],
+                )]),
+            )
+            .unwrap();
+            assert_eq!(cfg.omitted_dependencies(), ["dev,optional", "peer"]);
+            assert_eq!(cfg.flat_at(0)["omit"], json!(["dev,optional", "peer"]));
+            assert!(!cfg.lifecycle_production());
+            assert!(!cfg.dependency_omitted("optional"));
+            cfg.insert_layer(
+                Source::Cli,
+                Layer::from([("omit".into(), vec!["dev,optional".into()])]),
+            )
+            .unwrap();
+            assert_eq!(cfg.omitted_dependencies(), ["dev", "optional"]);
+            assert!(cfg.lifecycle_production());
+
+            let mut cfg = Config::default();
+            cfg.insert_layer(
+                source,
+                Layer::from([
+                    ("omit".into(), vec!["dev".into()]),
+                    ("include".into(), vec!["dev,optional".into()]),
+                ]),
+            )
+            .unwrap();
+            assert_eq!(cfg.omitted_dependencies(), ["dev"]);
+            assert!(cfg.lifecycle_production());
         }
     }
 

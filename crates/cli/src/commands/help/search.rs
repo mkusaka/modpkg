@@ -10,12 +10,18 @@ use std::{
 pub(super) struct Options<'a> {
     pub(super) terms: Vec<&'a str>,
     pub(super) long: bool,
+    pub(super) viewer: Option<String>,
+    pub(super) unknown: Vec<&'a str>,
+    pub(super) quiet: bool,
     color: bool,
 }
 
 impl<'a> Options<'a> {
     pub(super) fn parse(args: &'a [String]) -> Result<Self, String> {
-        let mut long = false;
+        let mut long = std::env::var("npm_config_long").is_ok_and(|s| s == "true");
+        let mut viewer = std::env::var("npm_config_viewer").ok();
+        let mut unknown = Vec::new();
+        let mut quiet = false;
         let mut color = false;
         let mut terms = Vec::new();
         let mut flags = true;
@@ -36,16 +42,18 @@ impl<'a> Options<'a> {
                 }
                 "--long=true" | "--no-long=false" => long = true,
                 "--long=false" | "--no-long=true" => long = false,
-                // Formatting and logging flags belong to the CLI until --.
-                "--json" | "--no-json" => {
-                    args.next_if(|v| matches!(*v, "true" | "false"));
+                "--viewer" => {
+                    viewer = Some(args.next().ok_or("EUSAGE: missing viewer")?.to_owned())
                 }
-                "--json=false" | "--json=true" | "--no-json=false" | "--no-json=true" | "-s"
-                | "--silent" | "-q" | "--quiet" => {}
+                s if s.starts_with("--viewer=") => viewer = Some(s["--viewer=".len()..].to_owned()),
+                "-s" | "--silent" => quiet = true,
+                "-q" | "--quiet" => quiet = false,
                 "--loglevel" => {
-                    args.next_if(|v| *v != "--");
+                    quiet = matches!(args.next_if(|v| *v != "--"), Some("silent" | "error"))
                 }
-                flag if flag.starts_with("--loglevel=") => {}
+                s if s.starts_with("--loglevel=") => {
+                    quiet = matches!(s, "--loglevel=silent" | "--loglevel=error")
+                }
                 "--color=always" => color = true,
                 "--no-color" | "--color=false" => color = false,
                 "--color=true" => color = io::stdout().is_terminal(),
@@ -57,13 +65,34 @@ impl<'a> Options<'a> {
                         _ => io::stdout().is_terminal(),
                     };
                 }
+                flag if flag.starts_with("--") => {
+                    // nopt removes config flags before looking for a topic.
+                    // A literal search for an option must follow the separator.
+                    let key = flag[2..].trim_start_matches("no-");
+                    if let Some(name) = crate::utils::cmd_list::unknown_option(flag) {
+                        unknown.push(name);
+                    }
+                    if !key.contains('=') {
+                        if modpkg_config::typed_field::npm_boolean(key)
+                            || !modpkg_config::valid_option(key)
+                        {
+                            args.next_if(|v| matches!(*v, "true" | "false"));
+                        } else {
+                            args.next_if(|v| *v != "--");
+                        }
+                    }
+                }
                 _ => terms.push(arg),
             }
         }
-        if terms.is_empty() {
-            return Err(super::usage_error("help-search", ""));
-        }
-        Ok(Self { terms, long, color })
+        Ok(Self {
+            terms,
+            long,
+            color,
+            viewer,
+            unknown,
+            quiet,
+        })
     }
 
     fn highlight(&self, content: &str, word: &str) -> String {

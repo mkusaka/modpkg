@@ -72,11 +72,24 @@ fn get_delegates_to_config() {
     assert_eq!(registry.trim(), "https://registry.invalid/");
 }
 
+fn assert_org_usage(out: &Output) {
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    let usage = concat!(
+        "mod error code EUSAGE\nmod error\nmod error Manage orgs\nmod error\n",
+        "mod error Usage:\n",
+        "mod error mod org set orgname username [developer | admin | owner]\n",
+        "mod error mod org rm orgname username\n",
+        "mod error mod org ls orgname [<username>]\n",
+    );
+    assert!(stderr.contains(usage), "{stderr}");
+}
+
 #[test]
 fn command_without_subcommands() {
     let out = run(&["org"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: mod org"));
+    assert_org_usage(&out);
 }
 
 fn workspace() -> tempfile::TempDir {
@@ -107,8 +120,7 @@ fn implicit_workspace_accept() {
         .arg("org")
         .output()
         .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: mod org"));
+    assert_org_usage(&out);
 }
 
 #[test]

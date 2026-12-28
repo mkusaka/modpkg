@@ -143,6 +143,29 @@ pub(crate) fn validate_policies(layer: &mut Layer, source: Source) -> std::io::R
     Ok(())
 }
 
+fn decode_literal(literal: &crate::IniLiterals, items: &[String]) -> Value {
+    let mut entries = items.iter().cloned().map(Value::String).collect::<Vec<_>>();
+    for &index in &literal.indexes {
+        if let Some(value) = entries.get_mut(index) {
+            *value = match value.as_str() {
+                Some("true") => Value::Bool(true),
+                Some("false") => Value::Bool(false),
+                Some("null") => Value::Null,
+                Some(raw) => match serde_json::from_str(raw) {
+                    Ok(Value::Number(n)) => Value::Number(n),
+                    _ => continue,
+                },
+                None => continue,
+            };
+        }
+    }
+    if literal.array {
+        Value::Array(entries)
+    } else {
+        entries.pop().unwrap_or(Value::Null)
+    }
+}
+
 impl Config {
     /// Resolve color for a single stream without flattening registry settings.
     pub fn color_for_tty(&self, terminal: bool) -> bool {
@@ -163,6 +186,16 @@ impl Config {
 
     pub fn path(&self, source: Source) -> Option<&Path> {
         self.paths.get(&source).map(|p| p.as_path())
+    }
+
+    /// A typed INI literal bypasses array conversion. Preserve its scalar
+    /// or bracketed shape without materializing unrelated config values.
+    pub fn dependency_list_literal(&self, source: Source, key: &str) -> Option<Value> {
+        if !matches!(key, "include" | "omit") {
+            return None;
+        }
+        let literal = self.ini_literals.get(&source)?.get(key)?;
+        Some(decode_literal(literal, self.get_all_at(source, key)))
     }
 
     pub fn display_layers(&self) -> BTreeMap<Source, BTreeMap<String, Value>> {
@@ -196,26 +229,7 @@ impl Config {
             for (key, items) in layer {
                 let prototype = defaults.get(key.as_str());
                 if let Some(literal) = literals.and_then(|keys| keys.get(key)) {
-                    let mut entries = items.iter().cloned().map(Value::String).collect::<Vec<_>>();
-                    for &index in &literal.indexes {
-                        if let Some(value) = entries.get_mut(index) {
-                            *value = match value.as_str() {
-                                Some("true") => Value::Bool(true),
-                                Some("false") => Value::Bool(false),
-                                Some("null") => Value::Null,
-                                Some(raw) => match serde_json::from_str(raw) {
-                                    Ok(Value::Number(n)) => Value::Number(n),
-                                    _ => continue,
-                                },
-                                None => continue,
-                            };
-                        }
-                    }
-                    let value = if literal.array {
-                        Value::Array(entries)
-                    } else {
-                        entries.pop().unwrap_or(Value::Null)
-                    };
+                    let value = decode_literal(literal, items);
                     values.insert(key.clone(), value);
                     continue;
                 }
@@ -225,7 +239,11 @@ impl Config {
                     {
                         json!(items)
                     }
-                    [v] if crate::typed_field::npm_string(key) => json!(v),
+                    [v] if crate::typed_field::npm_string(key)
+                        || (source == Source::Cli && key == "replace-registry-host") =>
+                    {
+                        json!(v)
+                    }
                     [v] if v == "true" || v == "false" => json!(v == "true"),
                     [v] if v == "null" => Value::Null,
                     [v] if prototype.is_some_and(Value::is_number)

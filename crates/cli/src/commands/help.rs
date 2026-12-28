@@ -374,63 +374,31 @@ pub fn unknown_command(name: &str, json: bool) {
 }
 
 pub fn help(args: &[String]) -> Result<(), String> {
-    let mut viewer = std::env::var("npm_config_viewer").ok();
-    let mut long = std::env::var("npm_config_long").is_ok_and(|s| s == "true");
-    let mut terms = vec![];
-    let mut iter = args.iter().peekable();
-    let mut section = None;
-    while let Some(term) = iter.next() {
-        match term.as_str() {
-            "-l" | "--long" | "--no-long" => {
-                let negated = term == "--no-long";
-                let operand = iter.next_if(|s| matches!(s.as_str(), "true" | "false"));
-                long = operand.is_none_or(|s| s == "true") != negated;
-            }
-            "--long=true" => long = true,
-            "--long=false" => long = false,
-            "--json" | "--no-json" => {
-                // The exit handler owns JSON diagnostics. Do not turn the
-                // switch or a separate boolean into a manual search term.
-                iter.next_if(|s| matches!(s.as_str(), "true" | "false"));
-            }
-            "--json=true" | "--json=false" | "--no-json=true" | "--no-json=false" => {}
-            "--silent" | "-s" => {}
-            "--" => {
-                terms.extend(iter.cloned());
-                break;
-            }
-            "--viewer" => {
-                let value = iter.next().ok_or("EUSAGE: missing viewer")?;
-                viewer = Some(value.clone());
-            }
-            s if s.starts_with("--viewer=") => {
-                viewer = Some(s["--viewer=".len()..].to_owned());
-            }
-            s if terms.is_empty()
-                && section.is_none()
-                && !s.is_empty()
-                && s.bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                section = Some(s.parse::<u8>().unwrap_or(u8::MAX))
-            }
-            _ => terms.push(term.clone()),
-        }
+    let mut options = search::Options::parse(args)?;
+    let section = options
+        .terms
+        .first()
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        .map(|s| s.parse::<u8>().unwrap_or(u8::MAX));
+    if section.is_some() {
+        options.terms.remove(0);
     }
-    let viewer = usage::viewer(viewer.as_deref(), cfg!(windows));
-    if !terms.is_empty() {
-        return topic(&terms, section, viewer, long);
+    let viewer = usage::viewer(options.viewer.as_deref(), cfg!(windows));
+    if !options.terms.is_empty() {
+        return topic(&options, section, viewer);
     }
     let columns = std::env::var("COLUMNS")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
-    println!("{}", usage::render(viewer, long, columns));
+    println!("{}", usage::render(viewer, options.long, columns));
     Ok(())
 }
 
-fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Result<(), String> {
-    match terms {
+fn topic(options: &search::Options<'_>, section: Option<u8>, viewer: &str) -> Result<(), String> {
+    match options.terms.as_slice() {
         [name] => {
+            let name = *name;
             let key = crate::utils::cmd_list::deref(name).unwrap_or(name);
             let key = if key == "homepage" { "docs" } else { key };
             if manual::show(key, section, viewer)? {
@@ -454,7 +422,7 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Res
                 println!("{text}");
                 return Ok(());
             }
-            if matches!(name.as_str(), "npm" | "npx") && section.is_none_or(|n| n == 1) {
+            if matches!(name, "npm" | "npx") && section.is_none_or(|n| n == 1) {
                 println!("{}", reference::launcher(name)?);
                 return Ok(());
             }
@@ -482,7 +450,7 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Res
                     println!("{text}");
                     return Ok(());
                 }
-                return search_topics(terms, long);
+                return search_topics(options);
             };
             let key = *cmd;
             if let Some(text) = reference::render(key, section, explicit.is_some())? {
@@ -490,7 +458,7 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Res
                 return Ok(());
             }
             if section == Some(7) {
-                return search_topics(terms, long);
+                return search_topics(options);
             }
             let mut command = modpkg_cli::base_cmd::Command::new(cmd, description);
             command.syntax = usage;
@@ -514,19 +482,32 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Res
                 );
             }
         }
-        _ => return search_topics(terms, long),
+        _ => return search_topics(options),
     }
     Ok(())
 }
 
 /// npm/cli lib/commands/help-search.js.
 pub fn help_search(args: &[String]) -> Result<(), String> {
-    search_topics(args, false)
+    let options = search::Options::parse(args)?;
+    if options.terms.is_empty() {
+        return Err(usage_error("help-search", ""));
+    }
+    search_topics(&options)
 }
 
-fn search_topics(args: &[String], long: bool) -> Result<(), String> {
-    let search = search::Options::parse(args)?;
+fn search_topics(search: &search::Options<'_>) -> Result<(), String> {
+    // Help skips config validation. Its fallback to help-search does not.
+    if !search.unknown.is_empty() {
+        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+        let cfg = modpkg_config::Config::load(&cwd).map_err(|error| error.to_string())?;
+        crate::base_cmd::validate_cli(&cfg, &search.unknown, |warning| {
+            if !search.quiet {
+                eprintln!("mod warn {warning}");
+            }
+        })?;
+    }
     let docs = search::documents().map_err(|error| error.to_string())?;
-    println!("{}", search.render(&docs, long || search.long));
+    println!("{}", search.render(&docs, search.long));
     Ok(())
 }

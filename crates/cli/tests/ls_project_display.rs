@@ -192,3 +192,22 @@ fn project_json_and_explicit_negation_apply_to_list_and_why() {
         }
     }
 }
+
+#[test]
+fn depth_accepts_bare_numeric_and_nullable_values_and_validates_the_last_one() {
+    for (settings, flags, lines) in [
+        ("", &["--depth"][..], 3),
+        ("", &["--depth=1", "--depth=null"][..], 2),
+        ("", &["--depth=1", "--depth=bad"][..], 2),
+        ("depth=1\n", &["--depth=bad"][..], 3),
+        ("depth=1\n", &["--no-depth"][..], 2),
+        ("", &["--no-depth=1"][..], 3),
+        ("", &["--depth=Infinity"][..], 3),
+        ("", &["--depth=-Infinity"][..], 1),
+        ("", &["--all", "--depth=false"][..], 3),
+    ] {
+        let mut args = vec!["ls", "--silent", "--parseable"];
+        args.extend_from_slice(flags);
+        assert_eq!(compare(settings, &args).lines().count(), lines, "{args:?}");
+    }
+}

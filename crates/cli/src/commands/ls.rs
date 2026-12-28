@@ -64,17 +64,60 @@ impl InspectionOptions {
             cli.insert(flag.into(), value.into());
             return Ok(true);
         }
-        let list = matches!(key, "include" | "omit");
-        let scalar = matches!(key, "only" | "also");
-        if !list && !scalar && !matches!(key, "production" | "optional" | "dev" | "install-links") {
-            return Ok(false);
-        }
         let next = inline.or_else(|| {
             iter.peek()
                 .copied()
                 .map(String::as_str)
                 .filter(|s| *s != "--")
         });
+        if matches!(key, "depth" | "expect-result-count") {
+            self.invalid.retain(|(name, _)| name != key);
+            cli.remove(key);
+            let value = if flag == key {
+                if inline.is_none() && next.is_some() {
+                    iter.next();
+                }
+                match next.map(str::trim) {
+                    None => "1",
+                    Some("false") => "null",
+                    Some(value) => value,
+                }
+            } else {
+                let operand = next.filter(|v| {
+                    matches!(*v, "null" | "true" | "false")
+                        || !v.is_empty() && inspection_number(v).is_some()
+                });
+                if inline.is_none() && operand.is_some() {
+                    iter.next();
+                } else if operand.is_none()
+                    && let Some(extra) = inline
+                {
+                    positional(extra);
+                }
+                match operand {
+                    Some(value) if !matches!(value, "true" | "false") => value,
+                    _ if (operand != Some("false")) != negated => "1",
+                    _ => "null",
+                }
+            };
+            if value != "null" && inspection_number(value).is_none() {
+                self.invalid
+                    .push((key.into(), super::config::invalid_display(key, value)));
+                return Ok(true);
+            }
+            if let Some(other) = modpkg_config::Config::conflicting_cli_option(key, cli) {
+                return Err(format!(
+                    "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
+                ));
+            }
+            cli.insert(key.into(), value.into());
+            return Ok(true);
+        }
+        let list = matches!(key, "include" | "omit");
+        let scalar = matches!(key, "only" | "also");
+        if !list && !scalar && !matches!(key, "production" | "optional" | "dev" | "install-links") {
+            return Ok(false);
+        }
         if !list && !scalar {
             let nullable = matches!(key, "production" | "optional");
             let value = next.filter(|v| matches!(*v, "true" | "false") || nullable && *v == "null");
@@ -145,12 +188,19 @@ impl InspectionOptions {
         Ok(true)
     }
 
-    pub(super) fn report(self, config: &modpkg_config::Config, args: &[String]) {
+    pub(super) fn report(
+        self,
+        config: &modpkg_config::Config,
+        args: &[String],
+    ) -> Result<(), String> {
+        super::config::validate_dependency_lists(config)?;
         if matches!(config.get("loglevel"), Some("silent" | "error")) {
-            return;
+            return Ok(());
         }
         for (key, value) in self.invalid {
-            let requirement = if let Some(choices) = modpkg_config::typed_field::npm_choices(&key) {
+            let requirement = if modpkg_config::typed_field::nullable_number(&key) {
+                "one of: null, numeric value".into()
+            } else if let Some(choices) = modpkg_config::typed_field::npm_choices(&key) {
                 format!("one of: {}", choices.join(", "))
             } else {
                 super::config::dependency_requirement(&key).to_owned()
@@ -159,6 +209,8 @@ impl InspectionOptions {
             eprintln!("mod warn invalid config Must be {requirement}");
         }
         super::script_env::report_legacy(config, args);
+        super::config::report_dependency_sources(config);
+        Ok(())
     }
 }
 
@@ -176,11 +228,6 @@ pub(super) fn inspection_option(
             ("loglevel", value.as_str())
         }
         _ if arg.starts_with("--loglevel=") => ("loglevel", &arg["--loglevel=".len()..]),
-        "--json" | "--json=true" | "--no-json=false" => ("json", "true"),
-        "--no-json" | "--json=false" | "--no-json=true" => ("json", "false"),
-        "--color=always" => ("color", "always"),
-        "--color" | "--color=true" | "--no-color=false" => ("color", "true"),
-        "--no-color" | "--color=false" | "--no-color=true" => ("color", "false"),
         _ => return false,
     };
     cli.insert(field.into(), value.into());
@@ -190,10 +237,11 @@ pub(super) fn inspection_option(
 // npm parses these options for every inspection command. Only ls uses
 // display and depth, query can also select the virtual tree, and explain
 // always reads the installed tree, even with --package-lock-only.
-pub(super) fn listing_option(
-    arg: &str,
-    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+pub(super) fn listing_option<'a>(
+    arg: &'a str,
+    iter: &mut std::iter::Peekable<std::slice::Iter<'a, String>>,
     cli: &mut BTreeMap<String, String>,
+    positional: impl FnOnce(&'a str),
 ) -> Result<bool, String> {
     // --package is an npm exec option. On read-only tree commands it
     // consumes its value without adding a positional dependency filter.
@@ -212,33 +260,27 @@ pub(super) fn listing_option(
         list.push_str(package);
         return Ok(true);
     }
-    let flag = match arg {
+    let (flag, inline) = arg
+        .split_once('=')
+        .map_or((arg, None), |(k, v)| (k, Some(v)));
+    let key = match flag {
         "-l" => "long",
         "-p" => "parseable",
         "-a" => "all",
         _ => {
-            let Some(flag) = arg.strip_prefix("--") else {
+            let Some(key) = flag.strip_prefix("--") else {
                 return Ok(false);
             };
-            flag
+            key
         }
     };
-    let (key, inline) = flag
-        .split_once('=')
-        .map_or((flag, None), |(k, v)| (k, Some(v)));
-    if key == "depth" {
-        if let Some(value) =
-            inline.or_else(|| iter.next_if(|v| v.as_str() != "--").map(String::as_str))
-            && parse_depth(value).is_ok()
-        {
-            cli.insert(key.into(), value.into());
-        }
-        return Ok(true);
-    }
-    let name = key.strip_prefix("no-").unwrap_or(key);
+    let (name, negated) = modpkg_cli::npx::npm_negation(key);
     if !matches!(
         name,
         "all"
+            | "json"
+            | "color"
+            | "expect-results"
             | "long"
             | "parseable"
             | "link"
@@ -251,15 +293,38 @@ pub(super) fn listing_option(
     ) {
         return Ok(false);
     }
-    let enabled = super::config::boolean_operand(inline, iter)?;
-    cli.insert(name.into(), (enabled == (name == key)).to_string());
+    let value = inline.or_else(|| {
+        iter.next_if(|arg| {
+            matches!(arg.as_str(), "true" | "false") || name == "color" && arg.as_str() == "always"
+        })
+        .map(String::as_str)
+    });
+    if let Some(other) = modpkg_config::Config::conflicting_cli_option(name, cli) {
+        return Err(format!(
+            "Exit prior to config file resolving\ncause\n--{name} cannot be provided when using --{other}"
+        ));
+    }
+    if name == "color" && value == Some("always") {
+        cli.insert(name.into(), "always".into());
+    } else {
+        // nopt separates an inline non-boolean as an ordinary operand.
+        if let Some(extra) = value.filter(|v| !matches!(*v, "true" | "false" | "")) {
+            positional(extra);
+        }
+        cli.insert(
+            name.into(),
+            ((value != Some("false")) != negated).to_string(),
+        );
+    }
     Ok(true)
 }
 
-fn parse_depth(value: &str) -> Result<f64, String> {
-    modpkg_config::typed_field::number(value)
-        .and_then(|number| number.as_f64())
-        .ok_or_else(|| "EUSAGE: invalid depth".into())
+pub(super) fn inspection_number(value: &str) -> Option<f64> {
+    match super::config::infinite_number(value) {
+        Some("-Infinity") => Some(f64::NEG_INFINITY),
+        Some(_) => Some(f64::INFINITY),
+        None => modpkg_config::typed_field::number(value)?.as_f64(),
+    }
 }
 
 fn details(
@@ -320,7 +385,7 @@ pub fn ls(
     while let Some(arg) = iter.next() {
         if inspection_option(arg, &mut iter, &mut cli)
             || options.dependency(arg, &mut iter, &mut cli, |arg| filters.push(arg))?
-            || listing_option(arg, &mut iter, &mut cli)?
+            || listing_option(arg, &mut iter, &mut cli, |arg| filters.push(arg))?
         {
             continue;
         }
@@ -360,7 +425,7 @@ pub fn ls(
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
     selection.warn_inspection_config(&config);
-    options.report(&config, input);
+    options.report(&config, input)?;
     let scope = selection.inspection_scope(input, &config)?;
     // ll.js sets long after config loading, including an explicit --no-long.
     let long = force_long || config.get("long") == Some("true");
@@ -368,14 +433,15 @@ pub fn ls(
     let link_only = config.get("link") == Some("true");
     let parseable = config.get("parseable") == Some("true");
     let lock_only = config.get("package-lock-only") == Some("true");
-    let depth = config
-        .get("depth")
-        .and_then(|value| parse_depth(value).ok())
-        .unwrap_or(if all || !filters.is_empty() {
-            f64::INFINITY
-        } else {
-            0.0
-        });
+    let depth =
+        config
+            .get("depth")
+            .and_then(inspection_number)
+            .unwrap_or(if all || !filters.is_empty() {
+                f64::INFINITY
+            } else {
+                0.0
+            });
     let display = Display {
         long,
         ascii: !config.unicode(),
@@ -435,6 +501,9 @@ pub fn ls(
         .filter_map(|e| e.spec.strip_prefix("file:"))
         .collect();
     let flags = tree.calc_dep_flags(Flags::default());
+    // Preserve Array.some short-circuiting. An invalid operand is an error
+    // only when an installed node actually evaluates it.
+    let mut parsed_filters = Vec::with_capacity(filters.len());
     let mut extras = BTreeMap::<&str, Vec<&Node>>::new();
     for (loc, node) in tree.inventory.iter() {
         if !legacy && flags[loc].extraneous && !node.is_top() {
@@ -543,8 +612,21 @@ pub fn ls(
             .collect::<Vec<_>>();
         children.sort_by(|a, b| modpkg_arborist::printable::compare_english(&a.0, &b.0));
         for (mut label, name, node, edge) in children {
-            let include =
-                filters.is_empty() || node.is_some_and(|n| filters.iter().any(|f| n.satisfies(f)));
+            let mut include = filters.is_empty();
+            if let Some(n) = node {
+                for (i, operand) in filters.iter().enumerate() {
+                    if i == parsed_filters.len() {
+                        parsed_filters.push(
+                            modpkg_npm_package_arg::npa(operand, std::path::Path::new("."))
+                                .map_err(|e| format!("{}: {}", e.code, e.message))?,
+                        );
+                    }
+                    if n.satisfies_spec(&parsed_filters[i]) {
+                        include = true;
+                        break;
+                    }
+                }
+            }
             let mut output = json!({});
             let mut issues = Vec::new();
             let mut deduped = false;

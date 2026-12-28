@@ -43,7 +43,7 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     Arborist::load_from_shrinkwrap(lock, manifest).map_err(|e| e.to_string())
 }
 
-pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
+pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     let selection = super::workspaces::select_query(input)?;
     let mut strategy = None;
     let mut global = false;
@@ -56,28 +56,17 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     while let Some(arg) = args.next() {
         // Global and location flags use query's registry-aware binding below.
         // Dependency filters are config inputs, not positional selectors.
-        if super::ls::listing_option(arg, &mut args, &mut cli)?
-            || (!arg.starts_with("--global=")
-                && !arg.starts_with("--location=")
-                && options.dependency(arg, &mut args, &mut cli, |arg| {
-                    selector.get_or_insert(arg);
-                })?)
+        if super::ls::listing_option(arg, &mut args, &mut cli, |arg| {
+            selector.get_or_insert(arg);
+        })? || (!arg.starts_with("--global=")
+            && !arg.starts_with("--location=")
+            && options.dependency(arg, &mut args, &mut cli, |arg| {
+                selector.get_or_insert(arg);
+            })?)
         {
             continue;
         }
-        let mut bind = |key: &str, value: String| -> Result<(), String> {
-            if let Some(other) = modpkg_config::Config::conflicting_cli_option(key, &cli) {
-                return Err(format!(
-                    "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
-                ));
-            }
-            cli.insert(key.to_owned(), value);
-            Ok(())
-        };
         match arg.as_str() {
-            "--color=always" => bind("color", "always".into())?,
-            "--color" | "--color=true" | "--no-color=false" => bind("color", "true".into())?,
-            "--no-color" | "--color=false" | "--no-color=true" => bind("color", "false".into())?,
             "-s" | "--silent" => registry_flags.push("--silent".into()),
             "--loglevel"
             | "--before"
@@ -108,7 +97,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             }
             "--global" | "-g" | "--location=global" => {
                 global = true;
-                bind("global", "true".into())?;
+                cli.insert("global".into(), "true".into());
             }
             "--global=false" | "--location=user" | "--location=project" => {
                 registry_flags.push(arg.clone());
@@ -120,30 +109,6 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                     selector = args.next().map(String::as_str);
                 }
                 break;
-            }
-            "--json" | "--no-json" | "--json=true" | "--json=false" => (),
-            flag if matches!(
-                flag.split('=').next(),
-                Some("--expect-results" | "--no-expect-results")
-            ) =>
-            {
-                let (name, inline) = flag
-                    .split_once('=')
-                    .map_or((flag, None), |(k, v)| (k, Some(v)));
-                let enabled = super::config::boolean_operand(inline, &mut args)?;
-                let enabled = enabled != name.starts_with("--no-");
-                bind("expect-results", enabled.to_string())?;
-            }
-            flag if flag == "--expect-result-count"
-                || flag.starts_with("--expect-result-count=") =>
-            {
-                let value = flag
-                    .split_once('=')
-                    .map(|(_, v)| v)
-                    .or_else(|| args.next().map(String::as_str))
-                    .filter(|raw| modpkg_config::typed_field::number(raw).is_some())
-                    .ok_or("EUSAGE: expected result count")?;
-                bind("expect-result-count", value.to_owned())?;
             }
             _ if arg.starts_with('-') => {
                 return Err("EUSAGE: query <selector>".into());
@@ -170,15 +135,17 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
         super::ci::config_from_flags(&registry_flags, project, cli)?
     };
     selection.warn_inspection_config(&config);
-    options.report(&config, input);
+    options.report(&config, input).inspect_err(|_| {
+        // A failure while loading npmrc precedes Query.exec's forced JSON.
+        *exit_json = config.get("json") == Some("true");
+    })?;
     let frozen = config.get("package-lock-only") == Some("true");
     let expected = config
         .get("expect-results")
         .and_then(|s| s.parse::<bool>().ok());
     let count = config
         .get("expect-result-count")
-        .and_then(modpkg_config::typed_field::number)
-        .and_then(|number| number.as_f64());
+        .map(super::ls::inspection_number);
     let configured = selection.inspection_targets(input, &config)?;
     let selection = configured.as_ref().unwrap_or(&selection);
     selection.require_targets(input)?;
@@ -435,13 +402,16 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             eprintln!("{prefix} {message}");
         }
     };
-    if let Some(count) = count
+    if let Some(number) = count
         && expected.is_none()
-        && count != actual as f64
+        && number != Some(actual as f64)
     {
-        let plural = if count == 1.0 { "" } else { "s" };
+        let plural = if number == Some(1.0) { "" } else { "s" };
         let mut buffer = ryu_js::Buffer::new();
-        let count = buffer.format_finite(count);
+        let count = match number {
+            Some(n) => buffer.format(n),
+            None => "null",
+        };
         warn(format!("Expected {count} result{plural}, got {actual}"));
         return Ok(1);
     }

@@ -119,7 +119,13 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                         .clone(),
                 );
             }
-            s if s.starts_with("--") && s.contains('=') => registry_args.push(arg.clone()),
+            // Unknown bare and inline CLI flags follow the same validation
+            // path before opening a source or running preparation scripts.
+            s if (s.starts_with("--") && s.contains('='))
+                || crate::utils::cmd_list::unknown_option(s).is_some() =>
+            {
+                registry_args.push(arg.clone())
+            }
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported pack option: {s}")),
             s => roots.push(s),
         }

@@ -1157,14 +1157,12 @@ fn local_install_slots_are_sorted_by_full_package_id_with_english_collation() {
     assert_eq!(slots, names);
 }
 
-#[test]
-fn inspection_list_validation_drops_invalid_items_but_overrides_inherited_arrays() {
+fn dependency_project() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let app = json!({"name":"app","version":"1.0.0","dependencies":{"prod":"1"},
         "devDependencies":{"dev":"1"},"optionalDependencies":{"opt":"1"}});
     fs::write(root.join("package.json"), app.to_string()).unwrap();
-    fs::write(root.join(".npmrc"), "omit[]=dev\n").unwrap();
     for name in ["prod", "dev", "opt"] {
         let dir = root.join("node_modules").join(name);
         fs::create_dir_all(&dir).unwrap();
@@ -1174,17 +1172,52 @@ fn inspection_list_validation_drops_invalid_items_but_overrides_inherited_arrays
         )
         .unwrap();
     }
-    for (flags, expected) in [
+    tmp
+}
+
+fn check_list_filters(cases: &[(&[&str], &str)]) {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "omit[]=dev\n").unwrap();
+    for &(flags, expected) in cases {
+        let mut args = vec!["ls", "--json"];
+        args.extend_from_slice(flags);
+        let data: serde_json::Value = serde_json::from_slice(&checked(root, &args, 0)).unwrap();
+        let keys = data["dependencies"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(keys.join(","), expected, "{args:?}");
+    }
+}
+
+#[test]
+fn inspection_list_validation_drops_invalid_items_but_overrides_inherited_arrays() {
+    check_list_filters(&[
         (&["--omit=prod"][..], "dev,opt,prod"),
         (&["--omit=dev,peer"][..], "dev,opt,prod"),
         (&["--omit=dev", "--omit=prod"][..], "opt,prod"),
         (&["--omit=dev", "--include=dev,prod"][..], "opt,prod"),
         (&["--omit=optional", "--omit=prod"][..], "dev,prod"),
+    ]);
+}
+
+#[test]
+fn inspection_negated_lists_consume_only_typed_operands() {
+    check_list_filters(&[
         (&["--no-omit"][..], "dev,opt,prod"),
         (&["--no-omit=optional"][..], "dev,prod"),
         (&["--no-no-omit=optional"][..], "dev,prod"),
         (&["--no-omit=prod"][..], "prod"),
         (&["--include=other"][..], "opt,prod"),
+    ]);
+}
+
+#[test]
+fn inspection_legacy_dependency_options_accept_nullable_values() {
+    check_list_filters(&[
         (&["--only=prod", "--also=development"][..], "dev,opt,prod"),
         (
             &["--only=prod", "--also=development", "--also=bad"][..],
@@ -1197,18 +1230,14 @@ fn inspection_list_validation_drops_invalid_items_but_overrides_inherited_arrays
         (&["--production=prod"][..], "prod"),
         (&["--install-links=prod"][..], "prod"),
         (&["--dev=dev"][..], "dev"),
-    ] {
-        let mut args = vec!["ls", "--json"];
-        args.extend_from_slice(flags);
-        let data: serde_json::Value = serde_json::from_slice(&checked(root, &args, 0)).unwrap();
-        let keys = data["dependencies"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        assert_eq!(keys.join(","), expected, "{args:?}");
-    }
+    ]);
+}
+
+#[test]
+fn query_and_explain_recognize_invalid_lists_and_extra_operands() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "omit[]=dev\n").unwrap();
     for args in [
         &["why", "dev", "--json", "--include=other"][..],
         &["query", "#prod", "--omit=bad"][..],
@@ -1268,4 +1297,303 @@ fn invalid_dependency_choices_warn_without_disclosing_arbitrary_values() {
     let warnings = String::from_utf8(output.stderr).unwrap();
     assert!(!warnings.contains("unrelated/path"));
     assert!(warnings.contains("omit=(protected)"));
+}
+
+#[test]
+fn configuration_arrays_and_listing_filters_agree_on_literal_commas() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    for (rc, flags, omit, names) in [
+        (
+            "omit=dev,optional\n",
+            &[][..],
+            json!(["dev,optional"]),
+            "dev,opt,prod",
+        ),
+        (
+            "omit[]=dev\nomit[]=optional\nomit[]=dev\n",
+            &[][..],
+            json!(["dev", "optional"]),
+            "prod",
+        ),
+        (
+            "omit[]=dev\ninclude[]=dev,prod\n",
+            &[][..],
+            json!(["dev"]),
+            "opt,prod",
+        ),
+        (
+            "omit[]=dev\n",
+            &["--omit=dev,optional"][..],
+            json!([]),
+            "dev,opt,prod",
+        ),
+        (
+            "omit=dev,optional\n",
+            &["--omit=dev", "--omit=optional", "--omit=dev"][..],
+            json!(["dev", "optional"]),
+            "prod",
+        ),
+        (
+            "omit[]=dev\nomit[]=optional\n",
+            &["--include=dev", "--include=dev"][..],
+            json!(["optional"]),
+            "dev,prod",
+        ),
+    ] {
+        fs::write(root.join(".npmrc"), rc).unwrap();
+        let mut args = vec!["config", "list", "--json"];
+        args.extend_from_slice(flags);
+        let check = |command: Command| {
+            let data: serde_json::Value =
+                serde_json::from_slice(&run(command, root, &args, 0, true)).unwrap();
+            assert_eq!(data["omit"], omit, "{rc:?} {args:?}");
+        };
+        check(Command::new(env!("CARGO_BIN_EXE_mod")));
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            check(npm);
+        }
+        let mut args = vec!["ls", "--json"];
+        args.extend_from_slice(flags);
+        let data: serde_json::Value = serde_json::from_slice(&checked(root, &args, 0)).unwrap();
+        let keys = data["dependencies"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(keys.join(","), names, "{rc:?} {args:?}");
+    }
+}
+
+#[test]
+fn inherited_invalid_entries_warn_even_when_cli_replaces_the_list() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "omit[]=dev,optional\nomit[]=peer\ninclude[]=bogus\n",
+    )
+    .unwrap();
+    let args = ["ls", "--json", "--omit=dev"];
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        &args,
+        0,
+        false,
+    );
+    let warnings = String::from_utf8(output.stderr).unwrap();
+    assert!(warnings.contains("omit=\"dev,optional\" set in "));
+    assert!(warnings.contains("include=\"bogus\" set in "));
+    assert_eq!(warnings.lines().count(), 4);
+    assert!(!warnings.contains("peer\" set in "));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let reference = invoke(npm, root, &args, 0, false);
+        assert_eq!(output.stdout, reference.stdout);
+        let normalize = |text: &str| {
+            text.replace("\\\\?\\", "")
+                .replace("npm warn ", "mod warn ")
+        };
+        assert_eq!(
+            normalize(&warnings),
+            normalize(&String::from_utf8(reference.stderr).unwrap())
+        );
+    }
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        &["ls", "--loglevel=error"],
+        0,
+        false,
+    );
+    assert!(output.stderr.is_empty());
+    fs::write(root.join(".npmrc"), "omit=unrelated/path\n").unwrap();
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        &["ls"],
+        0,
+        false,
+    );
+    let warnings = String::from_utf8(output.stderr).unwrap();
+    assert!(warnings.contains("omit=(protected)"));
+    assert!(!warnings.contains("unrelated/path"));
+}
+
+#[test]
+fn listing_booleans_leave_inline_package_names_as_operands() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    for flag in [
+        "--all=dev",
+        "--no-all=dev",
+        "--no-no-all=dev",
+        "--long=dev",
+        "-a=dev",
+        "-l=dev",
+        "--json=dev",
+        "--no-package-lock-only=dev",
+    ] {
+        let data: serde_json::Value =
+            serde_json::from_slice(&checked(root, &["ls", "--json", flag], 0)).unwrap();
+        let deps = data["dependencies"].as_object().unwrap();
+        assert_eq!(deps.len(), 1, "{flag}");
+        assert_eq!(deps["dev"]["version"], "1.0.0", "{flag}");
+    }
+    for args in [
+        &["why", "--json", "--long=dev"][..],
+        &["explain", "--json", "--all=dev"][..],
+        &["query", "--no-all=#dev"][..],
+        &["query", "--long=#dev"][..],
+        &["query", "--expect-results=#dev"][..],
+    ] {
+        let data: Vec<serde_json::Value> = serde_json::from_slice(&checked(root, args, 0)).unwrap();
+        assert_eq!(data.len(), 1, "{args:?}");
+        assert_eq!(data[0]["name"], "dev");
+    }
+    // Preserve tokens after the separator, including embedded equals signs.
+    let literal = |cmd| {
+        run(
+            cmd,
+            root,
+            &["ls", "--json", "--silent", "--", "--all=dev"],
+            1,
+            false,
+        )
+    };
+    let output = literal(Command::new(env!("CARGO_BIN_EXE_mod")));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        assert_eq!(output, literal(npm));
+    }
+    let data: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(data["error"]["code"], "EINVALIDTAGNAME");
+    assert!(
+        data["error"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("--all=dev")
+    );
+    assert!(data.get("dependencies").is_none());
+}
+
+#[test]
+fn non_iterable_dependency_settings_fail_before_command_execution() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    let rc = root.join(".npmrc");
+    let summary = "boolean true is not iterable (cannot read property Symbol(Symbol.iterator))";
+    fs::write(&rc, "omit=true\n").unwrap();
+    for args in [
+        &["config", "list", "--json"][..],
+        &["ls", "--json", "--omit=dev"][..],
+        &["why", "dev", "--json"][..],
+        &["query", ":root", "--json"][..],
+        &["outdated", "--offline", "--json"][..],
+    ] {
+        compare(root, args, Some(summary));
+    }
+    compare(root, &["query", ":root"], None);
+    for (raw, error) in [
+        ("include=true", summary),
+        (
+            "omit='1'",
+            "number 1 is not iterable (cannot read property Symbol(Symbol.iterator))",
+        ),
+        ("omit=true\nproduction=true", "omit.push is not a function"),
+        (
+            "include=true\nomit[]=dev",
+            "include.includes is not a function",
+        ),
+    ] {
+        fs::write(&rc, raw).unwrap();
+        compare(root, &["ls", "--json"], Some(error));
+        assert_eq!(fs::read_to_string(&rc).unwrap(), raw);
+    }
+}
+
+#[test]
+fn falsy_scalar_omit_is_empty_while_bracketed_literals_remain_entries() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    for value in ["false", "null", "'0'"] {
+        fs::write(root.join(".npmrc"), format!("omit={value}\n")).unwrap();
+        let bytes = checked(root, &["ls", "--json"], 0);
+        let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(data["dependencies"].as_object().unwrap().len(), 3);
+    }
+    fs::write(root.join(".npmrc"), "omit[]=true\nomit[]=dev\n").unwrap();
+    let args = ["ls", "--json"];
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        &args,
+        0,
+        false,
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("omit=true set in "));
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(data["dependencies"].get("dev").is_none());
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let reference = invoke(npm, root, &args, 0, false);
+        assert_eq!(output.stdout, reference.stdout);
+        assert!(String::from_utf8_lossy(&reference.stderr).contains("omit=true set in "));
+    }
+}
+
+#[test]
+fn ls_parses_filters_only_until_an_installed_node_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    let select = |args: &[&str], status| {
+        let mut cmd = vec!["ls", "--json", "--silent", "--"];
+        cmd.extend_from_slice(args);
+        let bytes = run(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            root,
+            &cmd,
+            status,
+            false,
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            assert_eq!(bytes, run(npm, root, &cmd, status, false), "{args:?}");
+        }
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+    };
+    assert_eq!(select(&["--all=dev"], 1), json!({"name":"root"}));
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","dependencies":{"demo":"1"}}"#,
+    )
+    .unwrap();
+    let child = root.join("node_modules/demo");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        select(&["demo@^1", "--all=dev"], 0)["dependencies"]["demo"]["version"],
+        "1.0.0"
+    );
+    assert_eq!(
+        select(&["--all=dev", "demo"], 1)["error"]["code"],
+        "EINVALIDTAGNAME"
+    );
+    assert_eq!(
+        select(&["@bad@tag"], 1)["error"]["code"],
+        "EINVALIDPACKAGENAME"
+    );
 }

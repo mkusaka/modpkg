@@ -60,7 +60,7 @@ pub fn explain(
     while let Some(arg) = iter.next() {
         if super::ls::inspection_option(arg, &mut iter, &mut cli)
             || options.dependency(arg, &mut iter, &mut cli, |arg| args.push(arg))?
-            || super::ls::listing_option(arg, &mut iter, &mut cli)?
+            || super::ls::listing_option(arg, &mut iter, &mut cli, |arg| args.push(arg))?
         {
             continue;
         }
@@ -108,7 +108,7 @@ pub fn explain(
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
     selection.warn_inspection_config(&config);
-    options.report(&config, input);
+    options.report(&config, input)?;
     let scope = selection.inspection_scope(input, &config)?;
     if args.is_empty() {
         return Err(super::help::usage_error("explain", ""));
