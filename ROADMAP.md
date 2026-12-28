@@ -900,8 +900,11 @@ a development dependency into production and back.
 now derive incoming relationships, severity and repair decisions from
 tree edges and projected registry histories. Cases include aliases, a
 329-dependency filtered tree, missing packuments, Git dependencies and
-combined advisories. CLI transport integration, larger historical reports
-and release-time policy remain separate work.
+combined advisories. [CLI transitive audit at b1d6263d](https://github.com/mkusaka/modpkg/actions/runs/52248236654)
+checked a pinned child and a published parent with an in-range alternative
+against a loopback registry. This run also passed the deprecated dependency
+audit and the fresh and offline registry exec comparisons. Larger historical
+reports and release-time policy remain separate work.
 
 [Linked installation replay](https://github.com/mkusaka/modpkg/actions/runs/52246678057)
 matched 44 fresh trees and seven incremental policy transitions including
@@ -910,10 +913,10 @@ matched non-tar, corrupt gzip, CRC and truncation exits on Linux. The
 [three real builds](https://github.com/mkusaka/modpkg/actions/runs/52245782967)
 passed at 875da520.
 
-[Full Linux comparison at d94c8969](https://github.com/mkusaka/modpkg/actions/runs/52244637291)
+[Full Linux comparison at 9ffa6cd9](https://github.com/mkusaka/modpkg/actions/runs/52246829447)
 passed on 87 repositories across 261 script-disabled runs. All 2,880,906
 entries, 261 public locks and 256 hidden locks matched. Five pairs had no
-hidden lock. Every result row, including digests, matched the 7bafccc4 run.
+hidden lock. Every result row, including digests, matched the d94c8969 run.
 [Workspace lifecycle replay at d94c8969](https://github.com/mkusaka/modpkg/actions/runs/52244637308)
 matched all three installation steps, including the generated bin, manifest
 path, script working directory and the first three PATH entries.
@@ -927,7 +930,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,635 of 4,730, leaving 95 unmapped.
+The reviewed literal count is 4,636 of 4,730, leaving 94 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test

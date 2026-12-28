@@ -104,7 +104,9 @@ impl<'a> AuditReport<'a> {
         Self::with_selection(Some(tree), options, |loc| !arb.outside_selection(loc))
     }
 
-    pub(crate) fn with_selection(
+    /// Apply a location predicate before constructing the bulk request.
+    /// Unlike an empty filter_set, an empty workspace must select no packages.
+    pub fn with_selection(
         tree: Option<&'a Tree>,
         options: AuditOptions<'a>,
         selected: impl Fn(&str) -> bool,

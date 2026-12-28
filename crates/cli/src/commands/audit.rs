@@ -31,8 +31,8 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     if rest == ["signatures"] {
         return signatures::audit(&cfg, &selection, args, json);
     }
-    if selection.workspace_prefix.is_some() {
-        return Err("ENOTSUP: workspace advisory audit unavailable".into());
+    if rest == ["fix"] && selection.workspace_prefix.is_some() {
+        return Err("ENOTSUP: workspace audit repairs unavailable".into());
     }
     if rest == ["fix"] && !lock.unwrap_or(cfg.get("package-lock") != Some("false")) {
         return Err("EUSAGE: fix cannot be used without a package-lock".into());
@@ -47,7 +47,12 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let arborist = if cfg.get("global") == Some("true") {
         Arborist::new_global(".", &[]).map_err(|e| e.to_string())?
     } else {
-        Arborist::new(".")
+        Arborist::new(
+            selection
+                .workspace_prefix
+                .as_deref()
+                .unwrap_or_else(|| std::path::Path::new(".")),
+        )
     };
     let level = threshold(cfg.get("audit-level").unwrap_or("info")).map_err(|e| e.to_string())?;
     let mut tree = arborist.load_audit_tree(fixing && !preview).map_err(|e| {
@@ -57,7 +62,16 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
             e.to_string()
         }
     })?;
-    let report = AuditReport::new(&tree, cfg.get_all("omit"));
+    let scope = selection.scope(args);
+    let selected = scope.dependencies(&tree);
+    let report = AuditReport::with_selection(
+        Some(&tree),
+        AuditOptions {
+            omit: cfg.get_all("omit"),
+            ..Default::default()
+        },
+        |location| selected.as_ref().is_none_or(|set| set.contains(location)),
+    );
     let bulk = query(&cfg, &report)?;
     let (result, fail) = report.report(&bulk, level).map_err(|e| e.to_string())?;
     let (result, fail) = if fixing {
@@ -143,7 +157,12 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
         (summary["audit"].clone(), fail)
     } else if has_dependents(&tree, &result) {
         let summary = report
-            .calculate(&bulk, level, |name| history(&cfg, name))
+            .calculate_with_policy(
+                &bulk,
+                level,
+                |name| history(&cfg, name),
+                |name| modpkg_pacote::registry::pick_options(&cfg, name).ok()?.before,
+            )
             .map_err(|e| e.to_string())?;
         (summary.json, summary.failed)
     } else {

@@ -22,12 +22,13 @@ if subprocess.check_output(oracle + ["--version"], text=True).strip() != "12.2.3
     raise RuntimeError("Expected npm 12.2.3")
 
 
-def archive(package="demo", version="1.0.0", source=b"module.exports = 42;", **fields):
+def archive(package="demo", version="1.0.0", source=b"module.exports = 42;", files=(), **fields):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tgz:
         for name, data in [
             ("package.json", json.dumps({"name": package, "version": version, **fields}).encode()),
             ("lib/index.js", source),
+            *files,
         ]:
             entry = tarfile.TarInfo("package/" + name)
             entry.size = len(data)
@@ -36,9 +37,21 @@ def archive(package="demo", version="1.0.0", source=b"module.exports = 42;", **f
 
 
 data = archive()
-exec_bin = {"example": "lib/index.js"}
-exec_data = archive("exec-tool", bin=exec_bin,
-                    source=b"#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n")
+exec_bins = {
+    "exec-tool": {"example": "lib/index.js"},
+    "exec-pair": {"other": "lib/other.js", "exec-pair": "lib/index.js"},
+    "exec-alias": {"zebra": "lib/index.js", "alpha": "lib/index.js"},
+    "exec-ambiguous": {"one": "lib/index.js", "two": "lib/other.js"},
+    "exec-empty": {},
+}
+exec_archives = {
+    f"/{name}.tgz": archive(
+        name, bin=bins,
+        source=b"#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n",
+        files=[("lib/other.js", b"#!/usr/bin/env node\nconsole.log(JSON.stringify(['other', ...process.argv.slice(2)]))\n")],
+    )
+    for name, bins in exec_bins.items()
+}
 peer_ranges = {"peer-consumer": "^1.0.0", "peer-compatible": "~1.0.0",
                "peer-broad": "1 || 2", "peer-pin": "1.0.0"}
 consumers = {name: archive(name, peerDependencies={"multi": spec})
@@ -114,10 +127,11 @@ class Registry(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
-        if name == "exec-tool":
-            dist = {"tarball": f"http://127.0.0.1:{self.server.server_port}/exec-tool.tgz",
+        if name in exec_bins:
+            exec_data = exec_archives[f"/{name}.tgz"]
+            dist = {"tarball": f"http://127.0.0.1:{self.server.server_port}/{name}.tgz",
                     "integrity": "sha512-" + base64.b64encode(hashlib.sha512(exec_data).digest()).decode()}
-            info = {"name": name, "version": "1.0.0", "dist": dist, "bin": exec_bin}
+            info = {"name": name, "version": "1.0.0", "dist": dist, "bin": exec_bins[name]}
             payload = json.dumps({"name": name, "versions": {"1.0.0": info},
                                   "dist-tags": {"latest": "1.0.0"}}).encode()
             self.send_response(200)
@@ -170,7 +184,7 @@ class Registry(BaseHTTPRequestHandler):
             return
         archives = {f"/multi-{v}.tgz": blob for v, blob in multi.items()}
         archives["/demo.tgz"] = data
-        archives["/exec-tool.tgz"] = exec_data
+        archives.update(exec_archives)
         archives.update(prune_archives)
         archives.update({f"/{name}.tgz": blob for name, blob in consumers.items()})
         if self.path not in archives:
@@ -532,7 +546,13 @@ def offline_argv(root, command, registry):
 def registry_exec(root, registry):
     """Compare freshly fetched and offline bin notices without project writes."""
     forwarded = ["a b", "--json"]
-    commands = (["--", "exec-tool@1.0.0"], ["--package=exec-tool@1.0.0", "--", "example"])
+    commands = [
+        (["--", "exec-tool@1.0.0"], forwarded),
+        (["--package=exec-tool@1.0.0", "--", "example"], forwarded),
+        (["--", "exec-pair@1.0.0"], forwarded),
+        (["--package=exec-pair@1.0.0", "--", "other"], ["other", *forwarded]),
+        (["--", "exec-alias@1.0.0"], forwarded),
+    ]
     results = {}
     for label, command in (("npm", oracle), ("mod", [binary])):
         home = root / label
@@ -547,18 +567,29 @@ def registry_exec(root, registry):
         results[label] = []
         for extra in ([], ["--offline"]):
             before = len(Registry.requests)
-            for args in commands:
+            for args, expected in commands:
                 proc = subprocess.run(command + flags + extra + args + forwarded,
                                       cwd=cwd, env=env, timeout=30, capture_output=True, text=True)
-                assert proc.returncode == 0 and json.loads(proc.stdout) == forwarded, proc
+                assert proc.returncode == 0 and json.loads(proc.stdout) == expected, proc
                 assert (cwd / "package.json").read_text() == manifest
                 assert not (cwd / "node_modules").exists() and not (cwd / "package-lock.json").exists()
                 results[label].append((proc.stdout, proc.stderr.replace("npm notice run ", "mod notice run ")))
+            for name in ("exec-ambiguous", "exec-empty"):
+                args = ["--silent", "--json", "--", name + "@1.0.0"]
+                start = len(Registry.requests)
+                proc = subprocess.run(command + flags + extra + args, cwd=cwd, env=env,
+                                      timeout=30, capture_output=True, text=True)
+                assert proc.returncode == 1, proc
+                assert not (cwd / "node_modules").exists() and not (cwd / "package-lock.json").exists()
+                fetched = f"/{name}.tgz" in Registry.requests[start:]
+                results[label].append((name, json.loads(proc.stdout), proc.stderr, fetched))
             if extra:
                 assert not Registry.requests[before:], Registry.requests[before:]
             else:
-                assert "/exec-tool.tgz" in Registry.requests[before:], Registry.requests[before:]
-    assert results["mod"] == results["npm"], results
+                for name in ("exec-tool", "exec-pair", "exec-alias"):
+                    assert f"/{name}.tgz" in Registry.requests[before:], Registry.requests[before:]
+    differences = [(a, b) for a, b in zip(results["npm"], results["mod"], strict=True) if a != b]
+    assert not differences, differences
 
 
 def unknown_cli_options(root, oracle, binary):

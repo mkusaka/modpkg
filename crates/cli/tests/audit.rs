@@ -509,3 +509,63 @@ fn calculated_parent_report_uses_published_constraints() {
         assert_eq!(requests[2].0, "GET /parent");
     }
 }
+
+#[test]
+fn workspace_bulk_requests_filter_the_virtual_inventory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({"name":"project","workspaces":["packages/*"],
+        "dependencies":{"root-only":"1.0.0"}});
+    let mut packages = json!({
+        "":manifest,
+        "node_modules/root-only":{"version":"1.0.0"},
+        "node_modules/shared":{"version":"1.0.0"},
+        "node_modules/other":{"version":"2.0.0"}
+    });
+    for (name, deps) in [
+        ("a", json!({"shared":"1.0.0"})),
+        ("b", json!({"shared":"1.0.0","other":"2.0.0"})),
+        ("empty", json!({})),
+    ] {
+        let path = format!("packages/{name}");
+        fs::create_dir_all(root.join(&path)).unwrap();
+        let member = json!({"name":name,"version":"1.0.0","dependencies":deps});
+        fs::write(root.join(&path).join("package.json"), member.to_string()).unwrap();
+        packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":path});
+        packages[path] = member;
+    }
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let lock = json!({"lockfileVersion":3,"packages":packages}).to_string();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    for (cwd, args, expected) in [
+        ("", vec!["-w", "a"], json!({"shared":["1.0.0"]})),
+        ("packages/a", vec![], json!({"shared":["1.0.0"]})),
+        ("", vec!["--no-workspaces"], json!({"root-only":["1.0.0"]})),
+        (
+            "",
+            vec!["-w", "a", "--include-workspace-root"],
+            json!({"root-only":["1.0.0"],"shared":["1.0.0"]}),
+        ),
+        (
+            "",
+            vec!["--workspaces"],
+            json!({"other":["2.0.0"],"shared":["1.0.0"]}),
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let registry = format!("--registry=http://{}/", listener.local_addr().unwrap());
+        let server = loopback::serve(listener, vec![("200 OK", json!({}))]);
+        let mut cmd = vec!["audit", "--json", &registry];
+        cmd.extend(args);
+        let out = invoke(&root.join(cwd), &cmd);
+        assert!(out.status.success(), "{out:?}");
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].1, expected, "{cmd:?}");
+    }
+    let out = invoke(
+        root,
+        &["audit", "-w", "empty", "--json", "--registry=http://127.0.0.1:9/"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(root.join("package-lock.json")).unwrap(), lock);
+}

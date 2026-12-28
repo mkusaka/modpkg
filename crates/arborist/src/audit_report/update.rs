@@ -254,6 +254,77 @@ impl Arborist {
     }
 }
 
+impl Arborist {
+    /// Re-resolve an affected transitive package within its parents' declared
+    /// ranges. Retire only the reported copies so a still-valid locked version
+    /// cannot mask an older, unaffected candidate. The ideal-tree builder
+    /// handles shared dependencies and pruning after replacement.
+    pub fn build_audit_transitive_update(
+        &self,
+        mut lock: Tree,
+        summary: &super::AuditSummary,
+        name: &str,
+        mut packument: impl FnMut(&str) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        let invalid = || Error::new("EAUDIT", "Invalid transitive dependency repair");
+        let record = &summary.json["vulnerabilities"][name];
+        let raw = record["range"].as_str().ok_or_else(invalid)?;
+        let affected = Range::parse(raw).map_err(|_| invalid())?;
+        let locations = record["nodes"].as_array().ok_or_else(invalid)?;
+        let root = lock.root().ok_or_else(invalid)?;
+        if record["name"] != name
+            || record["isDirect"] != false
+            || locations.is_empty()
+            || root.edges_out.contains_key(name)
+        {
+            return Err(invalid());
+        }
+        let project = root.package.clone();
+        for location in locations {
+            let key = location.as_str().ok_or_else(invalid)?;
+            let node = lock.inventory.get(key).ok_or_else(invalid)?;
+            let version = SemVer::parse(node.version()).map_err(|_| invalid())?;
+            if !key.starts_with("node_modules/")
+                || node.name != name
+                || node.package_name() != name
+                || node.target.is_some()
+                || crate::vuln::direct(Some(&lock), node)
+                || node.package["inBundle"] == true
+                || !affected.test(&version)
+            {
+                return Err(invalid());
+            }
+            lock.inventory.delete(key);
+        }
+        lock.resolve_edges();
+        let options = Options {
+            avoid: Some(raw.to_owned()),
+            ..Default::default()
+        };
+        let default = Options::default();
+        let tree = self.build_ideal_tree_at(project, Some(&lock), &[], |edge| {
+            let pack = packument(&edge.name)?;
+            let policy = if edge.name == name { &options } else { &default };
+            let manifest = pick_manifest(&pack, &edge.spec, policy)
+                .map_err(|e| Error::new(e.code, e.message))?;
+            if manifest["name"] != edge.name {
+                return Err(invalid());
+            }
+            Ok(manifest)
+        })?;
+        for (_, node) in tree.inventory.iter() {
+            if node.package_name() != name {
+                continue;
+            }
+            let version = SemVer::parse(node.version()).map_err(|_| invalid())?;
+            if affected.test(&version) {
+                return Err(Error::new("EAUDIT", "No compatible transitive repair"));
+            }
+        }
+        Ok(tree)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
