@@ -510,6 +510,37 @@ def prefix_paths(root, command):
     return paths
 
 
+def list_directory_packages(root, command):
+    """Check npm linkValid on installed directories, local links and workspaces."""
+    reports = {}
+    for layout in ("copy", "link", "workspace"):
+        project = root / layout
+        vendor = project / "vendor"
+        child = project / "node_modules/demo"
+        vendor.mkdir(parents=True, exist_ok=True)
+        child.parent.mkdir(exist_ok=True)
+        manifest = {"name": "app", "version": "1.0.0", "dependencies": {"demo": "file:vendor"}}
+        if layout == "workspace":
+            manifest["workspaces"] = ["vendor"]
+        (project / "package.json").write_text(json.dumps(manifest))
+        pkg = json.dumps({"name": "demo", "version": "1.0.0"})
+        (vendor / "package.json").write_text(pkg)
+        if layout == "copy":
+            child.mkdir(exist_ok=True)
+            (child / "package.json").write_text(pkg)
+        elif not child.is_symlink():
+            child.symlink_to("../vendor", target_is_directory=True)
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false")
+        for args in (("ls",), ("ls", "--no-install-links"), ("--install-links", "false", "list"),
+                     ("ls", "--install-links"), ("ls", "--install-links=true")):
+            out = subprocess.run([*command, *args, "--parseable"], cwd=project, env=env,
+                                 capture_output=True, timeout=30)
+            assert out.returncode in (0, 1) and (not out.returncode or b"ELSPROBLEMS" in out.stderr), out
+            reports[layout, args] = (out.returncode, out.stdout)
+    return reports
+
+
 def funding_output(root, command):
     """Ambiguous funding choices stay on stdout even when JSON is requested."""
     root.mkdir()
@@ -1125,6 +1156,11 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = prefix_paths(Path(d) / "paths", [binary])
     assert found == expected, (found, expected)
     print("Matched npm root and prefix global and location options")
+    expected = list_directory_packages(Path(d) / "list-directories", oracle)
+    found = list_directory_packages(Path(d) / "list-directories", [binary])
+    for key, report in expected.items():
+        assert found[key] == report, (key, found[key], report)
+    print("Matched npm directory and workspace link validation")
     expected = funding_output(Path(d) / "npm-fund", oracle)
     found = funding_output(Path(d) / "mod-fund", [binary])
     assert found == expected, (found, expected)

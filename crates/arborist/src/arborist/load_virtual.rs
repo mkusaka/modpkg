@@ -113,7 +113,6 @@ impl Arborist {
         let root = manifest
             .or_else(|| lock.packages.shift_remove(""))
             .unwrap_or_else(|| json!({}));
-        let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
         if !root_node.package["workspaces"].is_null() {
             let base = std::path::Path::new("");
@@ -129,6 +128,10 @@ impl Arborist {
             }
             root_node.load_workspaces(workspaces, base)?;
         }
+        // A supplied manifest or workspace projection can leave the root
+        // record in the table. It is inserted exactly once either way.
+        let count = lock.packages.len() + usize::from(!lock.packages.contains_key(""));
+        let mut inventory = Inventory::with_node_capacity(count);
         inventory.add(root_node);
         let mut links = Vec::new();
         for (location, meta) in lock.packages {

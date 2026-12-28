@@ -9,6 +9,10 @@ on:
       - 'crates/arborist/examples/inventory-alloc.rs'
       - 'crates/arborist/src/**'
       - 'crates/arborist/tests/ideal_tap.rs'
+      - 'crates/arborist/tests/ideal_audit.rs'
+      - 'crates/arborist/tests/reify_bin_paths.rs'
+      - 'crates/arborist/tests/reify_invalid_registry.rs'
+      - 'crates/arborist/tests/inventory.rs'
       - 'crates/arborist/tests/fixtures/ideal-nyc.json'
       - 'crates/arborist/tests/support/ideal_tap_full.rs'
       - 'crates/npm-pick-manifest/src/**'
@@ -62,3 +66,8 @@ jobs:
         run: |
           MODPKG_NYC="$RUNNER_TEMP/ideal-nyc-full.json" \
             cargo test --locked -p modpkg-arborist --test ideal_tap force_nyc_and_update_mkdirp_within_range -- --exact
+      - name: Verify the virtual inventory, linked plans and reify paths
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p modpkg-arborist --no-fail-fast \
+            --test inventory --test ideal_audit --test reify_invalid_registry --test reify_bin_paths

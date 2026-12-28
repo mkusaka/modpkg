@@ -868,3 +868,54 @@ fn global_scope_is_resolved_before_applying_a_list_prefix() {
     assert_eq!(list(&["ls", "--global", "--local"]), local);
     assert_eq!(list(&["ls", "-g=false"]), local);
 }
+
+#[test]
+fn install_links_validates_physical_directories_and_workspace_links() {
+    use serde_json::json;
+    for (linked, workspace) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut root = json!({
+            "name":"app",
+            "version":"1.0.0",
+            "dependencies":{"demo":"file:vendor"}
+        });
+        if workspace {
+            root["workspaces"] = json!(["vendor"]);
+        }
+        let pkg = json!({"name":"demo","version":"1.0.0"});
+        let installed = if linked {
+            json!({"symlink":"../vendor"})
+        } else {
+            json!({"package.json":pkg})
+        };
+        seed(
+            dir.path(),
+            &json!({
+                "package.json":root,
+                "vendor":{"package.json":pkg},
+                "node_modules":{"demo":installed}
+            }),
+        );
+        for (args, valid) in [
+            (&["ls"][..], linked),
+            (&["ls", "--no-install-links"], linked),
+            (&["--install-links", "false", "list"], linked),
+            (&["ls", "--install-links"], !linked || workspace),
+            (&["ll", "--install-links=true"], !linked || workspace),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(dir.path())
+                .env("HOME", dir.path())
+                .env("USERPROFILE", dir.path())
+                .env_remove("npm_config_install_links")
+                .args(args)
+                .arg("--parseable")
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), valid, "{args:?} {out:?}");
+            if !valid {
+                assert!(String::from_utf8_lossy(&out.stderr).contains("ELSPROBLEMS"));
+            }
+        }
+    }
+}

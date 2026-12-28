@@ -29,7 +29,9 @@ test oracle. User-authored scripts may invoke tools of their choice.
 passed 4,221 Nextest cases, the 63 additional CLI oracle cases, the
 Arborist edge oracle, doctests, Clippy and the differential CLI suite.
 The [four installation shards](https://github.com/mkusaka/modpkg/actions/runs/52236213964)
-all passed. The 24-archive worker probe measured peak pending requests of
+all passed. [Windows at 5fd6307](https://github.com/mkusaka/modpkg/actions/runs/52236214065/job/161534988471)
+passed 4,101 tests. The macOS job was canceled and the combined coverage
+job was skipped. The 24-archive worker probe measured peak pending requests of
 1, 2, 4, 16 and 16 at requested limits of 1, 2, 4, 16 and 32. The default
 peaked at 8. A single trial with 10 ms loopback delay checks concurrency
 and the cap, not a throughput improvement.

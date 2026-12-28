@@ -447,6 +447,7 @@ fn inspection_boolean(flag: &str) -> bool {
                 | "parseable"
                 | "unicode"
                 | "link"
+                | "install-links"
                 | "package-lock-only"
                 | "expect-results"
                 | "workspaces"

@@ -241,7 +241,12 @@ impl Tree {
     }
 
     pub fn edge_valid(&self, edge: &Edge) -> bool {
-        if !self.edge_satisfied(edge) {
+        self.edge_valid_with_install_links(edge, false)
+    }
+
+    /// Validate an installed edge using npm's directory installation policy.
+    pub fn edge_valid_with_install_links(&self, edge: &Edge, install_links: bool) -> bool {
+        if !self.edge_satisfied(edge, install_links) {
             return false;
         }
         let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
@@ -269,7 +274,7 @@ impl Tree {
         if edge.kind != crate::EdgeType::Prod
             || edge.from.is_empty()
             || edge.spec != edge.raw_spec
-            || !self.edge_satisfied(edge)
+            || !self.edge_satisfied(edge, false)
         {
             return false;
         }
@@ -291,7 +296,7 @@ impl Tree {
             })
     }
 
-    fn edge_satisfied(&self, edge: &Edge) -> bool {
+    fn edge_satisfied(&self, edge: &Edge, install_links: bool) -> bool {
         let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
             return edge.optional();
         };
@@ -336,6 +341,11 @@ impl Tree {
                 || edge.spec.starts_with("./")
                 || edge.spec.starts_with("../"))
         {
+            // lib/dep-valid.js linkValid: packed directories must be
+            // physical packages, except for workspaces which remain links.
+            if install_links && !edge.workspace() && !self.is_workspace(target) {
+                return target.target.is_none();
+            }
             if self.root().is_some_and(|root| {
                 root.directories.as_ref().is_some_and(|dirs| {
                     dirs.matches(edge, source, target)

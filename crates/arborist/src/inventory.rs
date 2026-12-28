@@ -73,6 +73,15 @@ impl Inventory {
     pub const INDEXES: [&'static str; 5] =
         ["name", "license", "funding", "realpath", "packageName"];
 
+    // The complete virtual lock supplies an exact node count. Secondary
+    // index cardinalities depend on aliases and links, so grow them on demand.
+    pub(crate) fn with_node_capacity(count: usize) -> Self {
+        Self {
+            nodes: IndexMap::with_capacity(count),
+            ..Self::default()
+        }
+    }
+
     pub fn get(&self, location: &str) -> Option<&Node> {
         self.nodes.get(location)
     }
@@ -128,19 +137,24 @@ impl Inventory {
         // Intern strings within this node's secondary indexes. No process-wide
         // pool retains paths or names once their last index entry is gone.
         let location = Arc::<str>::from(node.location.as_str());
-        let name = Arc::<str>::from(node.name.as_str());
+        let mut name: Option<Arc<str>> = None;
         for key in Self::INDEXES {
             let value = Self::key(&node, key);
             let index = self.indexes.entry(key).or_default();
-            if let Some(existing) = index.get_mut(&Lookup(value)) {
+            if let Some((_, stored, existing)) = index.get_full_mut(&Lookup(value)) {
+                // A previous alias can have the same installation name but
+                // a different packageName. Reuse its key on a later miss.
+                if key == "name" {
+                    name.clone_from(stored);
+                }
                 existing.insert(&location);
                 continue;
             }
             let owned = value.map(|v| {
                 if v == location.as_ref() {
                     location.clone()
-                } else if v == name.as_ref() {
-                    name.clone()
+                } else if v == node.name {
+                    name.get_or_insert_with(|| Arc::from(v)).clone()
                 } else {
                     Arc::from(v)
                 }

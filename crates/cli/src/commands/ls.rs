@@ -91,7 +91,7 @@ pub(super) fn dependency_option(
         return Ok(true);
     }
     let name = key.strip_prefix("no-").unwrap_or(key);
-    if !matches!(name, "production" | "optional" | "dev") {
+    if !matches!(name, "production" | "optional" | "dev" | "install-links") {
         return Ok(false);
     }
     let value = inline.or_else(|| {
@@ -229,6 +229,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
     } else {
         (arb.load_actual().map_err(|e| e.to_string())?, false)
     };
+    let install_links = config.get("install-links") == Some("true");
     let linked = strategy.or_else(|| config.get("install-strategy")) == Some("linked");
     if !lock_only && linked {
         tree.synthesize_workspace_links()
@@ -408,7 +409,7 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
                 }
                 let path = cwd.join(&n.location);
                 if let Some(e) = edge
-                    && !tree.edge_valid(e)
+                    && !tree.edge_valid_with_install_links(e, install_links)
                     && !git.is_some_and(|url| metadata::matches_git(e, n, url))
                 {
                     let from = if e.from.is_empty() {

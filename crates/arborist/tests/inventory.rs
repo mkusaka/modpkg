@@ -156,3 +156,24 @@ fn index_queries_distinguish_missing_and_empty_keys() {
     assert_eq!(inv.query("realpath", Some("")).count(), 1);
     assert_eq!(inv.query("unknown", None).count(), 0);
 }
+
+#[test]
+fn a_later_literal_package_can_share_an_existing_alias_name() {
+    let mut inv = Inventory::default();
+    let alias = "node_modules/pkg";
+    let nested = "node_modules/group/node_modules/pkg";
+    inv.add(Node::new(alias, json!({"name":"other"})).unwrap());
+    inv.add(Node::new(nested, json!({"name":"pkg"})).unwrap());
+    let name = inv.values("name").flatten().next().unwrap();
+    let literal = inv.values("packageName").flatten().last().unwrap();
+    assert_eq!(name, "pkg");
+    assert!(std::ptr::eq(name, literal));
+    assert_eq!(inv.query("name", Some("pkg")).count(), 2);
+    inv.delete(alias).unwrap();
+    assert_eq!(inv.query("packageName", Some("other")).count(), 0);
+    let remaining = inv.query("packageName", Some("pkg")).next().unwrap();
+    assert_eq!(remaining.location, nested);
+    inv.delete(nested).unwrap();
+    assert_eq!(inv.values("name").count(), 0);
+    assert_eq!(inv.values("packageName").count(), 0);
+}
