@@ -1065,5 +1065,24 @@
         ]
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/profile.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 972,
+    "name": "requests otp",
+    "targets": [
+      {
+        "calls": [
+          [986, 13, "same"],
+          [1003, 9, "ok"],
+          [1007, 9, "equal"]
+        ],
+        "rust": [
+          "tests/profile_tfa.rs::requests_otp"
+        ]
+      }
+    ]
   }
 ]

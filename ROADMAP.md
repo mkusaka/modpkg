@@ -713,21 +713,25 @@ passed checkout's 128 tests and lowdb's 27 tests. Both package managers
 also passed lint, build and synthetic registration on the Homebridge template.
 [Linux on ae8e65e](https://github.com/mkusaka/modpkg/actions/runs/52230606683/job/161517329582)
 passed 4,093 Nextest tests and 47 reruns with the npm oracle.
+[Windows on ae8e65e](https://github.com/mkusaka/modpkg/actions/runs/52230606683/job/161517329128)
+passed 3,973 tests. On 6b73127, 59 Linux oracle tests passed but the
+workspace run failed the case-variant dependency order assertion. The
+updated test checks both root and nested ordering against npm's Arborist.
 
 ## Upstream inventory
 
 The reviewed
-literal count is 4,571 of 4,730, leaving 159 unmapped.
-294 dynamic sites have 3,211 reviewed cases tracked separately.
-Of 310 dynamic sites, 16 are unreviewed and 3 are partial with 11 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 44 test
-inputs across 14 active sites, including 11 in partial groups.
+literal count is 4,574 of 4,730, leaving 156 unmapped.
+294 dynamic sites have 3,220 reviewed cases tracked separately.
+Of 310 dynamic sites, 16 are unreviewed and 2 are partial with 2 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 35 test
+inputs across 13 active sites, including 2 in partial groups.
 The OIDC utility tests use injected identity and registry responses. They
 cover transient config and option restoration, not live provider integration.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-66 have mapped cases. The 9 pending entries include source lines for the
-original calls and recursive force and legacy-peer variants. The install
+All 75 have mappings, including recursive force and legacy-peer variants.
+Passing the mapped tests on each platform remains a separate check. The install
 script matrix now covers local, optional, global and linked modes.
 The lockfile matrix checks 29 snapshot names. External packages require
 explicit fixture authorization. The tap-with-yarn-lock case uses 393
@@ -752,11 +756,13 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 211 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 214 calls to Rust tests.
 The profile setter checks the submitted full name for ordinary, JSON and
 parseable output using an isolated registry. Both the initial and reparented
 tree snapshots check both metadata modes.
-This leaves 3 candidate calls.
+The profile retry checks use injected prompts and an offline callback.
+Interactive profile modification remains unsupported in the executable.
+All candidate calls have test targets. Execution is tracked separately.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures

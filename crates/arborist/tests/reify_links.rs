@@ -223,10 +223,42 @@ fn case_variant_edges_keep_last_spelling_and_exact_key_order() {
     let node = Node::new("", pkg.clone()).unwrap();
     assert_eq!(node.package, pkg);
     let keys: Vec<_> = node.edges_out.keys().map(String::as_str).collect();
-    assert_eq!(keys, ["a", "b", "other", "MIX"]);
+    // npm/cli 7acc377, workspaces/arborist/lib/edge.js detaches the previous
+    // edge before addEdgeOut. CIMap.set also deletes the old spelling first.
+    // The final dev declaration of b therefore follows the optional MIX.
+    assert_eq!(keys, ["a", "other", "MIX", "b"]);
     assert_eq!(node.edges_out["a"].kind, modpkg_arborist::EdgeType::Prod);
     assert_eq!(node.edges_out["b"].kind, modpkg_arborist::EdgeType::Dev);
     assert_eq!(node.edges_out["MIX"].spec, "3");
+
+    // A dependency omits dev edges. Here b retains its peer position,
+    // whereas a moves after b when its production declaration replaces it.
+    let nested = Node::new("node_modules/fixture", pkg).unwrap();
+    let keys: Vec<_> = nested.edges_out.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["b", "a", "other", "MIX"]);
+    assert_eq!(nested.edges_out["b"].kind, modpkg_arborist::EdgeType::Peer);
+
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(
+                r#"
+                const { Node } = require('node:module').createRequire(process.argv[1])('@npmcli/arborist')
+                const pkg = JSON.parse(process.argv[2])
+                const root = new Node({ path: process.cwd(), pkg })
+                const child = new Node({ parent: root, name: 'fixture', pkg })
+                console.log(JSON.stringify([root, child].map(n => [...n.edgesOut.keys()])))
+                "#,
+            )
+            .arg(oracle)
+            .arg(node.package.to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let root_keys: Vec<_> = node.edges_out.keys().collect();
+        assert_eq!(expected, json!([root_keys, keys]));
+    }
 
     let reversed = json!({"dependencies":{"x":"1","X":"2"}});
     let node = Node::new("", reversed).unwrap();

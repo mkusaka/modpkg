@@ -237,53 +237,5 @@
     "titles": [
       "handles esm modules with sugared exports"
     ]
-  },
-  {
-    "crate": "arborist",
-    "file": "test/place-dep.js",
-    "line": 87,
-    "name": "desc",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "clobber and nest a peer set in favor of a root dep",
-      "clobber and nest a peer set in favor of a root dep, step 2",
-      "clobber and nest a non-peer dep in favor of a root dep peer",
-      "clobber and nest a non-peer dep in favor of a root dep peer, step 2",
-      "nest peer set of non-root dep",
-      "nest peer set of non-root dep, step 2",
-      "replace peer set of non-root dep already in root, step 2",
-      "prune competing peerSet that can be nested, 1",
-      "prune competing peerSet that can be nested, 2"
-    ],
-    "sources": [
-      [
-        1804
-      ],
-      [
-        1823
-      ],
-      [
-        1840
-      ],
-      [
-        1859
-      ],
-      [
-        1876
-      ],
-      [
-        1902
-      ],
-      [
-        1928
-      ],
-      [
-        1988
-      ],
-      [
-        2017
-      ]
-    ]
   }
 ]

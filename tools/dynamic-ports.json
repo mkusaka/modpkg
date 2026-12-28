@@ -476,6 +476,69 @@
           1648
         ],
         "rust": "tests/place_deep_peers.rs::project_rejects_deep_peer_conflict"
+      },
+      {
+        "name": "prune competing peerSet that can be nested, 2",
+        "inputs": [
+          2017
+        ],
+        "rust": "tests/place_peer_displacement.rs::prune_competing_hoisted_peer"
+      },
+      {
+        "name": "prune competing peerSet that can be nested, 1",
+        "inputs": [
+          1988
+        ],
+        "rust": "tests/place_peer_displacement.rs::warn_for_competing_nested_peer"
+      },
+      {
+        "name": "replace peer set of non-root dep already in root, step 2",
+        "inputs": [
+          1928
+        ],
+        "rust": "tests/place_peer_displacement.rs::replace_hoisted_non_root_peer"
+      },
+      {
+        "name": "nest peer set of non-root dep, step 2",
+        "inputs": [
+          1902
+        ],
+        "rust": "tests/place_peer_displacement.rs::nest_peer_next_to_consumer"
+      },
+      {
+        "name": "nest peer set of non-root dep",
+        "inputs": [
+          1876
+        ],
+        "rust": "tests/place_peer_displacement.rs::nest_non_root_peer_group"
+      },
+      {
+        "name": "clobber and nest a non-peer dep in favor of a root dep peer, step 2",
+        "inputs": [
+          1859
+        ],
+        "rust": "tests/place_peer_displacement.rs::revisit_regular_dep_after_peer_placement"
+      },
+      {
+        "name": "clobber and nest a non-peer dep in favor of a root dep peer",
+        "inputs": [
+          1840
+        ],
+        "rust": "tests/place_peer_displacement.rs::displace_regular_dep_for_project_peer"
+      },
+      {
+        "name": "clobber and nest a peer set in favor of a root dep, step 2",
+        "inputs": [
+          1823
+        ],
+        "rust": "tests/place_peer_displacement.rs::revisit_displaced_peer_owner"
+      },
+      {
+        "name": "clobber and nest a peer set in favor of a root dep",
+        "inputs": [
+          1804
+        ],
+        "rust": "tests/place_peer_displacement.rs::displace_peer_for_project_dep"
       }
     ],
     "expectedCases": 75

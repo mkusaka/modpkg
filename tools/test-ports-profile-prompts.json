@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/commands/profile.js", 1016, "default output", "tests/profile_tfa.rs::requests_otp"],
+  ["cli", "test/lib/commands/profile.js", 1029, "--json", "tests/profile_tfa.rs::requests_otp"],
+  ["cli", "test/lib/commands/profile.js", 1046, "--parseable", "tests/profile_tfa.rs::requests_otp"]
+]

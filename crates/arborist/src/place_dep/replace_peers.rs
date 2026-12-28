@@ -22,6 +22,7 @@ struct Changes {
     placements: Vec<(String, PlacementReport)>,
     removed: IndexSet<String>,
     owners: IndexSet<String>,
+    need_evaluation: IndexSet<String>,
     warnings: Vec<Value>,
 }
 
@@ -34,14 +35,23 @@ impl Tree {
         entry: &Edge,
         group: &Tree,
         base: &Path,
-        revisit: impl FnMut(&str),
+        mut revisit: impl FnMut(&str),
         warn: impl FnMut(Value),
     ) -> Result<Vec<(String, PlacementReport)>, Error> {
-        self.place_project_group(entry, group, base, true, revisit, warn)
+        if !entry.from.is_empty() || !entry.prod() {
+            return Err(conflict());
+        }
+        let changes = self.apply_project_group(entry, group, base, true)?;
+        for owner in changes.owners {
+            revisit(&owner);
+        }
+        changes.warnings.into_iter().for_each(warn);
+        Ok(changes.placements)
     }
 
-    /// Place an ordinary root dependency and its virtual peers. A valid
-    /// existing entry can be kept unless the request was explicit.
+    /// Place a project request or a peer of a hoisted package. As in
+    /// PlaceDep.needEvaluation, report owners pruned by this placement
+    /// separately from ordinary invalid edges and child placements.
     pub fn place_project_group(
         &mut self,
         entry: &Edge,
@@ -49,12 +59,28 @@ impl Tree {
         base: &Path,
         explicit: bool,
         mut revisit: impl FnMut(&str),
-        mut warn: impl FnMut(Value),
+        warn: impl FnMut(Value),
     ) -> Result<Vec<(String, PlacementReport)>, Error> {
-        let root = self.root().ok_or_else(conflict)?;
-        if !entry.from.is_empty()
-            || !entry.prod()
-            || root.edges_out.get(&entry.name) != Some(entry)
+        let changes = self.apply_project_group(entry, group, base, explicit)?;
+        for owner in changes.need_evaluation {
+            revisit(&owner);
+        }
+        changes.warnings.into_iter().for_each(warn);
+        Ok(changes.placements)
+    }
+
+    fn apply_project_group(
+        &mut self,
+        entry: &Edge,
+        group: &Tree,
+        base: &Path,
+        explicit: bool,
+    ) -> Result<Changes, Error> {
+        let owner = self.inventory.get(&entry.from).ok_or_else(conflict)?;
+        let project = entry.from.is_empty() && entry.prod();
+        let hoisted = entry.peer() && owner.in_node_modules() == Some("");
+        if !(project || hoisted)
+            || owner.edges_out.get(&entry.name) != Some(entry)
             || self.legacy_peer_deps
             || !self.flat_registry_set()
             || !group.flat_registry_set()
@@ -124,20 +150,14 @@ impl Tree {
             staged.resolve_edges();
             changes.placements.push((slot, report));
         }
-        for location in changes.removed {
-            self.inventory.delete(&location);
+        for location in &changes.removed {
+            self.inventory.delete(location);
         }
         for (location, _) in &changes.placements {
             self.inventory.add(staged.inventory.nodes[location].clone());
         }
         self.resolve_edges();
-        for owner in changes.owners {
-            revisit(&owner);
-        }
-        for warning in changes.warnings {
-            warn(warning);
-        }
-        Ok(changes.placements)
+        Ok(changes)
     }
 
     fn flat_registry_set(&self) -> bool {
@@ -205,6 +225,9 @@ impl Tree {
                         return Err(conflict());
                     }
                     changes.owners.insert(entry.from.clone());
+                    if changes.placements.is_empty() {
+                        changes.need_evaluation.insert(entry.from.clone());
+                    }
                     retired.push(from.clone());
                 }
             }

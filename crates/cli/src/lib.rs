@@ -21,6 +21,8 @@ pub mod log_file;
 pub mod npm;
 #[path = "cli/npx.rs"]
 pub mod npx;
+#[path = "cli/profile.rs"]
+pub mod profile;
 #[path = "utils/read_user_info.rs"]
 pub mod read_user_info;
 #[path = "utils/reify_finish.rs"]
