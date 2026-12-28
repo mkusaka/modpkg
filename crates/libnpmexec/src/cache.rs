@@ -185,9 +185,6 @@ impl RegistryCache<'_> {
             return Err("No registry packages supplied".into());
         }
         let mut root = json!({"private":true,"dependencies":{},"_npx":{"packages":packages}});
-        if self.policy.allow_scripts.is_object() {
-            root["allowScripts"] = self.policy.allow_scripts.clone();
-        }
         let mut names = Vec::new();
         let mut refresh_range = false;
         for raw in packages {
@@ -216,7 +213,9 @@ impl RegistryCache<'_> {
             Err(e) => return Err(e.to_string()),
         }
         let install = std::path::absolute(&install).map_err(|e| e.to_string())?;
-        let arb = Arborist::new(&install);
+        // Exec uses the invoking configuration for both preflight and
+        // rebuild. The persistent cache manifest is never an approval source.
+        let arb = Arborist::new(&install).with_script_policy(self.policy.allow_scripts.clone());
         let mut tree = arb
             .build_ideal_tree_with_bundles(root, None, &[], fetch, &mut extract)
             .map_err(|e| e.to_string())?;

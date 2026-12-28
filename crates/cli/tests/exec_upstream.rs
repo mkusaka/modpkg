@@ -331,6 +331,9 @@ fn exec_script_approval_flags() {
         cmd.extend(args);
         cmd.push("canvas");
         run(root, &cmd, true);
+        let path = root.join("cache/_npx/ccea74b6ff49e91f/package.json");
+        let cached: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert!(cached.get("allowScripts").is_none());
         assert_eq!(
             fs::read_to_string(root.join("npm-exec-test-success")).unwrap(),
             format!("[{ran}]")

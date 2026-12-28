@@ -939,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,658 of 4,730, leaving 72 unmapped.
+The reviewed literal count is 4,659 of 4,730, leaving 71 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1320,3 +1320,8 @@ The same run found a save-exact environment override difference in exec.
 matched the previous 261 rows across 87 projects, including all 2,880,906
 entries, 261 public locks and 256 hidden locks. The other five hidden locks
 were absent on both sides. Scripts were disabled in this comparison.
+
+[Selected workspace repairs and exec cache precedence](https://github.com/mkusaka/modpkg/actions/runs/52251401965/job/161583289098)
+passed alongside the default registry Basic authentication case. The latter
+checks the scoped header on the default registry URL without a network
+request, then sends the actual package only to a loopback TLS fixture.
