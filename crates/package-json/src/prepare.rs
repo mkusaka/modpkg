@@ -196,15 +196,29 @@ fn infer_gypfile(data: &mut Value, files: &[String]) {
 }
 
 fn readme_file(files: &[String]) -> Option<&String> {
-    files
-        .iter()
-        .find(|s| {
-            matches!(
-                s.to_ascii_lowercase().as_str(),
-                "readme.md" | "readme.markdown" | "readme.mdown" | "readme.mkd"
-            )
-        })
-        .or_else(|| files.iter().find(|s| s.eq_ignore_ascii_case("readme")))
+    let mut fallback = None;
+    for name in files {
+        let base = name.split('.').next().unwrap_or_default();
+        if !base.eq_ignore_ascii_case("README") {
+            continue;
+        }
+        if let Some((_, suffix)) = name.rsplit_once('.') {
+            // normalize.js /\.m?a?r?k?d?o?w?n?$/i permits any subsequence
+            // of "markdown", including the final extension of README.en.md.
+            let mut letters = b"markdown".iter();
+            if suffix
+                .bytes()
+                .all(|b| letters.any(|letter| letter.eq_ignore_ascii_case(&b)))
+            {
+                return Some(name);
+            }
+        }
+        // The glob ignores case, but the fallback uses endsWith('README').
+        if name.ends_with("README") {
+            fallback = Some(name);
+        }
+    }
+    fallback
 }
 
 impl PackageJson {

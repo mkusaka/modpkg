@@ -37,6 +37,18 @@ pub struct Node {
     pub edges_in: Vec<(String, String)>,
 }
 
+// npm/cli 7acc3775, workspaces/arborist/lib/node.js and add-rm-pkg-deps.js
+// both test the truthiness of peerDependenciesMeta[name].optional.
+pub(crate) fn optional_peer(meta: &Value) -> bool {
+    match &meta["optional"] {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 impl Node {
     pub fn new(location: &str, package: Value) -> Result<Self, Error> {
         Self::with_target(location, package, None)
@@ -137,7 +149,7 @@ impl Node {
                 if matches!(kind, Peer | PeerOptional) {
                     let optional = peer_meta
                         .and_then(|meta| meta.get(name))
-                        .is_some_and(|meta| meta["optional"] == true);
+                        .is_some_and(optional_peer);
                     if optional != (kind == PeerOptional) {
                         continue;
                     }

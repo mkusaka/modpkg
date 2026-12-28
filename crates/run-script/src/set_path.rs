@@ -43,7 +43,7 @@ fn set_path_with(
     if let Some(shim) = shim {
         paths.push(shim.to_owned());
     }
-    let mut inherited = Vec::new();
+    let mut inherited = Vec::<std::path::PathBuf>::new();
     for (_, value) in opts
         .env
         .iter()
@@ -52,7 +52,12 @@ fn set_path_with(
         if !value.is_empty() {
             let previous = inherited.len();
             for path in env::split_paths(value) {
-                if !inherited[..previous].contains(&path) {
+                // npm/run-script v11.0.0 lib/set-path.js compares strings.
+                // Path equality would collapse "bin" and "bin/".
+                if !inherited[..previous]
+                    .iter()
+                    .any(|p| p.as_os_str() == path.as_os_str())
+                {
                     inherited.push(path);
                 }
             }
@@ -94,6 +99,19 @@ mod tests {
             assert!(warnings[0].contains("delimiter"));
             assert!(warnings[0].contains(context));
         }
+    }
+
+    #[test]
+    fn path_deduplication_uses_literal_entries_from_previous_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opts = RunOptions::new(dir.path(), "test");
+        for (key, items) in [("PATH", &["a", "a"][..]), ("Path", &["a/", "a", "./a"][..])] {
+            let list = env::join_paths(items).unwrap().into_string().unwrap();
+            opts.env.insert(key.into(), list);
+        }
+        let path = set_path(&opts, dir.path(), None).unwrap();
+        let suffix = env::join_paths(["a", "a", "a/", "./a"]).unwrap();
+        assert!(path.to_string_lossy().ends_with(suffix.to_str().unwrap()));
     }
 
     #[test]

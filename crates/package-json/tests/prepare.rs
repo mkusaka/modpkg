@@ -536,3 +536,26 @@ fn readme_step_alone_handles_empty_or_absent_files() {
         assert!(data.get("description").is_none());
     }
 }
+
+// Extend @npmcli/package-json v8.0.0 test/prepare.js README fixtures with
+// the glob and suffix rules in lib/normalize.js.
+#[test]
+fn readme_suffixes_and_case_sensitive_fallback() {
+    for file in ["README.en.md", "readme.MKDN", "README.mkdwn"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "README", "fallback");
+        write(root, file, "selected");
+        let data = prepare(root, json!({}));
+        assert_eq!(data["readmeFilename"], file);
+        assert_eq!(data["readme"], "selected");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["readme", "README.dm", "READMEextra.md", "README.md.txt"] {
+        write(root, file, "ignored");
+    }
+    let data = prepare(root, json!({}));
+    assert_eq!(data["readme"], "ERROR: No README data found!");
+    assert!(data.get("readmeFilename").is_none());
+}

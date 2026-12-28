@@ -2,10 +2,7 @@
 use modpkg_npm_registry_fetch::{basic_username, get_with_config, public_metadata};
 use serde_json::Value;
 pub fn whoami(args: &[String], json: bool) -> Result<(), String> {
-    let (cfg, rest) = super::config::parse_options(args)?;
-    if !rest.is_empty() {
-        return Err("EUSAGE: mod whoami".into());
-    }
+    let cfg = super::ping::registry_options(args)?;
     println!("{}", display(identity(&cfg)?, json));
     Ok(())
 }
@@ -77,6 +74,20 @@ mod tests {
         assert!(called);
         response
     }
+    // npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a lib/npm.js
+    #[test]
+    fn rejects_workspace_selection_before_identity_lookup() {
+        for args in [
+            vec!["--workspaces".into()],
+            vec!["--workspace".into(), "foo".into()],
+        ] {
+            assert_eq!(
+                whoami(&args, false).unwrap_err(),
+                "ENOWORKSPACES: This command does not support workspaces."
+            );
+        }
+    }
+
     #[test]
     fn username() {
         let user = request(r#"{"username":"foo"}"#).unwrap();

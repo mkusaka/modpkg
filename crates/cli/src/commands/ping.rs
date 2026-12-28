@@ -2,10 +2,18 @@
 pub(super) use modpkg_npm_registry_fetch::endpoint;
 use serde_json::{Value, json};
 use std::time::Instant;
+
+pub(super) fn registry_options(args: &[String]) -> Result<modpkg_config::Config, String> {
+    // Ping.exec() and Whoami.exec() ignore operands. A literal argument
+    // after the option terminator must never select another registry.
+    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    let options = super::workspaces::unscoped_args(&args[..end])?;
+    let (cfg, _) = super::config::parse_options(&options)?;
+    Ok(cfg)
+}
+
 pub fn ping(args: &[String], json: bool) -> Result<(), String> {
-    let args = super::workspaces::unscoped_args(args)?;
-    // npm's Ping.exec() reads options but ignores positional arguments.
-    let (cfg, _) = super::config::parse_options(&args)?;
+    let cfg = registry_options(args)?;
     let reg = cfg.get("registry").ok_or("Invalid registry")?;
     let url = endpoint(reg, "-/ping")?;
     let notices = !matches!(cfg.get("loglevel"), Some("silent" | "error" | "warn"));

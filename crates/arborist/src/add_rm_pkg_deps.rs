@@ -1,4 +1,5 @@
 //! Manifest edits before reification, from Arborist's add-rm-pkg-deps.js.
+use crate::node::optional_peer;
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -44,7 +45,7 @@ impl SaveType {
 pub fn infer(pkg: &Value, name: &str) -> SaveType {
     for kind in [Dev, Optional, Prod, Peer] {
         if pkg[kind.section()].get(name).is_some() {
-            if kind == Peer && pkg["peerDependenciesMeta"][name]["optional"] == true {
+            if kind == Peer && optional_peer(&pkg["peerDependenciesMeta"][name]) {
                 return PeerOptional;
             }
             return kind;
@@ -127,7 +128,7 @@ pub fn add(
         }
         if matches!(kind, Peer | PeerOptional) {
             let meta = "peerDependenciesMeta";
-            if kind == PeerOptional || pkg[meta][name]["optional"] == true {
+            if kind == PeerOptional || optional_peer(&pkg[meta][name]) {
                 pkg[meta][name]["optional"] = (kind == PeerOptional).into();
             }
             if pkg[Dev.section()].get(name).is_some() {
@@ -147,4 +148,45 @@ pub fn add(
         }
     }
     warnings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{EdgeType, Node};
+    use serde_json::json;
+
+    #[test]
+    fn peer_metadata_agrees_across_graph_and_manifest_edits() {
+        for (flag, optional) in [
+            (json!(true), true),
+            (json!("false"), true),
+            (json!(1), true),
+            (json!([]), true),
+            (json!({}), true),
+            (json!(false), false),
+            (json!(null), false),
+            (json!(""), false),
+            (json!(0), false),
+        ] {
+            let mut pkg = json!({
+                "name": "project",
+                "peerDependencies": { "lib": "*" },
+                "peerDependenciesMeta": { "lib": { "optional": flag } }
+            });
+            let node = Node::new("", pkg.clone()).unwrap();
+            let edge = if optional {
+                EdgeType::PeerOptional
+            } else {
+                EdgeType::Peer
+            };
+            assert_eq!(node.edges_out["lib"].kind, edge, "{flag}");
+            let save = if optional { PeerOptional } else { Peer };
+            assert_eq!(infer(&pkg, "lib"), save);
+            let warnings = add(&mut pkg, &[("lib", "*")], Some(Peer), false);
+            assert!(warnings.is_empty());
+            let expected = if optional { json!(false) } else { flag };
+            assert_eq!(pkg["peerDependenciesMeta"]["lib"]["optional"], expected);
+        }
+    }
 }
