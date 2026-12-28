@@ -25,6 +25,16 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The Linux dependency flag comparison passed all 2,000 generated graphs
+against npm 12.2.3. Each of 400 edge combinations now also traverses a
+cycle through a directory link and through two links to the same target.
+Together the five layouts check 11,600 nodes, five flags per node and
+92,800 decisions across eight omit masks. The first extended run exposed
+a test harness difference. A linked package outside a workspace manages
+its own dependencies. The comparison now calls the same location-aware
+omission method as installation, matching Node.shouldOmit for every
+node. No production flag values or omission rules changed.
+
 [Workspace flags on 5b83b70](https://github.com/mkusaka/modpkg/actions/runs/52376666005)
 matched npm 12.2.3 on 110 offline trees, including public and hidden
 lock bytes. The 22 additional installs used the same cache and project

@@ -299,21 +299,30 @@ fn cycle_case(packages: Value, expected: Flags, tail: &str) -> Value {
     let tree = graph(packages.clone());
     let flags = tree.calc_dep_flags(Flags::default());
     assert_eq!(flags.len(), packages.as_object().unwrap().len());
-    assert_eq!(flags["node_modules/shared"], expected, "{packages}");
+    let shared = if packages["node_modules/shared"]["link"] == true {
+        "packages/shared"
+    } else {
+        "node_modules/shared"
+    };
+    assert_eq!(flags[shared], expected, "{packages}");
     assert_eq!(flags[tail], expected, "{packages}");
-    if flags.len() == 6 {
+    if flags.len() == 6 && tail != "node_modules/tail" {
         assert_eq!(flags["node_modules/tail"], Flags::default(), "{packages}");
     }
     let mut rows = json!({});
     for (path, f) in flags {
         let mut omit = Vec::new();
         for mask in 0..8 {
-            omit.push(f.should_omit(Flags {
-                dev: mask & 1 != 0,
-                optional: mask & 2 != 0,
-                peer: mask & 4 != 0,
-                ..Default::default()
-            }));
+            omit.push(tree.should_omit_at(
+                path,
+                f,
+                Flags {
+                    dev: mask & 1 != 0,
+                    optional: mask & 2 != 0,
+                    peer: mask & 4 != 0,
+                    ..Default::default()
+                },
+            ));
         }
         let flags = [f.dev, f.optional, f.dev_optional, f.peer, f.extraneous];
         rows[path] = json!([flags, omit]);
@@ -350,6 +359,17 @@ fn converging_edges_and_cycles_under_all_omit_sets() {
                     let expected = shared_flags([left, a], [right, b]);
                     cases.push(cycle_case(packages.clone(), expected, "node_modules/tail"));
 
+                    // Exercise the same cycle across a filesystem boundary.
+                    // A second link shadows the root link for the left parent
+                    // while both resolve to one physical package.
+                    let mut linked = packages.clone();
+                    linked["packages/shared"] = linked["node_modules/shared"].take();
+                    let link = json!({"link":true,"resolved":"packages/shared"});
+                    linked["node_modules/shared"] = link.clone();
+                    cases.push(cycle_case(linked.clone(), expected, "node_modules/tail"));
+                    linked["node_modules/left/node_modules/shared"] = link;
+                    cases.push(cycle_case(linked, expected, "node_modules/tail"));
+
                     // A nested copy shadows the root provider. Only the nested
                     // copy should inherit the flags of the shared cycle.
                     let nested = "node_modules/shared/node_modules/tail";
@@ -365,7 +385,7 @@ fn converging_edges_and_cycles_under_all_omit_sets() {
             }
         }
     }
-    assert_eq!(cases.len(), 1200);
+    assert_eq!(cases.len(), 2000);
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let mut child = Command::new("node")
             .arg("-e")
