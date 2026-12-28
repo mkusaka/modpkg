@@ -280,7 +280,11 @@ def replay(mod, npm):
     raw = archive(tarfile.USTAR_FORMAT, False)
     members = b"".join(gzip.compress(chunk, mtime=0)
                        for chunk in (raw[:200], b"", raw[200:1541], raw[1541:]))
-    for kind, payload in (("concatenated", members), ("zero-padded", members + bytes(32))):
+    # RFC 1952 FEXTRA, FNAME and FCOMMENT fields precede deflate data.
+    optional = (valid[:3] + bytes([28]) + valid[4:10]
+                + b"\x04\x00abcdsample.tar\0comment\0" + valid[10:])
+    for kind, payload in (("concatenated", members), ("zero-padded", members + bytes(32)),
+                          ("optional-header", optional)):
         with tempfile.TemporaryDirectory() as tmp:
             expected = install(Path(tmp) / "npm", npm, payload, mask, "sample.tgz")
             actual = install(Path(tmp) / "mod", mod, payload, mask, "sample.tgz")
@@ -310,6 +314,9 @@ def replay(mod, npm):
     size = bytearray(valid)
     size[-4] ^= 1
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
+                          ("empty-gzip", gzip.compress(b"", mtime=0)),
+                          ("end-blocks-only", gzip.compress(bytes(1024), mtime=0)),
+                          ("reserved-gzip-flag", valid[:3] + bytes([32]) + valid[4:]),
                           ("invalid-gzip", CORRUPT_GZIP),
                           ("bad-gzip-crc", bytes(corrupt)),
                           ("bad-gzip-size", bytes(size)),

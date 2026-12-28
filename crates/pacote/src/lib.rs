@@ -314,9 +314,11 @@ fn visit_archive(
     let mut files = HashSet::new();
     let mut ignores = HashSet::new();
     let mut buffer = PathBuf::new();
+    let mut saw_entry = false;
     let mut skipped_special = false;
     for entry in archive.entries()? {
         let mut entry = entry?;
+        saw_entry = true;
         let kind = entry.header().entry_type();
         if kind.is_pax_global_extensions() || kind.is_hard_link() || kind.is_symlink() {
             continue;
@@ -445,6 +447,11 @@ fn visit_archive(
     if io::copy(&mut trailer, &mut io::sink())? > remaining {
         return Err(Error::other("unpacked size limit exceeded"));
     }
+    // node-tar reports TAR_BAD_ARCHIVE when the stream ends without a
+    // header. Check after draining so gzip trailer errors take precedence.
+    if !saw_entry && !mode.is_checkout() {
+        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+    }
     Ok(files)
 }
 #[cfg(test)]
@@ -481,8 +488,19 @@ mod tests {
             let error = extract(bytes, dir.path()).unwrap_err();
             archive_error_code(&error)
         };
-        let mut data = compress(&[0; 1024]);
+        // npm/cli 7acc3775, offline ci with a local file dependency.
+        assert_eq!(classify(&compress(&[])), "ETAR");
+        assert_eq!(classify(&compress(&[0; 1024])), "ETAR");
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        header.set_size(5);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/item", &b"hello"[..])
+            .unwrap();
+        let data = compress(&tar.into_inner().unwrap());
         extract(&data, dir.path()).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("item")).unwrap(), b"hello");
+        let mut data = compress(&[0; 1024]);
         let size = data.len();
         assert_eq!(classify(&data[..size - 4]), "Z_BUF_ERROR");
         data[size - 8] ^= 1;
