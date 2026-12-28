@@ -680,6 +680,20 @@ def outdated_output(root, command, registry):
         out = subprocess.run([*command, *args], cwd=root, env=env, timeout=30, capture_output=True)
         assert out.returncode == 1 and b"demo" in out.stdout, out
         results[args] = json.loads(out.stdout) if "--json" in args else out.stdout
+    child = root / "global/lib/node_modules/demo"
+    child.mkdir(parents=True, exist_ok=True)
+    (child / "package.json").write_text('{"name":"demo","version":"0.8.0"}')
+    for key, value, local in (("npm_config_global", "true", "--local"),
+                              ("npm_config_location", "global", "--location=project")):
+        scopes = dict(env, npm_config_prefix=str(root / "global"))
+        scopes[key] = value
+        for flags, version in (([], "0.8.0"), ([local], "0.9.0")):
+            out = subprocess.run([*command, "outdated", "--json", *flags], cwd=root, env=scopes,
+                                 timeout=30, capture_output=True)
+            assert out.returncode == 1 and b"demo" in out.stdout, out
+            report = json.loads(out.stdout)
+            assert report["demo"]["current"] == version, report
+            results[key, version] = report
     return results
 
 

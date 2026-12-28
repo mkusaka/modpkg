@@ -65,6 +65,39 @@ def compare(base, candidate, args):
             project(binary, args, "actions/checkout", args.runs)
 
 
+def seed_projects(work, oracle):
+    # Fetch only pinned source revisions. Check both file digests before npm
+    # sees the project, and keep the measurement process completely offline.
+    harness = runpy.run_path(str(HERE / "bench-project.py"))
+    root = work / "projects"
+    home = work / "home"
+    home.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), GIT_TERMINAL_PROMPT="0",
+               npm_config_userconfig=str(home / ".npmrc"),
+               npm_config_globalconfig=str(home / "global.npmrc"),
+               npm_config_update_notifier="false")
+    for name in ("typicode/lowdb", "actions/checkout"):
+        revision = harness["PINS"][name][0]
+        project = root / name
+        project.mkdir(parents=True)
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            repo = Path(tmp) / "repo"
+            run("git", "init", "--bare", "-q", repo, env=env)
+            git = ["git", "-C", repo]
+            run(*git, "fetch", "--depth=1", f"https://github.com/{name}.git", revision, env=env)
+            head = subprocess.check_output([*git, "rev-parse", "FETCH_HEAD"], env=env, text=True)
+            if head.strip() != revision:
+                raise ValueError(f"expected {name} at {revision}")
+            for filename in harness["FILES"]:
+                data = subprocess.check_output([*git, "show", f"{revision}:{filename}"], env=env)
+                (project / filename).write_bytes(data)
+            for filename, data in harness["inputs"](name, project).items():
+                (Path(tmp) / filename).write_bytes(data)
+            run("node", oracle, "ci", "--ignore-scripts", "--no-audit", "--no-fund",
+                "--cache", project / "cache", cwd=tmp, env=env)
+    return root
+
+
 def project(binary, args, name, runs):
     inputs = args.projects / name
     run(sys.executable, HERE / "bench-project.py", binary, args.oracle,
@@ -128,7 +161,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("oracle", type=Path)
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=5)
-    parser.add_argument("--projects", type=Path, help="Pinned offline project and cache root")
+    projects = parser.add_mutually_exclusive_group()
+    projects.add_argument("--projects", type=Path, help="Pinned offline project and cache root")
+    projects.add_argument("--seed-projects", action="store_true",
+                          help="Download pinned project inputs and seed npm caches before training")
     args = parser.parse_args()
     if sys.platform != "linux":
         parser.error("requires a Linux host")
@@ -138,6 +174,8 @@ def main():
         parser.error("expected npm 12.2.3 bin/npm-cli.js")
     with tempfile.TemporaryDirectory(prefix="mod-compiler-") as directory:
         work = Path(directory).resolve()
+        if args.seed_projects:
+            args.projects = seed_projects(work, args.oracle)
         build, profdata = compiler(work)
         base = build("base")
         if TOOLS["system_allocator"]():

@@ -47,8 +47,12 @@ registries. The independent startup probe also compares exact stdout and
 stderr over 31 launches after two warmups per command. Timings include
 process startup. These experiments do not establish production speedups.
 
-For separate real-project PGO training and evaluation, pass
-`--projects /path/to/inputs`. Under this directory supply the two
+The workflow passes `--seed-projects` for separate real-project PGO
+training and evaluation. This downloads the pinned Git revisions and
+checks both input hashes before an npm ci with scripts disabled seeds
+the dedicated caches. Each timed real-project replay runs offline.
+For pre-existing caches, pass `--projects /path/to/inputs` instead.
+Under this directory supply the two
 reviewed files and a dedicated pre-seeded `cache/_cacache` for each
 project, in `typicode/lowdb/` and `actions/checkout/` respectively.
 The pinned project harness checks the input digests, npm tree and locks

@@ -37,3 +37,36 @@ fn refresh_preserves_self_edges_and_retargets_shifted_scoped_providers() {
         }
     }
 }
+
+#[test]
+fn refresh_replaces_and_truncates_incoming_entries_after_removal() {
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"root","dependencies":{"a":"*","b":"*"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"x":"*"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"x":"*"}},
+            "node_modules/x":{"version":"1.0.0"}
+        }
+    }))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let a = tree.inventory.delete("node_modules/a").unwrap();
+    tree.reload_edges().unwrap();
+    let provider = tree.inventory.get("node_modules/x").unwrap();
+    assert_eq!(provider.edges_in.len(), 1);
+    assert_eq!(provider.edges_in[0].0, "node_modules/b");
+    assert_eq!(provider.edges_in[0].1, "x");
+
+    tree.inventory.delete("node_modules/b").unwrap();
+    tree.reload_edges().unwrap();
+    let provider = tree.inventory.get("node_modules/x").unwrap();
+    assert!(provider.edges_in.is_empty());
+
+    tree.inventory.add(a);
+    tree.reload_edges().unwrap();
+    let provider = tree.inventory.get("node_modules/x").unwrap();
+    assert_eq!(provider.edges_in.len(), 1);
+    assert_eq!(provider.edges_in[0].0, "node_modules/a");
+    assert_eq!(provider.edges_in[0].1, "x");
+}

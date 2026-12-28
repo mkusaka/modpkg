@@ -243,29 +243,56 @@ impl Tree {
     }
 
     pub(crate) fn resolve_edges(&mut self) {
+        let count = self.inventory.nodes.len();
+        let mut filled = Vec::new();
         for node in self.inventory.nodes.values_mut() {
             if self.legacy_peer_deps {
                 node.ignore_peers();
             }
-            node.edges_in.clear();
-            for edge in node.edges_out.values_mut() {
-                edge.to = None;
+            // Fresh inventories have no incoming lists to reuse.
+            if filled.is_empty() && !node.edges_in.is_empty() {
+                filled.resize(count, 0usize);
             }
         }
         // Only values change during resolution. Both IndexMaps keep their
         // insertion order, including when an edge points back to its source.
         let mut candidate = String::new();
-        for source in 0..self.inventory.nodes.len() {
+        for source in 0..count {
             for slot in 0..self.inventory.nodes[source].edges_out.len() {
                 let (from, node) = self.inventory.nodes.get_index(source).unwrap();
-                let (name, _) = node.edges_out.get_index(slot).unwrap();
+                let (name, edge) = node.edges_out.get_index(slot).unwrap();
                 let Some(target) = self.resolve_index(from, name, &mut candidate) else {
+                    self.inventory.nodes[source].edges_out[slot].to = None;
                     continue;
                 };
-                let incoming = (from.clone(), name.clone());
-                self.inventory.nodes[source].edges_out[slot].to = Some(candidate.clone());
-                self.inventory.nodes[target].edges_in.push(incoming);
+                let changed = edge.to.as_ref() != Some(&candidate);
+                let incoming = &self.inventory.nodes[target].edges_in;
+                let position = if let Some(next) = filled.get_mut(target) {
+                    let position = *next;
+                    *next += 1;
+                    position
+                } else {
+                    incoming.len()
+                };
+                // Resolve every request from scratch. Reuse a pair only if
+                // both identities still match in the new traversal order.
+                let prior = incoming.get(position);
+                if prior.is_none_or(|(loc, dep)| loc != from || dep != name) {
+                    let request = (from.clone(), name.clone());
+                    let entries = &mut self.inventory.nodes[target].edges_in;
+                    if position == entries.len() {
+                        entries.push(request);
+                    } else {
+                        entries[position] = request;
+                    }
+                }
+                if changed {
+                    self.inventory.nodes[source].edges_out[slot].to = Some(candidate.clone());
+                }
             }
+        }
+        for (node, size) in self.inventory.nodes.values_mut().zip(filled) {
+            node.edges_in.truncate(size);
         }
     }
 

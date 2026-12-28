@@ -281,6 +281,28 @@ fn token_list_redacted_and_paginated() {
     ] {
         let out = success(args, vec![first, second]);
         assert!(out.contains("abcdef1") && out.contains("abcdef2"));
+        match *args.last().unwrap() {
+            "--json" => {
+                let rows: serde_json::Value = serde_json::from_str(&out).unwrap();
+                assert_eq!(rows[0]["key"], "[redacted]");
+                assert_eq!(rows[0]["token"], "[redacted]");
+                assert_eq!(rows[0]["cidr_whitelist"][0], "[redacted]");
+                assert!(rows[1]["cidr_whitelist"].is_null());
+            }
+            "--parseable" => {
+                let mut lines = out.lines();
+                assert_eq!(
+                    lines.next(),
+                    Some("key\ttoken\tid\tname\tcreated\treadonly\tCIDR whitelist")
+                );
+                assert!(lines.all(|line| line.split('\t').count() == 7));
+            }
+            _ => {
+                assert!(out.starts_with("Token [redacted]… with id abcdef1"));
+                assert!(out.contains("with IP whitelist: [redacted]\n\n"));
+                assert!(out.ends_with("\n\n"));
+            }
+        }
         for sensitive in [
             "npm_",
             "hidden",

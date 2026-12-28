@@ -1156,3 +1156,19 @@ parsing errors stop selection. The executable still lacks a production TUF
 provider. Tests of this boundary do not establish end-to-end trust parity.
 The native launcher tests cover local resolution and failure behavior with
 different global prefixes. The npm and npx delegation cases remain open.
+
+### Release profile comparison
+
+[Linux 0276600](https://github.com/mkusaka/modpkg/actions/runs/52240725542/job/161549334596)
+trained PGO with a separate 16-name fixture, then measured five repetitions
+with 48 names across two scoped registries. Cold / warm medians were
+47.134 / 28.039 ms for the baseline and 44.037 / 26.145 ms with PGO.
+The binary shrank from 23,823,216 to 23,091,896 bytes. Version and help
+startup showed no material improvement. The separate jemalloc trial
+increased both latency and peak RSS for the unscoped inputs. The runner
+had no BOLT tool pair. No release defaults changed.
+
+[Real builds at ecc99e5](https://github.com/mkusaka/modpkg/actions/runs/52241138263)
+passed for actions/checkout, typicode/lowdb and the Homebridge plugin template.
+Token listing preserves the upstream parseable column order and human row
+separators. Credentials, full keys and network ranges remain redacted.

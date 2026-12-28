@@ -117,26 +117,46 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         let name = public_text(entry, "name");
         let created = public_text(entry, "created");
         let readonly = entry["readonly"] == true;
-        rows.push(json!({"id":id,"name":name,"created":created,"readonly":readonly}));
+        // Preserve the npm output columns, without echoing credentials,
+        // private network ranges or arbitrary registry fields.
+        let mut row = json!({
+            "key":"[redacted]", "token":"[redacted]", "id":id, "name":name,
+            "created":created, "readonly":readonly, "cidr_whitelist":null
+        });
+        if entry["cidr_whitelist"].is_array() {
+            row["cidr_whitelist"] = json!(["[redacted]"]);
+        }
+        if entry["updated"].is_string() {
+            row["updated"] = public_text(entry, "updated").into();
+        }
+        rows.push(row);
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&rows).unwrap());
     } else {
         let parseable = cfg.get("parseable") == Some("true");
         if parseable {
-            println!("id\tname\tcreated\treadonly");
+            println!("key\ttoken\tid\tname\tcreated\treadonly\tCIDR whitelist");
         }
         for row in rows {
             let id = row["id"].as_str().unwrap();
             let name = row["name"].as_str().unwrap();
             let created = row["created"].as_str().unwrap();
+            let whitelist = row["cidr_whitelist"][0].as_str().unwrap_or_default();
             if parseable {
-                println!("{id}\t{name}\t{created}\t{}", row["readonly"]);
+                println!(
+                    "[redacted]\t[redacted]\t{id}\t{name}\t{created}\t{}\t{whitelist}",
+                    row["readonly"]
+                );
             } else {
                 println!(
-                    "Token [redacted] with id {id} name {name} created {}",
+                    "Token [redacted]… with id {id} name {name} created {}",
                     created.chars().take(10).collect::<String>()
                 );
+                if !whitelist.is_empty() {
+                    println!("with IP whitelist: {whitelist}");
+                }
+                println!();
             }
         }
     }

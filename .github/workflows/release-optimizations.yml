@@ -20,9 +20,11 @@ jobs:
         with:
           node-version: '24.24.0'
           package-manager-cache: false
+      - name: Verify input rejection, profile separation and startup controls
+        run: python3 tools/test-release-optimizations.py
       - name: Install the matching LLVM profiler and pinned npm oracle
         run: |
           rustup component add llvm-tools-preview
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Compare temporary release candidates on independent workloads
-        run: python3 tools/release-optimizations.py "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+        run: python3 tools/release-optimizations.py "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --seed-projects

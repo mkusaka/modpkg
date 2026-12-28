@@ -33,6 +33,10 @@ fn case(site: &str) {
 }
 
 fn case_with_options(site: &str, options: &[&str]) {
+    case_with_env(site, options, None);
+}
+
+fn case_with_env(site: &str, options: &[&str], inherited: Option<(&str, &str)>) {
     let test = &DATA["cases"][site];
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -63,6 +67,9 @@ fn case_with_options(site: &str, options: &[&str]) {
         .env("HOME", &root)
         .env("USERPROFILE", &root)
         .env("NO_PROXY", "*");
+    if let Some((key, value)) = inherited {
+        command.env(key, value).env("npm_config_prefix", &global);
+    }
     if is_global {
         command.arg("--prefix").arg(&global);
     }
@@ -312,4 +319,14 @@ fn explicit_booleans_reproduce_the_pinned_outdated_snapshots() {
     case_with_options("399", &["--parseable=true", "--no-long"]);
     case_with_options("411", &["-p", "true", "-l=true"]);
     case_with_options("424", &["--no-all=false"]);
+}
+
+#[test]
+fn local_scope_replaces_inherited_global_settings_in_outdated() {
+    case_with_env("374", &["--local"], Some(("npm_config_global", "true")));
+    case_with_env(
+        "374",
+        &["--location=project"],
+        Some(("npm_config_location", "global")),
+    );
 }

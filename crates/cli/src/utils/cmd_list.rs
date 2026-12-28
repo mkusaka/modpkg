@@ -851,7 +851,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
-            end = normalize_global_scope(args, end, pkg, dedupe)?;
+            let keep_local = dedupe || command == "outdated";
+            end = normalize_global_scope(args, end, pkg, keep_local)?;
             prefixes.clear();
             i = 0;
         }
@@ -963,7 +964,7 @@ fn normalize_global_scope(
     args: &mut Vec<String>,
     mut end: usize,
     pkg: bool,
-    dedupe: bool,
+    keep_local: bool,
 ) -> Result<usize, String> {
     let mut first = None;
     let mut global = None;
@@ -1013,11 +1014,11 @@ fn normalize_global_scope(
         } else {
             // Local defaults and explicit local CLI values differ if a
             // configuration layer already selected global operation.
-            if (pkg || dedupe) && global == Some(false) {
+            if (pkg || keep_local) && global == Some(false) {
                 args.insert(index, "--global=false".into());
                 end += 1;
             }
-            if dedupe && let Some(location) = location {
+            if keep_local && let Some(location) = location {
                 args.insert(index, format!("--location={location}"));
                 end += 1;
             }

@@ -175,7 +175,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let (cfg, names) = super::config::parse_options(&rest)?;
-    let global = cfg.get("global") == Some("true");
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let color = matches!(cfg.get("color"), Some("true" | "always"));
     if omit.is_empty() {
         omit.extend(cfg.get_all("omit").iter().map(String::as_str));

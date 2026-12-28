@@ -227,7 +227,9 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
     let (mut tree, legacy) = if lock_only {
         metadata::virtual_tree(&arb)?
     } else if global {
-        let actual = arb.load_global_actual(|_| true).map_err(|e| e.to_string())?;
+        let actual = arb
+            .load_global_actual(|_| true)
+            .map_err(|e| e.to_string())?;
         (actual, false)
     } else {
         (arb.load_actual().map_err(|e| e.to_string())?, false)
