@@ -61,6 +61,21 @@ streams, plus gzip containing non-tar data. Its
 [workspace checks](https://github.com/mkusaka/modpkg/actions/runs/52404456316)
 also passed. The Rust matrix on that revision was superseded before testing.
 
+[Real builds and tests on 6d384a80](https://github.com/mkusaka/modpkg/actions/runs/52405331526)
+and [archive and lifecycle comparisons](https://github.com/mkusaka/modpkg/actions/runs/52405331403)
+passed. The Rust matrix was cancelled. A local stable Linux run on that
+revision passed Clippy and all 1,241 library cases outside Arborist and CLI.
+
+A Linux Ohm run passed 27 focused tests covering bundled local copies,
+directory aliases, malformed query attributes, lifecycle configuration and
+dangling global links. Across 26 local dependency comparisons the manifest
+and both lockfiles matched npm byte for byte. On rejection by
+`ci --allow-file=none`, npm removes a previous installation while mod
+restores it. The rejection fixture starts with only a public lock and does
+not establish parity for this failure after a prior install.
+A further 53 focused Ohm tests passed for file policies, scoped global
+repairs, global query roots and pacote remote tarball requests.
+
 The Linux stable rerun at a1b53d1d passed 3,044 of 3,047 CLI cases.
 The three failures concerned forced colors in package and workspace
 listings. All three then passed in a 47-case Linux Ohm run with the
@@ -3120,8 +3135,14 @@ target produces a versionless change record. Four local comparisons
 also matched npm's relative rewrite of an absolute link to a missing
 entry in the physical directory or its parent. Dry runs never change
 the link. The write rechecks both the old link and target absence.
-Other absolute spellings, dangling child links, deeper conflicting
-branches and mixed script-enabled repairs remain open.
+A sole unscoped child link to an absent file in the same physical
+package now produces a change from an unversioned entry to a registry
+version. Four npm-installed prefixes matched both reports and the
+complete prefix for relative and absolute links. The original link
+text and destination absence are checked again at publication. The
+write replaces the link and never creates its destination. Other
+absolute spellings, multiple or external dangling children, deeper
+conflicting branches and mixed script-enabled repairs remain open.
 
 Link preflight covers existing sources and validates save targets
 before requesting absent registry names.

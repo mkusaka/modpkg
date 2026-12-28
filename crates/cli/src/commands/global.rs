@@ -330,6 +330,7 @@ fn install_tree(
     let mut script_free_replacement = false;
     let mut staged_additions = retained::Leaves::new();
     let mut plain_addition = false;
+    let mut dangling_child = None;
     let refresh_nested = matches!(
         refresh,
         Refresh::All | Refresh::Named(_) | Refresh::NamedComplete
@@ -351,7 +352,9 @@ fn install_tree(
             && matches!(&refresh, Refresh::Named(repairs) if repairs.iter().any(|(from, key)| {
                 let direct_owner = from.strip_prefix(&prefix)
                     .is_some_and(|owner| retained::direct_slot(owner, true));
-                ((from == &top && key.starts_with('@')) || direct_owner)
+                let unavailable = actual.inventory.get(&format!("{prefix}{key}")).is_some_and(|node|
+                    matches!(node.errors.as_slice(), [error] if error.code == "ENOENT"));
+                ((from == &top && (key.starts_with('@') || unavailable)) || direct_owner)
                     && actual.inventory.get(from)
                         .and_then(|node| node.edges_out.get(key))
                         .is_some_and(|edge| actual.edge_error(edge) == Some("INVALID"))
@@ -498,6 +501,11 @@ fn install_tree(
                 retained::invalid_script_free_leaves(&target, &top, &actual, &ideal)
         {
             script_free_replacement = true;
+            if let Some((child, leaf)) = leaves.first_key_value()
+                && leaf.dangling()
+            {
+                dangling_child = Some(child.clone());
+            }
             staged_additions = added;
             placement = order;
             if matches!(refresh, Refresh::All) {
@@ -556,7 +564,7 @@ fn install_tree(
             && actual.inventory.iter().all(|(path, node)| {
                 !path.starts_with(&prefix)
                     || (node.target.is_none()
-                        && node.errors.is_empty()
+                        && (node.errors.is_empty() || path.strip_prefix(&prefix) == dangling_child.as_deref())
                         && ideal
                             .inventory
                             .get(path)
@@ -707,7 +715,7 @@ fn install_tree(
                 || (!refresh_parent && !node.package["bin"].is_null())
                 || installed.is_some_and(|old| {
                     old.target.is_some()
-                        || !old.errors.is_empty()
+                        || (!old.errors.is_empty() && dangling_child.as_deref() != Some(child))
                         || old.package["name"] != leaf
                         || (!refresh_parent && !old.package["bin"].is_null())
                 })
@@ -781,6 +789,10 @@ fn install_tree(
         if refresh_nested {
             for child in replacements.iter().rev() {
                 let path = target.join("node_modules").join(&child.path);
+                if dangling_child.as_ref() == Some(&child.path) {
+                    report.change(&path, &child.name, None, Some(&child.wanted));
+                    continue;
+                }
                 report.record(
                     &path,
                     &child.name,

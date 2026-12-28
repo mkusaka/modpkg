@@ -61,34 +61,40 @@ impl Report {
     }
 
     pub fn record(&mut self, path: &Path, name: &str, old: Option<&str>, version: Option<&str>) {
-        let native = native_path(path);
-        let path = native.as_ref();
-        let ideal = Package {
-            path,
-            name,
-            version,
-        };
-        if let Some(previous) = old {
-            let actual = Package {
-                version: Some(previous),
-                ..ideal
-            };
-            self.details.change(actual, ideal);
-            self.changed += 1;
+        if old.is_some() {
+            self.change(path, name, old, version);
         } else {
-            self.details.add(ideal, true);
+            let native = native_path(path);
+            self.details.add(
+                Package {
+                    path: native.as_ref(),
+                    name,
+                    version,
+                },
+                true,
+            );
             self.added += 1;
         }
     }
 
     pub fn repair(&mut self, path: &Path, name: &str, version: Option<&str>) {
+        self.change(path, name, version, version);
+    }
+
+    pub fn change(&mut self, path: &Path, name: &str, old: Option<&str>, version: Option<&str>) {
         let native = native_path(path);
         let package = Package {
             path: native.as_ref(),
             name,
             version,
         };
-        self.details.change(package, package);
+        self.details.change(
+            Package {
+                version: old,
+                ..package
+            },
+            package,
+        );
         self.changed += 1;
     }
 

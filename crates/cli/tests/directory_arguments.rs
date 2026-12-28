@@ -283,3 +283,63 @@ fn optional_and_peer_file_aliases_keep_their_save_sections_and_lock_metadata() {
         }
     }
 }
+
+#[test]
+fn bare_optional_alias_and_wildcard_inherit_the_normalized_file_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let lib = project.join("lib");
+    fixture(&project, &lib);
+    let manifest = project.join("package.json");
+    let mut pkg = json_file(&manifest);
+    pkg["optionalDependencies"] = json!({"alias":"file:./lib"});
+    fs::write(&manifest, pkg.to_string()).unwrap();
+    for request in ["alias", "alias@*"] {
+        run(&project, &["install", request], false);
+        let saved = json_file(&manifest);
+        assert_eq!(saved["optionalDependencies"]["alias"], "file:lib");
+        assert!(saved["dependencies"].get("alias").is_none());
+        let lock = json_file(&project.join("package-lock.json"));
+        let root = &lock["packages"][""];
+        assert_eq!(root["dependencies"]["alias"], "file:lib");
+        assert_eq!(root["optionalDependencies"]["alias"], "file:lib");
+    }
+}
+
+#[test]
+fn root_bundled_directory_copies_are_materialized_on_clean_install() {
+    for copy in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let lib = project.join("lib");
+        fixture(&project, &lib);
+        run(
+            &project,
+            &["install", "alias@file:./lib", "--save-bundle"],
+            copy,
+        );
+        let public = project.join("package-lock.json");
+        let bytes = fs::read(&public).unwrap();
+        assert_eq!(
+            json_file(&project.join("package.json"))["bundleDependencies"],
+            json!(["alias"])
+        );
+        let meta = &json_file(&public)["packages"]["node_modules/alias"];
+        if copy {
+            assert_eq!(meta["inBundle"], true);
+        } else {
+            assert_eq!(meta["link"], true);
+        }
+        run(&project, &["ci"], true);
+        assert_eq!(fs::read(public).unwrap(), bytes);
+        let target = project.join("node_modules/alias");
+        assert!(target.symlink_metadata().unwrap().is_dir());
+        assert!(target.join("index.js").is_file());
+        assert!(!target.join("private.txt").exists());
+        let hidden = json_file(&project.join("node_modules/.package-lock.json"));
+        assert_eq!(
+            hidden["packages"]["node_modules/alias"],
+            json!({"name":"lib","version":"1.0.0","resolved":"file:lib","inBundle":true})
+        );
+    }
+}

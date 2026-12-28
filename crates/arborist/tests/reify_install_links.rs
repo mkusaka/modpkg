@@ -132,3 +132,26 @@ fn rejects_redirected_directory_in_lock_before_extracting() {
     assert_eq!(err.code, "EINVALIDLOCATION");
     assert!(path.join("node_modules/b/index.js").is_file());
 }
+
+#[test]
+fn unrelated_bundle_markers_do_not_authorize_a_directory_copy() {
+    let tmp = project(false, false);
+    let path = tmp.path();
+    install(path, true);
+    let file = path.join("package-lock.json");
+    let mut lock: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    lock["packages"]["node_modules/b"]["inBundle"] = true.into();
+    for (name, code) in [("other", "EINVALIDLOCATION"), ("b", "EINVALIDBUNDLE")] {
+        // Even a forged root declaration in the lock cannot replace the
+        // package.json declaration used for the final graph check.
+        lock["packages"][""]["bundleDependencies"] = json!([name]);
+        fs::write(&file, lock.to_string()).unwrap();
+        let arb = Arborist::new(path).with_install_links(true);
+        let err = arb
+            .reify(|_, _| panic!("unexpected extract"))
+            .err()
+            .unwrap();
+        assert_eq!(err.code, code);
+        assert!(path.join("node_modules/b/index.js").is_file());
+    }
+}

@@ -39,7 +39,7 @@ fn none_blocks_new_directory_links() {
         assert!(!output.status.success());
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(
-                r#"EALLOWDIRECTORY: Fetching packages of type "directory" have been disabled"#
+                "mod error code EALLOWDIRECTORY\nmod error Fetching packages of type \"directory\" have been disabled\n"
             ),
             "{output:?}"
         );
@@ -116,7 +116,7 @@ fn allow_root_only_for_project_workspaces_and_locked_links() {
             assert!(!output.status.success());
             assert!(
                 String::from_utf8_lossy(&output.stderr)
-                    .contains("EALLOWDIRECTORY: Fetching non-root"),
+                    .contains("mod error code EALLOWDIRECTORY\nmod error Fetching non-root packages of type \"directory\" have been disabled\n"),
                 "{output:?}"
             );
             assert!(!lock.exists());

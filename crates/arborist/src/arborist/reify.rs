@@ -577,6 +577,7 @@ impl Arborist {
             }
             tree.resolve_edges();
             tree.prune_extraneous();
+            tree.mark_project_bundle_members()?;
             self.verify_patches(&tree)?;
             self.validate_graph(&tree, true)?;
             if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
@@ -645,9 +646,15 @@ impl Arborist {
                 check_supported(&node.package)?;
                 if !node.is_top() {
                     validate_location(location, lock)?;
+                    // A declared root bundle still needs to be packed from
+                    // the checked directory. validate_bundle_layout also
+                    // checks reachability from the live project manifest.
                     if meta["resolved"] != node.package["resolved"]
                         || meta.get("integrity").is_some()
                         || meta["inBundle"] == true
+                            && (location.strip_prefix("node_modules/") != Some(node.name.as_str())
+                                || !root.bundles(&node.name)
+                                || !root.edges_out.contains_key(&node.name))
                     {
                         return Err(Error::new("EINVALIDLOCATION", location));
                     }

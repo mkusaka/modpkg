@@ -44,6 +44,9 @@ struct Commands {
 
 enum Action {
     Keep,
+    // A dangling entry has no installed version. The leaf stores the
+    // selected offer and this action records the exact original link.
+    Dangling(PathBuf),
     // Named updates retain the installed version. Update-all publishes
     // the checked offer. Validate each directory against its own version.
     CheckedOffer(String),
@@ -66,7 +69,11 @@ pub(super) type Leaves = BTreeMap<String, Leaf>;
 
 impl Leaf {
     pub(super) fn replacing(&self) -> bool {
-        matches!(self.action, Action::Replace { .. })
+        matches!(self.action, Action::Replace { .. } | Action::Dangling(_))
+    }
+
+    pub(super) fn dangling(&self) -> bool {
+        matches!(self.action, Action::Dangling(_))
     }
 
     fn staged_version(&self) -> &str {
@@ -79,7 +86,7 @@ impl Leaf {
     fn retained(&self) -> bool {
         match &self.action {
             Action::Keep | Action::CheckedOffer(_) => true,
-            Action::Replace { .. } => false,
+            Action::Replace { .. } | Action::Dangling(_) => false,
             Action::Executable(bin) => !bin.missing,
         }
     }
@@ -129,6 +136,11 @@ impl Leaf {
     }
 
     fn matches(&self, path: &Path, name: &str) -> Result<bool, String> {
+        if let Action::Dangling(expected) = &self.action {
+            return Ok(
+                dangling_target(path).is_some_and(|raw| raw.as_os_str() == expected.as_os_str())
+            );
+        }
         if let Some(bin) = self.commands() {
             let pkg = super::checked_manifest(path, name, &self.version, &bin.manifest)?;
             if modpkg_bin_links::owned_local_paths(path, &pkg).map_err(io_error)? != bin.owned {
@@ -221,6 +233,31 @@ impl Leaf {
         }
         Ok((count == children.len()).then_some(pkg))
     }
+}
+
+// Never follow a broken link to authorize its replacement. Only an
+// absent direct entry of this same physical package can be its target.
+fn dangling_target(path: &Path) -> Option<PathBuf> {
+    let modules = path.parent()?;
+    let parent = modules.parent()?;
+    if !cfg!(unix)
+        || parent.canonicalize().ok()?.as_os_str() != parent.as_os_str()
+        || !modules.symlink_metadata().ok()?.is_dir()
+    {
+        return None;
+    }
+    let raw = fs::read_link(path).ok()?;
+    let file = raw.file_name()?;
+    let target = parent.join(file);
+    if raw.as_os_str() != target.as_os_str()
+        && raw.as_os_str() != Path::new("..").join(file).as_os_str()
+    {
+        return None;
+    }
+    target
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        .then_some(raw)
 }
 
 fn unpinned(pkg: &Value) -> bool {
@@ -335,7 +372,7 @@ pub(super) fn script_free_additions(
             let from = format!("{prefix}{owner}");
             let request = ideal.inventory.get(&from)?.edges_out.get(key)?;
             if !direct_slot(owner, true)
-                || !direct_slot(key, false)
+                || !direct_slot(key, true)
                 || !repairs.contains(&(top.to_owned(), key.to_owned()))
                 || !ideal.satisfied_by(request, installed)
                 || installed.edges_in.len() != 1
@@ -421,7 +458,7 @@ pub(super) fn script_free_conflict(
         let location = format!("{from}/node_modules/{key}");
         let child = ideal.inventory.get(&location)?;
         if !direct_slot(owner, true)
-            || !direct_slot(key, false)
+            || !direct_slot(key, true)
             || actual.inventory.get(&location).is_some()
             || !child.edges_out.is_empty()
             || !no_runtime_entries(&child.package)
@@ -631,6 +668,34 @@ pub(super) fn invalid_script_free_leaves(
             );
             continue;
         };
+        if old.version.is_none()
+            && matches!(old.errors.as_slice(), [error] if error.code == "ENOENT")
+            && root.edges_out.len() == 1
+            && from == top
+            && !name.contains('/')
+            && old.target.is_none()
+            && old.edges_out.is_empty()
+            && old.edges_in.len() == 1
+            && before.to == after.to
+            && actual.edge_error(before) == Some("INVALID")
+            && same_incoming(old, new)
+            && new.edges_out.is_empty()
+            && no_runtime_entries(&new.package)
+        {
+            let raw = dangling_target(&parent.join("node_modules").join(name))?;
+            invalid = true;
+            leaves.insert(
+                name.clone(),
+                Leaf {
+                    version: new.version.clone()?,
+                    dependencies: new.package["dependencies"].clone(),
+                    hoisted: true,
+                    nested: None,
+                    action: Action::Dangling(raw),
+                },
+            );
+            continue;
+        }
         if before.to != after.to
             || old.package_name() != name
             || old.target.is_some()
@@ -986,6 +1051,13 @@ fn script_free_files_using(
                 return Ok(false);
             };
             let path = modules.join(key);
+            if !staged && leaf.dangling() {
+                if !leaf.matches(&path, key)? {
+                    return Ok(false);
+                }
+                count += 1;
+                continue;
+            }
             let version = if staged {
                 leaf.staged_version()
             } else {
@@ -1643,8 +1715,22 @@ fn nested_request(
     let mut nested = Nested::default();
     let mut seen = BTreeSet::new();
     for (key, spec) in deps {
-        if key.contains('/') || (deps.len() > 1 && !seen.insert(key.to_ascii_lowercase())) {
+        if deps.len() > 1 && !seen.insert(key.to_ascii_lowercase()) {
             return None;
+        }
+        if key.contains('/') {
+            // Keep a scoped private copy only when restoring a missing
+            // direct version of that same name. check_missing separately
+            // authorizes the physical destination in the parent.
+            let top = prefix.strip_suffix("/node_modules/")?;
+            let request = actual.inventory.get(top)?.edges_out.get(key)?;
+            let direct = ideal.inventory.get(&format!("{prefix}{key}"))?;
+            if !direct_slot(key, true)
+                || actual.edge_error(request) != Some("MISSING")
+                || !registry_request(ideal, direct, top, key)
+            {
+                return None;
+            }
         }
         super::super::link::check(key).ok()?;
         let path = old.edges_out.get(key)?.to.as_deref()?;
@@ -1733,9 +1819,14 @@ fn missing_conflicts(
             || before.override_key.is_some()
             || before.raw_spec != before.spec
             || before.spec != after.spec
-            // Only complete scoped children can be verified in place.
-            // A missing scope needs its own attachment journal.
-            || !direct_slot(key, repairs.is_empty())
+            || !direct_slot(key, true)
+            || (key.contains('/')
+                && !repairs.is_empty()
+                && (old.edges_out.len() != 1
+                    || repairs.len() != 1
+                    || repairs
+                        .first()
+                        .is_none_or(|(from, name)| from != &old.location || name != key)))
             || !seen.insert(key.to_ascii_lowercase())
         {
             return None;
@@ -1829,6 +1920,16 @@ fn check_scope_repair(
         }
         let direct = actual.inventory.get(&format!("{prefix}{key}"))?;
         return direct.edges_out.is_empty().then_some(());
+    }
+    // A conflicting direct scope member can force one private copy
+    // below an unscoped owner. Transfer the entire validated scope.
+    if key.starts_with('@') {
+        let owner = from.strip_prefix(&prefix)?;
+        if repairs.len() != 1 || !direct_slot(owner, false) || !members.contains(key) {
+            return None;
+        }
+        let child = ideal.inventory.get(&format!("{from}/node_modules/{key}"))?;
+        return child.edges_out.is_empty().then_some(());
     }
     // Multiple members can need the same private version. Check each
     // physical owner without scanning the entire scope per request.
@@ -2590,7 +2691,10 @@ fn publish_with(
                     if !children.symlink_metadata()?.is_dir() {
                         return Err(std::io::Error::other("global subtree changed"));
                     }
-                    for name in nested.missing() {
+                    for key in nested.missing() {
+                        // A sole scoped addition moves the directory as one
+                        // unit. Never traverse an existing destination scope.
+                        let name = key.split_once('/').map_or(key.as_str(), |(scope, _)| scope);
                         let dst = children.join(name);
                         if !dst
                             .symlink_metadata()
@@ -3010,6 +3114,38 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn dangling_child_requires_an_unchanged_link_and_an_absent_direct_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let modules = root.join("node_modules");
+        fs::create_dir(&modules).unwrap();
+        let path = modules.join("keep");
+        let raw = Path::new("../missing");
+        std::os::unix::fs::symlink(raw, &path).unwrap();
+        let leaf = Leaf {
+            version: "1.0.0".into(),
+            dependencies: Value::Null,
+            hoisted: true,
+            action: Action::Dangling(raw.to_owned()),
+            nested: None,
+        };
+        assert!(leaf.matches(&path, "keep").unwrap());
+        let target = root.join("missing");
+        std::os::unix::fs::symlink("elsewhere", &target).unwrap();
+        assert!(!leaf.matches(&path, "keep").unwrap());
+        fs::remove_file(&target).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(!leaf.matches(&path, "keep").unwrap());
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("../other", &path).unwrap();
+        assert!(!leaf.matches(&path, "keep").unwrap());
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("../../external", &path).unwrap();
+        assert!(dangling_target(&path).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn scoped_private_child_rejects_a_redirected_completely_populated_scope() {
         let tmp = tempfile::tempdir().unwrap();
         let parent = tmp.path().join("keep");
@@ -3405,6 +3541,25 @@ mod tests {
     }
 
     fn failed_transfer_for(keys: [&str; 3], owners: usize, fail_at: usize, empty_directory: bool) {
+        failed_transfer_with_child(keys, owners, fail_at, empty_directory, "c");
+    }
+
+    #[test]
+    fn scoped_private_child_rolls_back_its_entire_scope_after_attachment() {
+        for empty in [true, false] {
+            for fail_at in [2, 3] {
+                failed_transfer_with_child(["a", "b", "c"], 1, fail_at, empty, "@scope/c");
+            }
+        }
+    }
+
+    fn failed_transfer_with_child(
+        keys: [&str; 3],
+        owners: usize,
+        fail_at: usize,
+        empty_directory: bool,
+        child_name: &str,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path();
         let target = base.join("installed");
@@ -3414,12 +3569,16 @@ mod tests {
             let with_child = index < owners;
             let mut pkg = json!({"name":key,"version":"1.0.0"});
             if with_child {
-                pkg["dependencies"] = json!({"c":"2"});
-                let staged_child = source.join("node_modules").join(key).join("node_modules/c");
+                pkg["dependencies"] = json!({(child_name):"2"});
+                let staged_child = source
+                    .join("node_modules")
+                    .join(key)
+                    .join("node_modules")
+                    .join(child_name);
                 fs::create_dir_all(&staged_child).unwrap();
                 fs::write(
                     staged_child.join("package.json"),
-                    json!({"name":"c","version":"2.0.0"}).to_string(),
+                    json!({"name":child_name,"version":"2.0.0"}).to_string(),
                 )
                 .unwrap();
             }
@@ -3431,7 +3590,7 @@ mod tests {
                     action: Action::Keep,
                     nested: with_child.then(|| Nested {
                         empty_directory,
-                        staged: BTreeMap::from([("c".into(), "2.0.0".into())]),
+                        staged: BTreeMap::from([(child_name.into(), "2.0.0".into())]),
                         ..Nested::default()
                     }),
                     hoisted: owners > 0,

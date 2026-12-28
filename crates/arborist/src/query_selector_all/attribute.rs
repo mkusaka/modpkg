@@ -1,4 +1,4 @@
-use super::parser::{compound, escaped_char, split, steps, unquote};
+use super::parser::{boundaries, compound, escaped_char, split, steps, unquote};
 use crate::Error;
 use modpkg_node_semver as semver;
 use serde_json::Value;
@@ -92,8 +92,32 @@ fn first_token(selector: &str) -> Result<&str, Error> {
     Ok(compound(step)?[0])
 }
 
+// postcss-selector-parser tokenizes punctuation only outside quoted strings
+// and CSS escapes. Reuse the selector scanner to avoid splitting a value
+// such as "url?a=1" at its second equals sign.
+fn attribute_operator(inner: &str) -> Result<Option<usize>, Error> {
+    let mut operator = None;
+    let mut previous = 0;
+    for (index, token) in boundaries(inner, "=!,:;[(")? {
+        let message = match token {
+            '=' if index == 0 && inner.len() == 1 => "Expected an attribute.".to_owned(),
+            '=' if index == 0 => r#"Expected an attribute, found "=" instead."#.to_owned(),
+            '=' if operator.is_none() || inner[previous..index].trim().is_empty() => {
+                operator.get_or_insert(index);
+                previous = index + 1;
+                continue;
+            }
+            '=' => r#"Unexpected "=" found; an operator was already defined."#.to_owned(),
+            _ => format!(r#"Unexpected "{token}" found."#),
+        };
+        return Err(Error::new("EQUERYNOSELECTOR", message));
+    }
+    Ok(operator)
+}
+
 impl<'a> AttributeMatcher<'a> {
     pub(super) fn parse(mut matcher: &'a str) -> Result<Self, Error> {
+        let pseudo = matcher.starts_with(":attr(");
         let mut path = Vec::new();
         while let Some(inner) = matcher
             .strip_prefix(":attr(")
@@ -128,8 +152,9 @@ impl<'a> AttributeMatcher<'a> {
                 )
             })?
             .trim();
-        let (key, op, value) = if let Some((left, right)) = inner.split_once('=') {
-            let left = left.trim();
+        let (key, op, value) = if let Some(index) = attribute_operator(inner)? {
+            let left = inner[..index].trim();
+            let right = &inner[index + 1..];
             let op = match left.as_bytes().last() {
                 Some(b'~') => "~=",
                 Some(b'*') => "*=",
@@ -138,12 +163,22 @@ impl<'a> AttributeMatcher<'a> {
                 Some(b'$') => "$=",
                 _ => "=",
             };
-            (&left[..left.len() + 1 - op.len()], op, right.trim())
+            let key = &left[..left.len() + 1 - op.len()];
+            let op = if right.trim_start().starts_with('=') {
+                "=="
+            } else {
+                op
+            };
+            (key, op, right.trim())
         } else {
             (inner, "", "")
         };
         // qualifiedAttribute keeps the raw key spelling, unlike the decoded value.
-        let key = key.trim();
+        let key = match key.trim() {
+            "" if pseudo && inner.is_empty() => return Err(super::undefined_property("replace")),
+            "" if inner.is_empty() => "undefined",
+            key => key,
+        };
         if key.is_empty() {
             return Err(Error::new(
                 "EQUERYATTR",
@@ -170,42 +205,73 @@ impl<'a> AttributeMatcher<'a> {
             .unwrap_or(self.key)
     }
 
-    pub(super) fn matches(&self, pkg: &Value) -> bool {
-        if self.path.is_empty() {
-            return test(&pkg[self.key], self.op, &self.value, self.insensitive);
+    fn test(&self, val: &Value) -> Result<bool, Error> {
+        // A repeated equals sign is tokenized as one unsupported operator.
+        // npm dispatches operators only for string and numeric operands,
+        // after filtering and applying the empty-string fallback.
+        if self.op == "==" {
+            let applicable = |v: &Value| !truthy(v) || v.is_string() || v.is_number();
+            if val
+                .as_array()
+                .map_or_else(|| applicable(val), |items| items.iter().any(applicable))
+            {
+                return Err(Error::new(
+                    "EQUERYTARGET",
+                    "attributeOperators[operator] is not a function",
+                ));
+            }
         }
-        !self.values(pkg, false).is_empty()
+        Ok(test(val, self.op, &self.value, self.insensitive))
     }
 
-    fn values<'b>(&self, pkg: &'b Value, semver: bool) -> Vec<&'b Value> {
+    pub(super) fn matches(&self, pkg: &Value) -> Result<bool, Error> {
+        if self.path.is_empty() {
+            return self.test(&pkg[self.key]);
+        }
+        for obj in self.objects(pkg, false)? {
+            if self.test(Self::property(obj, self.key)?)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn property<'b>(obj: &'b Value, key: &str) -> Result<&'b Value, Error> {
+        if obj.is_null() {
+            return Err(Error::new(
+                "EQUERYTARGET",
+                format!("Cannot read properties of null (reading '{key}')"),
+            ));
+        }
+        Ok(&obj[key])
+    }
+
+    fn objects<'b>(&self, pkg: &'b Value, semver: bool) -> Result<Vec<&'b Value>, Error> {
         let mut objects = vec![pkg];
         for key in &self.path {
             let mut next = Vec::new();
             for obj in objects {
-                let item = key.as_ref().map_or(obj, |key| &obj[key]);
+                let item = match key {
+                    Some(key) => Self::property(obj, key)?,
+                    None => obj,
+                };
                 if let Some(array) = item.as_array() {
                     next.extend(array);
                 } else if truthy(item) {
                     next.push(item);
                 }
             }
+            if key.is_some() && next.iter().all(|item| !truthy(item)) {
+                return Ok(Vec::new());
+            }
             objects = next;
             // semverPseudo returns from inside its lookup loop after the
             // first property. Ordinary :attr walks the whole path.
-            if semver {
+            if semver && key.is_some() {
                 break;
             }
         }
-        objects
-            .into_iter()
-            .filter_map(|obj| {
-                let actual = &obj[self.key];
-                // validRange accepts an empty string as "*".
-                ((semver && self.op.is_empty())
-                    || test(actual, self.op, &self.value, self.insensitive))
-                .then_some(actual)
-            })
-            .collect()
+        Ok(objects)
     }
 }
 
@@ -272,12 +338,15 @@ impl<'a> SemverFilter<'a> {
         let query = self.query;
         let op = self.op.as_str();
         let version = self.version;
-        for actual in self
-            .matcher
-            .values(pkg, true)
-            .iter()
-            .filter_map(|v| v.as_str())
-        {
+        for obj in self.matcher.objects(pkg, true)? {
+            let value = AttributeMatcher::property(obj, self.matcher.key)?;
+            // A bare attribute must accept empty strings as semver "*".
+            if !self.matcher.op.is_empty() && !self.matcher.test(value)? {
+                continue;
+            }
+            let Some(actual) = value.as_str() else {
+                continue;
+            };
             let exact = semver::SemVer::parse(actual).is_ok();
             if !exact && semver::Range::parse(actual).is_err() {
                 continue;

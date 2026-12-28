@@ -68,22 +68,7 @@ fn build_script_env(
         .or(detected)
         .filter(|v| modpkg_node_semver::clean(v).is_some())
     {
-        let host = modpkg_npm_install_checks::Environment::current();
-        let ci_name = crate::utils::ci_info::current().name;
-        if ci_name.is_some() && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty()) {
-            for key in ["GITHUB_ACTIONS", "GITHUB_SERVER_URL", "RUNNER_ENVIRONMENT"] {
-                if let Ok(value) = std::env::var(key) {
-                    env.insert(key.into(), value);
-                }
-            }
-        }
-        let runtime = modpkg_config::Runtime {
-            node_version,
-            npm_version: NPM_VERSION,
-            platform: host.os,
-            arch: host.cpu,
-            ci_name,
-        };
+        let runtime = runtime_context(node_version, &mut env);
         let workspace = selected_workspace
             || cfg.get("workspaces") == Some("true")
             || cfg.get_all("workspace").iter().any(|v| !v.is_empty());
@@ -220,6 +205,28 @@ pub(super) fn report_legacy(cfg: &Config, args: &[String]) {
     super::config::report_deprecated(cfg, &order);
 }
 
+fn runtime_context<'a>(
+    node_version: &'a str,
+    env: &mut BTreeMap<String, String>,
+) -> modpkg_config::Runtime<'a> {
+    let host = modpkg_npm_install_checks::Environment::current();
+    let ci_name = crate::utils::ci_info::current().name;
+    if ci_name.is_some() && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty()) {
+        for key in ["GITHUB_ACTIONS", "GITHUB_SERVER_URL", "RUNNER_ENVIRONMENT"] {
+            if let Ok(value) = std::env::var(key) {
+                env.insert(key.into(), value);
+            }
+        }
+    }
+    modpkg_config::Runtime {
+        node_version,
+        npm_version: NPM_VERSION,
+        platform: host.os,
+        arch: host.cpu,
+        ci_name,
+    }
+}
+
 /// The native command has no launcher to supply process.version. Cache
 /// the default child value separately for workspace and root invocations.
 pub(super) fn native_user_agent<const WORKSPACE: bool>() -> Option<&'static str> {
@@ -229,9 +236,11 @@ pub(super) fn native_user_agent<const WORKSPACE: bool>() -> Option<&'static str>
     let cache = if WORKSPACE { &MEMBER } else { &ROOT };
     cache
         .get_or_init(|| {
-            let cfg = Config::default();
-            script_env_for_selection(&cfg, Path::new("."), "install", WORKSPACE)
-                .remove("npm_config_user_agent")
+            let version = format!("v{}", super::run_script::engines::node_runtime()?);
+            let mut env = BTreeMap::new();
+            let runtime = runtime_context(&version, &mut env);
+            Config::default().set_script_runtime(&mut env, runtime, WORKSPACE);
+            env.remove("npm_config_user_agent")
         })
         .as_deref()
 }

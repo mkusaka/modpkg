@@ -100,6 +100,63 @@ def exercise(root, command):
             results.append(tuple((case / path).read_bytes() for path in
                                  ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
 
+    bare = root / "optional-file-alias"
+    (bare / "lib").mkdir(parents=True)
+    (bare / "lib/package.json").write_text('{"name":"lib","version":"1.0.0"}')
+    (bare / "package.json").write_text(json.dumps(
+        dict(manifest, optionalDependencies={"alias": "file:./lib"}), indent=2) + "\n")
+    for request in ["alias", "alias@*"]:
+        invoke(bare, "install", request, "--no-install-links", "--ignore-scripts")
+        assert (bare / "node_modules/alias").samefile(bare / "lib")
+        results.append(tuple((bare / path).read_bytes() for path in
+                             ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
+    for flag in ["--install-links", "--no-install-links"]:
+        case = root / ("bundle" + flag)
+        (case / "lib").mkdir(parents=True)
+        (case / "lib/package.json").write_text('{"name":"lib","version":"1.0.0","files":["index.js"]}')
+        (case / "lib/index.js").write_text("one")
+        (case / "lib/excluded.txt").write_text("excluded")
+        (case / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        for action in (["install", "alias@file:./lib", "--save-bundle", flag], ["ci", "--install-links"]):
+            invoke(case, *action, "--ignore-scripts")
+            installed = case / "node_modules/alias"
+            assert (installed / "index.js").read_text() == "one"
+            assert (installed / "excluded.txt").exists() == ("--no-install-links" in action)
+            results.append(tuple((case / path).read_bytes() for path in
+                                 ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
+    def denied(cwd, source, *args):
+        command_line = [*command, *args, f"--allow-{source}=none", "--ignore-scripts",
+                        "--json", "--offline", "--no-audit", "--no-fund", "--logs-max=0"]
+        out = subprocess.run(command_line, cwd=cwd, env=env, capture_output=True, timeout=30)
+        code = "EALLOW" + source.upper()
+        summary = f'Fetching packages of type "{source}" have been disabled'
+        expected = dict(error=dict(code=code, summary=summary, detail=""))
+        assert out.returncode == 1, out
+        assert out.stdout == (json.dumps(expected, indent=2) + "\n").encode(), out
+        assert out.stderr == (f"{label} error code {code}\n{label} error {summary}\n"
+                              f"{label} error Log files were not written due to the config logs-max=0\n").encode(), out
+
+    for source, request in [("directory", "local"), ("file", "demo.tgz")]:
+        case = root / ("deny-" + source)
+        (case / "local").mkdir(parents=True)
+        (case / "local/package.json").write_bytes(named)
+        (case / "demo.tgz").write_bytes((root / "local-alias-1/demo.tgz").read_bytes())
+        package = (json.dumps(manifest, indent=2) + "\n").encode()
+        (case / "package.json").write_bytes(package)
+        spec = "alias@file:./" + request
+        denied(case, source, "install", spec)
+        assert (case / "package.json").read_bytes() == package
+        assert not (case / "package-lock.json").exists()
+        assert not (case / "node_modules").exists()
+        if source == "file":
+            invoke(case, "install", spec, "--package-lock-only", "--ignore-scripts")
+            lock = (case / "package-lock.json").read_bytes()
+            denied(case, source, "ci")
+            assert (case / "package-lock.json").read_bytes() == lock
+            assert not (case / "node_modules/alias").exists()
+
     reports = root / "reify-output"
     local = reports / "local"
     local.mkdir(parents=True)

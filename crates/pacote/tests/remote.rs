@@ -658,7 +658,7 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
     assert_eq!(first.packument("latest").unwrap(), expected);
     let request = server.join().unwrap();
     let host = registry.trim_start_matches("http://").trim_end_matches('/');
-    let version = env!("CARGO_PKG_VERSION");
+    let version = "22.0.1";
     let user_agent = format!("pacote/{version} node/v22.14.0");
     let id = format!("remote:{url}");
     for (name, value) in headers.into_iter().chain([
@@ -744,7 +744,7 @@ fn mirror_session_reuses_remote_packument_across_names() {
         expected
     );
     let request = server.join().unwrap();
-    let version = env!("CARGO_PKG_VERSION");
+    let version = "22.0.1";
     let agent = format!("pacote/{version} node/v22.14.0");
     let id = format!("remote:{url}");
     let host = registry.trim_start_matches("http://").trim_end_matches('/');

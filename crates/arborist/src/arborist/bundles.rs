@@ -284,6 +284,17 @@ impl Tree {
             })
     }
 
+    pub(super) fn mark_project_bundle_members(&mut self) -> Result<(), Error> {
+        for location in self.project_bundle_members()? {
+            self.inventory
+                .nodes
+                .get_mut(location.as_str())
+                .unwrap()
+                .package["inBundle"] = true.into();
+        }
+        Ok(())
+    }
+
     // A root bundle includes the hoisted dependencies of each selected
     // package. Unlike archive members these retain registry metadata.
     pub(super) fn project_bundle_members(&self) -> Result<HashSet<String>, Error> {

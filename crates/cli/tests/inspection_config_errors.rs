@@ -3695,3 +3695,151 @@ fn query_nested_attr_flattens_one_additional_array_per_pseudo() {
         assert_eq!(rows.len(), usize::from(matches), "{selector}");
     }
 }
+
+#[test]
+fn query_validates_attribute_punctuation_without_splitting_quoted_values() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("package.json"),
+        json!({
+            "name":"app","version":"1.0.0","sample":"a:b=c!,;"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for (selector, summary) in [
+        ("[name!=foo]", r#"Unexpected "!" found."#),
+        (":attr(config,[name!=foo])", r#"Unexpected "!" found."#),
+        ("[name=a:b]", r#"Unexpected ":" found."#),
+        ("[name=a,b]", r#"Unexpected "," found."#),
+        (
+            "[name=a=b]",
+            r#"Unexpected "=" found; an operator was already defined."#,
+        ),
+        (
+            "[name==app]",
+            "attributeOperators[operator] is not a function",
+        ),
+        ("[name=[]]", r#"Unexpected "[" found."#),
+        (
+            ":attr([])",
+            "Cannot read properties of undefined (reading 'replace')",
+        ),
+    ] {
+        compare(root, &["query", selector], Some(summary));
+    }
+    assert_eq!(checked(root, &["query", "[]"], 0), b"[]\n");
+    for selector in [r#"[sample="a:b=c!,;"]"#, r"[sample=a\:b\=c\!\,\;]"] {
+        let output = checked(root, &["query", selector], 0);
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&output).unwrap();
+        assert_eq!(rows.len(), 1, "{selector}");
+    }
+}
+
+#[test]
+fn query_evaluates_attribute_operators_only_for_reached_values() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("package.json"),
+        json!({
+            "name":"app","version":"1.0.0","config":{},"empty":[],
+            "mixed":[null,{"x":true}],"valid":[{"x":true},null],"unset":[null]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for selector in [
+        "#absent[name==app]",
+        ":attr(absent,[name==app])",
+        "[config==app]",
+        "[empty==app]",
+        ":attr(unset,[x])",
+    ] {
+        assert_eq!(checked(root, &["query", selector], 0), b"[]\n");
+    }
+    compare(
+        root,
+        &["query", ":attr(mixed,[x])"],
+        Some("Cannot read properties of null (reading 'x')"),
+    );
+    compare(
+        root,
+        &["query", ":attr(mixed,y,[x])"],
+        Some("Cannot read properties of null (reading 'y')"),
+    );
+    assert_ne!(checked(root, &["query", ":attr(valid,[x])"], 0), b"[]\n");
+}
+
+fn global_query_project(root: &Path) {
+    let modules = if cfg!(windows) {
+        "store/node_modules"
+    } else {
+        "store/lib/node_modules"
+    };
+    let parent = root.join(modules).join("parent");
+    let child = parent.join("node_modules/child");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        parent.join("package.json"),
+        r#"{"name":"parent","version":"1.0.0","dependencies":{"child":"^1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"child","version":"1.0.0"}"#,
+    )
+    .unwrap();
+}
+
+fn global_query_locations(root: &Path, prefix: &str, selector: &str) -> Vec<String> {
+    let output = checked(
+        root,
+        &["query", selector, "--global", "--prefix", prefix],
+        0,
+    );
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&output).unwrap();
+    rows.iter()
+        .map(|row| row["location"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn query_global_top_matches_link_but_its_nested_child_does_not() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    global_query_project(&root);
+    assert_eq!(
+        global_query_locations(&root, "store", ":link"),
+        ["node_modules/parent"]
+    );
+    assert_eq!(
+        global_query_locations(&root, "store", ":link > *"),
+        ["node_modules/parent/node_modules/child"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn query_global_root_alias_and_target_are_both_in_inventory() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    global_query_project(&root);
+    std::os::unix::fs::symlink("store", root.join("alias")).unwrap();
+    let locations = |selector| global_query_locations(&root, "alias", selector);
+    assert_eq!(locations(":link"), ["", "", "node_modules/parent"]);
+    assert_eq!(locations(":root:empty"), [""]);
+    assert_eq!(locations(":root > *"), ["node_modules/parent"]);
+    assert_eq!(locations(":path(.)"), ["", ""]);
+    assert_eq!(locations("[dependencies]"), ["", "node_modules/parent"]);
+    assert_eq!(
+        locations("*"),
+        [
+            "",
+            "",
+            "node_modules/parent",
+            "node_modules/parent/node_modules/child"
+        ]
+    );
+}

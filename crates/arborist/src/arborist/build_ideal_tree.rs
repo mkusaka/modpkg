@@ -828,13 +828,7 @@ impl Arborist {
             }
         }
         self.resolve_patches(&mut tree)?;
-        for location in tree.project_bundle_members()? {
-            tree.inventory
-                .nodes
-                .get_mut(location.as_str())
-                .unwrap()
-                .package["inBundle"] = true.into();
-        }
+        tree.mark_project_bundle_members()?;
         if extract.is_some() {
             // Include the layout scan even if no package needed extraction.
             loads

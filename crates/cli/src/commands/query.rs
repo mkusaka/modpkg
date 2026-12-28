@@ -191,6 +191,11 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         .query_view(frozen)
         .map_err(|e| e.to_string())?
         .with_warnings(&warn);
+    let view = if global_tree {
+        view.with_global_prefix(&arborist.path)
+    } else {
+        view
+    };
     let mut seen = HashMap::<String, (usize, u8)>::new();
     let mut values = vec![];
     for (workspace, path) in &selection.targets {
@@ -240,7 +245,9 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
                 // code. Arborist still identifies them as selector failures.
                 if e.code == "EQUERYTARGET"
                     || e.code == "EQUERYNOSELECTOR"
-                        && (e.message.starts_with("Expected ") || e.message == "Unclosed quote")
+                        && (e.message.starts_with("Expected ")
+                            || e.message.starts_with("Unexpected ")
+                            || e.message == "Unclosed quote")
                 {
                     e.message
                 } else {

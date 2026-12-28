@@ -165,6 +165,7 @@ impl Tree {
         }
         Ok(QueryView {
             store_parents,
+            global_prefix: None,
             virtual_tree,
             tree: self,
             warn: &|_| {},
@@ -175,6 +176,7 @@ impl Tree {
 }
 
 pub struct QueryView<'a> {
+    global_prefix: Option<&'a Path>,
     store_parents: BTreeSet<&'a str>,
     virtual_tree: bool,
     tree: &'a Tree,
@@ -184,6 +186,13 @@ pub struct QueryView<'a> {
 }
 
 impl<'a> QueryView<'a> {
+    /// Global packages immediately below the project root are top nodes.
+    /// Keep the logical prefix as well as the real path used by :path.
+    pub fn with_global_prefix(mut self, prefix: &'a Path) -> Self {
+        self.global_prefix = Some(prefix);
+        self
+    }
+
     /// Send warnings at evaluation time, including nested selector calls.
     pub fn with_warnings(mut self, warn: &'a (dyn Fn(&str) + Sync)) -> Self {
         self.warn = warn;
@@ -217,6 +226,7 @@ impl<'a> QueryView<'a> {
                 advisories: None,
                 logical_bundle: bundled.contains(loc),
                 logical_top: node.is_top()
+                    || (self.global_prefix.is_some() && node.in_node_modules() == Some(""))
                     || !self.virtual_tree
                         && node.store_slot().is_some_and(|slot| {
                             node.in_node_modules() == Some(slot)
@@ -233,6 +243,34 @@ impl<'a> QueryView<'a> {
             items.push(QueryItem {
                 node: Cow::Owned(node),
                 flags: Flags::default(),
+                missing: false,
+                bundled: false,
+                advisories: None,
+                logical_bundle: false,
+                logical_top: true,
+                overridden: false,
+            });
+        }
+        // loadActual keeps a global root Link and its target in inventory
+        // when the prefix is an alias. Only the Link is :root and :scope.
+        // It has no outgoing edges itself, but combinators use its target.
+        let mut root = index[""];
+        let alias = self
+            .global_prefix
+            .zip(project)
+            .filter(|(prefix, real)| !self.virtual_tree && prefix != real)
+            .map(|(prefix, real)| crate::relpath::relpath(real, prefix))
+            .filter(|location| !location.is_empty());
+        if let Some(location) = alias {
+            let mut link = Node::new("", json!({}))?;
+            link.location = location;
+            link.target = Some(String::new());
+            link.name = items[root].node.name.clone();
+            let flags = items[root].flags;
+            root = items.len();
+            items.push(QueryItem {
+                node: Cow::Owned(link),
+                flags,
                 missing: false,
                 bundled: false,
                 advisories: None,
@@ -307,9 +345,13 @@ impl<'a> QueryView<'a> {
                 }
             }
         }
-        let scope = *index
-            .get(scope)
-            .ok_or_else(|| Error::new("ENOENT", scope))?;
+        let scope = if scope.is_empty() {
+            root
+        } else {
+            *index
+                .get(scope)
+                .ok_or_else(|| Error::new("ENOENT", scope))?
+        };
         // Synthetic missing nodes are not members of the initial inventory.
         let all = Selection {
             nodes: (0..inventory_len).collect(),
@@ -322,7 +364,7 @@ impl<'a> QueryView<'a> {
             items,
             children,
             parents,
-            root: index[""],
+            root,
             project: project.map(Path::to_owned),
             project_folder: project.and_then(crate::node::detached::folder_name),
             workspace,
@@ -614,6 +656,11 @@ impl Query<'_> {
                         let item = &self.items[i];
                         let n = &item.node;
                         let package = || {
+                            if i == self.root && n.target.as_deref() == Some("") {
+                                // The root Link has its own empty package. CLI
+                                // projection later expands its physical target.
+                                return Ok(Cow::Borrowed(&n.package));
+                            }
                             let target = n
                                 .target
                                 .as_deref()
@@ -689,7 +736,7 @@ impl Query<'_> {
                                     filter.test(package()?.as_ref())?
                                 }
                             }
-                            Predicate::Attr(matcher) => matcher.matches(package()?.as_ref()),
+                            Predicate::Attr(matcher) => matcher.matches(package()?.as_ref())?,
                             Predicate::Type(_) | Predicate::Registry | Predicate::UnknownType => {
                                 // typePseudo parses every incoming request, including
                                 // those following a successful match and unknown types.
@@ -709,7 +756,7 @@ impl Query<'_> {
                             Predicate::Id(id) => {
                                 n.name == *id
                                     || n.package_name() == id
-                                    || (i == self.root
+                                    || ((i == self.root || n.location.is_empty() && !item.missing)
                                         && self.project_folder.as_deref() == Some(id.as_str()))
                             }
                         };

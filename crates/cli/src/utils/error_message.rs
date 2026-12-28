@@ -94,6 +94,8 @@ pub fn separate_code(code: &str) -> bool {
         code,
         "EUNKNOWNCONFIG"
             | "ENOTCACHED"
+            | "EALLOWDIRECTORY"
+            | "EALLOWFILE"
             | "ESTRICTALLOWSCRIPTS"
             | "ECIGLOBAL"
             | "EDEDUPEGLOBAL"

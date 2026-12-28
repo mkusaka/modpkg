@@ -601,18 +601,18 @@ fn request_with_headers<T>(
                         request = request.header(name, value);
                     }
                 }
+                // RemoteFetcher advertises the pinned pacote API version,
+                // independently of the registry transport crate version.
+                const PACOTE_VERSION: &str = "22.0.1";
                 let client = c
                     .launcher_node()
                     .map_or_else(|| "modpkg".to_owned(), |version| format!("node/{version}"));
                 request = request
                     .header("accept-encoding", "gzip,deflate")
                     .header("connection", "keep-alive")
-                    .header(
-                        "user-agent",
-                        format!("pacote/{} {client}", env!("CARGO_PKG_VERSION")),
-                    )
+                    .header("user-agent", format!("pacote/{PACOTE_VERSION} {client}"))
                     .header("pacote-req-type", "tarball")
-                    .header("pacote-version", env!("CARGO_PKG_VERSION"))
+                    .header("pacote-version", PACOTE_VERSION)
                     .header("pacote-pkg-id", format!("remote:{current}"))
                     .header("accept", "*/*");
             } else if hop == 0 {

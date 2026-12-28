@@ -245,7 +245,9 @@ fn resolve_transitive_archive_from_parent_and_preserve_raw_request() {
     transitive_fixture(root);
     let denied = run(root, &["install", "--offline", "--allow-file=root"], false);
     assert!(
-        String::from_utf8_lossy(&denied.stderr).contains("EALLOWFILE"),
+        String::from_utf8_lossy(&denied.stderr).contains(
+            "mod error code EALLOWFILE\nmod error Fetching non-root packages of type \"file\" have been disabled\n",
+        ),
         "{denied:?}"
     );
     run(root, &["install", "--offline"], true);

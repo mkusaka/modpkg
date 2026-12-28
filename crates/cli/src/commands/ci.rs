@@ -424,6 +424,17 @@ pub(super) fn archive_error(error: std::io::Error) -> Error {
     Error::new(code, error.to_string())
 }
 
+pub(super) fn blocked_file(cfg: &modpkg_config::Config) -> Error {
+    Error::new(
+        "EALLOWFILE",
+        if cfg.get("allow-file") == Some("root") {
+            r#"Fetching non-root packages of type "file" have been disabled"#
+        } else {
+            r#"Fetching packages of type "file" have been disabled"#
+        },
+    )
+}
+
 pub(super) fn extract_node(
     cfg: &modpkg_config::Config,
     root: &serde_json::Value,
@@ -604,7 +615,7 @@ fn extract_with_cache(
             || (cfg.get("allow-file").unwrap_or("all") != "all"
                 && !node.edges_in.iter().any(|(from, _)| from.is_empty()))
         {
-            return Err(Error::new("EALLOWFILE", &node.name));
+            return Err(blocked_file(cfg));
         }
         let bytes = modpkg_pacote::file::tarball(Path::new("."), url, sri)
             .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
@@ -1023,7 +1034,7 @@ pub(super) fn reify_selected(
                 // direct file declarations, never a URL taken from the lock.
                 if edge.spec.starts_with("file:") || edge.spec.starts_with("./") {
                     if cfg.get("allow-file") == Some("none") || !edge.from.is_empty() {
-                        return Err(Error::new("EALLOWFILE", &edge.name));
+                        return Err(blocked_file(cfg));
                     }
                     return modpkg_pacote::file::dependency_manifest(
                         Path::new("."),

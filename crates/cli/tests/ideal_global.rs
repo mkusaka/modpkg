@@ -442,6 +442,104 @@ fn dangling_link_update(named: bool, name: &str, relative: &str, absolute: bool)
 
 #[cfg(unix)]
 #[test]
+fn named_update_replaces_a_dangling_child_without_writing_its_destination() {
+    dangling_child_update(Update::Named, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_all_replaces_a_dangling_child_without_writing_its_destination() {
+    dangling_child_update(Update::All, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_update_replaces_an_absolute_dangling_child_with_scripts_disabled() {
+    dangling_child_update(Update::NamedIgnored, true);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_update_checks_the_archive_before_replacing_a_dangling_child() {
+    dangling_child_update(Update::RejectNamed(Hook::Direct), false);
+}
+
+#[cfg(unix)]
+fn dangling_child_update(update: Update, absolute: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = &tmp.path().canonicalize().unwrap();
+    let prefix = root.join("prefix");
+    let parent = modules(root).join("outer");
+    let child = parent.join("node_modules/keep");
+    let target = parent.join("missing");
+    let raw = if absolute {
+        target.clone()
+    } else {
+        PathBuf::from("../missing")
+    };
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"keep":"1"}});
+    let registry = json!([outer, {"name":"keep","version":"1.0.0"}]);
+    let seed = |base: &Path| {
+        let dir = modules(base).join("outer");
+        write_package(&dir, &outer);
+        fs::write(dir.join("local"), "edit").unwrap();
+        fs::create_dir(dir.join("node_modules")).unwrap();
+        std::os::unix::fs::symlink(&raw, dir.join("node_modules/keep")).unwrap();
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    if matches!(update, Update::RejectNamed(Hook::Direct)) {
+        seed(root);
+        return reject_unexpected_hook(root, registry, "keep", true);
+    }
+    let entry = json!({"name":"outer","version":"1.0.0","path":parent});
+    let expected = json!({
+        "added":0,"add":[],"removed":0,"remove":[],"changed":2,"funding":0,"audited":0,
+        "change":[
+            {"from":entry,"to":entry},
+            {"from":{"name":"keep","path":child},
+             "to":{"name":"keep","path":child,"version":"1.0.0"}}
+        ]
+    });
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        for dry in [true, false] {
+            let mut args = vec!["update", "--json", "--long"];
+            if !matches!(update, Update::All) {
+                args.push("outer");
+            }
+            if !matches!(update, Update::NamedIgnored) {
+                args.push("--ignore-scripts=false");
+            }
+            if dry {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+                expected
+            );
+            assert!(!target.exists());
+            if dry {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        assert!(!parent.join("local").exists());
+        assert!(child.symlink_metadata().unwrap().is_dir());
+        assert_eq!(version(&child), "1.0.0");
+    };
+    exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn dangling_absolute_link_rewrite_requires_an_absent_direct_entry() {
     let tmp = tempfile::tempdir().unwrap();
     let root = &tmp.path().canonicalize().unwrap();
@@ -2493,31 +2591,17 @@ fn update_all_rejects_a_hidden_sibling_hook_below_a_scoped_private_owner() {
 
 #[test]
 fn named_update_preserves_a_scoped_private_child() {
-    conflict_under(
-        "keep",
-        "@scope/util",
-        Layout::Complete,
-        Offer::Current,
-        Update::Named,
-    );
+    scoped_child_update(Layout::Complete, Offer::Current, Update::Named);
 }
 
 #[test]
 fn update_all_refreshes_a_scoped_private_child() {
-    conflict_under(
-        "keep",
-        "@scope/util",
-        Layout::Complete,
-        Offer::Current,
-        Update::All,
-    );
+    scoped_child_update(Layout::Complete, Offer::Current, Update::All);
 }
 
 #[test]
 fn update_all_rejects_a_hidden_hook_in_a_scoped_private_child() {
-    conflict_under(
-        "keep",
-        "@scope/util",
+    scoped_child_update(
         Layout::Complete,
         Offer::Current,
         Update::RejectAll(Hook::Private),
@@ -2526,34 +2610,73 @@ fn update_all_rejects_a_hidden_hook_in_a_scoped_private_child() {
 
 #[test]
 fn named_update_keeps_an_older_owner_of_a_scoped_private_child() {
-    conflict_under(
-        "keep",
-        "@scope/util",
-        Layout::Complete,
-        Offer::Owner,
-        Update::Named,
-    );
+    scoped_child_update(Layout::Complete, Offer::Owner, Update::Named);
 }
 
 #[test]
 fn update_all_upgrades_the_owner_of_a_scoped_private_child() {
-    conflict_under(
-        "keep",
-        "@scope/util",
-        Layout::Complete,
-        Offer::Owner,
-        Update::All,
-    );
+    scoped_child_update(Layout::Complete, Offer::Owner, Update::All);
 }
 
 #[test]
 fn update_all_checks_the_owner_offer_of_a_scoped_private_child() {
-    conflict_under(
-        "keep",
-        "@scope/util",
+    scoped_child_update(
         Layout::Complete,
         Offer::Owner,
         Update::RejectAll(Hook::Owner),
+    );
+}
+
+#[test]
+fn named_update_attaches_a_missing_scoped_private_child() {
+    scoped_child_update(Layout::MissingPrivate, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_attaches_a_scoped_private_child_to_an_empty_directory() {
+    scoped_child_update(Layout::Empty, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_attaches_a_missing_scoped_private_child() {
+    scoped_child_update(Layout::MissingPrivate, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_checks_an_archive_before_attaching_a_scoped_private_child() {
+    scoped_child_update(
+        Layout::MissingPrivate,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_restores_a_direct_version_beside_a_scoped_private_child() {
+    scoped_child_update(Layout::MissingDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_restores_a_direct_version_beside_a_scoped_private_child() {
+    scoped_child_update(Layout::MissingDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_keeps_an_older_scoped_private_child_when_restoring_a_direct_version() {
+    scoped_child_update(Layout::MissingDirect, Offer::Both, Update::Named);
+}
+
+#[test]
+fn update_all_upgrades_a_scoped_private_child_when_restoring_a_direct_version() {
+    scoped_child_update(Layout::MissingDirect, Offer::Both, Update::All);
+}
+
+#[test]
+fn update_all_rejects_a_hidden_hook_in_the_scoped_private_child_offer() {
+    scoped_child_update(
+        Layout::MissingDirect,
+        Offer::Both,
+        Update::RejectAll(Hook::Private),
     );
 }
 
@@ -2602,6 +2725,10 @@ fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
 
 fn scoped_conflict_update(layout: Layout, offer: Offer, update: Update) {
     conflict_under("@scope/keep", "util", layout, offer, update);
+}
+
+fn scoped_child_update(layout: Layout, offer: Offer, update: Update) {
+    conflict_under("keep", "@scope/util", layout, offer, update);
 }
 
 fn conflict_under(owner: &str, child_name: &str, layout: Layout, offer: Offer, update: Update) {
@@ -2801,7 +2928,7 @@ fn conflict_under(owner: &str, child_name: &str, layout: Layout, offer: Offer, u
         }
         // Native changes are emitted by descending direct slot, with
         // each owner's private children immediately after that owner.
-        let owner_first = all && complete && owner > child_name;
+        let owner_first = all && has_direct && owner > child_name;
         if owner_first {
             changes[1..].rotate_left(1);
         }

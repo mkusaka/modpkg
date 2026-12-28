@@ -829,7 +829,7 @@ pub(super) fn install_with_config(
                 if cfg.get("allow-file") == Some("none")
                     || (!location.is_empty() && cfg.get("allow-file").unwrap_or("all") != "all")
                 {
-                    return Err("EALLOWFILE".into());
+                    return Err(super::ci::blocked_file(&cfg).to_string());
                 }
                 let manifest = modpkg_pacote::file::dependency_manifest(
                     Path::new("."),
@@ -932,15 +932,14 @@ pub(super) fn install_with_config(
                             .raw_spec
                             .strip_prefix("file:./")
                             .or_else(|| previous.raw_spec.strip_prefix("./"))
+                            .or_else(|| {
+                                previous.raw_spec.strip_prefix("file:").filter(|_| {
+                                    save_section(&root, name, requested) == "optionalDependencies"
+                                })
+                            })
                         && !path.is_empty()
                     {
-                        save_dep(
-                            &mut root,
-                            name,
-                            format!("file:{path}").into(),
-                            requested,
-                            bundle,
-                        );
+                        save_local(&mut root, name, path);
                     }
                     continue;
                 }
@@ -1091,7 +1090,7 @@ pub(super) fn install_with_config(
                         || (!edge.from.is_empty()
                             && cfg.get("allow-file").unwrap_or("all") != "all")
                     {
-                        return Err(Error::new("EALLOWFILE", &edge.name));
+                        return Err(super::ci::blocked_file(&cfg));
                     }
                     return modpkg_pacote::file::dependency_manifest(
                         Path::new("."),
