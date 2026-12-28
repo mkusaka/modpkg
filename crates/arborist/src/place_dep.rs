@@ -1,6 +1,7 @@
 //! Ancestor search for ordinary dependencies in lib/place-dep.js.
 mod competing;
-use crate::can_place_dep::{child_location, PeerConstraint};
+mod retire;
+use crate::can_place_dep::{child_location, PeerConstraint, PlacementReport};
 use crate::{CanPlaceDep, Edge, Error, Node, Placement, Tree};
 
 use crate::InstallStrategy;
@@ -20,6 +21,7 @@ impl Requests {
         if tree.inventory.get(&location).is_some() {
             // Replacement can remove outgoing edges and invalidate ordering.
             self.index = None;
+            let retired = tree.retired_dependencies(&next);
             // An old bundle belongs to the previous tarball, even when the
             // incoming version declares the same dependency range.
             if tree.inventory.nodes[&location]
@@ -44,6 +46,7 @@ impl Requests {
             }
             tree.inventory.add(next);
             tree.resolve_edges();
+            tree.remove_retired_dependencies(retired);
             return;
         }
         let index = self.index.get_or_insert_with(|| {
@@ -92,6 +95,73 @@ impl Requests {
 }
 
 impl Tree {
+    /// Apply an audit report to an existing direct registry leaf. The virtual
+    /// group supplies the eligible candidate. Replacing a branch also needs
+    /// dependency resolution and pruning, so leave it to the ideal tree builder.
+    pub fn place_audit_leaf(
+        &mut self,
+        edge: &Edge,
+        group: &Tree,
+        vulnerable: impl Fn(&Node) -> bool,
+    ) -> Result<PlacementReport, Error> {
+        let invalid = || Error::new("EAUDIT", "Invalid audit placement");
+        let target = self.inventory.get(&edge.from).ok_or_else(invalid)?;
+        let location = child_location(&edge.from, &edge.name);
+        if target.edges_out.get(&edge.name) != Some(edge)
+            || edge.to.as_deref() != Some(location.as_str())
+            || !self.edge_valid(edge)
+        {
+            return Err(invalid());
+        }
+        let current = self.inventory.get(&location).ok_or_else(invalid)?;
+        let dep = group
+            .inventory
+            .get(&child_location("", &edge.name))
+            .ok_or_else(invalid)?;
+        if !current.edges_out.is_empty()
+            || !dep.edges_out.is_empty()
+            || !self.registry_branch_node(current)
+            || !group.registry_branch_node(dep)
+            || !self.satisfied_by(edge, dep)
+        {
+            return Err(invalid());
+        }
+        if !vulnerable(current) || vulnerable(dep) {
+            return Ok(PlacementReport {
+                placement: Placement::Keep,
+                own: Placement::Keep,
+                conflicts: vec![],
+            });
+        }
+        let policy = CanPlaceDep::default();
+        let report = policy.check_group(self, target, edge, group, vulnerable)?;
+        if report.placement == Placement::Replace {
+            // Only the audited slot may change. The group check considers every
+            // incoming edge before an explicit request bypasses the valid edge.
+            let explicit = CanPlaceDep {
+                explicit_request: true,
+                ..policy
+            };
+            self.place_dep_with_options(edge, dep, explicit, InstallStrategy::Nested)?;
+        }
+        Ok(report)
+    }
+
+    /// Named updates must revisit a valid locked edge without forcing replacement.
+    pub fn place_updated_dep(&mut self, edge: &Edge, dep: &Node) -> Result<String, Error> {
+        let mut requests = Requests::default();
+        let placed = self.place_dep_request(
+            edge,
+            dep,
+            CanPlaceDep::default(),
+            &mut requests,
+            &[],
+            InstallStrategy::Hoisted,
+        )?;
+        let _ = requests.restore_peers(self);
+        Ok(placed)
+    }
+
     pub fn place_dep(&mut self, edge: &Edge, dep: &Node) -> Result<String, Error> {
         self.place_dep_with_options(edge, dep, CanPlaceDep::default(), InstallStrategy::Hoisted)
     }

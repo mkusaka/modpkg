@@ -102,7 +102,8 @@ These are algorithmic counts, not end-to-end latency measurements.
 passed 3,999 Nextest tests and 43 tests with the npm oracle available,
 including forced color for failed workspace lifecycle hooks. A direct
 replacement test checks the candidate version from place-dep.js line 503.
-The full report-driven placement and pruning assertions remain unmapped.
+The earlier snapshot predates the leaf audit replacement helper and the
+private branch removal tests. Other report-driven graph changes remain open.
 
 ### Results on 5b4ef39
 
@@ -701,10 +702,15 @@ Compare times within each platform. File counts vary across platforms.
 
 The reviewed
 literal count is 4,555 of 4,730, leaving 175 unmapped.
-292 dynamic sites have 3,115 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 2 are partial with 2 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 47 test
-inputs across 15 active sites, including the two in partial groups.
+292 dynamic sites have 3,116 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 4 are partial with 59 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 104 test
+inputs across 17 active sites, including 59 in partial groups.
+The placement inventory now checks all 75 generated tests against the
+numbered placement and error snapshots, including three repeated titles.
+20 have mapped cases. The 55 pending entries include source lines for the
+original calls and recursive force and legacy-peer variants. The install
+script matrix has two pending modes, global and linked.
 A fresh malformed manifest cannot authorize a native build. The approved
 case remains open. Native build inference after prior identity validation
 has separate coverage.
@@ -722,9 +728,9 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 191 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 203 calls to Rust tests.
 The profile setter checks the submitted full name for ordinary, JSON and
-parseable output using an isolated registry. This leaves 23 candidate calls.
+parseable output using an isolated registry. This leaves 11 candidate calls.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures

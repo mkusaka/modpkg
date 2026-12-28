@@ -65,24 +65,57 @@ enum Interpreter {
     Bash,
 }
 
-fn exercise(shell: Interpreter, program: &Path) {
-    let program = if program.is_absolute() {
-        program.to_path_buf()
+// npm/cli test/bin/windows-shims.js:319. An explicitly requested shell
+// matrix must fail on missing programs. CI also requires all five launchers.
+fn force_shells(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty())
+}
+
+fn find_shell(
+    program: &Path,
+    search: &std::ffi::OsStr,
+    required: bool,
+) -> Result<Option<PathBuf>, String> {
+    let found = if program.is_absolute() {
+        program.is_file().then(|| program.to_path_buf())
     } else {
-        let path = env::var_os("PATH").unwrap();
-        let resolved = env::split_paths(&path)
+        env::split_paths(search)
             .map(|dir| dir.join(program))
-            .find(|file| file.is_file());
-        let Some(file) = resolved else {
-            assert!(env::var_os("GITHUB_ACTIONS").is_none(), "{program:?}");
-            return;
-        };
-        file
+            .find(|file| file.is_file())
+    };
+    if required && found.is_none() {
+        return Err(format!("{} - not installed", program.display()));
+    }
+    Ok(found)
+}
+
+#[test]
+fn forced_shell_requires_installed_program() {
+    assert!(!force_shells(None));
+    assert!(!force_shells(Some(std::ffi::OsStr::new(""))));
+    let forced = force_shells(Some(std::ffi::OsStr::new("1")));
+    let empty = tempfile::tempdir().unwrap();
+    let search = empty.path().as_os_str();
+    let file = empty.path().join("bash.exe");
+    for program in [Path::new("cmd.exe"), file.as_path()] {
+        assert_eq!(find_shell(program, search, false), Ok(None));
+        assert_eq!(
+            find_shell(program, search, forced).unwrap_err(),
+            format!("{} - not installed", program.display())
+        );
+    }
+}
+
+fn exercise(shell: Interpreter, program: &Path) {
+    let inherited = env::var_os("PATH").unwrap();
+    let required = env::var_os("GITHUB_ACTIONS").is_some()
+        || force_shells(env::var_os("WINDOWS_SHIMS_TEST").as_deref());
+    let Some(program) = find_shell(program, &inherited, required).unwrap() else {
+        return;
     };
     let tmp = fixture();
     let root = tmp.path();
     let cache = tempfile::tempdir().unwrap();
-    let inherited = env::var_os("PATH").unwrap();
     let bin = root.join("node_modules/.bin");
     let node = env::split_paths(&inherited)
         .find(|dir| dir.join("node.exe").is_file())
@@ -131,11 +164,24 @@ fn exercise(shell: Interpreter, program: &Path) {
             .env("npm_config_cache", cache.path())
             .env("npm_config_update_notifier", "false")
             .env("npm_config_offline", "true")
+            .env("npm_config_color", "false")
+            .env("npm_config_loglevel", "notice")
+            .env_remove("FORCE_COLOR")
             .env_remove("BASH_ENV")
             .output()
             .unwrap();
         assert!(output.status.success(), "{program:?} {args:?} {output:?}");
-        assert!(output.stderr.is_empty(), "{program:?} {args:?} {output:?}");
+        // Upstream checks the script output independently of run banners.
+        // Keep the strict empty-stderr assertion for silent invocations.
+        if args.first() == Some(&"test") && !args.contains(&"--silent") {
+            let log = std::str::from_utf8(&output.stderr).unwrap().trim();
+            assert!(!log.is_empty(), "{program:?} {args:?}");
+            for line in log.lines() {
+                assert!(line.starts_with("mod notice run"), "{program:?} {line:?}");
+            }
+        } else {
+            assert!(output.stderr.is_empty(), "{program:?} {args:?} {output:?}");
+        }
         String::from_utf8_lossy(&output.stdout)
             .replace("\r\n", "\n")
             .trim()
@@ -145,6 +191,7 @@ fn exercise(shell: Interpreter, program: &Path) {
     let help = run(&["help"], false);
     assert!(help.starts_with(&format!("mod {version} ")));
     assert_eq!(run(&["--version"], false), version);
+    assert_eq!(run(&["test"], false), "");
     assert_eq!(run(&["test", "--silent"], false), "");
     let args = [
         "hello",
@@ -156,10 +203,12 @@ fn exercise(shell: Interpreter, program: &Path) {
         "world",
         "--q2=hello world",
     ];
-    let mut test = vec!["test", "--silent", "--"];
-    test.extend(args);
-    assert_eq!(run(&test, false), args.join("\n"));
+    for mut test in [vec!["test", "--"], vec!["test", "--silent", "--"]] {
+        test.extend(args);
+        assert_eq!(run(&test, false), args.join("\n"));
+    }
     let csv = "a=1,b=2,c=3";
+    assert_eq!(run(&["test", "--", csv], false), csv);
     assert_eq!(run(&["test", "--silent", "--", csv], false), csv);
     assert_eq!(run(&["exec", "--offline", "--", ".", csv], false), csv);
     if matches!(shell, Interpreter::Bash) {
@@ -185,10 +234,7 @@ fn pwsh() {
 
 fn git_shell(relative: &str) {
     let git = PathBuf::from(env::var_os("ProgramFiles").unwrap()).join("Git");
-    let program = git.join(relative);
-    if program.is_file() || env::var_os("GITHUB_ACTIONS").is_some() {
-        exercise(Interpreter::Bash, &program);
-    }
+    exercise(Interpreter::Bash, &git.join(relative));
 }
 
 #[test]

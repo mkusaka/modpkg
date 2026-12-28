@@ -236,7 +236,24 @@ fn lone_root_with_supplied_overrides() {
     let detached = DetachedNode::new(Some(path), Some(path), json!({"name":"root"})).unwrap();
     assert_eq!(detached.path(), Some(path));
     assert!(!detached.is_dummy());
-    assert_eq!(detached.initial_flags(), crate::Flags::RESET);
+    // test/node.js:43, "just a lone root node". Compare constructor state
+    // before the tree computes reachability and resets dependency flags.
+    let flags = detached.initial_flags();
+    assert!(flags.dev);
+    assert!(flags.dev_optional);
+    assert!(flags.extraneous);
+    assert!(flags.optional);
+    assert!(flags.peer);
+    assert_eq!(detached.realpath(), Some(path));
+    assert!(detached.source_reference().is_none());
+    assert!(detached.query_context.is_empty());
+    let options = detached.options();
+    assert!(!options.install_links);
+    assert!(!options.is_in_store);
+    assert!(!options.legacy_peer_deps);
+    assert!(options.npm_extension_applied.is_none());
+    assert!(options.package_extensions_applied.is_none());
+    assert!(options.patched.is_none());
 
     let supplied = Context::root(&json!({"overrides":{"foo":"1"}}))
         .unwrap()
@@ -252,6 +269,8 @@ fn lone_root_with_supplied_overrides() {
     let context = root.override_context.as_ref().unwrap();
     assert!(Arc::ptr_eq(&context.rules, &supplied.rules));
     assert_eq!(context.id, supplied.id);
+    assert!(context.rule().parent.is_none());
+    assert_eq!(context.rule().children.len(), 1);
     let child = context.rules.rule(context.rule().children["foo"]);
     assert_eq!(child.key, "foo");
     assert_eq!(child.name, "foo");
@@ -261,6 +280,15 @@ fn lone_root_with_supplied_overrides() {
     assert!(child.children.is_empty());
     assert_eq!(tree.inventory.iter().len(), 1);
     assert!(tree.inventory.has(root));
+    assert!(std::ptr::eq(tree.inventory.get("").unwrap(), root));
+    assert!(tree.links_in("").is_empty());
+    assert!(!tree.legacy_peer_deps);
+    // The snapshot's children, fsChildren and tops are separate sets.
+    for (loc, item) in tree.inventory.iter() {
+        assert!(tree.parent_of(loc).is_none());
+        assert!(tree.fs_parent_of(loc).is_none());
+        assert!(!item.is_top() || std::ptr::eq(item, root));
+    }
     assert_eq!(root.name, "root");
     assert!(root.location.is_empty());
     assert!(root.edges_out.is_empty());

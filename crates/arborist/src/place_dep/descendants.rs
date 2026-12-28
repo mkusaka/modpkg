@@ -110,12 +110,18 @@ fn keep_private_pins_and_link_targets() {
 #[test]
 fn replace_and_prune_private_branches_across_filesystem_children() {
     let mut tree = graph(json!({
-        "":{"dependencies":{"x":"1","y":"1","z":"2"}},
+        "":{"dependencies":{"x":"1","y":"1","z":"2","a":"*"}},
         "node_modules/x":{"version":"1.0.0","dependencies":{"y":"1.2","z":"2"}},
         "node_modules/x/node_modules/y":{"version":"1.2.0","dependencies":{"z":"1"}},
         "node_modules/x/node_modules/y/node_modules/z":{"version":"1.0.0","dependencies":{"tail":"1"}},
         "node_modules/x/node_modules/y/node_modules/z/node_modules/tail":{"version":"1.0.0"},
-        "node_modules/y":{"version":"1.1.0","dependencies":{"z":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"y":"1.0.0","z":"2.0.0"}},
+        "node_modules/a/node_modules/z":{"version":"2.0.0"},
+        "node_modules/a/node_modules/y":{"dependencies":{"z":"1"}},
+        "node_modules/a/node_modules/y/node_modules/z":{"version":"1.0.0"},
+        "node_modules/f":{"version":"1.0.0","dependencies":{"g":"*"}},
+        "node_modules/g":{"version":"1.0.0"},
+        "node_modules/y":{"version":"1.1.0","dependencies":{"z":"1","f":"*"}},
         "node_modules/y/node_modules/z":{"version":"1.0.0"},
         "node_modules/z":{"version":"2.1.0"},
         "k":{"name":"k","dependencies":{"y":"1.2"}},
@@ -151,6 +157,12 @@ fn replace_and_prune_private_branches_across_filesystem_children() {
             .iter()
             .any(|(path, _)| path.starts_with(&prefix)));
     }
+    assert_eq!(tree.resolve("", "f"), None);
+    assert_eq!(tree.resolve("", "g"), None);
+    assert_eq!(
+        tree.resolve("node_modules/a", "y").as_deref(),
+        Some("node_modules/a/node_modules/y")
+    );
     assert_eq!(tree.resolve("", "z").as_deref(), Some("node_modules/z"));
     assert_eq!(tree.inventory.nodes["node_modules/z"].version(), "2.1.0");
     assert_eq!(
@@ -249,5 +261,41 @@ fn cyclic_siblings_are_pruned_only_when_private() {
             tree.resolve("node_modules/x", "y").as_deref(),
             Some("node_modules/y")
         );
+    }
+}
+
+#[test]
+fn replacement_preserves_shared_and_newly_requested_dependencies() {
+    for retained in [false, true] {
+        let mut tree = graph(json!({
+            "":{"dependencies":{"y":"1","shared":"1"}},
+            "node_modules/y":{"version":"1.0.0","dependencies":{"f":"1","shared":"1"}},
+            "node_modules/f":{"version":"1.0.0","dependencies":{"g":"1"}},
+            "node_modules/g":{"version":"1.0.0"},
+            "node_modules/shared":{"version":"1.0.0"},
+            "node_modules/unrelated":{"version":"1.0.0"}
+        }));
+        let mut package = json!({"version":"1.1.0"});
+        if retained {
+            package["dependencies"] = json!({"g":"1"});
+        }
+        let edge = tree.root().unwrap().edges_out["y"].clone();
+        let dep = Node::new("node_modules/y", package).unwrap();
+        tree.place_dep_with_options(
+            &edge,
+            &dep,
+            CanPlaceDep {
+                explicit_request: true,
+                ..Default::default()
+            },
+            InstallStrategy::Hoisted,
+        )
+        .unwrap();
+        assert!(tree.resolve("", "shared").is_some());
+        assert!(tree.resolve("", "unrelated").is_some());
+        assert_eq!(tree.resolve("", "g").is_some(), retained);
+        if !retained {
+            assert_eq!(tree.resolve("", "f"), None);
+        }
     }
 }

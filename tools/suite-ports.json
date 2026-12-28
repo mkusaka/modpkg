@@ -119,7 +119,8 @@
           [28, 3, "equal"],
           [29, 3, "equal"],
           [30, 3, "equal"],
-          [31, 3, "equal"]
+          [31, 3, "equal"],
+          [43, 3, "matchSnapshot"]
         ],
         "rust": [
           "src/override_set/node_tests.rs::lone_root_with_supplied_overrides"
@@ -159,9 +160,11 @@
           [200, 5, "equal"],
           [201, 5, "equal"],
           [217, 5, "equal"],
+          [219, 5, "equal"],
           [220, 5, "equal"],
           [221, 5, "equal"],
           [222, 5, "equal"],
+          [236, 5, "equal"],
           [238, 5, "equal"],
           [239, 5, "equal"],
           [240, 5, "equal"],
@@ -185,6 +188,28 @@
     "line": 14,
     "name": "placement tests",
     "targets": [
+      {
+        "calls": [
+          [503, 7, "equal"]
+        ],
+        "rust": [
+          "tests/place_audit.rs::audit_replaces_vulnerable_dependency_with_older_safe_version"
+        ]
+      },
+      {
+        "calls": [
+          [475, 7, "equal"],
+          [476, 7, "equal"],
+          [477, 7, "equal"],
+          [478, 7, "equal"],
+          [480, 7, "equal"],
+          [481, 7, "equal"],
+          [483, 7, "equal"]
+        ],
+        "rust": [
+          "src/place_dep/descendants.rs::replace_and_prune_private_branches_across_filesystem_children"
+        ]
+      },
       {
         "calls": [
           [230, 7, "equal"],
@@ -948,6 +973,23 @@
         ],
         "rust": [
           "tests/git.rs::hosted_archive_metadata_and_extraction"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/windows-shims.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 316,
+    "name": "name",
+    "targets": [
+      {
+        "calls": [
+          [319, 11, "fail"]
+        ],
+        "rust": [
+          "tests/windows_shims.rs::forced_shell_requires_installed_program"
         ]
       }
     ]

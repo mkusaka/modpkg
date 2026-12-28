@@ -269,5 +269,260 @@
     "titles": [
       "handles esm modules with sugared exports"
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/place-dep.js",
+    "line": 87,
+    "name": "desc",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "titles": [
+      "keep, but dedupe",
+      "replace higher up, and dedupe descendants",
+      "replace higher up, and dedupe descendants",
+      "pathologically nested dependency cycle",
+      "bounce off an existing dep that is newer, preferDedupe",
+      "peers with peerConflicted edges in peerSet",
+      "peers with peerConflicted edges in peerSet from dependent",
+      "peers with peerConflicted edges in peerSet from dependent",
+      "replacing existing peer set",
+      "existing peer set which can be pushed deeper, no current",
+      "existing peer set which can be pushed deeper, with invalid current",
+      "existing peer set which can be pushed deeper, with valid current",
+      "existing peer set which can be pushed deeper, conflict on peer",
+      "existing peer set cannot be pushed deeper, but new dep set can",
+      "nest peer set under dependent node",
+      "existing peer set cannot be pushed deeper, neither can new set",
+      "existing peer set cannot be pushed deeper, neither can new set, force",
+      "existing peer set cannot be pushed deeper, neither can new set, conflict on peer xyz",
+      "existing peer set cannot be pushed deeper, neither can new set, conflict on peer xyz, force",
+      "existing peer set cannot be pushed deeper, neither can new set, conflict on peer xyz, legacyPeerDeps",
+      "existing peer set cannot be pushed deeper, neither can new set, conflict on deep peer",
+      "existing peer set cannot be pushed deeper, neither can new set, conflict on deep peer, force",
+      "existing peer set cannot be pushed deeper, neither can new set, conflict on deep peer, legacyPeerDeps",
+      "existing peer set cannot be pushed deeper, neither can new set, replacement satisfies",
+      "peer all the way down, conflict but not ours",
+      "prod dep directly on conflicted peer, newer",
+      "prod dep directly on conflicted peer, newer, force",
+      "prod dep directly on conflicted peer, newer, legacyPeerDeps",
+      "prod dep directly on conflicted peer, force, end of first step",
+      "prod dep directly on conflicted peer, older",
+      "prod dep directly on conflicted peer, older, force",
+      "prod dep directly on conflicted peer, older, legacyPeerDeps",
+      "prod dep directly on conflicted peer, older, force",
+      "have replacement for conflicted entry node",
+      "replacing overlapping peer sets",
+      "replacing partially overlapping peer sets, subset",
+      "replacing partially overlapping peer sets, superset",
+      "replacing partially overlapping divergent peer sets",
+      "fail with ERESOLVE on deep peer dep",
+      "fail with ERESOLVE on deep peer dep, force",
+      "fail with ERESOLVE on deep peer dep, legacyPeerDeps",
+      "warn ERESOLVE on deep peer dep",
+      "warn ERESOLVE on deep peer dep, step 2",
+      "warn ERESOLVE on deep peer dep, step 2, but with override",
+      "warn ERESOLVE on deep peer dep, step 2, override, no current",
+      "warn ERESOLVE on less deep peer dep, step 2, override, no current",
+      "clobber and nest a peer set in favor of a root dep",
+      "clobber and nest a peer set in favor of a root dep, step 2",
+      "clobber and nest a non-peer dep in favor of a root dep peer",
+      "clobber and nest a non-peer dep in favor of a root dep peer, step 2",
+      "nest peer set of non-root dep",
+      "nest peer set of non-root dep, step 2",
+      "replace peer set of non-root dep already in root, step 2",
+      "prune competing peerSet that can be nested, 1",
+      "prune competing peerSet that can be nested, 2"
+    ],
+    "sources": [
+      [
+        371
+      ],
+      [
+        423
+      ],
+      [
+        516
+      ],
+      [
+        638
+      ],
+      [
+        680
+      ],
+      [
+        746
+      ],
+      [
+        761
+      ],
+      [
+        786
+      ],
+      [
+        811
+      ],
+      [
+        839
+      ],
+      [
+        867
+      ],
+      [
+        909
+      ],
+      [
+        938
+      ],
+      [
+        967
+      ],
+      [
+        995
+      ],
+      [
+        1036
+      ],
+      [
+        1036,
+        100
+      ],
+      [
+        1080
+      ],
+      [
+        1080,
+        100
+      ],
+      [
+        1080,
+        107
+      ],
+      [
+        1146
+      ],
+      [
+        1146,
+        100
+      ],
+      [
+        1146,
+        107
+      ],
+      [
+        1180
+      ],
+      [
+        1228
+      ],
+      [
+        1289
+      ],
+      [
+        1289,
+        100
+      ],
+      [
+        1289,
+        107
+      ],
+      [
+        1314
+      ],
+      [
+        1342
+      ],
+      [
+        1342,
+        100
+      ],
+      [
+        1342,
+        107
+      ],
+      [
+        1367
+      ],
+      [
+        1411
+      ],
+      [
+        1455
+      ],
+      [
+        1509
+      ],
+      [
+        1559
+      ],
+      [
+        1606
+      ],
+      [
+        1648
+      ],
+      [
+        1648,
+        100
+      ],
+      [
+        1648,
+        107
+      ],
+      [
+        1682
+      ],
+      [
+        1710
+      ],
+      [
+        1733
+      ],
+      [
+        1756
+      ],
+      [
+        1780
+      ],
+      [
+        1804
+      ],
+      [
+        1823
+      ],
+      [
+        1840
+      ],
+      [
+        1859
+      ],
+      [
+        1876
+      ],
+      [
+        1902
+      ],
+      [
+        1928
+      ],
+      [
+        1988
+      ],
+      [
+        2017
+      ]
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/install.js",
+    "line": 611,
+    "name": "name",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "titles": [
+      "linked strategy",
+      "global"
+    ]
   }
 ]

@@ -9,7 +9,7 @@ fn field<'a>(node: &'a Value, key: &str) -> &'a str {
 }
 
 fn style(value: &str, kind: &str, color: bool) -> String {
-    if !color {
+    if !color || value.is_empty() {
         return value.to_owned();
     }
     let (open, close) = match kind {
@@ -141,7 +141,8 @@ impl Renderer {
         let mut dep = if kind == "workspace" {
             let target = std::path::Path::new(spec.strip_prefix("file:").unwrap_or(spec));
             let root = std::path::Path::new(field(&value["from"], "location"));
-            let path = target.strip_prefix(root).unwrap_or(target);
+            let path = modpkg_npm_package_arg::node_relative(root, target)
+                .unwrap_or_else(|_| target.to_owned());
             style(&path.to_string_lossy(), "path", self.color)
         } else {
             format!("{name}@\"{spec}\"")

@@ -39,6 +39,24 @@ impl Node {
 }
 
 impl Tree {
+    /// Inventory membership encodes Node.root, independently of the
+    /// physical parent chain. Equal locations in other trees are unrelated.
+    pub(crate) fn owning_root(&self, node: &Node) -> Result<&Node, crate::Error> {
+        self.inventory
+            .get(&node.location)
+            .filter(|entry| std::ptr::eq(*entry, node))
+            .and_then(|_| self.root())
+            .ok_or_else(|| crate::Error::new("EINVALIDLOCATION", &node.location))
+    }
+
+    /// Normalize a same-tree root assignment through an attached node.
+    /// Both references already point into one inventory, so there is no
+    /// parent change or reindex. Moving a detached graph uses adopt_root.
+    pub fn root_for_assignment(&self, node: &Node, via: &Node) -> Result<&Node, crate::Error> {
+        self.owning_root(node)?;
+        self.owning_root(via)
+    }
+
     /// Walk the physical ancestors, including non-node_modules directories.
     pub fn ancestry(&self, location: &str) -> impl Iterator<Item = &Node> {
         std::iter::successors(self.inventory.get(location), |node| {

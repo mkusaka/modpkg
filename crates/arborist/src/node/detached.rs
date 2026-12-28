@@ -13,9 +13,36 @@ fn folder_name(path: &Path) -> Option<String> {
     }
 }
 
-fn standalone(name: String, package: Value) -> Result<Node, Error> {
+/// Constructor state belongs to a node, never to its package manifest.
+#[derive(Debug, Default)]
+pub struct DetachedOptions {
+    pub install_links: bool,
+    pub is_in_store: bool,
+    pub legacy_peer_deps: bool,
+    pub npm_extension_applied: Option<Value>,
+    pub package_extensions_applied: Option<Value>,
+    pub patched: Option<Value>,
+}
+
+fn standalone(name: String, package: Value, options: &DetachedOptions) -> Result<Node, Error> {
     let unnamed = package.get("name").is_none();
-    let mut node = Node::new("", package)?;
+    let mut node = if options.is_in_store || options.legacy_peer_deps {
+        // Omit declarations before loading edges so a disabled dependency
+        // cannot shadow a production edge with the same name.
+        let mut declarations = package.clone();
+        let fields = declarations.as_object_mut().unwrap();
+        if options.is_in_store {
+            fields.shift_remove("devDependencies");
+        }
+        if options.legacy_peer_deps {
+            fields.shift_remove("peerDependencies");
+        }
+        let mut node = Node::new("", declarations)?;
+        node.package = package;
+        node
+    } else {
+        Node::new("", package)?
+    };
     node.name = name;
     if unnamed {
         // An implicit name is a property of the directory, not the manifest.
@@ -31,6 +58,9 @@ pub struct DetachedNode {
     node: Node,
     path: Option<PathBuf>,
     dummy: bool,
+    options: DetachedOptions,
+    source_reference: Option<String>,
+    pub query_context: serde_json::Map<String, Value>,
 }
 
 impl DetachedNode {
@@ -40,6 +70,15 @@ impl DetachedNode {
         path: Option<&Path>,
         realpath: Option<&Path>,
         package: Value,
+    ) -> Result<Self, Error> {
+        Self::with_options(path, realpath, package, DetachedOptions::default())
+    }
+
+    pub fn with_options(
+        path: Option<&Path>,
+        realpath: Option<&Path>,
+        package: Value,
+        options: DetachedOptions,
     ) -> Result<Self, Error> {
         let pkg = if package.is_object() {
             package
@@ -59,9 +98,12 @@ impl DetachedNode {
             ));
         }
         Ok(Self {
-            node: standalone(name, pkg)?,
+            node: standalone(name, pkg, &options)?,
             path: path.map(Path::to_owned),
             dummy: false,
+            options,
+            source_reference: None,
+            query_context: Default::default(),
         })
     }
 
@@ -70,6 +112,7 @@ impl DetachedNode {
     /// merely by becoming the temporary root of a peer group.
     pub fn from_reference(path: &Path, source: &Node) -> Result<Self, Error> {
         let mut root = Self::new(Some(path), None, source.package.clone())?;
+        root.source_reference = Some(source.location.clone());
         root.node.edges_out.clone_from(&source.edges_out);
         for edge in root.node.edges_out.values_mut() {
             edge.from.clear();
@@ -104,6 +147,20 @@ impl DetachedNode {
         self.path.as_deref()
     }
 
+    /// Non-link nodes always have the same path and realpath.
+    pub fn realpath(&self) -> Option<&Path> {
+        self.path()
+    }
+
+    pub fn options(&self) -> &DetachedOptions {
+        &self.options
+    }
+
+    /// Location of the original node used to construct a virtual root.
+    pub fn source_reference(&self) -> Option<&str> {
+        self.source_reference.as_deref()
+    }
+
     pub fn record_error(&mut self, error: Error) {
         self.node.errors.push(error);
     }
@@ -115,7 +172,7 @@ impl DetachedNode {
                 "setting Node.package to non-object",
             ));
         }
-        let mut next = standalone(self.node.name.clone(), package)?;
+        let mut next = standalone(self.node.name.clone(), package, &self.options)?;
         next.errors = std::mem::take(&mut self.node.errors);
         self.node = next;
         Ok(())
@@ -223,5 +280,48 @@ impl Tree {
         let top = self.top_node(location, global)?;
         self.ancestry(location)
             .position(|node| std::ptr::eq(node, top))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detached_options_preserve_manifest_and_filter_edges() {
+        let options = DetachedOptions {
+            install_links: true,
+            is_in_store: true,
+            legacy_peer_deps: true,
+            npm_extension_applied: Some(json!({"name": "local"})),
+            package_extensions_applied: Some(json!(["root@*"])),
+            patched: Some(json!({"path": "fix.patch"})),
+        };
+        let package = json!({
+            "name": "root",
+            "dependencies": {"dep": "1"},
+            "devDependencies": {"dep": "2", "dev": "*"},
+            "peerDependencies": {"peer": "*"}
+        });
+        let path = Path::new("/project/root");
+        let mut root =
+            DetachedNode::with_options(Some(path), None, package.clone(), options).unwrap();
+        for version in ["1", "2"] {
+            let mut next = package.clone();
+            next["version"] = json!(version);
+            root.set_package(next.clone()).unwrap();
+            let node = root.node();
+            assert_eq!(node.package, next);
+            assert_eq!(node.edges_out.len(), 1);
+            assert_eq!(node.edges_out["dep"].spec, "1");
+        }
+        let state = root.options();
+        assert!(state.install_links);
+        assert_eq!(state.npm_extension_applied, Some(json!({"name": "local"})));
+        assert_eq!(state.package_extensions_applied, Some(json!(["root@*"])));
+        assert_eq!(state.patched, Some(json!({"path": "fix.patch"})));
+        let source = Node::new("node_modules/dep", json!({"name": "dep"})).unwrap();
+        let virtual_root = DetachedNode::from_reference(path, &source).unwrap();
+        assert_eq!(virtual_root.source_reference(), Some("node_modules/dep"));
     }
 }

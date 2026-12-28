@@ -173,11 +173,18 @@ fn run(metadata: bool) -> Tree {
         "peerDependencies":{"asdf":""},"peerDependenciesMeta":{"asdf":{"optional":true}}});
     tree.inventory.add(Node::new(META, pkg).unwrap());
     assert_eq!(tree.ancestry(META).last().unwrap().location, "");
+    let assigned = tree
+        .root_for_assignment(node(&tree, META), node(&tree, PROD))
+        .unwrap();
+    assert!(ptr::eq(assigned, tree.root().unwrap()));
     assert_eq!(tree.parent_of(META).unwrap().location, PROD);
     assert_eq!(tree.parent_of(TOP).unwrap().location, "");
     assert!(tree.inventory.has(node(&tree, TOP)));
     let alias_loc = format!("{META}/node_modules/metameta");
-    let alias = link(&tree, &alias_loc, TOP);
+    let (alias, inherited) = tree.link_from_target(&alias_loc, node(&tree, TOP)).unwrap();
+    assert!(ptr::eq(inherited, tree.root().unwrap()));
+    assert!(tree.inventory.get(&alias_loc).is_none());
+    assert_eq!(alias.target.as_deref(), Some(TOP));
     tree.inventory.add(alias);
     tree.reload_edges().unwrap();
     assert_eq!(tree.ancestry(META).nth(1).unwrap().location, PROD);
@@ -240,6 +247,22 @@ fn without_meta() {
 #[test]
 fn with_meta() {
     run(true);
+}
+
+#[test]
+fn root_assignment_requires_live_inventory_members() {
+    let tree = fixture(false);
+    let other = fixture(false);
+    let current = node(&tree, META);
+    let foreign = node(&other, META);
+    assert_eq!(current.location, foreign.location);
+    let parent = node(&tree, PROD);
+    assert!(tree.root_for_assignment(foreign, parent).is_err());
+    let outsider = node(&other, PROD);
+    assert!(tree.root_for_assignment(current, outsider).is_err());
+    let alias = "node_modules/alias";
+    assert!(tree.link_from_target(alias, foreign).is_err());
+    assert!(tree.inventory.get(alias).is_none());
 }
 
 fn children(tree: &Tree, location: &str) -> usize {

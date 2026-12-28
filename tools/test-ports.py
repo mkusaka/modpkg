@@ -1,4 +1,5 @@
 """Report audited Rust test mappings against pinned TAP registration sites."""
+from collections import Counter
 import argparse
 import ast
 import itertools
@@ -263,6 +264,25 @@ def suite_mappings():
     return result
 
 
+def check_placement_inputs(file, cases, pending):
+    # Each invocation emits one numbered placements or thrown-error snapshot.
+    # Count duplicate descriptions as separate invocations.
+    paths = ["test/place-dep.js", "tap-snapshots/test/place-dep.js.test.cjs"]
+    source, snapshots = (item["source"] for item in sources(
+        {"crate": "arborist", "revision": file["revision"], "upstream_tests": paths}))
+    exports = re.findall(
+        r"^exports\[`test/place-dep\.js TAP placement tests (.+) > (?:placements|thrown error) \d+`\]",
+        snapshots, re.M)
+    recorded = [case["name"] for case in cases] + pending["titles"]
+    if not exports or Counter(exports) != Counter(recorded):
+        raise ValueError("Placement inventory differs from pinned TAP snapshots")
+    lines = source.splitlines()
+    for title, anchors in zip(pending["titles"], pending["sources"], strict=True):
+        parts = [lines[n - 1].split("'")[1] for n in anchors]
+        if "".join(parts) != title:
+            raise ValueError(f"Stale placement source lines: {anchors}")
+
+
 def pending_dynamic():
     # Preserve repeated TAP skip labels in source order. A shell availability
     # check and its inner skip branches cannot all execute on the same run.
@@ -274,7 +294,14 @@ def pending_dynamic():
                 or not all(isinstance(title, str) and title.strip() for title in titles)):
             raise ValueError(f"Invalid pending dynamic record: {key}")
         condition = row.get("condition")
-        if not condition and len(titles) != len(set(titles)):
+        anchors = row.get("sources")
+        if anchors is not None:
+            if (len(anchors) != len(titles) or any(
+                    not lines or not all(type(n) is int and n > 0 for n in lines)
+                    for lines in anchors)
+                    or len({tuple(lines) for lines in anchors}) != len(titles)):
+                raise ValueError(f"Invalid source anchors: {key}")
+        elif not condition and len(titles) != len(set(titles)):
             raise ValueError(f"Repeated titles require a branch description: {key}")
         if condition and row["kind"] != "skip":
             raise ValueError(f"Conditional skip attached to active test: {key}")
@@ -343,9 +370,13 @@ for file in files:
                 if not row:
                     raise ValueError(f"Inventory pending inputs for {site}")
                 titles = row["titles"]
+                if key == ("arborist", "test/place-dep.js", 87, "desc"):
+                    check_placement_inputs(file, cases, row)
                 if cases and (len(titles) != record["remaining"]
                               or set(titles).intersection(c["name"] for c in cases)):
                     raise ValueError(f"Pending inputs disagree with partial mapping: {site}")
+                if "sources" in row:
+                    record["pending_sources"] = row["sources"]
                 record["pending_titles"] = titles
                 if "condition" in row:
                     record["skip_condition"] = row["condition"]

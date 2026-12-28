@@ -139,8 +139,13 @@
       {
         "name": "place a dep with an override",
         "rust": "tests/graph_validation.rs::basic_and_overridden_placement"
+      },
+      {
+        "name": "audit fix replaces a vulnerable dep with an older safe version",
+        "rust": "tests/place_audit.rs::audit_replaces_vulnerable_dependency_with_older_safe_version"
       }
-    ]
+    ],
+    "expectedCases": 75
   },
   {
     "crate": "pacote",
@@ -178,7 +183,8 @@
         "name": "optional dependency",
         "rust": "tests/ci.rs::strict_rejects_native_optional_dependency"
       }
-    ]
+    ],
+    "expectedCases": 4
   },
   {
     "crate": "cli",

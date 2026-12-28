@@ -220,6 +220,20 @@ fn link_node(location: &str, target: &Node) -> Result<Node, Error> {
 }
 
 impl Tree {
+    /// A link constructed without a parent inherits the live target's root
+    /// before it enters the inventory. Its own location does not choose it.
+    pub fn link_from_target(&self, location: &str, target: &Node) -> Result<(Node, &Node), Error> {
+        check_path(location)?;
+        let root = self.owning_root(target)?;
+        if target.target.is_some()
+            || target.location == location
+            || target.location.starts_with(&format!("{location}/"))
+        {
+            return Err(Error::new("EINVALIDLOCATION", location));
+        }
+        Ok((link_node(location, target)?, root))
+    }
+
     fn link_destination(&self, path: &str) -> Result<&Node, Error> {
         self.inventory
             .get(path)
