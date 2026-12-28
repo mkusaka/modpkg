@@ -691,6 +691,28 @@ fn json_list_keeps_string_scalars_numbers_and_singleton_arrays() {
 }
 
 #[test]
+fn ini_literals_are_decoded_before_string_option_coercion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("package.json"), "{}").unwrap();
+    for rc in [root.join(".npmrc"), project.join(".npmrc")] {
+        for q in ["", "'", "\""] {
+            let fields =
+                format!("message={q}true{q}\npreid={q}null{q}\ntag-version-prefix={q}false{q}\n");
+            fs::write(&rc, fields).unwrap();
+            let text = ok(root, &["list", "--json"]);
+            let doc: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(doc["message"], true);
+            assert_eq!(doc.get("preid"), Some(&Value::Null));
+            assert_eq!(doc["tag-version-prefix"], false);
+        }
+        fs::remove_file(rc).unwrap();
+    }
+}
+
+#[test]
 fn read_scope_and_force_from_the_active_layer() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

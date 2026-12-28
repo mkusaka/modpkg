@@ -120,7 +120,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
-            cargo test --locked -p modpkg-cli --test ideal_global current_global_parent_refreshes_only_changed_nested_leaves -- --exact
+            cargo test --locked -p modpkg-cli --test ideal_global current_global_parent_refreshes_
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-config 'oidc::'

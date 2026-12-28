@@ -1499,28 +1499,40 @@ def config_load_options(root):
 
 def config_json_types(root):
     """Inspect JSON types for the same settings loaded from npmrc and argv."""
-    root.mkdir()
-    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+    home = root / "home"
+    home.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
                npm_config_offline="true", npm_config_update_notifier="false")
     expected = {"message": "true", "preid": "null", "tag-version-prefix": "false",
                 "expires": 17, "orgs": ["demo"], "package": ["sample"]}
-    fields = [f"{key}={value[0] if isinstance(value, list) else value}"
-              for key, value in expected.items()]
-    for source in ("cli", "project"):
+    fields = {k: str(v[0] if isinstance(v, list) else v) for k, v in expected.items()}
+    for source in ("cli", "environment", "user", "project", "single", "double"):
         args = ["config", "list", "--json"]
+        want = expected
+        config_env = env.copy()
+        rc = None
         if source == "cli":
-            args.extend("--" + field for field in fields)
+            args.extend(f"--{k}={v}" for k, v in fields.items())
+        elif source == "environment":
+            config_env.update({"npm_config_" + k.replace("-", "_"): v for k, v in fields.items()})
         else:
-            (root / "package.json").write_text("{}")
-            (root / ".npmrc").write_text("\n".join(fields) + "\n")
+            # ini.decode calls JSON.parse on these literals even after unsafe()
+            # has removed outer quotes. CLI and environment values bypass ini.
+            want = {**expected, "message": True, "preid": None, "tag-version-prefix": False}
+            quote = {"single": "'", "double": '"'}.get(source, "")
+            rc = (home if source == "user" else root) / ".npmrc"
+            rc.write_text("".join(f"{k}={quote}{v}{quote}\n" for k, v in fields.items()))
         for command in (oracle, [binary]):
-            out = subprocess.run([*command, *args], cwd=root, env=env,
+            out = subprocess.run([*command, *args], cwd=root, env=config_env,
                                  capture_output=True, text=True, timeout=15)
             assert out.returncode == 0 and not out.stderr, (command, source, out.stderr)
             doc = json.loads(out.stdout)
-            actual = {key: doc[key] for key in expected}
-            assert actual == expected, (command, source, actual)
-    print("Matched npm JSON types for six CLI and project settings", flush=True)
+            actual = {key: doc[key] for key in want}
+            assert actual == want, (command, source, actual)
+        if rc is not None:
+            rc.unlink()
+    print("Matched npm JSON types for CLI, environment and quoted or bare npmrc settings", flush=True)
     for flag, raw, iso in (
         ("--before", "2025", "2025-01-01T00:00:00.000Z"),
         ("--enjoy-by", "2025-02", "2025-02-01T00:00:00.000Z"),
@@ -1631,15 +1643,23 @@ def npx_boundaries():
 
 npx_boundaries()
 with tempfile.TemporaryDirectory() as alias_root:
-    config_switches(Path(alias_root))
-    config_path_bases(Path(alias_root) / "paths")
-    config_json_types(Path(alias_root) / "config-json")
-    config_load_options(Path(alias_root) / "config-load")
-    config_warning_order(Path(alias_root) / "warning-order")
-    config_set_choices(Path(alias_root) / "config-set")
-    config_write_order(Path(alias_root) / "config-writes")
-    config_public_defaults(Path(alias_root) / "public-defaults")
-    config_long_listing(Path(alias_root) / "config-long")
+    # Independent config comparisons can run even after one mismatch.
+    # Keep the tracebacks and make every failure fatal to the CI step.
+    import traceback
+    failed = []
+    for check in (config_switches, config_path_bases, config_json_types,
+                  config_load_options, config_warning_order, config_set_choices,
+                  config_write_order, config_public_defaults, config_long_listing):
+        directory = Path(alias_root) / check.__name__
+        if check is config_switches:
+            directory.mkdir()
+        try:
+            check(directory)
+        except Exception:
+            traceback.print_exc()
+            failed.append(check.__name__)
+    if failed:
+        raise AssertionError(f"Config comparisons failed: {', '.join(failed)}")
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")

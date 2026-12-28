@@ -25,6 +25,28 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace flags at e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109362/job/161658079360)
+matched all 66 offline installations including both lockfiles. The two
+additional disabled-workspace prune probes observed npm only. Their
+differential checks were added in d92f2592.
+
+[Arborist before](https://github.com/mkusaka/modpkg/actions/runs/52274109250/job/161658001026)
+and [after sharing immutable lock data](https://github.com/mkusaka/modpkg/actions/runs/52274551741/job/161659492165)
+passed the replay checks. Strict validation requested 7,706,380 versus
+4,279,703 bytes for a matching tree and 10,557,728 versus 7,997,200 for
+an edited tree. These totals count allocation requests, not peak RSS.
+
+[macOS at 3053d48b](https://github.com/mkusaka/modpkg/actions/runs/52270133484/job/161644782184)
+passed 4,549 of 4,550 tests and both mapped compile-fail doctests.
+The remaining failure matches Windows. The staged source metadata change
+in e619a26e still needs verification on both systems.
+
+[The command comparison](https://github.com/mkusaka/modpkg/actions/runs/52268717868/job/161640061316)
+exposed a source-dependent type difference. npm decodes true, false and
+null in INI files even in string settings. Check file and command-line
+inputs separately, including quoted INI values. Keep running independent
+config checks after a failure and fail the suite if any comparison differs.
+
 [Real projects at 354e0ac9](https://github.com/mkusaka/modpkg/actions/runs/52271986954)
 passed all three jobs. Both runners passed 128 checkout tests and 27 lowdb
 tests. The Homebridge template passed lint, build and local registration.

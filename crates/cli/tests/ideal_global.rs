@@ -479,3 +479,42 @@ fn global_leaf_refresh_does_not_infer_approval_from_staged_metadata() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("wrappy"));
     assert_eq!(version(&leaf), "1.0.1");
 }
+
+#[test]
+fn current_global_parent_refreshes_deep_conflicting_leaves() {
+    let actual = conflicting_leaves(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let expected = conflicting_leaves(Some(Path::new(&oracle)));
+        compare_prefix(
+            &actual.path().join("prefix"),
+            &expected.path().join("prefix"),
+        );
+    }
+}
+
+fn conflicting_leaves(oracle: Option<&Path>) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("outer");
+    let nested = parent.join("node_modules");
+    let once = nested.join("once");
+    let leaf = once.join("node_modules/wrappy");
+    let shared = nested.join("wrappy");
+    let outer = json!({
+        "name":"outer","version":"1.0.0","dependencies":{"once":"1","wrappy":"2"}
+    });
+    let current = json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}});
+    let pinned = json!({"name":"wrappy","version":"2.0.0"});
+    write_package(&parent, &outer);
+    write_package(&once, &current);
+    write_package(&shared, &pinned);
+    write_package(&leaf, &json!({"name":"wrappy","version":"1.0.1"}));
+    fs::write(once.join("local"), "keep").unwrap();
+    let registry = json!([outer, current, {"name":"wrappy","version":"1.0.2"}, pinned]);
+    let out = invoke(root, &registry, &["update"], true, oracle);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(version(&leaf), "1.0.2", "{out:?}");
+    assert_eq!(version(&shared), "2.0.0");
+    assert_eq!(fs::read_to_string(once.join("local")).unwrap(), "keep");
+    tmp
+}

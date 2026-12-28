@@ -255,21 +255,44 @@ fn install_tree(
             if installed.is_some_and(|old| old.version == node.version) {
                 continue;
             }
-            if child.contains("/node_modules/")
-                || node.package["name"] != child
+            let mut parts = child.split("/node_modules/").peekable();
+            let mut ancestor = format!("node_modules/{name}");
+            let leaf = loop {
+                let part = parts.next().ok_or("Invalid global location")?;
+                super::link::check(part)?;
+                if parts.peek().is_none() {
+                    break part;
+                }
+                ancestor.push_str("/node_modules/");
+                ancestor.push_str(part);
+                let Some(parent) = actual.inventory.get(&ancestor) else {
+                    return Ok((name, false));
+                };
+                if parent.target.is_some()
+                    || !parent.errors.is_empty()
+                    || parent.package["name"] != part
+                    || parent.version.is_none()
+                    || ideal.inventory.get(&ancestor).is_none_or(|wanted| {
+                        wanted.version != parent.version || wanted.package["name"] != part
+                    })
+                {
+                    return Ok((name, false));
+                }
+            };
+            if node.package["name"] != leaf
                 || !node.package["bin"].is_null()
                 || installed.is_some_and(|old| {
                     old.target.is_some()
                         || !old.errors.is_empty()
-                        || old.package["name"] != child
+                        || old.package["name"] != leaf
                         || !old.package["bin"].is_null()
                 })
             {
                 return Ok((name, false));
             }
-            super::link::check(child)?;
             replacements.push(LeafUpdate {
-                name: child.to_owned(),
+                path: child.to_owned(),
+                name: leaf.to_owned(),
                 previous: installed.and_then(|old| old.version.clone()),
                 wanted: node
                     .version
@@ -313,9 +336,10 @@ fn install_tree(
     if let Some(lock) = review_lock {
         fs::write(dir.join("package-lock.json"), lock.to_string()).map_err(io_error)?;
         let prefix = format!("node_modules/{name}/node_modules/");
-        let modules = dir.join("node_modules").join(&name).join("node_modules");
+        let parent = dir.join("node_modules").join(&name);
         for leaf in &replacements {
-            if !verify_leaf(&modules.join(&leaf.name), &leaf.name, &leaf.wanted)? {
+            let staged = leaf.destination(&parent)?;
+            if !verify_leaf(&staged, &leaf.name, &leaf.wanted)? {
                 return Ok((name, false));
             }
         }
@@ -325,7 +349,7 @@ fn install_tree(
                     && node
                         .location
                         .strip_prefix(&prefix)
-                        .is_some_and(|path| replacements.iter().any(|leaf| leaf.name == path))
+                        .is_some_and(|path| replacements.iter().any(|leaf| leaf.path == path))
             })
             .map_err(|e| e.to_string())?;
         tree.unreviewed_scripts = report.unreviewed_scripts;
@@ -451,9 +475,28 @@ fn replace(
 }
 
 struct LeafUpdate {
+    path: String,
     name: String,
     previous: Option<String>,
     wanted: String,
+}
+
+impl LeafUpdate {
+    // Recheck each physical parent after staging hooks have run. A scope,
+    // package or node_modules symlink must never redirect a retirement.
+    fn destination(&self, parent: &Path) -> Result<PathBuf, String> {
+        let mut path = parent.to_owned();
+        for part in std::iter::once("node_modules").chain(self.path.split('/')) {
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound && path != parent => {}
+                Err(err) => return Err(io_error(err)),
+                _ => return Err("EINVALIDLOCATION: unexpected global subtree".into()),
+            }
+            path.push(part);
+        }
+        Ok(path)
+    }
 }
 
 // Reject symlinks and verify the manifest at publication time. Do not
@@ -488,14 +531,8 @@ fn refresh_children(
     let mut retired = Vec::new();
     let mut paths = Vec::new();
     for child in children {
-        let staged = source.join("node_modules").join(&child.name);
-        let modules = target.join("node_modules");
-        let destination = modules.join(&child.name);
-        for dir in [modules.as_path(), destination.parent().unwrap()] {
-            if dir.is_symlink() {
-                return Err("EINVALIDLOCATION: unexpected global subtree".into());
-            }
-        }
+        let staged = child.destination(source)?;
+        let destination = child.destination(target)?;
         if !verify_leaf(&staged, &child.name, &child.wanted)? {
             return Ok(false);
         }
@@ -511,22 +548,25 @@ fn refresh_children(
                 Err(e) => return Err(io_error(e)),
             }
         }
-        paths.push((staged, destination));
+        let depth = if child.name.starts_with('@') { 2 } else { 1 };
+        let modules = destination.ancestors().nth(depth);
+        let modules = modules.ok_or("Invalid global location")?.to_owned();
+        paths.push((staged, destination, modules));
     }
     let mut created = Vec::new();
     let result = replace(base, &retired, || {
-        for (i, (from, to)) in paths.iter().enumerate() {
+        for (i, (from, to, modules)) in paths.iter().enumerate() {
             let mut place = || {
-                for dir in [target.join("node_modules"), to.parent().unwrap().to_owned()] {
+                for dir in [modules.as_path(), to.parent().unwrap()] {
                     if !dir.try_exists()? {
-                        fs::create_dir(&dir)?;
-                        created.push(dir);
+                        fs::create_dir(dir)?;
+                        created.push(dir.to_owned());
                     }
                 }
                 fs::rename(from, to)
             };
             if let Err(err) = place() {
-                for (src, dest) in paths[..i].iter().rev() {
+                for (src, dest, _) in paths[..i].iter().rev() {
                     fs::rename(dest, src).map_err(io_error)?;
                 }
                 return Err(io_error(err));
@@ -850,4 +890,27 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         println!("{}", counts.join(", and "));
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deep_leaf_rejects_a_redirected_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("parent");
+        let nested = parent.join("node_modules/one/node_modules");
+        fs::create_dir_all(&nested).unwrap();
+        let leaf = LeafUpdate {
+            name: "@scope/pkg".into(),
+            path: "one/node_modules/@scope/pkg".into(),
+            previous: None,
+            wanted: "1.0.0".into(),
+        };
+        assert_eq!(leaf.destination(&parent).unwrap(), nested.join("@scope/pkg"));
+        std::os::unix::fs::symlink(tmp.path(), nested.join("@scope")).unwrap();
+        assert!(leaf.destination(&parent).is_err());
+        assert!(!tmp.path().join("pkg").exists());
+    }
 }

@@ -169,6 +169,12 @@ impl Config {
         }
         let mut layers = BTreeMap::new();
         for (&source, layer) in &self.layers {
+            // ini.decode parses true, false and null after unquoting,
+            // before parseField can apply the option's String type.
+            let from_ini = matches!(
+                source,
+                Source::Builtin | Source::Global | Source::User | Source::Project
+            );
             let mut values = BTreeMap::new();
             for (key, items) in layer {
                 let prototype = defaults.get(key.as_str());
@@ -178,7 +184,7 @@ impl Config {
                     {
                         json!(items)
                     }
-                    [v] if crate::typed_field::npm_string(key) => json!(v),
+                    [v] if !from_ini && crate::typed_field::npm_string(key) => json!(v),
                     [v] if v == "true" || v == "false" => json!(v == "true"),
                     [v] if v == "null" => Value::Null,
                     [v] if prototype.is_some_and(Value::is_number)

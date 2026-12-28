@@ -865,6 +865,43 @@ memory with no clear latency benefit on these inputs. Affinity was
 restricted before launching each suite. This does not reserve physical
 cores or control host contention.
 
+[The delayed comparison on 354e0ac9](https://github.com/mkusaka/modpkg/actions/runs/52271987027/job/161650998445)
+used an Intel Xeon 6975P-C runner with Rust 1.100.1 and Node 24.24.0.
+Each cold run fetched all 16 archives. The table shows the observed
+request peaks from each of three trials and medians of process metrics.
+Every explicit worker setting met the required peak at both CPU counts.
+
+| CPUs | CLI | Pending GETs | Wall ms | CPU ms | Peak MiB |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 1 | npm | 15 / 15 / 15 | 490.71 | 465.50 | 130.26 |
+| 1 | mod, limit 1 | 1 / 1 / 1 | 435.45 | 106.45 | 13.57 |
+| 1 | mod | 8 / 8 / 8 | 151.64 | 109.02 | 20.13 |
+| 1 | mod, limit 2 | 2 / 2 / 2 | 266.69 | 105.87 | 14.79 |
+| 1 | mod, limit 4 | 4 / 4 / 4 | 191.79 | 108.31 | 16.60 |
+| 1 | mod, limit 16 | 16 / 16 / 16 | 136.85 | 110.40 | 23.75 |
+| 1 | mod, limit 32 | 16 / 16 / 16 | 136.63 | 110.45 | 23.70 |
+| 2 | npm | 15 / 15 / 15 | 384.20 | 456.90 | 130.30 |
+| 2 | mod, limit 1 | 1 / 1 / 1 | 436.52 | 109.47 | 13.62 |
+| 2 | mod | 8 / 8 / 8 | 100.01 | 112.01 | 19.98 |
+| 2 | mod, limit 2 | 2 / 2 / 2 | 225.71 | 109.22 | 14.53 |
+| 2 | mod, limit 4 | 4 / 4 / 4 | 136.57 | 108.95 | 16.67 |
+| 2 | mod, limit 16 | 16 / 16 / 16 | 81.74 | 112.53 | 23.45 |
+| 2 | mod, limit 32 | 16 / 16 / 16 | 82.79 | 113.00 | 23.17 |
+
+On two CPUs, the default scheduler took 100.01 ms with eight pending
+requests. The 16-worker configuration took 81.74 ms and used 3.47 MiB
+more peak memory. Requesting 32 workers still produced a peak of 16.
+The cold measurements include the fixture's first-wave synchronization
+for explicit worker counts. Neither npm nor the default scheduler waits
+at that barrier.
+
+In the **separate offline runs** on those same two CPUs, serial mod took
+99.59 ms and default mod took 51.54 ms at 0.998 and 1.940 average busy
+cores respectively. npm took 309.69 ms. Offline trials made no registry
+connections. The 16-worker setting took 55.70 ms with 19.59 MiB peak
+memory versus 14.27 MiB for default scheduling. These results do not
+justify raising the default limit for every workload.
+
 ### Listing installed trees (PERF-009)
 
 ```sh
@@ -956,3 +993,33 @@ from 2,000 to 10,000 with the same 64 workspace declarations.
 Both jobs used Linux x86-64, four visible CPUs and Rust 1.100.1. The
 observed median peak fell by 19.2%. The hosts and other code changed
 between runs, and these measurements do not isolate individual edits.
+
+### Frozen planning and script review (PERF-011 and PERF-015)
+
+The same allocation probe builds a 512-dependency project on disk.
+It loads a matching manifest and a second manifest with one dependency
+removed. Each runs with ordinary and strict script review. The strict and
+ordinary plans must have the same hidden lock bytes for the same manifest.
+Each plan also checks the public file, inventory, root edge count, removed
+dependency and every retained package record. No registry requests or
+script execution are required.
+
+[Baseline A, e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109250/job/161658001026)
+used AMD EPYC 9V74. [Candidate B, d92f2592](https://github.com/mkusaka/modpkg/actions/runs/52274551741/job/161659492165)
+used Intel Xeon Platinum 8573C. Both jobs used Rust 1.100.1 with four
+visible Linux CPUs. Candidate B shares one immutable lock among planning
+views, reuses the graph after read-only strict review for a matching
+manifest, and borrows manifest and registry metadata during review.
+Edited manifests still require an independent pruned review graph.
+
+| Manifest | Review | Calls A | Calls B | Requested bytes A | Requested bytes B | Net bytes in either build |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Matching | Ordinary | 31,917 | 31,917 | 3,816,554 | 3,816,554 | 2,133,332 |
+| Matching | Strict | 81,672 | 48,825 | 7,706,380 | 4,279,703 | 2,132,616 |
+| Edited | Ordinary | 58,650 | 51,982 | 6,594,407 | 5,852,816 | 2,131,379 |
+| Edited | Strict | 108,357 | 81,735 | 10,557,728 | 7,997,200 | 2,131,243 |
+
+Strict review requested 44.5% fewer bytes for the matching manifest and
+24.3% fewer for the edited one. Net retained bytes did not change. These
+results cover allocator requests during planning. They do not establish
+an elapsed-time or peak-memory change.
