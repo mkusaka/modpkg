@@ -278,3 +278,37 @@ fn location_is_an_option_before_and_after_pkg() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("EPKGGLOBAL"));
     }
 }
+
+#[test]
+fn global_pkg_checks_follow_usage_and_diagnostic_options() {
+    let usage = run(&["pkg", "--help"]);
+    let global = run(&["-g", "pkg", "--help"]);
+    assert!(global.status.success(), "{global:?}");
+    assert_eq!(usage.stdout, global.stdout);
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("package.json");
+    let original = r#"{"name":"unchanged"}"#;
+    std::fs::write(&path, original).unwrap();
+    for args in [
+        ["-g", "pkg", "set", "name=changed"],
+        ["pkg", "set", "name=changed", "--global"],
+        ["--location=global", "pkg", "set", "name=changed"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root.path())
+            .args(args)
+            .args(["--json", "-s"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EPKGGLOBAL");
+        assert_eq!(
+            report["error"]["summary"],
+            "There's no package.json file to manage on global mode"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+}

@@ -39,7 +39,7 @@ pub(in crate::arborist::reify) fn reuse(
         return Ok(false);
     };
     let plan =
-        tree.isolated_tree_at(&root.canonicalize().map_err(io_error)?, options.omit, inert)?;
+        tree.isolated_tree_with_options(&root.canonicalize().map_err(io_error)?, options, inert)?;
     let layout = Layout {
         plan,
         tree,

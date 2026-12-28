@@ -706,3 +706,108 @@ fn member_relative_selectors_do_not_silently_expand_to_root_paths() {
     assert!(!result.status.success(), "{result:?}");
     assert_eq!(manifests(), before);
 }
+
+#[test]
+fn workspace_parent_wildcards_skip_dot_directories_without_hiding_explicit_members() {
+    let temp = fixture();
+    let root = temp.path();
+    let project = json!({
+        "name":"team",
+        "workspaces":["packages/*","packages/.hidden","groups/visible/app","groups/.private/app"]
+    });
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    for (path, name) in [
+        ("packages/.hidden", "hidden"),
+        ("groups/visible/app", "visible"),
+        ("groups/.private/app", "private-app"),
+    ] {
+        fs::create_dir_all(root.join(path)).unwrap();
+        let package = json!({"name":name,"version":"1.0.0"});
+        fs::write(root.join(path).join("package.json"), package.to_string()).unwrap();
+    }
+    for (selector, names) in [
+        ("packages", vec!["a", "b"]),
+        ("packages/.hidden", vec!["hidden"]),
+        ("hidden", vec!["hidden"]),
+        ("groups/*", vec!["visible"]),
+        ("groups/.private", vec!["private-app"]),
+    ] {
+        let mut expected = json!({});
+        for name in names {
+            expected[name] = json!({"name":name});
+        }
+        let flag = format!("--workspace={selector}");
+        let args = ["pkg", "get", "name", &flag];
+        let actual = listing(root, Command::new(env!("CARGO_BIN_EXE_mod")), &args);
+        assert_eq!(actual, expected, "{selector}");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, listing(root, npm, &args), "{selector}");
+        }
+    }
+}
+
+#[test]
+fn same_named_member_replaces_the_root_without_running_a_second_edit() {
+    let temp = fixture();
+    let root = temp.path();
+    let project = json!({"name":"a","description":"project","workspaces":["packages/*"]});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    for name in ["a", "b"] {
+        let path = root.join("packages").join(name).join("package.json");
+        let package = json!({"name":name,"description":format!("member-{name}")});
+        fs::write(path, package.to_string()).unwrap();
+    }
+    let check = |dir: &Path, flags: &[&str], expected: &str| {
+        let read = |mut cmd: Command| {
+            let result = cmd
+                .current_dir(dir)
+                .args(["pkg", "get", "description"])
+                .args(flags)
+                .env("npm_config_offline", "true")
+                .env("npm_config_update_notifier", "false")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{flags:?}: {result:?}");
+            String::from_utf8(result.stdout).unwrap()
+        };
+        let actual = read(Command::new(env!("CARGO_BIN_EXE_mod")));
+        assert_eq!(actual, expected, "{flags:?}");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, read(npm), "{flags:?}");
+        }
+    };
+    check(
+        root,
+        &["--workspace=a", "--include-workspace-root"],
+        "a member-a\n",
+    );
+    check(
+        &root.join("packages/a"),
+        &["--include-workspace-root"],
+        "a member-a\n",
+    );
+    fs::write(root.join(".npmrc"), "include-workspace-root=true\n").unwrap();
+    check(
+        root,
+        &["--workspace=b", "--workspace=a"],
+        "a member-a\nb member-b\n",
+    );
+    let before = fs::read(root.join("package.json")).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["pkg", "set", "description=changed", "--workspace=a"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(root.join("package.json")).unwrap(), before);
+    for (name, expected) in [("a", "changed"), ("b", "member-b")] {
+        let path = root.join("packages").join(name).join("package.json");
+        let manifest: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(manifest["description"], expected);
+    }
+}

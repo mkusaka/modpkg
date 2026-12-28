@@ -1,7 +1,6 @@
 //! Workspace selection from npm/cli lib/utils/get-workspaces.js.
 mod dispatch;
-use globset::GlobBuilder;
-use modpkg_map_workspaces::{Workspaces, map_workspaces};
+use modpkg_map_workspaces::{WorkspaceParent, Workspaces, map_workspaces};
 use modpkg_package_json::PackageJson;
 use std::path::{Path, PathBuf};
 
@@ -140,16 +139,23 @@ fn relative_path<'a>(base: &Path, path: &'a Path) -> std::borrow::Cow<'a, Path> 
     path.into()
 }
 
-fn parent_pattern(filter: &str) -> Option<globset::GlobMatcher> {
-    let normalized = filter
-        .trim_end_matches(['/', '\\'])
-        .trim_start_matches("./")
-        .replace('\\', "/");
-    GlobBuilder::new(&format!("{normalized}/*"))
-        .literal_separator(true)
-        .build()
-        .ok()
-        .map(|g| g.compile_matcher())
+// get-workspaces.js inserts the root into a Map before the members.
+// Replacing the same key keeps its original position and the member path.
+fn include_project_root(
+    prefix: &Path,
+    targets: &mut Vec<(Option<String>, PathBuf)>,
+) -> Result<(), String> {
+    let pkg = PackageJson::load(prefix)?;
+    let name = pkg.content["name"].as_str().unwrap_or("undefined");
+    let entry = match targets
+        .iter()
+        .position(|(key, _)| key.as_deref() == Some(name))
+    {
+        Some(index) => targets.remove(index),
+        None => (Some(name.to_owned()), prefix.to_owned()),
+    };
+    targets.insert(0, entry);
+    Ok(())
 }
 
 pub(super) fn select_at(
@@ -170,13 +176,10 @@ pub(super) fn select_at(
         && filters.is_empty()
         && let Some((name, root)) = super::prefix::workspace_parent(&prefix)?
     {
-        let mut targets = vec![];
+        let mut targets = vec![(Some(name), prefix)];
         if include_root {
-            let pkg = PackageJson::load(&root)?;
-            let root_name = pkg.content["name"].as_str().unwrap_or("undefined");
-            targets.push((Some(root_name.to_owned()), root.clone()));
+            include_project_root(&root, &mut targets)?;
         }
-        targets.push((Some(name), prefix));
         return Ok(Selection {
             workspace_prefix: Some(root),
             args: rest,
@@ -228,16 +231,20 @@ pub(super) fn select_at(
             let absolute = (cwd != relative_from).then(|| resolved_filter(cwd, filter));
             let relative_filter = relative_path(&root, absolute.as_deref().unwrap_or(&target));
             let relative_filter = relative_filter.to_string_lossy();
-            let raw = parent_pattern(filter);
-            let relative = (relative_filter != *filter)
-                .then(|| parent_pattern(&relative_filter))
-                .flatten();
+            let raw = WorkspaceParent::new(filter).ok();
+            let relative = if relative_filter != *filter {
+                WorkspaceParent::new(&relative_filter).ok()
+            } else {
+                None
+            };
             for (name, path) in &members {
                 let candidate = relative_path(relative_from, path);
                 if name == filter
                     || path == &target
                     || raw.as_ref().is_some_and(|glob| glob.is_match(&candidate))
-                    || relative.as_ref().is_some_and(|glob| glob.is_match(&candidate))
+                    || relative
+                        .as_ref()
+                        .is_some_and(|glob| glob.is_match(&candidate))
                 {
                     selected.insert(name.clone(), path.clone());
                 }
@@ -318,10 +325,8 @@ impl Selection {
             if !include_root || self.targets.iter().any(|(_, path)| path == prefix) {
                 return Ok(None);
             }
-            let pkg = PackageJson::load(prefix)?;
-            let name = pkg.content["name"].as_str().unwrap_or("undefined");
             let mut targets = self.targets.clone();
-            targets.insert(0, (Some(name.to_owned()), prefix.clone()));
+            include_project_root(prefix, &mut targets)?;
             return Ok(Some(Self {
                 workspace_prefix: Some(prefix.clone()),
                 args: self.args.clone(),

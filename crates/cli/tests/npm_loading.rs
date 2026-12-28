@@ -116,7 +116,11 @@ fn reject_workspace(cwd: &Path, action: &str) {
         .unwrap();
     assert!(!out.status.success());
     let error = String::from_utf8(out.stderr).unwrap();
-    assert!(error.contains("ENOWORKSPACES: This command does not support workspaces."));
+    assert!(error.contains("mod error code ENOWORKSPACES"), "{error}");
+    assert!(
+        error.contains("mod error This command does not support workspaces."),
+        "{error}"
+    );
     assert!(!error.contains("PING"));
 }
 
@@ -124,6 +128,41 @@ fn reject_workspace(cwd: &Path, action: &str) {
 fn explicit_workspace_rejection() {
     let dir = workspace();
     reject_workspace(dir.path(), "ping");
+}
+
+#[test]
+fn path_commands_only_reject_explicit_workspaces() {
+    let dir = workspace();
+    let member = dir.path().join("packages/a");
+    for action in ["prefix", "root"] {
+        reject_workspace(dir.path(), action);
+        let out = command(dir.path(), &[action, "--workspaces", "--json", "-s"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOWORKSPACES");
+        assert_eq!(
+            report["error"]["summary"],
+            "This command does not support workspaces."
+        );
+
+        let root = command(dir.path(), &[action]).output().unwrap();
+        let implicit = command(&member, &[action]).output().unwrap();
+        assert!(root.status.success(), "{root:?}");
+        assert!(implicit.status.success(), "{implicit:?}");
+        assert_eq!(root.stdout, implicit.stdout);
+
+        let out = command(dir.path(), &[action, "-g", "-w", "a"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("Workspaces not supported for global packages")
+        );
+    }
 }
 
 #[test]

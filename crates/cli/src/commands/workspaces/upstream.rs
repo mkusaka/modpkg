@@ -122,7 +122,9 @@ fn parent_from_a_member_matches_siblings_and_not_the_invoking_member() {
     check(root, &cwd, &["../c"], false, &["c"]);
     for selector in ["packages", "packages/c"] {
         let args = [format!("--workspace={selector}")];
-        let error = select_at(&args, false, root.to_owned(), &cwd).err().unwrap();
+        let error = select_at(&args, false, root.to_owned(), &cwd)
+            .err()
+            .unwrap();
         assert!(error.starts_with("No workspaces found"), "{error}");
     }
 }

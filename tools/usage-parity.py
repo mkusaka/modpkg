@@ -89,6 +89,47 @@ def check(binary, oracle, root):
         result = run([*command, *args, f"--logs-max={limit}"])
         return result.returncode, result.stdout, result.stderr
 
+    for command in ("root", "prefix"):
+        for flags in (["-w", "demo"], ["--workspace=demo", "--json"], ["--workspaces", "-s", "--json"],
+                      ["--no-workspaces", "--workspace", "demo"], ["--global", "-w", "demo"]):
+            args = [command, *flags]
+            code, out, err = missing(["node", oracle], args)
+            expected = (code, out, err.replace("npm error", "mod error"))
+            actual = missing([binary], args)
+            if actual != expected or code != 1:
+                raise AssertionError((args, expected, actual))
+    print("Matched 10 workspace rejection diagnostics for root and prefix")
+
+    manifest = root / "package.json"
+    original = manifest.read_bytes()
+    for args in (["-g", "pkg", "get", "name"], ["pkg", "get", "name", "--global", "--json"],
+                 ["--global", "pkg", "set", "name=changed", "--json", "-s"],
+                 ["pkg", "delete", "name", "--location=global", "--json"]):
+        code, out, err = missing(["node", oracle], args)
+        expected = (code, out, err.replace("npm error", "mod error"))
+        actual = missing([binary], args)
+        if actual != expected or code != 1 or manifest.read_bytes() != original:
+            raise AssertionError((args, expected, actual))
+    print("Matched global pkg errors without modifying the manifest")
+
+    env["npm_config_userconfig"] = str(root / "user.npmrc")
+    project_rc = root / ".npmrc"
+    project_rc.write_text("unrecognized-option=private-value\n")
+    try:
+        for command in ("root", "prefix"):
+            for flags in ([], ["--strict-npmrc"], ["--strict-npmrc", "--unknown-key=private-value", "--json"],
+                          ["--no-strict-npmrc", "--silent"], ["--workspaces", "--unknown-key"]):
+                args = [command, *flags]
+                code, out, err = missing(["node", oracle], args)
+                expected = (code, out, err.replace("npm error", "mod error").replace("npm warn", "mod warn"))
+                actual = missing([binary], args)
+                if actual != expected or "private-value" in actual[1] + actual[2]:
+                    raise AssertionError((args, expected, actual))
+    finally:
+        project_rc.unlink()
+        del env["npm_config_userconfig"]
+    print("Matched 10 config warnings, errors and workspace precedence checks")
+
     for alias in ("run", "run-script", "rum"):
         for flags in ([], ["--json"], ["--json", "--silent"], ["--if-present"]):
             args = [alias, "not-a-script", *flags]
@@ -126,6 +167,8 @@ def check(binary, oracle, root):
     names = [[name] for name in commands + aliases] + nested
     for parts in names:
         forms = [[*parts, "--usage"], [*parts, "--help"]]
+        if parts == ["pkg"]:
+            forms.append(["-g", "pkg", "--help"])
         if len(parts) == 2:
             parent, action = parts
             forms.extend([[parent, "--help", "true", action], [parent, "-h=true", action]])
@@ -135,7 +178,7 @@ def check(binary, oracle, root):
             # Keep the complete output, including the final guidance and newline.
             expected = npm.stdout.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
             variants = [form]
-            if form[-1] == "--help":
+            if form == [*parts, "--help"]:
                 variants.extend([["--help", *parts], [*parts, "-?"], [*parts, "-h"], [*parts, "-H"]])
             for args in variants:
                 native = run([binary, *args])

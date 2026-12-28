@@ -25,6 +25,29 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The global comparison at 4fd97684](https://github.com/mkusaka/modpkg/actions/runs/52289421207/job/161710184213)
+confirmed that explicit unlinking preserved the linked package and its
+dependencies. npm rejected the install preview on a missing prefix with
+ENOENT. The report comparison now seeds the same empty global directory
+for both clients. Native previews can still plan a missing prefix.
+
+[The dedicated BOLT run](https://github.com/mkusaka/modpkg/actions/runs/52288968690/job/161707478372)
+measured six pairs with the same checkout input as the PGO experiment.
+All 16,734 entries matched npm. Median elapsed time fell from 591.04 to
+584.75 ms, but peak RSS rose from 30,776 to 33,374 KiB and binary size
+increased from 25,316,296 to 31,639,856 bytes. BOLT stays opt-in.
+
+[All three test jobs at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570555)
+passed Clippy, Nextest and doctests. Linux passed 4,709 tests, macOS
+4,611 and Windows 4,479, with no skips. The additional npm comparisons
+passed 63 Linux and 15 each on macOS and Windows. Windows repeated the
+lease takeover check 20 times. [Platform samples](https://github.com/mkusaka/modpkg/actions/runs/52287570591)
+matched npm in all nine conditions on each platform, with 165,546
+entries, 18 public and 14 present hidden locks across both runners.
+
+[Workspace comparisons at 089e49e8](https://github.com/mkusaka/modpkg/actions/runs/52289850744/job/161710432427)
+passed 167 checks including member-relative paths and 68 exact trees.
+
 [The Linux corpus at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570587)
 matched all 87 projects and 261 conditions. All 2,880,906 entries, 261
 public locks and 256 present hidden locks yielded the same summaries as
@@ -1562,8 +1585,9 @@ The isolated store uses SHAKE256 keys. The Linux comparison in
 omissions, clean and repeated installs, with exact files, modes, link targets
 and both locks against npm 12.2.3. Two additional Rust fixtures exercise
 explicitly authorized external leaf directories from root and workspace
-requests. External packages with dependencies, bins or scripts still need
-coverage. Lifecycle tests cover recovery after a failed script, including
+requests. The new external fixture checks two explicit installs with
+ignored scripts. External dependencies, executable links and enabled
+install hooks still need coverage. Lifecycle tests cover recovery after a failed script, including
 each failed directory restore and the original error.
 
 In a three-run Linux debug comparison with mixed integrity expressions

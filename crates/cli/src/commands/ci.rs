@@ -716,8 +716,7 @@ pub(super) fn reify_selected(
     let skip_diff = lock_preview || dry && quiet;
     if skip_diff && strategy(cfg)? == modpkg_arborist::InstallStrategy::Linked {
         let inert = tree.inert(options).map_err(|e| e.to_string())?;
-        tree.preview_isolated_tree_at(&arb.path, options.omit, &inert)
-            .and_then(|preview| preview.into_checked())
+        tree.isolated_tree_with_options(&arb.path, options, &inert)
             .map_err(|e| e.to_string())?;
     }
     let corrected = tree.patch_recovery.take().map(|report| {
@@ -769,10 +768,9 @@ pub(super) fn reify_selected(
             // as the physical reifier, including Windows verbatim prefixes.
             let base = cwd.canonicalize().map_err(|e| e.to_string())?;
             let plan = if let Some(inert) = &inert {
-                tree.preview_isolated_tree_at(&base, options.omit, inert)
-                    .and_then(|preview| preview.into_checked())
+                tree.isolated_tree_with_options(&base, options, inert)
             } else {
-                tree.isolated_tree_at(&base, options.omit, &Default::default())
+                tree.isolated_tree_with_options(&base, options, &Default::default())
             }
             .map_err(|e| e.to_string())?;
             for (physical, source) in &plan.packages {

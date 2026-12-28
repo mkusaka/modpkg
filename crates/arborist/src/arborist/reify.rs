@@ -1752,7 +1752,14 @@ impl Arborist {
             let base = self.path.canonicalize().map_err(io_error)?;
             let full_install = incremental && self.frozen_locations.is_none();
             let prior = full_install.then_some(&mut omitted_links);
-            Some(tree.isolated_layout(&base, options.omit, &inert, None, prior)?)
+            Some(tree.isolated_layout(
+                &base,
+                options.omit,
+                &inert,
+                options.ignore_scripts,
+                None,
+                prior,
+            )?)
         } else {
             None
         };

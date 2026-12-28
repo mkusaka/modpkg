@@ -1,5 +1,5 @@
 //! RFC 0042 placement plan from npm/cli lib/arborist/isolated-reifier.js.
-use crate::{Error, Flags, Tree};
+use crate::{Error, Flags, ReifyOptions, Tree};
 use indexmap::{IndexMap, IndexSet};
 
 /// Installation paths are relative to the project, using '/' on all platforms.
@@ -195,7 +195,17 @@ impl Tree {
         omit: Flags,
         inert: &IndexSet<String>,
     ) -> Result<IsolatedTree, Error> {
-        self.isolated_layout(base, omit, inert, None, None)
+        self.isolated_layout(base, omit, inert, false, None, None)
+    }
+
+    /// Use the same script policy for the diff, reuse check and publication.
+    pub fn isolated_tree_with_options(
+        &self,
+        base: &Path,
+        options: ReifyOptions,
+        inert: &IndexSet<String>,
+    ) -> Result<IsolatedTree, Error> {
+        self.isolated_layout(base, options.omit, inert, options.ignore_scripts, None, None)
     }
 
     /// Inspect normalized linked paths and any original name errors.
@@ -207,7 +217,8 @@ impl Tree {
         inert: &IndexSet<String>,
     ) -> Result<IsolatedPreview, Error> {
         let mut diagnostics = Vec::new();
-        let layout = self.isolated_layout(base, omit, inert, Some(&mut diagnostics), None)?;
+        let layout =
+            self.isolated_layout(base, omit, inert, false, Some(&mut diagnostics), None)?;
         Ok(IsolatedPreview {
             layout,
             diagnostics,
@@ -219,6 +230,7 @@ impl Tree {
         base: &Path,
         omit: Flags,
         inert: &IndexSet<String>,
+        ignore_scripts: bool,
         mut diagnostics: Option<&mut Vec<Error>>,
         mut omitted_links: Option<&mut Vec<OmittedLink>>,
     ) -> Result<IsolatedTree, Error> {
@@ -285,9 +297,12 @@ impl Tree {
                 if !node.edges_out.is_empty()
                     || !node.package["bin"].is_null()
                     || !node.package["directories"]["bin"].is_null()
-                    || !node.package["scripts"].is_null()
-                    || node.package["gypfile"] == true
-                    || node.package["hasInstallScript"] == true
+                    || (!ignore_scripts
+                        && (node.package["gypfile"] == true
+                            || node.package["hasInstallScript"] == true
+                            || ["preinstall", "install", "postinstall", "prepare"]
+                                .iter()
+                                .any(|key| node.package["scripts"][*key].is_string())))
                     || !super::bundles::names(&node.package)?.is_empty()
                 {
                     return Err(Error::new("ENOTSUP", format!("External build at {loc}")));

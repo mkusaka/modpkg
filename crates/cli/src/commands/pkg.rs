@@ -46,6 +46,7 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
             "--json=false" | "--no-json" | "--no-json=true" => json = false,
             "--force=true" | "-f" | "--force" | "--no-force=false" => force = true,
             "--force=false" | "--no-force" | "--no-force=true" => force = false,
+            "-g" | "--global" | "--global=true" => global = true,
             "--global=false" | "--no-global" => global = false,
             "--silent" | "-s" => (),
             "--loglevel" => loglevel = true,

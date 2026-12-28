@@ -191,6 +191,27 @@ impl Pattern {
     }
 }
 
+/// A parent selector from npm/cli lib/utils/get-workspaces.js. Like
+/// minimatch, a wildcard cannot consume a hidden workspace or ancestor.
+pub struct WorkspaceParent(Pattern);
+
+impl WorkspaceParent {
+    pub fn new(filter: &str) -> Result<Self, Error> {
+        let normalized = filter
+            .trim_end_matches(['/', '\\'])
+            .trim_start_matches("./")
+            .replace('\\', "/");
+        Pattern::new(&format!("{normalized}/*")).map(Self)
+    }
+
+    pub fn is_match(&self, relative: &Path) -> bool {
+        let key = relative.to_string_lossy();
+        #[cfg(windows)]
+        let key = key.replace('\\', "/");
+        self.0.lock_match(&key)
+    }
+}
+
 #[derive(Default)]
 struct Patterns {
     patterns: Vec<Pattern>,

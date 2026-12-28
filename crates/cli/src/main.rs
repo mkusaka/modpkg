@@ -198,6 +198,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if matches!(cmd.as_str(), "dedupe" | "ddp" | "find-dupes") {
             return commands::dedupe::dedupe(tail, exit.json, cmd == "find-dupes");
         }
+        if matches!(cmd.as_str(), "prefix" | "root") {
+            return commands::prefix::display(tail, cmd == "root");
+        }
         if utils::cmd_list::checks_cli_options(cmd) {
             let unknown = utils::cmd_list::cli_unknowns(cmd, tail);
             if !unknown.is_empty() {
@@ -332,9 +335,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         }
         [a, rest @ ..] if matches!(a.as_str(), "whoami") => commands::whoami::whoami(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "prefix" | "root") => {
-            commands::prefix::display(rest, a == "root")?
-        }
         [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
             commands::outdated::outdated(rest, json)?
         }

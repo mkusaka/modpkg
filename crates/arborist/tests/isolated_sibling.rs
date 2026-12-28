@@ -10,6 +10,10 @@ fn package(path: &Path, pkg: &Value) {
 }
 
 fn install(arb: &Arborist, add: &[String]) -> Result<(), Error> {
+    install_with(arb, add, ReifyOptions::default())
+}
+
+fn install_with(arb: &Arborist, add: &[String], options: ReifyOptions) -> Result<(), Error> {
     let tree = arb.build_ideal_tree_from_disk(add, |edge| {
         assert_eq!(edge.name, "abbrev");
         Ok(json!({
@@ -18,7 +22,7 @@ fn install(arb: &Arborist, add: &[String]) -> Result<(), Error> {
             "integrity":"sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk="
         }))
     })?;
-    arb.reify_tree(tree, ReifyOptions::default(), |node, dest| {
+    arb.reify_tree(tree, options, |node, dest| {
         assert_eq!(node.name, "abbrev");
         package(dest, &json!({"name":"abbrev","version":"2.0.0"}));
         Ok(())
@@ -124,4 +128,34 @@ fn sibling_permission_does_not_authorize_other_sources_or_external_builds() {
     assert!(!ext.join("ran").exists());
     assert!(!ext.join("node_modules").exists());
     assert!(!root.join("packages/ws-a/node_modules").exists());
+}
+
+#[test]
+fn external_link_does_not_build_ignored_or_unrelated_scripts() {
+    for (event, ignore_scripts) in [("test", false), ("prepare", true), ("install", true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mono");
+        let ext = tmp.path().join("ext-pkg");
+        workspace(&root, "file:../../../ext-pkg");
+        package(
+            &ext,
+            &json!({
+                "name":"ext-pkg","version":"1.0.0",
+                "scripts":{(event):"echo ran > ran"}
+            }),
+        );
+        let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+        arb.authorize_directory("file:../ext-pkg").unwrap();
+        let options = ReifyOptions {
+            ignore_scripts,
+            ..Default::default()
+        };
+        let before = fs::read(ext.join("package.json")).unwrap();
+        for _ in 0..2 {
+            install_with(&arb, &[], options).unwrap();
+            check_link(&root.join("packages/ws-a/node_modules/ext-pkg"), &ext);
+            assert_eq!(fs::read(ext.join("package.json")).unwrap(), before);
+            assert!(!ext.join("ran").exists());
+        }
+    }
 }

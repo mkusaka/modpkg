@@ -150,7 +150,16 @@ impl ExitHandler {
         }
         if !self.silent {
             let text = error_message::terminal(message);
-            if deprecated || message.starts_with("Missing script: ") {
+            let coded = text.split_once(": ").filter(|(code, _)| {
+                matches!(*code, "ENOWORKSPACES" | "EUNKNOWNCONFIG" | "EPKGGLOBAL")
+            });
+            if coded.is_some() || deprecated || message.starts_with("Missing script: ") {
+                let text = if let Some((code, summary)) = coded {
+                    eprintln!("mod error code {code}");
+                    summary
+                } else {
+                    text.as_ref()
+                };
                 // npm prefixes each line, including empty separators.
                 // JSON retains one multiline summary.
                 for line in text.split('\n') {

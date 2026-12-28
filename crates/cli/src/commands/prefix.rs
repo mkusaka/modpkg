@@ -44,6 +44,8 @@ pub fn workspace_parent(prefix: &std::path::Path) -> Result<Option<(String, Path
 
 /// Resolve npm's global package store without creating it.
 pub fn display(args: &[String], modules: bool) -> Result<(), String> {
+    let command = if modules { "root" } else { "prefix" };
+    let unknown = crate::utils::cmd_list::cli_unknowns(command, args);
     let mut cli = std::collections::BTreeMap::new();
     let mut it = args.iter().peekable();
     while let Some(arg) = it.next() {
@@ -53,6 +55,10 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
         let switch = match key {
             "-g" | "--global" => Some(("global", true)),
             "--no-global" | "--local" => Some(("global", false)),
+            "--strict-npmrc" => Some(("strict-npmrc", true)),
+            "--no-strict-npmrc" => Some(("strict-npmrc", false)),
+            "--json" => Some(("json", true)),
+            "--no-json" => Some(("json", false)),
             "--workspaces" => Some(("workspaces", true)),
             "--no-workspaces" => Some(("workspaces", false)),
             _ => None,
@@ -71,16 +77,24 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             continue;
         }
         let (key, value) = match arg.as_str() {
-            "-s" | "--silent" | "-q" | "--quiet" => continue,
-            "--loglevel" => {
-                it.next().ok_or("Missing loglevel")?;
-                continue;
-            }
-            s if s.starts_with("--loglevel=") => continue,
+            "--" => break,
+            "-s" | "--silent" => ("loglevel", "silent"),
+            "-q" | "--quiet" => ("loglevel", "warn"),
+            "--loglevel" => ("loglevel", it.next().ok_or("Missing loglevel")?.as_str()),
+            s if s.starts_with("--loglevel=") => ("loglevel", &s[11..]),
+            "--workspace" | "-w" => (
+                "workspace",
+                it.next().ok_or("EUSAGE: missing workspace")?.as_str(),
+            ),
+            s if s.starts_with("--workspace=") => ("workspace", &s[12..]),
+            s if s.starts_with("-w=") => ("workspace", &s[3..]),
             "--prefix" => ("prefix", it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => ("prefix", &s[9..]),
             "--location" => ("location", it.next().ok_or("Missing location")?.as_str()),
             s if s.starts_with("--location=") => ("location", &s[11..]),
+            // Neither command consumes positionals. Defer unknown flags
+            // until workspace selection and config loading are complete.
+            s if !s.starts_with('-') || !unknown.is_empty() => continue,
             _ => return Err("EUSAGE: mod prefix | root [--global] [--prefix path]".into()),
         };
         if key == "location" && !matches!(value, "global" | "user" | "project") {
@@ -94,9 +108,19 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     if cfg.get("workspaces") == Some("false") && !cfg.get_all("workspace").is_empty() {
         return Err("Cannot use --no-workspaces and --workspace at the same time".into());
     }
-    if global && cfg.get("workspaces") == Some("true") {
-        return Err("Workspaces not supported for global packages".into());
+    // npm ignores an implicitly discovered workspace for these commands.
+    // An explicit selector at the root still goes through npm.execCommandClass.
+    if (cfg.get("workspaces") == Some("true") || !cfg.get_all("workspace").is_empty())
+        && cfg
+            .get_all_at(modpkg_config::Source::Default, "workspace")
+            .is_empty()
+    {
+        if global {
+            return Err("Workspaces not supported for global packages".into());
+        }
+        return Err("ENOWORKSPACES: This command does not support workspaces.".into());
     }
+    crate::base_cmd::validate_cli(&cfg, &unknown, |warning| eprintln!("mod warn {warning}"))?;
     let prefix = if global {
         global_prefix.as_path()
     } else {

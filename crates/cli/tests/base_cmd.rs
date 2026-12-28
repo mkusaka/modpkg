@@ -109,3 +109,31 @@ fn aliases_report_unknown_options_without_values_in_json() {
         assert_eq!(report["error"]["detail"], "");
     }
 }
+
+#[test]
+fn path_commands_validate_configuration_after_workspace_selection() {
+    for action in ["prefix", "root"] {
+        let user = "bad-user-key=private-value\nstrict-npmrc=true\n";
+        let out = run(user, &[action, "--no-strict-npmrc"]);
+        assert!(out.status.success(), "{out:?}");
+        let warning = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(warning.matches("bad-user-key").count(), 1);
+        assert!(!warning.contains("private-value"));
+
+        let out = run(user, &[action, "--bad-cli-key=private-value", "--json"]);
+        assert!(!out.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains("--bad-cli-key"));
+        assert!(summary.contains("bad-user-key"));
+        assert!(!summary.contains("private-value"));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("mod error code EUNKNOWNCONFIG"));
+        assert!(!err.contains("private-value"));
+
+        let out = run(user, &[action, "--workspaces", "--bad-cli-key"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("ENOWORKSPACES"), "{out:?}");
+        assert!(!err.contains("bad-cli-key"));
+    }
+}

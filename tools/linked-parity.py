@@ -132,6 +132,33 @@ def compare(args, base, port):
             raise AssertionError((i, step, locks, [(k, a.get(k), b.get(k)) for k in changes[:12]]))
         print(i, *step, tree["summary"](a), flush=True)
 
+    # Only a CLI request authorizes the named sibling. Give it lifecycle
+    # scripts but no dependencies or binaries, and verify zero target writes.
+    for root in roots:
+        sibling = root.parent / "external-pkg"
+        sibling.mkdir()
+        pkg = {"name": sibling.name, "version": VERSION,
+               "scripts": {"prepare": "echo ran > ran", "install": "echo ran > ran"}}
+        (sibling / "package.json").write_text(json.dumps(pkg) + "\n")
+    for attempt in (1, 2):
+        snapshots = []
+        for root, cmd, env in zip(roots, commands, envs):
+            sibling = root.parent / "external-pkg"
+            before = (sibling / "package.json").read_bytes()
+            snapshots.append(run(root, cmd, env, "install", "linked", "file:../external-pkg"))
+            link = root / "node_modules/external-pkg"
+            if not link.is_symlink() or link.resolve(strict=True) != sibling:
+                raise AssertionError(f"{cmd}: unexpected external link")
+            if list(sibling.iterdir()) != [sibling / "package.json"] or (
+                    sibling / "package.json").read_bytes() != before:
+                raise AssertionError(f"{cmd}: modified external package")
+        a, b = snapshots
+        changes = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+        if changes:
+            locks = {key: tree["lock_difference"](*roots, key) for key in ("package-lock.json", tree["HIDDEN"])}
+            raise AssertionError(("external", attempt, locks, changes[:12]))
+        print("external", attempt, tree["summary"](a), flush=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

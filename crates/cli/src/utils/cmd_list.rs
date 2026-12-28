@@ -1404,7 +1404,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             project_options(args, run || search, inspect);
         }
         if command == "pkg" {
-            normalize_pkg(args)?;
+            normalize_pkg(args);
         }
         args.insert(0, command);
     }
@@ -1502,7 +1502,7 @@ fn normalize_global_scope(
 
 // npm parses options on either side of the subcommand. Do not mistake
 // a workspace named "set" for an instruction to modify the manifest.
-fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
+fn normalize_pkg(args: &mut [String]) {
     let mut index = 0;
     let mut subcommand = None;
     while let Some(arg) = args.get_mut(index) {
@@ -1519,11 +1519,6 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
             "--workspace" | "-w" | "--logs-dir" | "--logs-max" | "--loglevel" | "--location" => {
                 index += 1;
             }
-            "-g" | "--global" | "--global=true" => {
-                return Err(
-                    "EPKGGLOBAL: There's no package.json file to manage on global mode".into(),
-                );
-            }
             "--json" => *arg = "--json=true".into(),
             _ if !arg.starts_with('-') && subcommand.is_none() => subcommand = Some(index),
             _ => {}
@@ -1533,7 +1528,6 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
     if let Some(index) = subcommand {
         args[..=index].rotate_right(1);
     }
-    Ok(())
 }
 #[cfg(test)]
 mod tests {

@@ -682,6 +682,9 @@ fn current_global_parent_refreshes_install_and_update_reports() {
         {"name":"abbrev","version":"1.0.0"}
     ]);
     let sequence = |oracle: Option<&Path>| {
+        // Both clients start with an existing, empty global prefix. npm
+        // performs lstat on the explicit prefix even during a dry run.
+        fs::create_dir_all(modules(root)).unwrap();
         let mut reports = Vec::new();
         for (action, spec, preview, expected) in [
             ("install", "abbrev@1.0.0", true, None),
