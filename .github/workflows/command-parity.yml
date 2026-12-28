@@ -8,6 +8,7 @@ on:
       - 'tools/compatibility.py'
       - 'tools/identity-mtls.py'
       - 'crates/cli/src/main.rs'
+      - 'crates/cli/src/commands/profile.rs'
       - 'crates/cli/src/commands/exec.rs'
       - 'crates/cli/src/commands/audit.rs'
       - 'crates/cli/src/commands/audit/**'
@@ -53,7 +54,7 @@ jobs:
         run: cargo test --locked -p modpkg-cli --no-fail-fast --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test exit_handler --test base_cmd --test unknown_command
       - name: Check token requests against synthetic responses
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod commands::token::create
+        run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile
       - name: Compare option handling with npm
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only

@@ -153,16 +153,21 @@ impl RegistryCache<'_> {
         warn: impl FnOnce(&str, &str),
         consume: impl FnOnce(&Path, &[String]) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.with_verified_command(packages, fetch, materialize, ask, warn, |dir, names, _| {
-            consume(dir, names)
-        })
+        self.with_verified_command(
+            (packages, "^"),
+            fetch,
+            materialize,
+            ask,
+            warn,
+            |dir, names, _| consume(dir, names),
+        )
     }
 
     /// A verified cache hit can supply the original Arborist alias order
     /// when several bin names point to the same installed executable.
     pub fn with_verified_command<T>(
         &self,
-        packages: &[String],
+        (packages, save_prefix): (&[String], &str),
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
         (mut extract, verify): (
             impl FnMut(&Node, &Path) -> Result<(), Error>,
@@ -228,7 +233,7 @@ impl RegistryCache<'_> {
                     .as_deref()
                     .and_then(modpkg_node_semver::valid)
                     .ok_or("Invalid registry version")?;
-                saved["dependencies"][name] = format!("^{version}").into();
+                saved["dependencies"][name] = format!("{save_prefix}{version}").into();
                 Ok(format!("{name}@{version}"))
             })
             .collect::<Result<Vec<_>, String>>()?;

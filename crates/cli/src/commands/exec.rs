@@ -66,6 +66,27 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                     yes = Some(true);
                 }
             }
+            "--save-exact" | "--no-save-exact" | "-E" => {
+                let mut enabled = arg != "--no-save-exact";
+                if let Some((value, tail)) = rest.split_first()
+                    && matches!(value.as_str(), "true" | "false")
+                {
+                    enabled ^= value == "false";
+                    rest = tail;
+                }
+                cli.insert("save-exact".into(), enabled.to_string());
+            }
+            "--save-exact=true" | "--no-save-exact=false" => {
+                cli.insert("save-exact".into(), "true".into());
+            }
+            "--save-exact=false" | "--no-save-exact=true" => {
+                cli.insert("save-exact".into(), "false".into());
+            }
+            "--save-prefix" => {
+                let (prefix, tail) = rest.split_first().ok_or("EUSAGE: missing save prefix")?;
+                cli.insert("save-prefix".into(), prefix.clone());
+                rest = tail;
+            }
             "--silent" | "-s" => {
                 cli.insert("loglevel".into(), "silent".into());
             }
@@ -107,6 +128,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                         | "--fetch-retries"
                         | "--fetch-timeout"
                         | "--min-release-age"
+                        | "--save-prefix"
                         | "--allow-scripts"
                         | "--allow-git"
                         | "--allow-directory"
@@ -347,8 +369,13 @@ fn cached(
     } else {
         None
     };
+    let save_prefix = if cfg.get("save-exact") == Some("true") {
+        ""
+    } else {
+        cfg.get("save-prefix").unwrap_or("^")
+    };
     cache.with_verified_command(
-        specs,
+        (specs, save_prefix),
         |edge| {
             if edge.from.is_empty()
                 && let Some((_, _, pkg)) =

@@ -615,6 +615,56 @@ def registry_exec(root, registry):
             if expected.get(key) != actual.get(key):
                 differences.append((replay, key, expected.get(key), actual.get(key)))
     assert not differences, differences
+    registry_exec_prefixes(root / "save", registry)
+
+
+def registry_exec_prefixes(root, registry):
+    """Compare save controls for a fresh npm exec cache, not the host project."""
+    custom = {"npm_config_save_prefix": "~"}
+    cases = [
+        (["--save-prefix", "~"], {}),
+        (["--save-prefix="], {}),
+        (["--save-exact"], custom),
+        (["--save-exact", "false"], custom),
+        (["-E"], {}),
+        ([], custom),
+        (["--no-save-exact"], {"npm_config_save_exact": "true"}),
+    ]
+    differences = []
+    for index, (options, settings) in enumerate(cases):
+        outputs = []
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            home = root / str(index) / label
+            cwd = home / "project"
+            cwd.mkdir(parents=True)
+            (cwd / "package.json").write_text("{}")
+            env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                       npm_config_audit="false", npm_config_update_notifier="false",
+                       npm_config_fund="false", npm_config_fetch_retries="0", **settings)
+            cache = home / "cache"
+            args = ["exec", "--yes", "--registry", registry, "--cache", str(cache),
+                    *options, "--", "exec-tool@1.0.0", "--save-exact"]
+            proc = subprocess.run(command + args, cwd=cwd, env=env,
+                                  timeout=30, capture_output=True, text=True)
+            files = {file.relative_to(cache).as_posix(): file.read_bytes()
+                     for pattern in ("_npx/*/package.json", "_npx/*/package-lock.json",
+                                     "_npx/*/node_modules/.package-lock.json")
+                     for file in cache.glob(pattern)}
+            assert (cwd / "package.json").read_text() == "{}"
+            assert not (cwd / "node_modules").exists() and not (cwd / "package-lock.json").exists()
+            if label == "npm":
+                assert proc.returncode == 0 and json.loads(proc.stdout) == ["--save-exact"], proc
+                assert len(files) == 3, files
+            outputs.append((proc.returncode, proc.stdout,
+                            proc.stderr.replace("npm notice run ", "mod notice run "), files))
+        reference, native = outputs
+        if reference != native:
+            keys = sorted(set(reference[3]) | set(native[3]))
+            diff = [key for key in keys if reference[3].get(key) != native[3].get(key)]
+            values = [next((json.loads(blob)["dependencies"] for path, blob in output[3].items()
+                            if path.endswith("/package.json")), None) for output in outputs]
+            differences.append((options, settings, reference[:3], native[:3], diff, values))
+    assert not differences, differences
 
 
 def unknown_cli_options(root, oracle, binary):

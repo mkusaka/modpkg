@@ -201,6 +201,7 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--call"
             | "-c"
             | "--script-shell"
+            | "--save-prefix"
     )
 }
 
@@ -218,7 +219,7 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
     let arg = args.first()?.as_str();
     match arg {
         "--" => None,
-        "--yes" | "-y" => {
+        "--yes" | "-y" | "--save-exact" | "--no-save-exact" | "-E" => {
             let value = args
                 .get(1)
                 .is_some_and(|s| matches!(s.as_str(), "true" | "false"));
@@ -349,7 +350,6 @@ fn takes_value(arg: &str) -> bool {
                 | "--also"
                 | "--omit"
                 | "--include"
-                | "--save-prefix"
                 | "--lockfile-version"
                 | "--viewer"
                 | "--searchlimit"

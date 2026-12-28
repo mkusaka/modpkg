@@ -1,0 +1,167 @@
+//! Authenticated, interactive profile changes. Never include the registry body in errors.
+use modpkg_config::{Config, Source};
+use serde_json::{Value, json};
+use std::io::{IsTerminal, stdout};
+use url::Url;
+
+pub(super) fn execute(
+    cfg: &Config,
+    url: &Url,
+    mode: Option<&str>,
+    pending: bool,
+) -> Result<String, String> {
+    if url.scheme() != "https"
+        || cfg.get("cafile").is_some() && cfg.source("cafile") != Some(Source::User)
+        || !stdout().is_terminal()
+        || !modpkg_npm_registry_fetch::get_auth(url.as_str(), cfg)
+            .map_err(|_| "Invalid registry authorization")?
+            .is_some_and(|value| value.as_bytes().starts_with(b"Bearer "))
+    {
+        return Err("ENOTSUP: interactive two-factor changes require a terminal, trusted HTTPS registry and bearer login".into());
+    }
+    update(
+        mode,
+        pending,
+        super::super::login::secret,
+        |body| {
+            let bytes = modpkg_npm_registry_fetch::post_json(
+                url.as_str(),
+                cfg,
+                body.to_string().as_bytes(),
+            )
+            .map_err(|_| "Unable to change two-factor authentication")?;
+            let reply: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid profile")?;
+            if !reply.is_object() || reply.get("error").is_some() {
+                return Err("Invalid profile".into());
+            }
+            Ok(reply["tfa"].clone())
+        },
+        |secret| println!("Enter code in your authenticator app: {secret}"),
+    )
+}
+
+const INVALID: &str = "Unknown error enabling two-factor authentication. Expected otpauth URL";
+
+fn update(
+    mode: Option<&str>,
+    pending: bool,
+    mut read: impl FnMut(&str) -> Result<String, String>,
+    mut post: impl FnMut(Value) -> Result<Value, String>,
+    display: impl FnOnce(&str),
+) -> Result<String, String> {
+    let password = read("Password: ")?;
+    if pending || mode.is_none() {
+        let response = post(json!({"tfa":{"password":password,"mode":"disable"}}))?;
+        if mode.is_none() {
+            if !response.is_null() && response != false {
+                return Err("Unable to confirm two-factor authentication was disabled".into());
+            }
+            return Ok("Two factor authentication disabled.".into());
+        }
+    }
+    let mode = mode.ok_or("Missing mode")?;
+    let challenge = post(json!({"tfa":{"password":password,"mode":mode}}))?;
+    if challenge["mode"] == mode && challenge["pending"] != true {
+        return Ok(format!("Two factor authentication mode changed to: {mode}"));
+    }
+    if challenge.is_null() {
+        return Err(format!("{INVALID}, got: null"));
+    }
+    let raw = challenge.as_str().filter(|s| s.starts_with("otpauth://")).ok_or(INVALID)?;
+    let uri = Url::parse(raw).map_err(|_| INVALID)?;
+    let mut keys = uri.query_pairs().filter(|(name, _)| name == "secret");
+    let (_, key) = keys.next().ok_or(INVALID)?;
+    if keys.next().is_some() || !valid_code(&key) {
+        return Err(INVALID.into());
+    }
+    display(&key);
+    let otp = read("And an OTP code from your authenticator: ")?;
+    if !valid_code(&otp) {
+        return Err("Invalid OTP".into());
+    }
+    let result = post(json!({"tfa":[otp]}))?;
+    let codes = result.as_array().filter(|a| !a.is_empty()).ok_or("Missing recovery codes")?;
+    let mut message = String::from("2FA successfully enabled. Below are your recovery codes, please print these out.\nYou will need these to recover access to your account if you lose your authentication device.");
+    for value in codes {
+        let code = value.as_str().filter(|v| valid_code(v)).ok_or("Invalid recovery code")?;
+        message.push_str("\n\t");
+        message.push_str(code);
+    }
+    Ok(message)
+}
+
+fn valid_code(value: &str) -> bool {
+    (1..=256).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'='))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn invalid(mode: &str, pending: bool, challenge: Value) -> String {
+        let mut requests = Vec::new();
+        let error = update(
+            Some(mode),
+            pending,
+            |prompt| {
+                assert_eq!(prompt, "Password: ");
+                Ok("fixture".into())
+            },
+            |body| {
+                requests.push(body);
+                Ok(challenge.clone())
+            },
+            |_| panic!("invalid challenge displayed"),
+        ).unwrap_err();
+        if pending {
+            assert_eq!(requests.remove(0), json!({"tfa":{"mode":"disable","password":"fixture"}}));
+        }
+        assert_eq!(requests, [json!({"tfa":{"mode":mode,"password":"fixture"}})]);
+        error
+    }
+
+    #[test]
+    fn invalid_url() {
+        for url in ["http://foo?secret=1234", "otpauth://foo?secret=%1b", "otpauth://foo?secret=a&secret=b"] {
+            assert_eq!(invalid("auth-only", true, json!(url)), INVALID);
+        }
+    }
+
+    #[test]
+    fn null_challenge_auth_only() {
+        assert_eq!(invalid("auth-only", false, Value::Null), format!("{INVALID}, got: null"));
+    }
+
+    #[test]
+    fn null_challenge_default() {
+        assert_eq!(invalid("auth-and-writes", false, Value::Null), format!("{INVALID}, got: null"));
+    }
+
+    #[test]
+    fn pending_enrollment() {
+        let mut answers = ["fixture", "123456"].into_iter();
+        let mut requests = Vec::new();
+        let message = update(
+            Some("auth-only"),
+            true,
+            |_| Ok(answers.next().unwrap().into()),
+            |body| {
+                requests.push(body);
+                Ok(match requests.len() {
+                    1 => Value::Null,
+                    2 => json!("otpauth://foo?secret=1234"),
+                    3 => json!(["123456","789101"]),
+                    _ => unreachable!(),
+                })
+            },
+            |key| assert_eq!(key, "1234"),
+        ).unwrap();
+        assert_eq!(requests, [
+            json!({"tfa":{"password":"fixture","mode":"disable"}}),
+            json!({"tfa":{"password":"fixture","mode":"auth-only"}}),
+            json!({"tfa":["123456"]}),
+        ]);
+        assert!(message.ends_with("\n\t123456\n\t789101"));
+    }
+}

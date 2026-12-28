@@ -66,3 +66,13 @@ fn profile_password_retry_over_trusted_tls() {
 fn token_creation_is_interactive_and_does_not_replace_login() {
     check("token-create");
 }
+
+#[test]
+fn disable_with_configured_otp() {
+    check("profile-disable");
+}
+
+#[test]
+fn already_active_with_configured_otp() {
+    check("profile-active");
+}

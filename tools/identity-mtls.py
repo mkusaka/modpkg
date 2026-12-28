@@ -91,11 +91,15 @@ class Identity(BaseHTTPRequestHandler):
             valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
                      and body == {"email": "person@example.invalid",
                                   "password": {"old": "fixture-old", "new": "fixture-new"}})
+            if self.server.factor:
+                valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
+                         and self.headers.get_all("npm-otp") == ["123456"]
+                         and body == {"tfa": {"mode": "disable", "password": "fixture-old"}})
             self.server.events.append(("POST", valid))
             self.send_response(200 if valid else 400)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"password":"fixture-response"}')
+            self.wfile.write(b'{"tfa":false}' if self.server.factor else b'{"password":"fixture-response"}')
             return
         if not self.server.login:
             return self.do_PUT()
@@ -111,7 +115,8 @@ class Identity(BaseHTTPRequestHandler):
             self.send_response(200 if valid else 403)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"email":"person@example.invalid","token":"not-forwarded"}')
+            self.wfile.write(b'{"tfa":{"mode":"auth-and-writes","pending":false}}' if self.server.factor
+                             else b'{"email":"person@example.invalid","token":"not-forwarded"}')
             return
         if self.path == "/team/hello":
             peer = self.connection.getpeercert(binary_form=True)
@@ -162,6 +167,9 @@ def login_case(binary, project, env, user, scope, trust, server):
         args.extend(["--registry", registry])
     if server.profile:
         args = [binary, "profile", "set", "password", "--registry", registry]
+    if server.factor:
+        action = "disable-2fa" if mode == "profile-disable" else "enable-2fa"
+        args = [binary, "profile", action, "--otp=123456", "--registry", registry]
     if server.create_token:
         args = [binary, "token", "create", "--name", "fixture-token",
                 "--packages-and-scopes-permission=read-only", "--registry", registry]
@@ -190,6 +198,20 @@ def login_case(binary, project, env, user, scope, trust, server):
                                (b"fixture-secret", b"private-key", b"old-fixture"))
                     assert user.read_text() == settings
                     assert server.events == [("POST", True)]
+                    return
+                if server.factor:
+                    if mode == "profile-disable":
+                        wait_for(b"Password: ")
+                        assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                        os.write(master, b"fixture-old\n")
+                        wait_for(b"Two factor authentication disabled.")
+                        assert server.events == [("GET", True), ("POST", True)]
+                    else:
+                        wait_for(b"Two factor authentication is already enabled and set to auth-and-writes")
+                        assert server.events == [("GET", True)]
+                    assert proc.wait(timeout=5) == 0
+                    assert b"fixture-" not in transcript and b"123456" not in transcript
+                    assert user.read_text() == settings
                     return
                 if server.profile:
                     for label, value in [(b"Current password: ", b"fixture-old"),
@@ -325,7 +347,8 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.expected = None
     server.login = len(sys.argv) > 2 and sys.argv[2].startswith("login-")
     server.create_token = sys.argv[2:] == ["token-create"]
-    server.profile = sys.argv[2:] == ["profile-password"]
+    server.factor = sys.argv[2:] in (["profile-disable"], ["profile-active"])
+    server.profile = server.factor or sys.argv[2:] == ["profile-password"]
     if server.profile or server.create_token:
         server.expected = "Bearer old-fixture"
     if server.login or server.profile or server.create_token:

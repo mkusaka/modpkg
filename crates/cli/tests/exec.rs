@@ -268,12 +268,22 @@ fn registry_requires_yes_and_uses_persistent_cache() {
     let key = modpkg_libnpmexec::cache::cache_key(&["ambiguous@1".into()]);
     assert!(!root.join("cache/_npx").join(key).exists());
     for args in [
-        vec!["--yes", "--", "demo@1", "a b", "--json"],
-        vec!["--yes", "--offline", "--", "demo@1", "a b", "--json"],
+        vec!["--yes", "--save-prefix=~", "--", "demo@1", "a b", "--json"],
+        vec![
+            "--yes",
+            "--offline",
+            "--save-prefix",
+            "~",
+            "--",
+            "demo@1",
+            "a b",
+            "--json",
+        ],
         vec![
             "-y",
             "--offline",
             "--package=demo",
+            "--save-exact",
             "--",
             "example",
             "a b",
@@ -308,7 +318,12 @@ fn registry_requires_yes_and_uses_persistent_cache() {
         let metadata: Value =
             serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
         assert!(metadata.get("private").is_none());
-        assert_eq!(metadata["dependencies"], json!({"demo": "^1.0.0"}));
+        let saved = if args.contains(&"demo@1") {
+            "~1.0.0"
+        } else {
+            "1.0.0"
+        };
+        assert_eq!(metadata["dependencies"], json!({"demo": saved}));
         let lock: Value =
             serde_json::from_slice(&fs::read(dir.join("package-lock.json")).unwrap()).unwrap();
         assert_eq!(lock["name"], hash);

@@ -55,13 +55,13 @@ pub fn profile(args: &[String], json: bool) -> Result<(), String> {
                 .map(String::as_str)
                 .filter(|value| !value.is_empty())
                 .unwrap_or("auth-and-writes");
-            return check_tfa(&cfg, Some(mode));
+            return check_tfa(&cfg, Some(mode), false, false);
         }
         "disable-2fa" | "disable-tfa" | "disable2fa" | "disabletfa" => {
             if !args.is_empty() {
                 return Err("EUSAGE: mod profile disable-2fa".into());
             }
-            return check_tfa(&cfg, None);
+            return check_tfa(&cfg, None, json, parseable);
         }
         other => {
             return Err(format!(
@@ -244,20 +244,42 @@ fn format_change(prop: &str, result: &Value, json: bool, parseable: bool) {
     }
 }
 
-// The noninteractive branches of npm profile enable2fa and disable2fa.
-// Only report an already satisfied request. No prompts, token creation,
-// credential changes or profile writes are available through this path.
-fn check_tfa(cfg: &modpkg_config::Config, mode: Option<&str>) -> Result<(), String> {
+mod two_factor;
+
+fn check_tfa(
+    cfg: &modpkg_config::Config,
+    mode: Option<&str>,
+    json: bool,
+    parseable: bool,
+) -> Result<(), String> {
     let message = tfa_status(cfg, mode, modpkg_npm_registry_fetch::get_with_config)?;
-    println!("{message}");
+    match message {
+        Status::Done(text) => println!("{text}"),
+        Status::Change(url, pending) => {
+            let text = two_factor::execute(cfg, &url, mode, pending)?;
+            if mode.is_none() && json {
+                println!("{{\"tfa\":false}}");
+            } else if mode.is_none() && parseable {
+                println!("tfa\tfalse");
+            } else {
+                println!("{text}");
+            }
+        }
+    }
     Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+enum Status {
+    Done(String),
+    Change(url::Url, bool),
 }
 
 fn tfa_status(
     cfg: &modpkg_config::Config,
     mode: Option<&str>,
     fetch: impl FnOnce(&str, &modpkg_config::Config) -> std::io::Result<Vec<u8>>,
-) -> Result<String, String> {
+) -> Result<Status, String> {
     let registry = cfg.get("registry").ok_or("invalid registry")?;
     let url = super::ping::endpoint(registry, "-/npm/v1/user")?;
     modpkg_npm_registry_fetch::validate_remote_url(url.as_str()).map_err(|e| e.to_string())?;
@@ -279,14 +301,18 @@ fn tfa_status(
     let bytes = fetch(url.as_str(), cfg).map_err(|e| e.to_string())?;
     let profile: Value =
         serde_json::from_slice(&bytes).map_err(|_| "EJSONPARSE: invalid profile")?;
-    let tfa = profile.get("tfa").ok_or("Invalid profile response")?;
+    if !profile.is_object() || profile.get("error").is_some() {
+        return Err("Invalid profile response".into());
+    }
+    let tfa = &profile["tfa"];
     let disabled = tfa.is_null() || tfa.as_bool() == Some(false) || tfa["pending"] == true;
     match mode {
-        None if disabled => Ok("Two factor authentication not enabled.".into()),
-        Some(name) if !disabled && tfa["mode"] == name => Ok(format!(
+        None if disabled => Ok(Status::Done("Two factor authentication not enabled.".into())),
+        Some(name) if !disabled && tfa["mode"] == name => Ok(Status::Done(format!(
             "Two factor authentication is already enabled and set to {name}"
-        )),
-        _ => Err(unsupported.into()),
+        ))),
+        _ if disabled || tfa["mode"].is_string() => Ok(Status::Change(url, tfa["pending"] == true)),
+        _ => Err("Invalid profile response".into()),
     }
 }
 
@@ -331,7 +357,7 @@ mod tests {
                 Ok(json!({"name":"foo","tfa":tfa}).to_string().into_bytes())
             })
             .unwrap();
-            assert_eq!(message, "Two factor authentication not enabled.");
+            assert_eq!(message, Status::Done("Two factor authentication not enabled.".into()));
         }
     }
 
@@ -342,11 +368,11 @@ mod tests {
         let message = tfa_status(&cfg, Some("auth-only"), |_, _| Ok(profile.to_vec())).unwrap();
         assert_eq!(
             message,
-            "Two factor authentication is already enabled and set to auth-only"
+            Status::Done("Two factor authentication is already enabled and set to auth-only".into())
         );
         for mode in [None, Some("auth-and-writes")] {
-            let error = tfa_status(&cfg, mode, |_, _| Ok(profile.to_vec())).unwrap_err();
-            assert!(error.starts_with("ENOTSUP:"));
+            let status = tfa_status(&cfg, mode, |_, _| Ok(profile.to_vec())).unwrap();
+            assert!(matches!(status, Status::Change(_, false)));
         }
     }
 }
