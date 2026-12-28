@@ -142,10 +142,14 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 let (key, value) = s[2..].split_once('=').unwrap();
                 cli.insert(key.into(), value.into());
             }
+            "--no-script-shell" | "--script-shell=false" => {
+                cli.insert("script-shell".into(), "null".into());
+            }
             "--script-shell" => {
                 let (shell, tail) = rest.split_first().ok_or("EUSAGE: missing shell")?;
                 rest = tail;
-                cli.insert("script-shell".into(), shell.clone());
+                let shell = if shell == "false" { "null" } else { shell };
+                cli.insert("script-shell".into(), shell.into());
             }
             s if s.starts_with("--script-shell=") => {
                 cli.insert(
@@ -188,10 +192,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         let location = if workspace.is_some() { &path } else { &cwd };
         let mut opts = modpkg_run_script::RunOptions::new(location, "npx");
         opts.env = env.clone();
-        opts.script_shell = cfg
-            .get("script-shell")
-            .filter(|s| !s.is_empty())
-            .map(Into::into);
+        opts.script_shell = cfg.script_shell().map(Into::into);
         let (specs, count) = if packages.is_empty() {
             (rest, 1)
         } else {
@@ -239,6 +240,17 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         if let Some(script) = call {
             banner(script);
         }
+        let display = modpkg_libnpmexec::ExecDisplay {
+            notice: Some(&mut banner),
+            missing_shell: if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
+                && !cfg.interpolated("script-shell")
+                && opts.script_shell.is_some()
+            {
+                Some(crate::utils::error_message::missing_shell)
+            } else {
+                None
+            },
+        };
         let code = if missing {
             let implicit = packages.is_empty();
             let specs = if implicit { &rest[..1] } else { &packages };
@@ -261,14 +273,14 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                         selected[0] = name;
                         selected
                     });
-                    modpkg_libnpmexec::exec_installed_with_notice(
+                    modpkg_libnpmexec::exec_installed_with_display(
                         &path,
                         opts,
                         dir,
                         names,
                         implicit && args.is_none(),
                         (call, args.as_deref().unwrap_or(rest)),
-                        Some(&mut banner),
+                        display,
                     )
                 })?
             } else {
@@ -276,26 +288,26 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                     fetched = Some(install(&cfg, specs)?);
                 }
                 let (dir, names) = fetched.as_ref().unwrap();
-                modpkg_libnpmexec::exec_installed_with_notice(
+                modpkg_libnpmexec::exec_installed_with_display(
                     &path,
                     opts,
                     dir.path(),
                     names,
                     implicit,
                     (call, rest),
-                    Some(&mut banner),
+                    display,
                 )?
             }
         } else {
             let cache = cfg.cache().with_file_name("_npx");
-            modpkg_libnpmexec::exec_local_with_notice(
+            modpkg_libnpmexec::exec_local_with_display(
                 &path,
                 opts,
                 local_packages,
                 call,
                 local_args,
                 Some(&cache),
-                Some(&mut banner),
+                display,
             )?
         };
         if code != 0 {

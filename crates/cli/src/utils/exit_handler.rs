@@ -7,14 +7,15 @@ use serde_json::{Value, json};
 use std::sync::mpsc::Receiver;
 
 // libuv uses UV_ENOENT on Windows and the negated system errno on Unix.
-fn missing_errno() -> i32 {
+pub(crate) fn missing_errno() -> i32 {
     if cfg!(windows) { -4058 } else { -2 }
 }
 
-fn non_directory_open(message: &str) -> Option<&str> {
-    message
-        .strip_prefix("ENOTDIR: not a directory, open '")?
-        .strip_suffix('\'')
+fn non_directory_path(message: &str) -> Option<(&str, &str)> {
+    let (syscall, path) = message
+        .strip_prefix("ENOTDIR: not a directory, ")?
+        .split_once(" '")?;
+    matches!(syscall, "open" | "lstat").then_some((syscall, path.strip_suffix('\'')?))
 }
 
 fn non_directory_errno() -> i32 {
@@ -106,7 +107,7 @@ impl ExitHandler {
             // npm forwards signed system and zlib errors through process.exit.
             match message.split_once(": ") {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),
-                _ if non_directory_open(message).is_some() => non_directory_errno(),
+                _ if non_directory_path(message).is_some() => non_directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
                 _ => owner_failure(message).map_or(1, |(code, _, _)| code),
@@ -274,9 +275,9 @@ impl ExitHandler {
                 eprintln!("mod error enoent");
                 return;
             }
-            if let Some(path) = non_directory_open(&text) {
+            if let Some((syscall, path)) = non_directory_path(&text) {
                 eprintln!("mod error code ENOTDIR");
-                eprintln!("mod error syscall open");
+                eprintln!("mod error syscall {syscall}");
                 eprintln!("mod error path {path}");
                 eprintln!("mod error errno {}", non_directory_errno());
                 eprintln!("mod error {text}");

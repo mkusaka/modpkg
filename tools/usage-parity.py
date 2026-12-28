@@ -303,6 +303,72 @@ def check(binary, oracle, root):
             raise AssertionError((args, expected, actual))
     print("Matched 3 missing lifecycle shell diagnostics")
 
+    for prefix in (["node", oracle], [binary]):
+        for selector, baseline in (("--silent", []), ("--version", ["--version"])):
+            expected = run([*prefix, *baseline], cwd=shell_root)
+            actual = run([*prefix, "--no-script-shell", "test", selector], cwd=shell_root)
+            if ((expected.returncode, expected.stdout, expected.stderr)
+                    != (actual.returncode, actual.stdout, actual.stderr)
+                    or expected.returncode != int(not baseline) or not expected.stdout):
+                raise AssertionError((prefix, selector, expected, actual))
+    args = ["--no-script-shell", str(shell_root / "missing-shell"), "test", "--silent", "--json"]
+    expected = expected_missing_file(args, cwd=shell_root)
+    actual = missing([binary], args, cwd=shell_root)
+    if expected[0] != 254 or actual != expected:
+        raise AssertionError((args, expected, actual))
+    print("Matched 3 negated shell cases before command discovery")
+
+    (shell_root / "package.json").write_text(json.dumps({
+        "name": "root", "workspaces": ["demo", "other"],
+    }))
+    for name in ("demo", "other"):
+        member = shell_root / name
+        member.mkdir()
+        (member / "package.json").write_text(json.dumps({
+            "name": name, "version": "1.0.0", "scripts": {"test": "echo ok"},
+        }))
+    for selector in (["-w", "demo"], ["--workspaces"]):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["run", "test", "--script-shell", str(shell_root / "missing-shell"),
+                    *selector, *flags]
+            code, out, err = expected_missing_file(args, cwd=shell_root)
+            expected = (code, out, err.replace("npm notice run ", "mod notice run "))
+            actual = missing([binary], args, cwd=shell_root)
+            if code != 254 or out or actual != expected:
+                raise AssertionError((args, expected, actual))
+    print("Matched 6 workspace lifecycle shell failures")
+
+    demo = shell_root / "demo"
+    (demo / "package.json").write_text(json.dumps({
+        "name": "demo", "scripts": {"test": "node event.cjs"},
+    }))
+    (demo / "event.cjs").write_text(
+        "console.log(JSON.stringify([process.env.npm_config_script_shell, ...process.argv.slice(2)]))")
+    for configured in (False, True):
+        if configured:
+            (shell_root / ".npmrc").write_text("script-shell=absent-for-test\n")
+        for flag in ("--no-script-shell", "--script-shell=null", "--script-shell=false", "--script-shell="):
+            forwarded = [] if flag == "--no-script-shell" else ["--", "--script-shell=child"]
+            args = ["test", "-w", "demo", "--silent", flag, *forwarded]
+            npm = run(["node", oracle, *args], cwd=shell_root)
+            native = run([binary, *args], cwd=shell_root)
+            value = "" if configured or flag == "--script-shell=" else None
+            if (npm.returncode or native.returncode or npm.stderr or native.stderr
+                    or json.loads(npm.stdout) != [value, *forwarded[1:]]
+                    or native.stdout != npm.stdout):
+                raise AssertionError((args, configured, npm, native))
+    print("Matched 8 workspace script shell resets and child argument lists")
+    for operand in ("--offline", "--", str(shell_root / "absent")):
+        args = ["test", "-w", "demo", "--logs-max=0", "--no-script-shell", operand]
+        npm = run(["node", oracle, *args], cwd=shell_root)
+        native = run([binary, *args], cwd=shell_root)
+        expected = npm.stderr.replace("npm notice run ", "mod notice run ").replace(
+            "npm error ", "mod error ").replace("related to npm ", "related to mod ")
+        if (npm.returncode != 254 or native.returncode != 254 or npm.stdout
+                or native.stdout or native.stderr != expected):
+            raise AssertionError((args, npm, native))
+    print("Matched 3 workspace negated script shell operands")
+
     index = empty / "index.js"
     try:
         for version in ("1.0.0", "latest"):

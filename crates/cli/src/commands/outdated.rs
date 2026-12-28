@@ -226,9 +226,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         if selection.workspace_prefix.is_some() {
             return Err("EUSAGE: Workspaces not supported for global packages".into());
         }
-        let prefix = std::env::current_dir()
-            .map_err(|e| e.to_string())?
-            .join(cfg.get("prefix").ok_or("EUSAGE: missing global prefix")?);
+        let prefix = super::prefix::inspection_prefix(&cfg, None)?;
         if cfg!(windows) {
             prefix
         } else {
@@ -242,7 +240,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     };
     let arborist = Arborist::new(&cwd);
     let tree = if global || cfg.flat_global() {
-        arborist.load_global_actual(|_| true)
+        super::prefix::inspection_tree(&arborist)
     } else {
         arborist.load_actual()
     }
@@ -265,25 +263,54 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         if selected.as_ref().is_some_and(|set| !set.contains(target)) {
             continue;
         }
-        for edge in source.edges_out.values() {
-            if !names.is_empty() && !names.contains(&edge.name) {
+        // npm/cli outdated.js #getEdgesOut uses physical children for a
+        // global install. load_global_actual already models the direct
+        // children as wildcard edges. With --all, visit nested children
+        // once, regardless of their parent manifest's declared ranges.
+        // Named requests continue to use incoming dependency edges.
+        let physical = global && all && names.is_empty() && !source.location.is_empty();
+        let nested = if physical {
+            if source.target.is_some()
+                || !source.location.starts_with("node_modules/")
+                || !source.location.contains("/node_modules/")
+            {
                 continue;
             }
-            let node = edge
-                .to
-                .as_deref()
-                .and_then(|location| tree.inventory.get(location));
-            if node.is_none() && (edge.kind != EdgeType::Prod || !names.is_empty()) {
-                continue;
-            }
-            let kind = if edge.optional() {
-                "optional"
-            } else if edge.peer() {
-                "peer"
-            } else if edge.kind == EdgeType::Dev {
-                "dev"
+            let flags = flags[source.location.as_str()];
+            let kind = if flags.optional {
+                EdgeType::Optional
+            } else if flags.peer {
+                EdgeType::Peer
+            } else if flags.dev {
+                EdgeType::Dev
             } else {
-                "prod"
+                EdgeType::Prod
+            };
+            Some((&source.name, "*", kind, Some(source)))
+        } else {
+            None
+        };
+        let declared = (!physical)
+            .then_some(source.edges_out.values())
+            .into_iter()
+            .flatten()
+            .filter(|edge| names.is_empty() || names.contains(&edge.name))
+            .map(|edge| {
+                let node = edge
+                    .to
+                    .as_deref()
+                    .and_then(|location| tree.inventory.get(location));
+                (&edge.name, edge.spec.as_str(), edge.kind, node)
+            });
+        for (name, request, edge_kind, node) in declared.chain(nested) {
+            if node.is_none() && (edge_kind != EdgeType::Prod || !names.is_empty()) {
+                continue;
+            }
+            let kind = match edge_kind {
+                EdgeType::Optional | EdgeType::PeerOptional => "optional",
+                EdgeType::Peer => "peer",
+                EdgeType::Dev => "dev",
+                _ => "prod",
             };
             if omit.iter().any(
                 |value| match node.and_then(|n| flags.get(n.location.as_str())) {
@@ -298,7 +325,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             ) {
                 continue;
             }
-            let Ok(spec) = resolve(Some(&edge.name), &edge.spec, Path::new(".")) else {
+            let Ok(spec) = resolve(Some(name), request, Path::new(".")) else {
                 continue;
             };
             if spec.registry != Some(true) {
@@ -312,9 +339,9 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
                 continue;
             };
             let label = if spec.sub_spec.is_some() {
-                edge.spec.replacen("npm", &edge.name, 1)
+                request.replacen("npm", name, 1)
             } else {
-                edge.name.clone()
+                name.to_owned()
             };
             let url = format!(
                 "{}/{}",
@@ -344,7 +371,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             {
                 continue;
             }
-            let dependent = if global && source.location.is_empty() {
+            let dependent = if global && (source.location.is_empty() || physical) {
                 "global"
             } else if source.location.is_empty() {
                 root_name
@@ -371,12 +398,13 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
                 if let Some(h) = pack.get("homepage") {
                     data["homepage"] = h.clone();
                 }
-                data["dependedByLocation"] = if global && source.location.is_empty() {
-                    "global"
-                } else {
-                    &source.location
-                }
-                .into();
+                data["dependedByLocation"] =
+                    if global && (source.location.is_empty() || physical) {
+                        "global"
+                    } else {
+                        &source.location
+                    }
+                    .into();
             }
             rows.push(Entry {
                 name: label,

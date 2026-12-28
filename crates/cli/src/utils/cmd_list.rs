@@ -254,6 +254,12 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
     if !matches!(
         key,
         "yes"
+            | "audit"
+            | "fund"
+            | "foreground-scripts"
+            | "if-present"
+            | "workspaces-update"
+            | "update-notifier"
             | "json"
             | "parseable"
             | "save"
@@ -666,6 +672,8 @@ fn project_boolean(flag: &str) -> bool {
                     | "if-present"
                     | "ignore-scripts"
                     | "foreground-scripts"
+                    | "workspaces-update"
+                    | "update-notifier"
                     | "force"
                     | "offline"
                     | "audit"
@@ -964,6 +972,7 @@ pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
                 return false;
             }
             takes_value(arg)
+                || (arg == "--no-script-shell" && shell_operand(v))
                 || matches!(arg, "--prefix" | "-C" | "-L")
                 || (matches!(arg, "--browser" | "--no-browser")
                     && modpkg_cli::npx::mixed_operand("browser", v))
@@ -1004,6 +1013,33 @@ fn config_after_flags(args: &[String]) -> bool {
     false
 }
 
+// nopt parses a negated [null, String] option as a boolean with an
+// optional string operand. Short flags stay flags. A command name or
+// long flag can itself be the shell, even before command discovery.
+fn shell_operand(value: &str) -> bool {
+    !value.is_empty() && (!value.starts_with('-') || value.starts_with("--") || value == "-")
+}
+
+fn bind_negated_shell(args: &mut Vec<String>, index: usize) {
+    if args[index] != "--no-script-shell" {
+        return;
+    }
+    let Some(value) = args.get(index + 1).filter(|s| shell_operand(s)) else {
+        args[index] = "--script-shell=null".into();
+        return;
+    };
+    let separator = value == "--";
+    args[index] = if matches!(value.as_str(), "true" | "null") {
+        "--script-shell=null".into()
+    } else {
+        format!("--script-shell={value}")
+    };
+    // Keep child options beyond a literal separator opaque.
+    if !separator {
+        args.remove(index + 1);
+    }
+}
+
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if matches!(args.as_slice(), [flag] if help_flag(flag))
         || matches!(args.as_slice(), [flag, value] if help_flag(flag) && value == "true")
@@ -1028,6 +1064,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_read = None;
     let mut leading_script_config = None;
     let mut fetch_numbers_only = true;
+    let mut leading_shell_reset = false;
     let mut config_ahead = None;
     let mut leading_yes = None;
     let mut leading_location = None;
@@ -1045,6 +1082,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         expand_group(args, i);
         expand_prefix(&mut args[i..]);
         modpkg_config::normalize_cli_flag(&mut args[i])?;
+        if args[i] == "--no-script-shell" {
+            leading_shell_reset = true;
+            bind_negated_shell(args, i);
+        }
         bind_workspace_switch(args, i);
         // Consume mixed values before looking up a config command. In
         // particular, a browser command can itself be an npm alias.
@@ -1265,6 +1306,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             _ => break,
         }
     }
+    if leading_shell_reset && i == args.len() {
+        args.clear();
+        return Ok(());
+    }
     // nopt returns the first word after a leading -- as the command.
     // Keep the boundary in the argument list so forwarded flags are never
     // reinterpreted while normalizing the command or its leading options.
@@ -1347,7 +1392,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             family,
             Some("root" | "prefix" | "outdated" | "query" | "diff" | "rebuild")
         );
+    let registry_scope = matches!(family, Some("view" | "ping" | "search"));
     if let Some(index) = leading_path
+        && !registry_scope
         && !path_command
         && family != Some("explain")
         && !matches!(family, Some("config" | "get" | "set" | "pkg" | "ls" | "ll"))
@@ -1355,6 +1402,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_location
+        && !registry_scope
         && !path_command
         && family != Some("explain")
         && !matches!(family, Some("config" | "get" | "set" | "pkg" | "ls" | "ll"))
@@ -1453,6 +1501,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
+            if run || install || command == "exec" {
+                bind_negated_shell(args, end);
+            }
             if local_config || run {
                 bind_local_option(args, end, run)?;
             }
@@ -1604,6 +1655,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         ) {
             consume_install_preferences(args, local_config);
         }
+        if matches!(command.as_str(), "view" | "ping" | "search") {
+            // These commands resolve --location from layered configuration.
+            // Fold global aliases independently and keep both CLI overrides.
+            let options_end = args.iter().position(|s| s == "--").unwrap_or(args.len());
+            normalize_global_scope(args, options_end, true, false, true)?;
+        }
         if run || search || install || pkg || inspect || package || command == "ping" {
             project_options(args, run || search, inspect, &command);
         }
@@ -1699,7 +1756,7 @@ fn inherit_install_test_scope(args: &mut Vec<String>) -> usize {
 fn normalize_global_scope(
     args: &mut Vec<String>,
     mut end: usize,
-    pkg: bool,
+    keep_location: bool,
     run: bool,
     keep_local: bool,
 ) -> Result<usize, String> {
@@ -1723,9 +1780,8 @@ fn normalize_global_scope(
                 global = Some(matches!(key, "--global" | "-g") != (operand == Some("false")));
                 explicit && inline.is_none()
             }
-            // pkg must apply each CLI override independently to the loaded
-            // config. A local location does not cancel an inherited global.
-            "--location" if !pkg => {
+            // A local location does not cancel an inherited global flag.
+            "--location" if !keep_location => {
                 location = match operand {
                     Some("global") => Some("global"),
                     Some("user") => Some("user"),
@@ -1757,7 +1813,7 @@ fn normalize_global_scope(
         } else {
             // Local defaults and explicit local CLI values differ if a
             // configuration layer already selected global operation.
-            if (pkg || run || keep_local) && global == Some(false) {
+            if (keep_location || run || keep_local) && global == Some(false) {
                 args.insert(index, "--global=false".into());
                 end += 1;
             }
@@ -1935,6 +1991,11 @@ mod tests {
             ("-n", "yes", true),
             ("--no", "yes", true),
             ("--no-offline", "offline", true),
+            ("--no-fund", "fund", true),
+            ("--audit", "audit", false),
+            ("--foreground-scripts", "foreground-scripts", false),
+            ("--no-if-present", "if-present", true),
+            ("--no-workspaces-update", "workspaces-update", true),
             ("--ignore-scripts", "ignore-scripts", false),
         ] {
             let args = [flag, "false", "tool", "--offline", "true"].map(String::from);
@@ -2249,6 +2310,28 @@ fn grouped_shorthands_respect_exact_names_operands_and_child_argv() {
         normalize(&mut invalid).unwrap_err(),
         "EUNKNOWNCONFIG: -ws is not a valid single-hyphen cli flag. Did you mean --ws?"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn a_negated_shell_operand_can_be_the_name_of_a_command() {
+    let mut args = ["--no-script-shell", "test", "--silent"]
+        .map(String::from)
+        .to_vec();
+    normalize(&mut args).unwrap();
+    assert!(args.is_empty());
+
+    let mut args = ["--no-script-shell", "run", "test", "--silent"]
+        .map(String::from)
+        .to_vec();
+    normalize(&mut args).unwrap();
+    assert_eq!(args, ["test", "--script-shell=run", "--silent"]);
+
+    let mut args = ["--no-script-shell", "test", "--version"]
+        .map(String::from)
+        .to_vec();
+    let mut versions = false;
+    assert!(take_version(&mut args, &mut versions));
 }
 
 #[cfg(test)]

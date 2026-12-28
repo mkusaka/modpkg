@@ -1443,3 +1443,110 @@ fn missing_explicit_shell_returns_enoent_only_when_an_owner_hook_runs() {
         assert!(skipped.status.success(), "{skipped:?}");
     }
 }
+
+#[test]
+fn nullable_cli_shell_reset_reaches_install_hooks_and_the_following_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"preinstall":"echo pre >> markers","test":"echo test >> markers"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".npmrc"), "script-shell=absent-for-test\n").unwrap();
+    for (action, reset) in [
+        ("install", "--no-script-shell"),
+        ("ci", "--script-shell="),
+        ("it", "--script-shell=null"),
+        ("cit", "--script-shell=false"),
+    ] {
+        let out = run(
+            root,
+            action,
+            &["--silent", "--no-fund", "--no-audit", reset],
+        );
+        assert!(out.status.success(), "{action} {reset} {out:?}");
+        let markers = fs::read_to_string(root.join("markers")).unwrap();
+        let expected = if matches!(action, "it" | "cit") {
+            "pre test"
+        } else {
+            "pre"
+        };
+        assert_eq!(
+            markers.split_whitespace().collect::<Vec<_>>().join(" "),
+            expected
+        );
+        fs::remove_file(root.join("markers")).unwrap();
+    }
+    let out = run(
+        root,
+        "install",
+        &["--silent", "--json", "--no-script-shell", "--offline"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(if cfg!(windows) { -4058 } else { 254 }),
+        "{out:?}"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["summary"], "spawn --offline ENOENT");
+    assert!(!root.join("markers").exists());
+}
+
+#[test]
+fn owner_hooks_share_leading_and_inline_switches_but_not_ci_literal_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","scripts":{"preinstall":"node flags.cjs","test":"node flags.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("flags.cjs"),
+        r#"const e = process.env
+const row = [e.npm_lifecycle_event, e.npm_config_workspaces_update, e.npm_config_update_notifier,
+    e.npm_config_foreground_scripts, e.npm_config_rebuild_bundle]
+require('fs').appendFileSync('flags', JSON.stringify(row) + '\n')"#,
+    )
+    .unwrap();
+    let check = |args: &[&str], expected: serde_json::Value| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_remove("npm_config_update_notifier")
+            .env_remove("npm_config_workspaces_update")
+            .env_remove("npm_config_foreground_scripts")
+            .env_remove("npm_config_rebuild_bundle")
+            .args(["--offline", "--silent", "--no-audit", "--no-fund"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let flags = root.join("flags");
+        let rows = fs::read_to_string(&flags)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(serde_json::Value::Array(rows), expected);
+        fs::remove_file(flags).unwrap();
+    };
+    check(
+        &[
+            "--workspaces-update",
+            "false",
+            "it",
+            "--foreground-scripts=true",
+            "--no-rebuild-bundle",
+            "--no-update-notifier",
+        ],
+        serde_json::json!([
+            ["preinstall", "", "", "true", ""],
+            ["test", "", "", "true", ""]
+        ]),
+    );
+    check(
+        &["ci", "--", "--foreground-scripts", "--no-workspaces-update"],
+        serde_json::json!([["preinstall", null, null, null, null]]),
+    );
+}

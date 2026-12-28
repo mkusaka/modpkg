@@ -299,9 +299,7 @@ pub fn ls(
     let (mut tree, legacy) = if lock_only {
         metadata::virtual_tree(&arb)?
     } else if global_tree {
-        let actual = arb
-            .load_global_actual(|_| true)
-            .map_err(|e| e.to_string())?;
+        let actual = super::prefix::inspection_tree(&arb).map_err(|e| e.to_string())?;
         (actual, false)
     } else {
         (arb.load_actual().map_err(|e| e.to_string())?, false)

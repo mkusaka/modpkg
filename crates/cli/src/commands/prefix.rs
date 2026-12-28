@@ -39,6 +39,44 @@ pub(super) fn inspection_prefix(
     Ok(cwd.join(prefix))
 }
 
+// Arborist realpath walks from the filesystem root and reports the first
+// inaccessible component. Only reconstruct that path after a failed read. A
+// missing file inside an existing tree keeps its own error.
+fn failed_component(root: &std::path::Path, kind: std::io::ErrorKind) -> Option<PathBuf> {
+    let mut missing = None;
+    for path in root.ancestors() {
+        match path.symlink_metadata() {
+            Err(error) if error.kind() == kind => {
+                missing = path.file_name();
+            }
+            Ok(_) => return Some(path.canonicalize().ok()?.join(missing?)),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+pub(super) fn inspection_tree(
+    arborist: &modpkg_arborist::Arborist,
+) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
+    arborist.load_global_actual(|_| true).map_err(|error| {
+        let (kind, description) = match error.code {
+            "ENOENT" => (std::io::ErrorKind::NotFound, "no such file or directory"),
+            "ENOTDIR" => (std::io::ErrorKind::NotADirectory, "not a directory"),
+            _ => return error,
+        };
+        if let Some(path) = failed_component(&arborist.path, kind) {
+            let raw = path.to_string_lossy();
+            let path = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+            return modpkg_arborist::Error::new(
+                error.code,
+                format!("{description}, lstat '{path}'"),
+            );
+        }
+        error
+    })
+}
+
 pub fn workspace_parent(prefix: &std::path::Path) -> Result<Option<(String, PathBuf)>, String> {
     // A normalized --prefix explicitly opts out of workspace discovery.
     if crate::utils::cmd_list::invocation_directory().is_some() {

@@ -52,6 +52,14 @@ matched npm 12.2.3 on plain and compressed archives with top-level files
 whose names disappear after stripping the first component. Later package
 files remained readable and the hidden lock matched.
 
+Local Linux verification of the Rust changes in 32e2fe67 passed 5,114
+Nextest tests with no skips, 13 doctests, workspace Clippy with warnings
+denied, and the Ohm build and check. The [Linux installation comparison
+for 1006c6ae](https://github.com/mkusaka/modpkg/actions/runs/52360460173)
+matched 2,880,906 entries across 261 installations of 87 projects.
+All 261 public lockfiles matched. Hidden lockfiles matched in 256 cases
+and were absent on both sides in the other five.
+
 Before merging ff8b5c1e into 1006c6ae, local Linux Nextest passed all
 5,082 tests without skips. After merging, 36 focused tests passed,
 including the eleven numeric object key spellings. The local workspace
@@ -2199,7 +2207,18 @@ If a direct version is missing while a conflicting version is physically
 nested under a retained sibling, that sibling can move with its single
 terminal child, even when the registry offers a newer version in range.
 The named update replaces the parent, preserves both
-edited directories and adds the missing direct version. Publication
+edited directories and adds the missing direct version. In the reverse
+case conflicting direct leaves can stay in place while their other
+versions are staged below retained siblings. Each owner may receive
+multiple terminal children in a missing or partially populated directory.
+Existing nested leaves must still satisfy the same requests. A comparison
+with a newer registry version checks that older satisfying files and edits
+survive both one and two additions. A failed transfer rolls back each
+added leaf without replacing existing children.
+The comparison checks five retained packages and three additions across
+two owners. npm sometimes visits the owners in reverse order. Both mod
+reports must match a fixed JSON order. Failure tests cover rollback after
+the first and second attachments. Publication
 rechecks directory membership, declarations and source markers before
 moving any sibling. For complete direct registry leaves at the same
 versions, update-all checks Arborist's source and binary diff with

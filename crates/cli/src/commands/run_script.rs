@@ -284,7 +284,19 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     .unwrap_or_default();
                 cli.insert(s[2..].to_owned(), value);
             }
-            "--node-gyp" | "--script-shell" | "--loglevel" => {
+            // nopt resets nullable strings to null for --no-* or false.
+            // Keep an explicit empty string distinct in the child environment.
+            "--no-script-shell" | "--script-shell=false" => {
+                cli.insert("script-shell".into(), "null".into());
+            }
+            "--script-shell" => {
+                let value = it
+                    .next_if(|arg| *arg != "--")
+                    .ok_or("EUSAGE: missing run option value")?;
+                let value = if value == "false" { "null" } else { value };
+                cli.insert("script-shell".into(), value.into());
+            }
+            "--node-gyp" | "--loglevel" => {
                 cli.insert(
                     s[2..].to_owned(),
                     it.next()
@@ -438,10 +450,7 @@ pub(super) fn run_selected(
         if_present: cfg.get("if-present") == Some("true"),
         ignore: cfg.get("ignore-scripts") == Some("true"),
         silent: cfg.get("loglevel") == Some("silent"),
-        shell: cfg
-            .get("script-shell")
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from),
+        shell: cfg.script_shell().map(PathBuf::from),
         env,
     };
     let mut notice = notices(&cfg, history);
@@ -532,6 +541,15 @@ pub(super) fn run_selected(
             Ok(Some(failure)) => (failure.code, Ok(failure.command)),
             Err(e) => (1, Err(e)),
         };
+        let missing = detail
+            .as_ref()
+            .err()
+            .and_then(|message| crate::utils::error_message::missing_file(message));
+        let code = if missing.is_some() {
+            crate::utils::exit_handler::missing_errno()
+        } else {
+            code
+        };
         if !flags.silent {
             let id = pkg["_id"].as_str().unwrap_or(&name);
             let color = log_color(&cfg);
@@ -540,18 +558,28 @@ pub(super) fn run_selected(
                 "",
                 &format!("Lifecycle script `{}` failed with error:", pos[0]),
             );
-            if detail.is_ok() {
+            if let Some((syscall, path, _)) = missing {
+                log("code", "ENOENT");
+                log("syscall", syscall);
+                log("path", path);
+                log("errno", &code.to_string());
+            } else if detail.is_ok() {
                 log("code", &code.to_string());
                 log("path", &root.to_string_lossy());
             }
             log("workspace", id);
             log("location", &root.to_string_lossy());
-            match detail {
-                Ok(command) => {
+            match (&detail, missing) {
+                (Ok(command), _) => {
                     log("", "command failed");
-                    log("command", &command);
+                    log("command", command);
                 }
-                Err(message) => log("", &message),
+                (Err(message), Some((_, _, summary))) => {
+                    log("enoent", summary);
+                    log("enoent", &crate::utils::error_message::describe(message).1);
+                    log("enoent", "");
+                }
+                (Err(message), None) => log("", message),
             }
         }
         // npm uses an output separator outside its log-level filter.
@@ -636,7 +664,7 @@ fn workspace_error(color: bool, key: &str, message: &str) {
     };
     // util.formatWithOptions colors a numeric exit status as a number.
     if color
-        && key == "code"
+        && matches!(key, "code" | "errno")
         && let Ok(code) = message.parse::<i32>()
     {
         eprintln!("{prefix}{title} \x1b[33m{code}\x1b[39m");
@@ -791,7 +819,8 @@ fn run_at(
         notice(&line);
         let result = run_foreground_pkg(&opts, pkg).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound
-                && flags.local
+                && flags.config.get("global") != Some("true")
+                && flags.config.get("location") != Some("global")
                 && flags.config.source("script-shell") == Some(modpkg_config::Source::Cli)
                 && !flags.config.interpolated("script-shell")
                 && let Some(shell) = opts.script_shell.as_deref()

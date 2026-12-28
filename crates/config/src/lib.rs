@@ -561,6 +561,13 @@ impl Config {
     pub fn get(&self, key: &str) -> Option<&str> {
         self.get_all(key).last().map(String::as_str)
     }
+    /// A null or empty shell selects run-script's platform default. Keep
+    /// those values distinct in the config layers for child exports.
+    pub fn script_shell(&self) -> Option<&str> {
+        self.get("script-shell")
+            .filter(|s| !s.is_empty() && *s != "null")
+    }
+
     /// Adapt only command defaults. Explicit settings, including builtin
     /// npmrc values, retain their original layer and precedence.
     pub fn arborist_defaults(&mut self, local_package: bool, warn: impl FnOnce(&str)) {

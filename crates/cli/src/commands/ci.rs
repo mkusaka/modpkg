@@ -97,7 +97,8 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
-        if arg == "--no-update-notifier" {
+        if arg == "--no-script-shell" {
+            cli.insert("script-shell".into(), "null".into());
             continue;
         }
         if matches!(arg.as_str(), "-s" | "--silent") {
@@ -146,6 +147,8 @@ pub(super) fn config_from_flags(
                     | "rebuild-bundle"
                     | "install-links"
                     | "foreground-scripts"
+                    | "workspaces-update"
+                    | "update-notifier"
                     | "engine-strict"
                     | "force"
                     | "ignore-scripts"
@@ -173,6 +176,11 @@ pub(super) fn config_from_flags(
             }
         }
         let value = match key {
+            "--script-shell" => match value.or_else(|| iter.next().map(String::as_str)) {
+                Some("false") => "null",
+                Some(value) => value,
+                None => return Err("EUSAGE: missing value".into()),
+            },
             "--save-prefix" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
@@ -584,10 +592,7 @@ pub(super) fn script_arborist_with_history(
 ) -> Result<Arborist, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let env = super::script_env::script_env(cfg, &cwd, command);
-    let shell = cfg
-        .get("script-shell")
-        .filter(|s| !s.is_empty())
-        .map(Into::into);
+    let shell = cfg.script_shell().map(Into::into);
     let bypass = cfg.source("dangerously-allow-all-scripts") == Some(modpkg_config::Source::Cli)
         && cfg.get("dangerously-allow-all-scripts") == Some("true");
     use crate::utils::resolve_allow_scripts::{Mode, patch_policy, policy};

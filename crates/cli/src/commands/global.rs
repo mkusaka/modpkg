@@ -335,6 +335,14 @@ fn install_tree(
         {
             preserve = retained::plan(&target, &prefix, &actual, &ideal);
         }
+        if preserve.is_none()
+            && options.ignore_scripts
+            && name != "npm"
+            && let Refresh::Named(repairs) = &refresh
+            && !repairs.is_empty()
+        {
+            preserve = retained::plan_conflict(&target, &top, &actual, &ideal, repairs);
+        }
         let fresh_branch = (preserve.is_some()
             || target
                 .join("node_modules")

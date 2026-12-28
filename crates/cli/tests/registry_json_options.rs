@@ -97,7 +97,9 @@ fn invoke(mut program: Command, args: &[&str], status: i32, cwd: &str) -> String
         assert!(requests[0].0.starts_with(path), "{:?}", requests[0].0);
     }
     if status != 0 {
-        let diagnostic = if args.contains(&"--workspace=lib") {
+        let diagnostic = if args.contains(&".") {
+            "Cannot use view command in global mode."
+        } else if args.contains(&"--workspace=lib") {
             "ENOWORKSPACES"
         } else {
             "search must be called with arguments"
@@ -253,4 +255,36 @@ fn leading_numeric_fetch_preferences_are_not_command_names() {
     );
     assert_eq!(output, "[\n  \"demo\"\n]\n");
     assert_eq!(compare(&["--fetch-retries", "0", "outdated"], 0), "{}\n");
+}
+
+#[test]
+fn local_view_rejects_global_scope_before_fetching() {
+    for args in [
+        &["--location", "global", "view", ".", "--json", "--offline"][..],
+        &[
+            "info",
+            "--location=global",
+            "--no-global",
+            ".",
+            "--json",
+            "--offline",
+        ][..],
+        &["show", "-g", ".", "--json", "--offline"][..],
+        &["--global", "true", "view", ".", "--json", "--offline"][..],
+    ] {
+        let error = compare(args, 1);
+        let data: Value = serde_json::from_str(&error).unwrap();
+        assert_eq!(
+            data["error"]["summary"],
+            "Cannot use view command in global mode."
+        );
+    }
+}
+
+#[test]
+fn local_overrides_restore_project_json_after_global_aliases() {
+    let output = compare(&["--local", "info", "demo", "name"], 0);
+    assert_eq!(output, "[\n  \"demo\"\n]\n");
+    let output = compare(&["find", "-g", "--no-global", "demo"], 0);
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
 }

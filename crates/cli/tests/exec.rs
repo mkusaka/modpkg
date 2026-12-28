@@ -193,6 +193,16 @@ fn script_shell_precedence() {
     );
     assert!(result.status.success(), "{result:?}");
     assert_eq!(result.stdout, b"exec /bin/sh\n");
+    for reset in [
+        "--no-script-shell",
+        "--script-shell=",
+        "--script-shell=null",
+        "--script-shell=false",
+    ] {
+        let result = run(tmp.path(), &["-c", "echo ok", reset]);
+        assert!(result.status.success(), "{reset} {result:?}");
+        assert_eq!(result.stdout, b"ok\n");
+    }
 }
 
 #[test]
@@ -697,6 +707,33 @@ fn calls_use_the_selected_workspace_directories_in_order() {
             "{args:?}"
         );
     };
+    fs::write(
+        root.join("p/b/options.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_foreground_scripts, e.npm_config_if_present,
+    e.npm_config_workspaces_update, e.npm_config_workspace, e.npm_lifecycle_event]))"#,
+    )
+    .unwrap();
+    let out = run(
+        root,
+        &[
+            "--silent",
+            "-w",
+            "b",
+            "--foreground-scripts",
+            "true",
+            "--if-present",
+            "--no-workspaces-update",
+            "-c",
+            "node options.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!(["true", null, "", null, "npx"])
+    );
     check(&["--ws", "true", "x"], &["a", "b"]);
     check(&["exec", "--workspaces", "false"], &["root"]);
     check(&["-w", "b", "x", "--iwr", "true"], &["root", "b"]);
@@ -743,5 +780,45 @@ fn exec_credentials_are_passed_to_the_child_but_not_logged() {
         assert!(String::from_utf8_lossy(&out.stdout).contains("private"));
         let log = String::from_utf8(out.stderr).unwrap();
         assert_eq!(log, "mod notice run npx\nmod notice run ***\n");
+    }
+}
+
+#[test]
+fn missing_explicit_call_shell_reports_spawn_failure_before_running_a_child() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let shell = root.join("absent-shell");
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    fs::write(member.join("package.json"), r#"{"name":"member"}"#).unwrap();
+    for selector in [&[][..], &["-w", "member"][..]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["exec", "--offline", "--silent", "--json"])
+            .args(selector)
+            .arg("--script-shell")
+            .arg(&shell)
+            .args(["-c", "echo forbidden > marker"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(if cfg!(windows) { -4058 } else { 254 }),
+            "{out:?}"
+        );
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOENT");
+        assert_eq!(
+            report["error"]["summary"],
+            format!("spawn {} ENOENT", shell.display())
+        );
+        assert!(!report.to_string().contains("forbidden"));
+        assert!(!root.join("marker").exists() && !member.join("marker").exists());
     }
 }

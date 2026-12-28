@@ -116,7 +116,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
     let arborist = Arborist::new(&root);
     let global_tree = global || config.flat_global();
     let mut tree = if global_tree {
-        arborist.load_global_actual(|_| true)
+        super::prefix::inspection_tree(&arborist)
     } else {
         arborist.load_actual()
     }

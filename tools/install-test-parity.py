@@ -55,6 +55,73 @@ def exercise(root, command):
             "detail": f"This is related to {label} not being able to find a file.",
         }}, out
     invoke(missing, "ci", "--ignore-scripts", "--script-shell", shell)
+    reset = root / "reset-shell"
+    reset.mkdir()
+    (reset / "package.json").write_text(json.dumps(dict(
+        manifest, scripts={"preinstall": "node log.cjs", "test": "node log.cjs"})))
+    (reset / ".npmrc").write_text("script-shell=absent-for-test\n")
+    (reset / "log.cjs").write_text("""
+        const e = process.env
+        const event = [e.npm_lifecycle_event, e.npm_config_script_shell]
+        if (e.npm_command === 'exec') event.push(e.npm_config_fund, e.npm_config_audit)
+        require('fs').appendFileSync('events', JSON.stringify(event) + "\\n")
+    """)
+    for action, flag in (("install", "--no-script-shell"), ("ci", "--script-shell="),
+                         ("it", "--script-shell=null"), ("cit", "--script-shell=false")):
+        out = subprocess.run([*command, action, "--silent", "--offline", "--no-fund",
+                              "--no-audit", flag], cwd=reset, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stdout and not out.stderr, out
+        rows = events(reset)
+        expected = [["preinstall", ""]]
+        if action in ("it", "cit"):
+            expected.append(["test", ""])
+        assert rows == expected, (action, flag, rows)
+        results.append(rows)
+    for flag in ("--no-script-shell", "--script-shell=", "--script-shell=null", "--script-shell=false"):
+        out = subprocess.run([*command, "exec", "--silent", "--offline", "--no-fund",
+                              "--no-audit", "-c", "node log.cjs", flag],
+                             cwd=reset, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stdout and not out.stderr, out
+        rows = events(reset)
+        assert rows == [["npx", "", "", ""]], (flag, rows)
+        results.append(rows)
+    for action in ("install", "ci"):
+        absent = str(reset / "missing-operand")
+        args = [action, "--offline", "--silent", "--json", "--no-fund", "--no-audit",
+                "--no-script-shell", absent]
+        out = subprocess.run([*command, *args], cwd=reset, env=env,
+                             capture_output=True, timeout=30)
+        assert out.returncode == (0xFFFFF026 if os.name == "nt" else 254), out
+        assert not out.stderr and not (reset / "events").exists(), out
+        assert json.loads(out.stdout)["error"]["summary"] == f"spawn {absent} ENOENT", out
+    switches = root / "owner-switches"
+    switches.mkdir()
+    (switches / "package.json").write_text(json.dumps(dict(
+        manifest, scripts={"preinstall": "node options.cjs", "test": "node options.cjs"})))
+    (switches / "options.cjs").write_text("""
+        const e = process.env
+        const row = [e.npm_lifecycle_event, e.npm_config_workspaces_update, e.npm_config_update_notifier,
+                     e.npm_config_foreground_scripts, e.npm_config_rebuild_bundle]
+        require('fs').appendFileSync('events', JSON.stringify(row) + "\\n")
+    """)
+    settings = dict(env)
+    del settings["npm_config_update_notifier"]
+    for args, enabled, composite in (
+        (["--workspaces-update", "false", "it", "--foreground-scripts=true", "--no-rebuild-bundle",
+          "--no-update-notifier"], True, True),
+        (["ci", "--", "--foreground-scripts", "--no-workspaces-update"], False, False),
+        (["--update-notifier=false", "install", "--no-workspaces-update", "--foreground-scripts",
+          "true", "--rebuild-bundle=false"], True, False),
+        (["cit", "--", "--foreground-scripts", "--no-workspaces-update"], False, True),
+    ):
+        out = subprocess.run([*command, "--offline", "--silent", "--no-fund", "--no-audit", *args],
+                             cwd=switches, env=settings, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stdout and not out.stderr, out
+        values = ["", "", "true", ""] if enabled else [None] * 4
+        hooks = ["preinstall", "test"] if composite else ["preinstall"]
+        rows = events(switches)
+        assert rows == [[event, *values] for event in hooks], (args, rows)
+        results.append(rows)
     banners = root / "banners"
     banners.mkdir()
     hooks = {event: f"echo {event}" for event in ("preinstall", "install", "postinstall")}
@@ -448,6 +515,31 @@ def exercise(root, command):
         json.dumps(dict(manifest, name="member", scripts=scripts)))
     for directory in (project, member):
         (directory / "probe.cjs").write_text(probe)
+    for selector in ([], ["-w", "member"]):
+        absent = str(project / "missing-shell")
+        args = ["exec", "--offline", "--silent", "--json", *selector,
+                "--script-shell", absent, "-c", "echo forbidden > marker"]
+        out = subprocess.run([*command, *args], cwd=project, env=env,
+                             capture_output=True, timeout=30)
+        assert out.returncode == (0xFFFFF026 if os.name == "nt" else 254), out
+        assert not out.stderr and not any((p / "marker").exists() for p in (project, member)), out
+        assert json.loads(out.stdout) == {"error": {
+            "code": "ENOENT",
+            "summary": f"spawn {absent} ENOENT",
+            "detail": f"This is related to {label} not being able to find a file.",
+        }}, out
+    (member / "options.cjs").write_text("""
+        const e = process.env
+        const row = [e.npm_config_foreground_scripts, e.npm_config_if_present,
+                     e.npm_config_workspaces_update, e.npm_config_workspace, e.npm_lifecycle_event]
+        require("fs").writeFileSync("events", JSON.stringify(row))
+    """)
+    for alias, flags in (("exec", ["--foreground-scripts", "true", "--no-workspaces-update"]),
+                         ("x", ["--foreground-scripts=true", "--workspaces-update=false"])):
+        invoke(project, alias, "-w", "member", *flags, "--if-present", "-c", "node options.cjs")
+        observed = events(member)
+        assert observed == [["true", None, "", None, "npx"]], observed
+        results.append(observed)
     for alias, name in (("it", "install-test"), ("cit", "install-ci-test")):
         for cwd, selectors, relative in ((project, ["-w", "member"], "member"), (member, [], "")):
             invoke(cwd, alias, *selectors, "--ignore-scripts")

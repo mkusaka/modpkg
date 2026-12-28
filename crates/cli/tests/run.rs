@@ -1350,3 +1350,101 @@ fn missing_script_shell_returns_spawn_diagnostics_without_the_script() {
     assert!(!response.to_string().contains("should-not-run"));
     assert!(!root.join("marker").exists());
 }
+
+#[test]
+fn workspace_missing_cli_shell_keeps_processing_and_does_not_emit_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["demo","other"]}"#,
+    )
+    .unwrap();
+    for name in ["demo", "other"] {
+        let member = root.join(name);
+        fs::create_dir(&member).unwrap();
+        fs::write(
+            member.join("package.json"),
+            serde_json::json!({
+                "name":name,"version":"1.0.0","scripts":{"test":"echo ok"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let shell = root.join("missing-shell");
+    for silent in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .current_dir(root)
+            .args(["run", "test", "--json", "--script-shell"])
+            .arg(&shell);
+        if silent {
+            command.args(["-w", "demo", "--silent"]);
+        } else {
+            command.arg("--workspaces");
+        }
+        let out = command.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(if cfg!(windows) { -4058 } else { 254 }),
+            "{out:?}"
+        );
+        assert!(out.stdout.is_empty(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        if silent {
+            assert!(err.is_empty(), "{out:?}");
+        } else {
+            assert!(err.contains("workspace demo@1.0.0"), "{err}");
+            assert!(err.contains("workspace other@1.0.0"), "{err}");
+            assert_eq!(err.matches("error code ENOENT").count(), 2);
+            assert_eq!(err.matches("notice run echo ok").count(), 1);
+            assert!(!err.contains("Log files"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn workspace_script_shell_reset_overrides_the_project_and_preserves_child_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("demo");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["demo"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"demo","scripts":{"test":"node event.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("event.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_script_shell, ...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    fs::write(root.join(".npmrc"), "script-shell=absent-for-test\n").unwrap();
+    for flag in [
+        "--no-script-shell",
+        "--script-shell=",
+        "--script-shell=null",
+        "--script-shell=false",
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .current_dir(root)
+            .args(["test", "-w", "demo", "--silent", flag]);
+        let expected = if flag == "--no-script-shell" {
+            r#"[""]"#
+        } else {
+            command.args(["--", "--script-shell=child"]);
+            r#"["","--script-shell=child"]"#
+        };
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{flag} {out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    }
+}

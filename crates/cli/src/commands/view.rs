@@ -177,7 +177,7 @@ pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         fields.remove(0)
     };
     if pkg == "." || pkg.starts_with(".@") {
-        if cfg.get("global") == Some("true") {
+        if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
             return Err("Cannot use view command in global mode.".into());
         }
         if let Some(selection) = super::workspaces::select_for_package(args, &cfg)? {

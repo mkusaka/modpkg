@@ -138,17 +138,69 @@ pub fn exec_with_directory_cache(
     exec_local_with_notice(root, opts, packages, call, args, cache, None)
 }
 
+/// Presentation callbacks for the final script launch only. A missing
+/// shell renderer is opt-in because a configured executable may be private.
+#[derive(Default)]
+pub struct ExecDisplay<'a> {
+    pub notice: Option<&'a mut dyn FnMut(&str)>,
+    pub missing_shell: Option<fn(&Path, &Path) -> String>,
+}
+
+fn launch(
+    opts: &RunOptions,
+    pkg: &Value,
+    missing_shell: Option<fn(&Path, &Path) -> String>,
+) -> Result<i32, String> {
+    run_script_pkg(opts, pkg)
+        .map(|result| result.code)
+        .map_err(|error| {
+            if let (std::io::ErrorKind::NotFound, Some(render), Some(shell)) =
+                (error.kind(), missing_shell, opts.script_shell.as_deref())
+            {
+                return render(shell, &opts.path);
+            }
+            error.to_string()
+        })
+}
+
 /// Report the logical executable only after package and bin resolution.
 /// Local shims and absolute filesystem paths stay out of the notice.
 pub fn exec_local_with_notice(
     root: &Path,
-    mut opts: RunOptions,
+    opts: RunOptions,
     packages: &[String],
     call: Option<&str>,
     args: &[String],
     cache: Option<&Path>,
     notice: Option<&mut dyn FnMut(&str)>,
 ) -> Result<i32, String> {
+    exec_local_with_display(
+        root,
+        opts,
+        packages,
+        call,
+        args,
+        cache,
+        ExecDisplay {
+            notice,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn exec_local_with_display(
+    root: &Path,
+    mut opts: RunOptions,
+    packages: &[String],
+    call: Option<&str>,
+    args: &[String],
+    cache: Option<&Path>,
+    display: ExecDisplay<'_>,
+) -> Result<i32, String> {
+    let ExecDisplay {
+        notice,
+        missing_shell,
+    } = display;
     let pkg = local::manifest(root).unwrap_or_default();
     run_script::defaults(&mut opts);
     let mut directories = vec![];
@@ -230,9 +282,7 @@ pub fn exec_local_with_notice(
             );
         }
     });
-    run_script_pkg(&opts, &pkg)
-        .map(|result| result.code)
-        .map_err(|e| e.to_string())
+    launch(&opts, &pkg, missing_shell)
 }
 
 /// Resolve locally first. Once a local command is launched, never retry it
@@ -271,13 +321,40 @@ pub fn exec_installed(
 /// The CLI controls log filtering and redaction for the entire invocation.
 pub fn exec_installed_with_notice(
     root: &Path,
-    mut opts: RunOptions,
+    opts: RunOptions,
     prefix: &Path,
     names: &[String],
     implicit: bool,
     (call, args): (Option<&str>, &[String]),
     notice: Option<&mut dyn FnMut(&str)>,
 ) -> Result<i32, String> {
+    exec_installed_with_display(
+        root,
+        opts,
+        prefix,
+        names,
+        implicit,
+        (call, args),
+        ExecDisplay {
+            notice,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn exec_installed_with_display(
+    root: &Path,
+    mut opts: RunOptions,
+    prefix: &Path,
+    names: &[String],
+    implicit: bool,
+    (call, args): (Option<&str>, &[String]),
+    display: ExecDisplay<'_>,
+) -> Result<i32, String> {
+    let ExecDisplay {
+        notice,
+        missing_shell,
+    } = display;
     run_script::defaults(&mut opts);
     let modules = prefix.join("node_modules");
     opts.bin_paths.insert(0, modules.join(".bin"));
@@ -351,9 +428,7 @@ pub fn exec_installed_with_notice(
     let pkg = PackageJson::load(root)
         .map(|p| p.content)
         .unwrap_or_default();
-    run_script_pkg(&opts, &pkg)
-        .map(|s| s.code)
-        .map_err(|e| e.to_string())
+    launch(&opts, &pkg, missing_shell)
 }
 
 #[cfg(test)]

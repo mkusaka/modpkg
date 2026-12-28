@@ -191,9 +191,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     let mut tree = if frozen {
         virtual_tree(&root)?
     } else if global_tree {
-        Arborist::new(&root)
-            .load_global_actual(|_| true)
-            .map_err(|e| e.to_string())?
+        super::prefix::inspection_tree(&Arborist::new(&root)).map_err(|e| e.to_string())?
     } else {
         Arborist::new(&root)
             .load_actual_force()
