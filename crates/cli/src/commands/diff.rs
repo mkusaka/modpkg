@@ -7,17 +7,32 @@ pub fn diff(args: &[String]) -> Result<(), String> {
     let mut registry_args = vec![];
     let mut specs = Vec::new();
     let mut no_prefix = false;
-    let mut iter = selection.args.iter();
+    let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((key, value)) => (key, Some(value)),
+            None => (arg.as_str(), None),
+        };
+        let name = flag.strip_prefix("--");
+        let name = name.map(|key| key.strip_prefix("no-").unwrap_or(key));
+        let switch = match name {
+            Some("diff-name-only") => Some(&mut opts.name_only),
+            Some("diff-no-prefix") => Some(&mut no_prefix),
+            Some("diff-ignore-all-space") => Some(&mut opts.ignore_space),
+            Some("diff-text") => Some(&mut opts.text),
+            _ => None,
+        };
+        if let Some(target) = switch {
+            let enabled = super::config::boolean_operand(inline, &mut iter)?;
+            *target = enabled != flag.starts_with("--no-");
+            continue;
+        }
         match arg.as_str() {
             "--" => {
                 opts.files.extend(iter.cloned());
                 break;
             }
-            "--diff-name-only" => opts.name_only = true,
-            "--diff-no-prefix" => no_prefix = true,
-            "--diff-ignore-all-space" => opts.ignore_space = true,
-            "--diff-text" | "-a" => opts.text = true,
+            "-a" => opts.text = true,
             "--color" | "--color=true" | "--color=always" => opts.color = true,
             "--no-color" | "--color=false" => opts.color = false,
             "-g" | "--global" | "--global=true" | "--location=global" => {

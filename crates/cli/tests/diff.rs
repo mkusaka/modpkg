@@ -207,3 +207,35 @@ fn color_and_text_switches() {
     let colored = run(dir.path(), &[&opts[..], &["--color=always"]].concat(), true);
     assert!(colored.contains("\x1b["), "{colored:?}");
 }
+
+#[test]
+fn diff_switches_and_operands_work_before_or_after_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["before", "after"] {
+        let path = root.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            r#"{"name":"demo","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(path.join("demo.js"), format!("{name}\n")).unwrap();
+    }
+    let compare = |extra: &[&str]| {
+        let mut args = vec!["--diff", "./before", "--diff", "./after"];
+        args.extend_from_slice(extra);
+        run(root, &args, true)
+    };
+    assert_eq!(compare(&["--diff-name-only", "true", "diff"]), "demo.js\n");
+    assert_eq!(
+        compare(&["diff", "--no-diff-name-only", "false"]),
+        "demo.js\n"
+    );
+    let patch = compare(&["--global", "false", "diff", "--diff-no-prefix=true"]);
+    assert!(patch.contains("diff --git demo.js demo.js"));
+    assert_eq!(
+        compare(&["diff", "--diff-name-only=false", "--diff-no-prefix"]),
+        patch
+    );
+}

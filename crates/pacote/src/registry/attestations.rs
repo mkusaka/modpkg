@@ -69,12 +69,7 @@ fn target(registry: &str, declared: &str, name: &str, version: &str) -> Result<U
 }
 
 impl Verification<'_> {
-    pub fn bundles(
-        &self,
-        c: &Config,
-        manifest: &Value,
-        spec: &str,
-    ) -> Result<Value, Failure> {
+    pub fn bundles(&self, c: &Config, manifest: &Value, spec: &str) -> Result<Value, Failure> {
         let name = manifest["name"].as_str().ok_or_else(Failure::malformed)?;
         let version = manifest["version"]
             .as_str()

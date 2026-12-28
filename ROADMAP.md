@@ -834,11 +834,16 @@ runtime command is installed by these fixtures.
 The publication certificate ports use a temporary HTTPS server and a
 user-scoped CA on Linux. They supply the registry explicitly on the command
 line. Selection from implicit registry configuration remains a difference.
-The reviewed literal count is 4,603 of 4,730, leaving 127 unmapped.
+The reviewed literal count is 4,604 of 4,730, leaving 126 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
 inputs across 7 active sites, including 1 in partial groups.
+The extraction destination port checks the native ENOTDIR response before
+the callback. The path is included in its message. The JavaScript debug
+logger has no counterpart in this test. The Unix directory-link case
+also checks that the callback is never entered.
+
 The two linked-name cases test the normalized read-only projection. A real
 install still rejects the malformed input, as does the checked preview.
 Attestation output uses separate counts and opt-in JSON details. A production

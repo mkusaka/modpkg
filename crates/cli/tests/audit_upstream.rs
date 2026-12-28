@@ -527,5 +527,8 @@ fn blocked_fix_details() {
 #[test]
 fn registry_signatures_do_not_count_as_verified_attestations() {
     run_case("1353", &["--include-attestations"]);
-    run_case("1353", &["--include-attestations", "--no-include-attestations"]);
+    run_case(
+        "1353",
+        &["--include-attestations", "--no-include-attestations"],
+    );
 }

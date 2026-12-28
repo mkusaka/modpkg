@@ -533,6 +533,27 @@ def prefix_paths(root, command):
     return paths
 
 
+def local_diffs(root, command):
+    """Compare local diff flags without a registry or lifecycle scripts."""
+    for name in ("before", "after"):
+        folder = root / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "package.json").write_text('{"name":"demo","version":"1.0.0"}')
+        (folder / "demo.js").write_text(name + "\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    results = {}
+    for args in (("--diff-name-only", "true", "diff"),
+                 ("diff", "--no-diff-name-only", "false"),
+                 ("--global", "false", "diff", "--diff-name-only=true"),
+                 ("diff", "--diff-text=false", "--diff-name-only")):
+        out = subprocess.run([*command, "--diff", "./before", "--diff", "./after", *args],
+                             cwd=root, env=env, timeout=30, capture_output=True, check=True)
+        assert out.stdout.strip() == b"demo.js", out
+        results[args] = out.stdout
+    return results
+
+
 def query_scope(root, command):
     """Resolve the same selector against distinct local and global installations."""
     results = {}
@@ -1223,6 +1244,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = prefix_paths(Path(d) / "paths", [binary])
     assert found == expected, (found, expected)
     print("Matched npm root and prefix global and location options")
+    expected = local_diffs(Path(d) / "diff-options", oracle)
+    found = local_diffs(Path(d) / "diff-options", [binary])
+    assert found == expected, (found, expected)
+    print("Matched npm local diff option parsing and file names")
     expected = query_scope(Path(d) / "query-scope", oracle)
     found = query_scope(Path(d) / "query-scope", [binary])
     for key, report in expected.items():

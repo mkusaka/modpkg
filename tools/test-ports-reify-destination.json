@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 2806, "never unpack into anything other than a real directory", "src/arborist/reify/scheduler.rs::extraction_requires_a_real_directory"]
+]

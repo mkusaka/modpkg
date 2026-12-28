@@ -302,10 +302,18 @@ fn install_operand(arg: &str) -> bool {
     )
 }
 
+fn diff_operand(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--diff" | "--diff-unified" | "--diff-src-prefix" | "--diff-dst-prefix"
+    )
+}
+
 fn takes_value(arg: &str) -> bool {
     exec_takes_value(arg)
         || init_operand(arg)
         || install_operand(arg)
+        || diff_operand(arg)
         || matches!(
             arg,
             "--message"
@@ -396,6 +404,10 @@ fn project_boolean(flag: &str) -> bool {
                 .or_else(|| flag.strip_prefix("--")),
             Some(
                 "save"
+                    | "diff-name-only"
+                    | "diff-no-prefix"
+                    | "diff-ignore-all-space"
+                    | "diff-text"
                     | "description"
                     | "desc"
                     | "save-exact"
@@ -565,6 +577,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_path = None;
     let mut leading_pack = None;
     let mut leading_search = None;
+    let mut leading_diff = None;
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
@@ -643,6 +656,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             // Values can themselves be commands (e.g. --package run x).
             // Consume the pair before looking up aliases or exec's child boundary.
             "--package" | "--call" | "-c" | "--expect-result-count" => i += 2,
+            s if diff_operand(s) => {
+                leading_diff.get_or_insert(i);
+                i += 2;
+            }
             "--searchlimit" | "--searchopts" | "--searchexclude" => {
                 leading_search.get_or_insert(i);
                 i += 2;
@@ -693,6 +710,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    if let Some(index) = leading_diff
+        && family != Some("diff")
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_search
         && family != Some("search")
     {
@@ -703,7 +725,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
-    let path_command = matches!(family, Some("root" | "prefix" | "outdated" | "query"));
+    let path_command = matches!(
+        family,
+        Some("root" | "prefix" | "outdated" | "query" | "diff")
+    );
     if let Some(index) = leading_path
         && !path_command
         && !matches!(family, Some("config" | "get" | "ls" | "ll"))
@@ -814,7 +839,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 end += 1;
             }
         }
-        if matches!(command.as_str(), "ls" | "ll" | "outdated" | "query") {
+        if matches!(command.as_str(), "ls" | "ll" | "outdated" | "query" | "diff") {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
             end = normalize_list_scope(args, end)?;
@@ -836,6 +861,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 | "ls"
                 | "ll"
                 | "outdated"
+                | "diff"
                 | "query"
                 | "explain"
                 | "install-test"

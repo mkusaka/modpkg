@@ -132,7 +132,10 @@ fn check_linked_name(raw: &str) {
         .unwrap_err();
     assert_eq!(rejected.code, "EINVALIDLOCATION");
     assert_eq!(preview.diagnostics.len(), 1);
-    assert_eq!(preview.into_checked().unwrap_err().message, rejected.message);
+    assert_eq!(
+        preview.into_checked().unwrap_err().message,
+        rejected.message
+    );
     assert_eq!(fs::read_to_string(path).unwrap(), lock.to_string());
     assert!(!root.join("node_modules").exists());
     for ancestor in root.ancestors().skip(1).take(3) {
