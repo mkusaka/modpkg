@@ -43,6 +43,10 @@ fn local_bins_and_packages() {
         vec!["--loglevel", "silent", "tool", "--json", "one two"],
         vec!["--silent", "--", "tool", "--json", "one two"],
         vec!["-q", "--yes", "false", "--", "tool", "--json", "one two"],
+        vec!["-p", "--offline=true", "tool", "--json", "one two"],
+        vec!["--offline", "false", "tool", "--json", "one two"],
+        vec!["--no-save", "false", "--", "tool", "--json", "one two"],
+        vec!["--json", "false", "--", "tool", "--json", "one two"],
         vec!["@npmcli/foo@^1", "--json", "one two"],
         vec!["--package=@npmcli/foo", "--", "tool", "--json", "one two"],
         vec![

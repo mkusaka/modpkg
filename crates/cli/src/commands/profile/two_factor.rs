@@ -75,24 +75,31 @@ fn migrate(cfg: &Config, profile: &Url) -> Result<Config, String> {
     }
     let target = super::super::ping::endpoint(raw, "-/npm/v1/tokens")?;
     super::super::stage::checked_write(cfg, &target)?;
-    let auth = |url: &Url| modpkg_npm_registry_fetch::get_auth(url.as_str(), cfg)
-        .map_err(|_| "Invalid registry authorization");
+    let auth = |url: &Url| {
+        modpkg_npm_registry_fetch::get_auth(url.as_str(), cfg)
+            .map_err(|_| "Invalid registry authorization")
+    };
     if auth(&target)? != auth(profile)? || auth(&registry)? != auth(profile)? {
         return Err("ENEEDAUTH: conflicting registry credentials".into());
     }
     let password = super::super::login::secret("Confirm password to switch to bearer login: ")?;
     let payload = json!({"password":password, "readonly":false, "cidr_whitelist":[]});
-    let response = modpkg_npm_registry_fetch::post_json(
-        target.as_str(), cfg, payload.to_string().as_bytes(),
-    ).map_err(|_| "Unable to upgrade the registry login")?;
-    let result: Value = serde_json::from_slice(&response).map_err(|_| "Invalid registry response")?;
+    let response =
+        modpkg_npm_registry_fetch::post_json(target.as_str(), cfg, payload.to_string().as_bytes())
+            .map_err(|_| "Unable to upgrade the registry login")?;
+    let result: Value =
+        serde_json::from_slice(&response).map_err(|_| "Invalid registry response")?;
     let token = result["token"].as_str().filter(|s| !s.is_empty() && result.get("error").is_none())
         .ok_or_else(|| format!("Your registry {raw} does not seem to support bearer tokens. Bearer tokens are required for two-factor authentication."))?;
     let mut next = cfg.clone();
-    next.set_user_credentials(raw, &RegistryCredentials {
-        token: Some(token.into()),
-        ..Default::default()
-    }).map_err(|_| "Invalid registry response")?;
+    next.set_user_credentials(
+        raw,
+        &RegistryCredentials {
+            token: Some(token.into()),
+            ..Default::default()
+        },
+    )
+    .map_err(|_| "Invalid registry response")?;
     let actual = modpkg_npm_registry_fetch::get_auth(profile.as_str(), &next)
         .map_err(|_| "Invalid registry authorization")?;
     if !actual.is_some_and(|v| v.as_bytes() == format!("Bearer {token}").as_bytes()) {

@@ -26,15 +26,19 @@ pub fn publish_with_identity<P: Publisher + ?Sized>(
     if manifest["name"] != package.name {
         return Err("EMANIFESTMISMATCH: unexpected package for identity exchange".into());
     }
-    let (base, target) = destination(raw, config, &manifest, opts.stage)?;
+    let (base, target) = destination(raw, config, &manifest, opts)?;
     if base.scheme() != "https" {
         return Err("EREGISTRY: identity exchange requires HTTPS".into());
     }
-    if opts.provenance || opts.provenance_file.is_some() {
+    if opts.provenance || (opts.provenance_file.is_some() && !opts.verifies_file()) {
         return Err("ENOTSUP: provenance publishing is unavailable".into());
     }
     let shared = SharedConfig::new(config.clone().into());
     let temporary = oidc::Options::default();
+    if opts.verifies_file() {
+        // Keep the path private. Exchange only needs to know a file was supplied.
+        temporary.borrow_mut().insert("provenanceFile".into(), "supplied".into());
+    }
     let mut exchange = Exchange::default();
     exchange.publish(
         &shared,

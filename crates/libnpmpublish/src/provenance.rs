@@ -1,5 +1,9 @@
 //! Structural validation of explicitly supplied npm provenance bundles.
 //! These checks cannot establish authenticity. Publishing still requires a trusted verifier.
+#[cfg(feature = "sigstore-tuf")]
+mod verified;
+#[cfg(feature = "sigstore-tuf")]
+pub use verified::Supplied;
 use super::*;
 use std::{fmt::Write, io::Read};
 
@@ -88,13 +92,17 @@ pub fn preview(
     let (tag, access) = settings(path, &archive.manifest, opts)?;
     check_subject(&subject, &archive.contents)?;
     verify(&bundle)?;
+    let doc = metadata_document(base, &archive, opts, &tag, &access)?;
+    attach(doc, &bundle, &tag)
+}
+
+pub(super) fn attach(mut doc: Value, bundle: &Value, tag: &str) -> Result<Value, String> {
     let media_type = bundle["mediaType"]
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or("Missing provenance media type")?;
-    let mut doc = metadata_document(base, &archive, opts, &tag, &access)?;
     let name = doc["name"].as_str().ok_or("Missing package name")?;
-    let version = doc["dist-tags"][&tag].as_str().ok_or("Missing version")?;
+    let version = doc["dist-tags"][tag].as_str().ok_or("Missing version")?;
     let key = format!("{name}-{version}.sigstore");
     let data = bundle.to_string();
     // JS string.length counts UTF-16 code units.

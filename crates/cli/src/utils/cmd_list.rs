@@ -215,16 +215,55 @@ pub fn exec_options_end(args: &[String]) -> usize {
     index
 }
 
+// Use the same parse for option scanning and execution. In particular,
+// npm x -p is --parseable. Only the npx adapter rewrites it to --package.
+pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
+    let arg = args.first()?.as_str();
+    let (key, inline) = arg
+        .split_once('=')
+        .map_or((arg, None), |(key, value)| (key, Some(value)));
+    let (key, negated) = match key {
+        "-p" => ("parseable", false),
+        "-y" => ("yes", false),
+        "-E" => ("save-exact", false),
+        "-S" => ("save", false),
+        _ => {
+            let key = key.strip_prefix("--")?;
+            (key.strip_prefix("no-").unwrap_or(key), key.starts_with("no-"))
+        }
+    };
+    if !matches!(
+        key,
+        "yes"
+            | "json"
+            | "parseable"
+            | "save"
+            | "save-exact"
+            | "package-lock-only"
+            | "dry-run"
+            | "offline"
+            | "ignore-scripts"
+            | "prefer-offline"
+            | "strict-allow-scripts"
+    ) {
+        return None;
+    }
+    let value = inline.or_else(|| args.get(1).map(String::as_str));
+    let (enabled, width) = match value {
+        Some(value @ ("true" | "false")) => (value == "true", 1 + usize::from(inline.is_none())),
+        _ if inline.is_some() => return None,
+        _ => (true, 1),
+    };
+    Some((key, enabled != negated, width))
+}
+
 fn exec_option_width(args: &[String]) -> Option<usize> {
+    if let Some((_, _, width)) = exec_switch(args) {
+        return Some(width);
+    }
     let arg = args.first()?.as_str();
     match arg {
         "--" => None,
-        "--yes" | "-y" | "--save-exact" | "--no-save-exact" | "-E" => {
-            let value = args
-                .get(1)
-                .is_some_and(|s| matches!(s.as_str(), "true" | "false"));
-            Some(1 + usize::from(value))
-        }
         "--prefix" | "-C" => Some(2.min(args.len())),
         _ if exec_takes_value(arg) => Some(2.min(args.len())),
         _ if arg.starts_with('-') => Some(1),
@@ -893,6 +932,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         && !pkg
         && !package
         && !selectors
+        && family != Some("exec")
         && !path_command
         && let Some(value) = first_value.filter(|&value| value < i)
     {
@@ -910,6 +950,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         // Resolve grouped options before locating exec's first positional.
         // Never expand a group after that positional or a literal separator.
+        if command == "exec" {
+            // Include leading switches when binding JSON for the exit handler.
+            // Prefix indices are recomputed after folding separate values.
+            i = 0;
+            prefixes.clear();
+        }
         let mut end = i;
         while end < args.len() && args[end] != "--" {
             if command == "fund" {
@@ -924,6 +970,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             modpkg_config::normalize_cli_flag(&mut args[end])?;
             bind_workspace_switch(args, end);
             if command == "exec" {
+                if let Some(("json", enabled, 2)) = exec_switch(&args[end..]) {
+                    args[end] = format!("--json={enabled}");
+                    args.remove(end + 1);
+                }
                 let Some(width) = exec_option_width(&args[end..]) else {
                     break;
                 };
@@ -1227,6 +1277,24 @@ mod tests {
         assert_eq!(args, ["pkg", "get", "--logs-dir", "set", "name"]);
         let exec = ["--logs-dir", "exec-logs", "tool", "--timing"].map(String::from);
         assert_eq!(exec_options_end(&exec), 2);
+    }
+    #[test]
+    fn exec_switches_stop_before_the_command() {
+        for (flag, key, value) in [
+            ("-p", "parseable", false),
+            ("--no-yes", "yes", true),
+            ("--no-offline", "offline", true),
+            ("--ignore-scripts", "ignore-scripts", false),
+        ] {
+            let args = [flag, "false", "tool", "--offline", "true"].map(String::from);
+            assert_eq!(exec_switch(&args), Some((key, value, 2)));
+            assert_eq!(exec_options_end(&args), 2);
+        }
+        let mut args = ["--json", "false", "x", "tool", "--json", "false"]
+            .map(String::from)
+            .to_vec();
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["exec", "--json=false", "tool", "--json", "false"]);
     }
     #[test]
     fn only_move_command() {

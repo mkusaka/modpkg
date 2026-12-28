@@ -42,6 +42,8 @@ fn execute_with_source(
     stage: bool,
     source: Option<&dyn PublishSource>,
 ) -> Result<(), String> {
+    #[cfg(feature = "sigstore-tuf")]
+    let (mut certificate_identity, mut certificate_issuer) = (None, None);
     let mut registry = None;
     let mut scoped = None;
     let mut cli = std::collections::BTreeMap::new();
@@ -64,6 +66,14 @@ fn execute_with_source(
                     "provenance".into(),
                     matches!(arg.as_str(), "--provenance" | "--provenance=true").to_string(),
                 );
+            }
+            #[cfg(feature = "sigstore-tuf")]
+            s if s.starts_with("--provenance-identity=") && certificate_identity.is_none() => {
+                certificate_identity = s.strip_prefix("--provenance-identity=");
+            }
+            #[cfg(feature = "sigstore-tuf")]
+            s if s.starts_with("--provenance-issuer=") && certificate_issuer.is_none() => {
+                certificate_issuer = s.strip_prefix("--provenance-issuer=");
             }
             "--provenance-file" => {
                 opts.provenance_file = Some(
@@ -280,6 +290,25 @@ fn execute_with_source(
             path.canonicalize().map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // Only caller-provided values can select a file and signing identity.
+    // A preview must never refresh trust metadata or authorize a publication.
+    #[cfg(feature = "sigstore-tuf")]
+    if certificate_identity.is_some() || certificate_issuer.is_some() {
+        let (Some(identity), Some(issuer), Some(path)) =
+            (certificate_identity, certificate_issuer, opts.provenance_file.as_deref())
+        else {
+            return Err("EUSAGE: supply --provenance-file, --provenance-identity and --provenance-issuer together".into());
+        };
+        if preview || stage || use_workspaces || opts.registry_scope.is_some()
+            || !registry.as_deref().is_some_and(|raw| raw.starts_with("https://"))
+        {
+            return Err("EUSAGE: verified provenance requires one direct HTTPS publish".into());
+        }
+        let root = super::audit::sigstore_trusted_root(config.offline())?;
+        opts.supplied_provenance = Some(modpkg_libnpmpublish::provenance::Supplied::load(
+            path, &root, identity, issuer,
+        )?);
+    }
     if upload.is_some() {
         // Record the local Node runtime only when available. Publishing
         // remains native and does not require an npm installation.
@@ -313,7 +342,7 @@ fn execute_with_source(
         upload.is_some_and(|(url, _)| url.starts_with("https://"))
             && opts.registry_scope.is_none()
             && !opts.provenance
-            && opts.provenance_file.is_none()
+            && (opts.provenance_file.is_none() || opts.verifies_file())
             && paths.iter().all(|p| p.is_dir())
     });
     let preflight = if source.is_some() {

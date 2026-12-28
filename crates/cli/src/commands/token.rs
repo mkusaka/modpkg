@@ -105,6 +105,15 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         .filter_map(|entry| entry["key"].as_str())
         .collect::<Vec<_>>();
     if revoke {
+        // Reject a malformed response before using a token value as a
+        // record identifier in a request path or a completion report.
+        if entries
+            .iter()
+            .filter_map(|e| e["token"].as_str())
+            .any(|value| keys.contains(&value))
+        {
+            return Err("invalid token listing".into());
+        }
         return revoke_ids(&cfg, &keys, ids, json);
     }
     let mut rows = vec![];
@@ -185,6 +194,7 @@ fn revoke_ids(
     let mut selected = HashSet::new();
     let mut targets = vec![];
     let mut output = vec![];
+    let dry = cfg.get("dry-run") == Some("true");
     for id in ids {
         let mut matches = keys.iter().copied().filter(|key| key.starts_with(id));
         let key = matches.next().ok_or("Unknown token id.")?;
@@ -199,12 +209,15 @@ fn revoke_ids(
         if id.len() < 6 || !selected.insert(key) {
             return Err("Invalid or duplicate token id".into());
         }
-        output.push(public_id(key, keys).ok_or("Invalid token id")?);
+        // The key identifies the registry record, distinct from the token.
+        // Only report full IDs once every deletion succeeds. Never echo a
+        // credential or expose an active key in a preview or listing.
+        let prefix = public_id(key, keys).ok_or("Invalid token id")?;
+        output.push(if dry { prefix } else { key.to_owned() });
         let url = endpoint(cfg, &format!("-/npm/v1/tokens/token/{key}"))?;
         super::deprecate::check_registry(cfg, &url)?;
         targets.push(url);
     }
-    let dry = cfg.get("dry-run") == Some("true");
     if !dry {
         for url in targets {
             modpkg_npm_registry_fetch::delete(url.as_str(), cfg)

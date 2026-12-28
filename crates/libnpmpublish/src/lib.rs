@@ -25,6 +25,8 @@ pub struct Options {
     /// Restrict an explicit --@scope:registry to a single scoped directory.
     pub registry_scope: Option<String>,
     pub provenance: bool,
+    #[cfg(feature = "sigstore-tuf")]
+    pub supplied_provenance: Option<provenance::Supplied>,
     pub provenance_file: Option<PathBuf>,
     pub npm_version: Option<String>,
     pub node_version: Option<String>,
@@ -41,6 +43,14 @@ pub struct Options {
 }
 
 impl Options {
+    pub fn verifies_file(&self) -> bool {
+        #[cfg(feature = "sigstore-tuf")]
+        if let (Some(bundle), Some(path)) = (&self.supplied_provenance, &self.provenance_file) {
+            return bundle.matches(path);
+        }
+        false
+    }
+
     fn command(&self) -> &'static str {
         if self.stage { "stage" } else { "publish" }
     }
@@ -198,12 +208,12 @@ fn check_workspace(
         return Err("EMANIFESTMISMATCH: workspace name changed".into());
     }
     if exchange {
-        let (base, _) = destination(registry.0, registry.1, &manifest, opts.stage)?;
+        let (base, _) = destination(registry.0, registry.1, &manifest, opts)?;
         if base.scheme() != "https" {
             return Err("EREGISTRY: identity exchange requires HTTPS".into());
         }
     } else {
-        endpoint(registry.0, registry.1, &manifest, opts.stage)?;
+        endpoint(registry.0, registry.1, &manifest, opts)?;
     }
     Ok(true)
 }
@@ -222,7 +232,7 @@ pub fn publish(
             std::env::var_os(key).is_some_and(|value| !value.is_empty())
         }));
     }
-    if let Some(path) = &opts.provenance_file {
+    if let Some(path) = &opts.provenance_file && (!opts.verifies_file() || registry.is_none()) {
         let (_, subject) = provenance::read_bundle(path)?;
         // Build a local candidate without running any publish hooks or contacting the registry.
         let preview = Options {
@@ -256,7 +266,7 @@ fn publish_package(
     let dry = registry.is_none();
     let (manifest, _, _) = check_manifest(root, opts)?;
     let endpoint = registry
-        .map(|(raw, config)| endpoint(raw, config, &manifest, opts.stage))
+        .map(|(raw, config)| endpoint(raw, config, &manifest, opts))
         .transpose()?;
     if let Some(scope) = opts.registry_scope.as_deref() {
         scoped::check_name(scope, &manifest)?;
@@ -310,7 +320,7 @@ fn publish_package(
         {
             return Err("EMANIFESTMISMATCH: manifest changed during packing".into());
         }
-        let (_, confirmed) = self::endpoint(base.as_str(), config, &manifest, opts.stage)?;
+        let (_, confirmed) = self::endpoint(base.as_str(), config, &manifest, opts)?;
         if confirmed != target {
             return Err("EMANIFESTMISMATCH: package name changed during packing".into());
         }
@@ -415,10 +425,10 @@ fn endpoint(
     raw: &str,
     config: &Config,
     manifest: &Value,
-    stage: bool,
+    opts: &Options,
 ) -> Result<(Url, Url), String> {
-    let (base, target) = destination(raw, config, manifest, stage)?;
-    authorize(config, &target, stage, true)?;
+    let (base, target) = destination(raw, config, manifest, opts)?;
+    authorize(config, &target, opts.stage, !opts.verifies_file())?;
     Ok((base, target))
 }
 
@@ -426,8 +436,12 @@ fn destination(
     raw: &str,
     config: &Config,
     manifest: &Value,
-    stage: bool,
+    opts: &Options,
 ) -> Result<(Url, Url), String> {
+    let stage = opts.stage;
+    if opts.verifies_file() && (stage || !raw.starts_with("https://")) {
+        return Err("EREGISTRY: supplied provenance requires direct HTTPS publishing".into());
+    }
     if config.offline() {
         return Err("ENOTCACHED: publish requires network access".into());
     }
@@ -458,6 +472,11 @@ fn destination(
         // npm warns for unknown extension keys. Never silently ignore a
         // supported policy, credential, scoped option or registry setting.
         if settings.keys().any(|key| {
+            if key == "provenance-file" && opts.verifies_file()
+                && settings[key].as_str().map(Path::new) == opts.provenance_file.as_deref()
+            {
+                return false;
+            }
             if matches!(key.as_str(), "access" | "tag" | "registry") {
                 return false;
             }
@@ -524,6 +543,14 @@ fn build_metadata(
     access: &str,
 ) -> Result<Vec<u8>, String> {
     let root = metadata_document(base, archive, opts, tag, access)?;
+    #[cfg(feature = "sigstore-tuf")]
+    let root = match &opts.supplied_provenance {
+        Some(bundle) if opts.verifies_file() => {
+            provenance::attach(root, bundle.verify(archive)?, tag)?
+        }
+        Some(_) => return Err("EUSAGE: mismatched provenance file".into()),
+        None => root,
+    };
     serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata".into())
 }
 
@@ -721,7 +748,7 @@ fn publish_tarball(
     let mut archive = read_tarball(path)?;
     let (tag, access) = settings(path, &archive.manifest, opts)?;
     if let Some((raw, config)) = registry {
-        let (base, target) = endpoint(raw, config, &archive.manifest, opts.stage)?;
+        let (base, target) = endpoint(raw, config, &archive.manifest, opts)?;
         upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
     }
     let (publish_registry, config_warnings) = publish_config(&archive.manifest);

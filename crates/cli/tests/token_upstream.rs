@@ -26,15 +26,14 @@ fn command(d: &Path) -> Command {
 fn invoke(cmd: &mut Command, ok: bool) -> String {
     let o = cmd.output().unwrap();
     assert_eq!(o.status.success(), ok, "{o:?}");
-    for data in [&o.stdout, &o.stderr] {
+    for (data, is_error) in [(&o.stdout, false), (&o.stderr, true)] {
         let text = String::from_utf8_lossy(data);
-        for s in [
-            "abcd1234abcd1234",
-            "abcd1256",
-            "npm_fixture",
-            "private-data",
-        ] {
+        for s in ["npm_fixture", "private-data"] {
             assert!(!text.contains(s), "{text}");
+        }
+        if !ok || is_error {
+            assert!(!text.contains("abcd1234abcd1234"));
+            assert!(!text.contains("abcd1256"));
         }
     }
     String::from_utf8(if ok { o.stdout } else { o.stderr }).unwrap()
@@ -115,11 +114,11 @@ fn revoke_by_id() {
         "Removed 2 tokens\n"
     );
     assert_eq!(
-        run(&["remove", "abcd1234", "--json"], true, 1),
+        run(&["remove", "abcd1234", "--json", "--dry-run"], true, 0),
         "[\"abcd123\"]\n"
     );
     assert_eq!(
-        run(&["delete", "abcd1234", "--parseable"], true, 1),
+        run(&["delete", "abcd1234", "--parseable", "--dry-run"], true, 0),
         "abcd123\n"
     );
     assert_eq!(
@@ -160,4 +159,28 @@ fn invalid_cidr() {
         );
         assert!(out.contains("EINVALIDCIDR") && out.contains(msg), "{out}");
     }
+}
+
+#[test]
+fn revoke_json() {
+    assert_eq!(
+        run(&["rm", "abcd1234", "--json"], true, 1),
+        "[\"abcd1234abcd1234\"]\n"
+    );
+}
+
+#[test]
+fn revoke_parseable() {
+    assert_eq!(
+        run(&["rm", "abcd1234", "--parseable"], true, 1),
+        "abcd1234abcd1234\n"
+    );
+}
+
+#[test]
+fn unknown_token_does_not_echo_the_argument() {
+    let d = tempfile::tempdir().unwrap();
+    let error = invoke(command(d.path()).args(["token", "rm", "0xnotreal"]), false);
+    assert!(error.contains("Unknown token id"));
+    assert!(!error.contains("0xnotreal"));
 }

@@ -50,38 +50,23 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     let mut rest = args;
     while let Some((arg, tail)) = rest.split_first() {
         let original = rest;
+        if let Some((key, enabled, width)) = crate::utils::cmd_list::exec_switch(rest) {
+            rest = &rest[width..];
+            match key {
+                "yes" => yes = Some(enabled),
+                // Execution needs a materialized tree and a saved cache manifest.
+                // Project write options never govern the isolated npx cache.
+                "save" | "package-lock-only" | "dry-run" => (),
+                _ => {
+                    cli.insert(key.into(), enabled.to_string());
+                }
+            }
+            continue;
+        }
         rest = tail;
         match arg.as_str() {
             "--" => break,
-            "--json" | "--json=true" | "--json=false" | "--no-json" => (),
-            "--no" | "-n" | "--no-yes" | "--no-install" | "--yes=false" => yes = Some(false),
-            "--yes=true" => yes = Some(true),
-            "--yes" | "-y" => {
-                if let Some((value, tail)) = rest.split_first()
-                    && matches!(value.as_str(), "true" | "false")
-                {
-                    rest = tail;
-                    yes = Some(value == "true");
-                } else {
-                    yes = Some(true);
-                }
-            }
-            "--save-exact" | "--no-save-exact" | "-E" => {
-                let mut enabled = arg != "--no-save-exact";
-                if let Some((value, tail)) = rest.split_first()
-                    && matches!(value.as_str(), "true" | "false")
-                {
-                    enabled ^= value == "false";
-                    rest = tail;
-                }
-                cli.insert("save-exact".into(), enabled.to_string());
-            }
-            "--save-exact=true" | "--no-save-exact=false" => {
-                cli.insert("save-exact".into(), "true".into());
-            }
-            "--save-exact=false" | "--no-save-exact=true" => {
-                cli.insert("save-exact".into(), "false".into());
-            }
+            "--no" | "-n" | "--no-install" => yes = Some(false),
             "--save-prefix" => {
                 let (prefix, tail) = rest.split_first().ok_or("EUSAGE: missing save prefix")?;
                 cli.insert("save-prefix".into(), prefix.clone());
@@ -92,23 +77,6 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             }
             "--quiet" | "-q" => {
                 cli.insert("loglevel".into(), "warn".into());
-            }
-            // Execution needs a materialized tree and a saved cache manifest.
-            // These options affect the project, never the isolated npx cache.
-            "--no-save"
-            | "--save"
-            | "--save=false"
-            | "--save=true"
-            | "--package-lock-only"
-            | "--no-package-lock-only"
-            | "--package-lock-only=true"
-            | "--package-lock-only=false"
-            | "--dry-run"
-            | "--dry-run=true"
-            | "--dry-run=false"
-            | "--no-dry-run" => (),
-            "--ignore-scripts" | "--prefer-offline" | "--strict-allow-scripts" => {
-                cli.insert(arg[2..].into(), "true".into());
             }
             "--loglevel" | "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
             | "--min-release-age" | "--allow-scripts" | "--allow-git" | "--allow-directory" => {
@@ -137,9 +105,6 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             {
                 let (key, value) = s[2..].split_once('=').unwrap();
                 cli.insert(key.into(), value.into());
-            }
-            "--offline" => {
-                cli.insert("offline".into(), "true".into());
             }
             "--script-shell" => {
                 let (shell, tail) = rest.split_first().ok_or("EUSAGE: missing shell")?;
