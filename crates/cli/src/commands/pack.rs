@@ -37,6 +37,12 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         let key = flag
             .strip_prefix("--no-")
             .or_else(|| flag.strip_prefix("--"));
+        if let Some(name @ ("unicode" | "offline" | "prefer-offline" | "prefer-online")) = key {
+            let value =
+                super::config::boolean_operand(inline, &mut iter)? != flag.starts_with("--no-");
+            registry_args.push(format!("--{name}={value}"));
+            continue;
+        }
         let option = match key {
             Some("ignore-scripts") => Some(&mut ignore_scripts),
             Some("dry-run") => Some(&mut dry_run),
@@ -79,13 +85,6 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                     registry_args.push(format!("--color={}", enabled != flag.starts_with("--no-")));
                 }
             }
-            _ if key == Some("unicode") => {
-                let enabled = super::config::boolean_operand(inline, &mut iter)?;
-                registry_args.push(format!(
-                    "--unicode={}",
-                    enabled != flag.starts_with("--no-")
-                ));
-            }
             "--pack-destination" => {
                 destination = Some(
                     iter.next()
@@ -116,11 +115,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                         .clone(),
                 );
             }
-            s if matches!(s, "--offline" | "--prefer-offline" | "--prefer-online")
-                || s.starts_with("--") && s.contains('=') =>
-            {
-                registry_args.push(arg.clone())
-            }
+            s if s.starts_with("--") && s.contains('=') => registry_args.push(arg.clone()),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported pack option: {s}")),
             s => roots.push(s),
         }
@@ -130,7 +125,18 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     if let Some(ignore) = ignore_scripts {
         registry_args.push(format!("--ignore-scripts={ignore}"));
     }
-    let (config, _) = super::config::parse_options(&registry_args)?;
+    if let Some(dry) = dry_run {
+        registry_args.push(format!("--dry-run={dry}"));
+    }
+    if json {
+        registry_args.push("--json".into());
+    }
+    let config = super::config::parse_pack_options(
+        &registry_args,
+        super::workspaces::explicit_switch(args),
+        foreground,
+        script_shell,
+    )?;
     if let Some(path) = destination.or_else(|| config.get("pack-destination"))
         && !path.is_empty()
     {
@@ -143,8 +149,23 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let color = config.color_for_tty(std::io::stderr().is_terminal());
     let prefix =
         |level: &str, title: &str| modpkg_cli::display::log_prefix("mod", level, title, color);
-    let shell = script_shell
-        .or_else(|| config.get("script-shell"))
+    let verbose = matches!(config.get("loglevel"), Some("verbose" | "silly"));
+    for message in config.discovery_messages() {
+        let level = if message.starts_with("ignoring workspace config") && !suppress_warnings {
+            "warn"
+        } else if verbose || config.get("loglevel") == Some("info") {
+            "info"
+        } else {
+            continue;
+        };
+        eprintln!(
+            "{} {}",
+            prefix(level, "config"),
+            modpkg_cli::error_message::terminal(message)
+        );
+    }
+    let shell = config
+        .get("script-shell")
         .filter(|s| !matches!(*s, "" | "null"))
         .map(std::path::PathBuf::from);
     options.dry_run = dry_run.unwrap_or_else(|| config.get("dry-run") == Some("true"));
@@ -163,7 +184,14 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     // Pack.execWorkspaces bypasses workspace discovery for an explicit
     // package list. A dot still asks for the selected workspace roots.
     if roots.contains(&".") {
-        let selection = super::workspaces::select(args)?;
+        let selection = if config.get("global") == Some("true")
+            || config.get("location") == Some("global")
+            || config.get("workspaces") == Some("false")
+        {
+            super::workspaces::select(args)?
+        } else {
+            super::workspaces::select_implicit(args)?
+        };
         let selection = selection
             .configured_targets(args, &config)?
             .unwrap_or(selection);
@@ -182,6 +210,11 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             prefix("warn", "")
         );
     }
+    // --prefix selects config and workspace paths. npm still resolves
+    // positional specs, relative output paths and INIT_CWD from the caller.
+    if let Some(cwd) = crate::utils::cmd_list::invocation_directory() {
+        std::env::set_current_dir(cwd).map_err(|e| e.to_string())?;
+    }
     for root in roots {
         let package = Source::load(root, Path::new("."), &config, super::ci::registry_download)?;
         packages.push(package);
@@ -196,7 +229,6 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut tarballs = Vec::with_capacity(packages.len());
     // JSON buffers the tarball report. Inherited child streams remain
     // independent and can print before the JSON document.
-    let verbose = matches!(config.get("loglevel"), Some("verbose" | "silly"));
     let seen = std::cell::RefCell::new(std::collections::HashSet::new());
     let run_notice = |line: &str| {
         if verbose || seen.borrow_mut().insert(line.to_owned()) {
@@ -210,6 +242,16 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         let safe = crate::utils::error_message::redact(&clean);
         eprintln!("{} {safe}", prefix("warn", code));
     };
+    let env = std::cell::OnceCell::new();
+    let populate = |target: &mut std::collections::BTreeMap<String, String>| {
+        target.clone_from(env.get_or_init(|| {
+            let root = config
+                .path(modpkg_config::Source::Project)
+                .and_then(Path::parent)
+                .unwrap_or(Path::new("."));
+            super::script_env::script_env(&config, root, "pack")
+        }));
+    };
     for package in packages {
         let package = match package {
             Source::Directory(pkg) => {
@@ -218,6 +260,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             archive => archive,
         };
         let reporter = PackReporter {
+            script_env: Some(&populate),
             script_notice: (options.foreground && !silent).then_some(&run_notice),
             warning: (!suppress_warnings).then_some(&warning),
         };

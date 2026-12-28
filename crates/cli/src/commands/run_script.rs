@@ -1,9 +1,8 @@
 //! npm/cli lib/commands/run.js for single packages and workspaces.
 mod dev_engines;
 mod diagnostic;
-pub(super) mod engines;
-pub(super) use dev_engines::check as check_dev_engines;
 pub(super) mod did_you_mean;
+pub(super) mod engines;
 use modpkg_run_script::{RunOptions, run_foreground_pkg, script_banner};
 use serde_json::Value;
 use std::{
@@ -340,7 +339,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             };
             eprintln!("mod warn invalid config {key}={display} set in command line options");
             if modpkg_config::Config::script_number(key) {
-                eprintln!("mod warn invalid config Must be a number");
+                eprintln!("mod warn invalid config Must be numeric value");
                 continue;
             }
             let (quantity, choices) = match key {
@@ -355,6 +354,19 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         }
     }
     super::config::report_deprecated(&cfg, &deprecated);
+    run_selected(input, command, selection, &pos, cfg)
+}
+
+// Composite install commands invoke test on the same npm instance. Keep
+// their workspace selection and loaded configuration without reparsing the
+// installation arguments as script names or child arguments.
+pub(super) fn run_selected(
+    input: &[String],
+    command: &str,
+    selection: super::workspaces::Selection,
+    pos: &[String],
+    cfg: modpkg_config::Config,
+) -> Result<i32, String> {
     crate::base_cmd::validate_extension_source(&cfg)?;
     let selection = selection.script_targets(input, &cfg)?;
     let prefix = selection
@@ -392,19 +404,14 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     if selection.workspace_prefix.is_some() {
         let pkg = modpkg_package_json::PackageJson::load(prefix)?;
-        dev_engines::check_with_launcher(&pkg.content, force, flags.silent, cfg.launcher_node())?;
+        dev_engines::check(&pkg.content, &cfg)?;
     }
     let count = selection.targets.len();
     for (index, (workspace, root)) in selection.targets.into_iter().enumerate() {
         let last = index + 1 == count;
         let mut manifest = modpkg_package_json::PackageJson::load(&root)?;
         if workspace.is_none() && !global {
-            dev_engines::check_with_launcher(
-                &manifest.content,
-                force,
-                flags.silent,
-                cfg.launcher_node(),
-            )?;
+            dev_engines::check(&manifest.content, &cfg)?;
         }
         manifest.normalize()?;
         let mut pkg = manifest.content;

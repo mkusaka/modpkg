@@ -89,7 +89,7 @@ report. A single platform profile does not cover every host or project.
 | PERF-005 | Overlapping fetch and extraction | [Private buffering](#in-flight-registry-archives-perf-005) and [failed batches](#release-rollback-and-retry-accounting-perf-005-and-perf-008) covered integrity, cancellation and retry. |
 | PERF-006 | Request coalescing | [Mixed SRI requests](../ROADMAP.md#perf-006-experiment) fell from four to two. [Queued callers](#queued-registry-identities-perf-006) check separate identities and failures. |
 | PERF-007 | Reusable connections | [One and two TLS origins](#tls-and-scoped-registry-pools) used one connection per origin in serial mode and zero during offline replay. |
-| PERF-008 | Restricted partial publication | [Direct edits](#incremental-dependency-edits-perf-008) can retain verified siblings on Linux. Flat edits can create new scopes. Nested dependency changes use whole-tree staging. |
+| PERF-008 | Restricted partial publication | [Direct edits](#incremental-dependency-edits-perf-008) can retain verified siblings on Linux and capable macOS volumes. Flat edits can create new scopes. Nested dependency changes use whole-tree staging. |
 
 ### PERF-P1
 
@@ -1090,7 +1090,7 @@ The previous native omit and restore runs took 6.85–6.94 ms. Shared
 runner variation limits timing comparisons across jobs. The consistent
 change is the elimination of retained-file rewrites.
 
-Partial publication currently covers Linux offline installs with
+Partial publication covers offline installs on Linux and macOS with
 `--ignore-scripts` and up to 16 direct edits in a flat
 registry graph with SHA-512 pins. Direct dependencies can be added and
 development dependencies can be omitted in the same transaction. Both
@@ -1109,6 +1109,15 @@ exclusive directory moves and a hidden lock exchange. The
 [rollback tests](../crates/arborist/src/arborist/reify/partial.rs) cover
 interrupted additions and removals, stale plans and conflicting changes
 to the package or lock during recovery.
+
+On macOS, the live tree and stage must share a device. Proposed additions
+must be absent under the volume's actual case and normalization rules.
+A temporary directory inside the stage tests exclusive renames, collision
+handling, lock exchange and file identity. A failed probe forces ordinary
+staging before any package is skipped. Read-only descriptors use no-follow
+and nonblocking opens with identity checks on both sides of each open.
+The macOS platform job exercises rollback and runs the same npm comparison
+with one worker and with the default concurrency.
 
 An explicit empty object in `dependencies`, `optionalDependencies`,
 `peerDependencies` or `peerDependenciesMeta` contributes no edges.
@@ -2061,3 +2070,36 @@ rounds. Median within-round savings were 1.671 and 1.429 ms for v2,
 and 0.988 and 0.856 ms for v3. A stale reference must still validate the
 current bytes and parse the replacement. These timings include local
 filesystem reads on a warm host.
+
+#### Public lock validation allocations
+
+```sh
+cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --actual
+```
+
+The actual-tree reader checks a matching-length v2 or later public lock
+against the invocation's reference in 32 KiB chunks. Only an exact match
+through EOF can reuse the parsed table. On a mismatch, the reader copies
+the already verified prefix and reads the remaining bytes from the same
+open file. A different length or a v1 input takes the ordinary parse path.
+
+The allocation probe installs 1,000 local package manifests with a v3
+public lock and no hidden lock. It checks every version, URL and integrity.
+Both stale cases keep the original file length. The last-package edit
+preserves at least 90% of the original bytes as a common prefix.
+
+Three runs per build on Linux x86-64 used Rust 1.101.0 development builds
+of the same Arborist sources with and without the reader change. Each run
+returned the same counters. Values are total heap bytes requested during
+the load, excluding the stack buffer and the initial reference.
+
+| Input | Full read | Chunked validation |
+| --- | ---: | ---: |
+| Fresh | 4,841,454 | 4,841,286 |
+| Exact match | 3,888,595 | 3,686,576 |
+| Early edit | 4,841,454 | 4,841,286 |
+| Last-package edit | 4,841,454 | 4,841,286 |
+
+The matching case saved 202,019 requested bytes, including the 168 bytes
+saved in every case by building the public path once. Each tree retained
+2,188,635 bytes. These counters do not measure wall time or peak RSS.

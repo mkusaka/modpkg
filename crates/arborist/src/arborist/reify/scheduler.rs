@@ -62,7 +62,7 @@ impl Scheduler {
 
     /// Verification holds a private snapshot per worker. Respect the
     /// extraction ceiling and limit the resident snapshots to four.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn verification(batch_size: usize) -> Self {
         Self::new((batch_size / Self::JOBS_PER_WORKER).min(4))
     }
@@ -176,7 +176,7 @@ impl Scheduler {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn verification_never_exceeds_the_extraction_or_snapshot_budget() {
         for limit in 1..=16 {

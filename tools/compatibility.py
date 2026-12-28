@@ -1743,7 +1743,37 @@ def lifecycle_engine_scope(root):
             assert (marker.read_bytes() if marker.exists() else None) == (b"ran" if runs else None), out
             results.append((out.returncode, out.stdout, out.stderr))
         assert results[0] == results[1], (args, results)
-    print("Matched lifecycle devEngines enforcement with global and local scope overrides")
+    for options in (["--json", "--silent"], ["--loglevel=warn"], ["--loglevel=warn", "--force"]):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "run", "--logs-max=0", *options], cwd=root, env=env,
+                                 timeout=20, capture_output=True)
+            assert out.returncode == (0 if "--force" in options else 1), out
+            lines = out.stderr.splitlines(keepends=True)
+            if command is oracle and options == ["--loglevel=warn"]:
+                assert lines[-1] == b"npm error Log files were not written due to the config logs-max=0\n"
+            if command is oracle:
+                lines = [b"mod " + line[4:] if line.startswith((b"npm error ", b"npm warn "))
+                         else line for line in lines]
+            results.append((out.stdout, b"".join(lines)))
+        assert results[0] == results[1], (options, results)
+    (root / "package.json").write_text(json.dumps({"devEngines": {
+        "packageManager": {"name": "npm", "version": "<1"},
+        "runtime": {"name": "other", "onFail": "warn"},
+    }}))
+    results = []
+    for command in (oracle, [binary]):
+        out = subprocess.run([*command, "run", "--force", "--loglevel=warn"], cwd=root,
+                             env=env, timeout=20, capture_output=True)
+        assert out.returncode == 0 and not out.stdout, out
+        assert out.stderr.count(b"The developer of this package") == 1, out
+        assert out.stderr.index(b"devEngines.runtime") < out.stderr.index(b"devEngines.packageManager")
+        lines = out.stderr.splitlines(keepends=True)
+        if command is oracle:
+            lines = [b"mod " + line[4:] if line.startswith(b"npm warn ") else line for line in lines]
+        results.append(b"".join(lines))
+    assert results[0] == results[1], results
+    print("Matched lifecycle devEngines enforcement, JSON errors and forced warnings")
 
 
 def lifecycle_alias_options(root):

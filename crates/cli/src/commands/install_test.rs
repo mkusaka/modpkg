@@ -1,13 +1,17 @@
 //! npm/cli lib/commands/install-test.js and install-ci-test.js.
 pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
+    // Both install paths can change cwd to the workspace root. Capture
+    // implicit member selection before that change, but only run on success.
+    let selection = super::workspaces::select_for_scripts(args)?;
     let cfg = if clean {
         super::ci::ci_with_config(args)?
     } else {
         super::install::install_with_config("install", args)?
     };
-    // Even in dry-run mode the explicit test runs. Only the pre/post
-    // hooks are conditional, using the install's effective configuration.
-    let ignore = cfg.get("ignore-scripts") == Some("true");
-    let test = ["test".into(), format!("--ignore-scripts={ignore}")];
-    super::run_script::run(&test, "test")
+    let command = if clean {
+        "install-ci-test"
+    } else {
+        "install-test"
+    };
+    super::run_script::run_selected(args, command, selection, &["test".into()], cfg)
 }

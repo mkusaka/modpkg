@@ -1,6 +1,6 @@
 //! Frozen registry subset of reify. Stage a clean tree before replacing the old one.
 pub(super) mod linked;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod partial;
 mod scheduler;
 use super::workspace_modules as workspace;
@@ -1389,7 +1389,7 @@ impl Arborist {
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
         drop(check);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let partial = _verified
             .filter(|_| {
                 has_modules
@@ -1400,6 +1400,8 @@ impl Arborist {
                     && !creating_manifest()
             })
             .and_then(|verify| partial::Plan::prepare(self, &tree, &flags, &inert, verify, limit));
+        #[cfg(target_os = "macos")]
+        let partial = partial.filter(|plan| plan.supported(&current, &stage.0));
         let mut skipped_patches = Vec::new();
         let mut attempted_extraction = false;
         let unpack = crate::timing::start("reify:unpack");
@@ -1422,7 +1424,7 @@ impl Arborist {
                     if inert.contains(location) || tree.is_archive_member(node) {
                         continue;
                     }
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     if partial.as_ref().is_some_and(|p| p.retains(location)) {
                         continue;
                     }
@@ -1988,13 +1990,13 @@ impl Arborist {
             };
             Tree::write_hidden(&hidden, &modules, &reference)?;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(plan) = partial {
             plan.publish(&current, &modules, finish)?;
         } else {
             workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
         tree.drop_failed_scripts(failed_scripts);
         tree.unreviewed_scripts = report.unreviewed_scripts;

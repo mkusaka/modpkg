@@ -7,6 +7,11 @@ fn isolated(cmd: &mut Command, root: &Path) {
 }
 
 fn isolated_pack(cmd: &mut Command, root: &Path) {
+    isolated_env(cmd, root);
+    cmd.args(["pack", "--offline"]);
+}
+
+fn isolated_env(cmd: &mut Command, root: &Path) {
     cmd.current_dir(root).env_clear();
     for key in [
         "PATH",
@@ -25,8 +30,7 @@ fn isolated_pack(cmd: &mut Command, root: &Path) {
     cmd.env("HOME", &home)
         .env("USERPROFILE", &home)
         .env("npm_config_userconfig", home.join(".npmrc"))
-        .env("npm_config_color", "false")
-        .args(["pack", "--offline"]);
+        .env("npm_config_color", "false");
 }
 
 #[test]
@@ -226,6 +230,82 @@ fn forced_color_distinguishes_titles_from_message_text_on_piped_stderr() {
             let mut npm = Command::new("node");
             npm.arg(fs::canonicalize(oracle).unwrap());
             assert_eq!(actual, check(npm, "npm"), "{flags:?}");
+        }
+    }
+}
+
+#[test]
+fn explicit_local_config_paths_bind_before_and_after_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    let home = dir.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"local-config","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(home.join("global file"), "loglevel=silent\n").unwrap();
+    fs::write(home.join("user file"), "loglevel=notice\n").unwrap();
+    for (before, after, visible) in [
+        (
+            &["--globalconfig", "../home/global file"][..],
+            &[][..],
+            false,
+        ),
+        (&[], &["--globalconfig", "../home/global file"], false),
+        (
+            &["--userconfig", "../home/user file"],
+            &["--globalconfig", "../home/global file"],
+            true,
+        ),
+        (
+            &["--globalconfig=../home/global file"],
+            &["--userconfig", "../home/user file"],
+            true,
+        ),
+        (
+            &["--userconfig=../home/user file"],
+            &["--loglevel=warn"],
+            false,
+        ),
+    ] {
+        let check = |mut cmd: Command, name: &str| {
+            isolated_env(&mut cmd, &root);
+            let out = cmd
+                .args(before)
+                .args([
+                    "pack",
+                    "--no-unicode",
+                    "--dry-run",
+                    "--offline",
+                    "--ignore-scripts",
+                ])
+                .args(after)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{before:?} {after:?}: {out:?}");
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap().trim(),
+                "local-config-1.0.0.tgz"
+            );
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            if visible {
+                assert!(
+                    stderr.contains(&format!("{name} notice package: local-config@1.0.0")),
+                    "{stderr}"
+                );
+            } else {
+                assert!(stderr.is_empty(), "{before:?} {after:?}: {stderr}");
+            }
+            assert!(!root.join("local-config-1.0.0.tgz").exists());
+        };
+        check(Command::new(env!("CARGO_BIN_EXE_mod")), "mod");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(fs::canonicalize(oracle).unwrap());
+            check(npm, "npm");
         }
     }
 }

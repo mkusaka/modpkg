@@ -62,7 +62,10 @@ const record = [
   e.npm_command, e.npm_lifecycle_event, e.npm_lifecycle_script, e.npm_config_dry_run,
   e.npm_package_name, same(path.dirname(e.npm_package_json)),
   same(e.npm_package_resolved), e.npm_package_from === 'file:' + process.cwd().replaceAll('\\', '/'),
-  Boolean(e.npm_package_integrity?.startsWith('sha512-'))
+  Boolean(e.npm_package_integrity?.startsWith('sha512-')),
+  e.npm_config_offline, e.npm_config_json, e.COLOR, e.npm_config_script_shell,
+  fs.realpathSync(e.npm_config_local_prefix) === fs.realpathSync(e.INIT_CWD),
+  /^\d+\.\d+\.\d+/.test(e.npm_config_npm_version), e.npm_config_workspace ?? null
 ]
 fs.appendFileSync('events', JSON.stringify(record) + '\n')
 "#,
@@ -72,7 +75,13 @@ fs.appendFileSync('events', JSON.stringify(record) + '\n')
     fs::write(root.join(".npmrc"), "script-shell=missing-mod-pack-shell\n").unwrap();
     isolated(&mut command, &root, &home);
     command
-        .args(["pack", "--offline", "--dry-run", "--no-foreground-scripts"])
+        .args([
+            "pack",
+            "--offline",
+            "--dry-run",
+            "--no-foreground-scripts",
+            "--json",
+        ])
         .args(shell);
     if workspace {
         command.arg("--workspace=fixture");
@@ -125,7 +134,14 @@ fn cli_shell_overrides_project_shell_and_hooks_receive_stage_metadata() {
                     true,
                     null,
                     false,
-                    false
+                    false,
+                    "true",
+                    "true",
+                    "0",
+                    shell,
+                    true,
+                    true,
+                    null
                 ]),
                 json!([
                     "pack",
@@ -136,7 +152,14 @@ fn cli_shell_overrides_project_shell_and_hooks_receive_stage_metadata() {
                     true,
                     true,
                     false,
-                    false
+                    false,
+                    "true",
+                    "true",
+                    "0",
+                    shell,
+                    true,
+                    true,
+                    null
                 ]),
                 json!([
                     "pack",
@@ -147,7 +170,14 @@ fn cli_shell_overrides_project_shell_and_hooks_receive_stage_metadata() {
                     true,
                     true,
                     true,
-                    true
+                    true,
+                    "true",
+                    "true",
+                    "0",
+                    shell,
+                    true,
+                    true,
+                    null
                 ]),
             ]
         );

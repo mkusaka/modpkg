@@ -1022,3 +1022,69 @@ fn zero_script_key_projects_an_array_without_allocating_huge_holes() {
         "{out:?}"
     );
 }
+#[test]
+fn dev_engine_failures_match_npm_summary_and_object_detail() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"devEngines":{"packageManager":{"name":"npm","version":"<1"}}}"#,
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .arg("run")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let summary = concat!(
+        "The developer of this package has specified the following through devEngines\n",
+        "Invalid devEngines.packageManager\n",
+        "Invalid semver version \"<1\" does not match \"12.2.3\" for \"packageManager\""
+    );
+    let out = invoke(&["--json", "--silent"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!({"error":{
+            "code":"EBADDEVENGINES","summary":summary,"detail":"[object Object]"
+        }})
+    );
+    let out = invoke(&["--force", "--loglevel=warn"]);
+    assert!(out.status.success(), "{out:?}");
+    let warnings = String::from_utf8(out.stderr).unwrap();
+    let prefix = "mod warn EBADDEVENGINES   ";
+    assert!(warnings.contains(&format!(
+        "{prefix}current: {{ name: 'npm', version: '12.2.3' }},"
+    )));
+    assert!(warnings.contains(&format!(
+        "{prefix}required: {{ name: 'npm', version: '<1' }}"
+    )));
+}
+
+#[test]
+fn dev_engine_warnings_precede_forced_errors_and_include_the_runtime_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "devEngines": {
+            "packageManager": {"name":"npm", "version":"<1"},
+            "runtime": {"name":"other", "onFail":"warn"}
+        }
+    });
+    fs::write(dir.path().join("package.json"), pkg.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .env("MODPKG_LAUNCHER_NODE_VERSION", "v22.13.1")
+        .args(["run", "--force", "--loglevel=warn"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let warnings = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(warnings.matches("The developer of this package").count(), 1);
+    let warning = warnings.find("Invalid devEngines.runtime").unwrap();
+    let forced = warnings.find("Invalid devEngines.packageManager").unwrap();
+    assert!(warning < forced);
+    assert!(warnings.contains("current: { name: 'node', version: 'v22.13.1' }"));
+}

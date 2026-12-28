@@ -107,6 +107,12 @@ pub fn describe(message: &str) -> (&str, String) {
         );
     }
     match code {
+        // npm's jsonError joins the detail object as a JavaScript string.
+        // Terminal output keeps the full inspected object on separate lines.
+        "EBADDEVENGINES" => summary.rsplit_once("\n{").map_or(
+            (summary, String::new()),
+            |(message, _)| (message.trim(), "[object Object]".into()),
+        ),
         "EBADPLATFORM" => summary.split_once('\n').map_or((summary, String::new()),|(top,detail)|(top,detail.to_owned())),
         "E404" => not_found(summary),
         _ if separate_code(code) => (summary, String::new()),

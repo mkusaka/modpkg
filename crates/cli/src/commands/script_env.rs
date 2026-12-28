@@ -8,11 +8,7 @@ pub const NPM_VERSION: &str = "12.2.3";
 
 pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String, String> {
     // Match npm's COLOR setting without mutating the parent process.
-    let color = match cfg.get("color") {
-        Some("always") => true,
-        Some("false") => false,
-        _ => std::io::stdout().is_terminal(),
-    };
+    let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let mut env = BTreeMap::from([
         ("COLOR".into(), if color { "1" } else { "0" }.into()),
         ("npm_command".into(), command.into()),

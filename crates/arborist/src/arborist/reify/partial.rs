@@ -203,8 +203,40 @@ fn names(path: &Path) -> Option<BTreeSet<String>> {
         .collect()
 }
 
+// macOS has no O_PATH. Check the leaf without following links before
+// opening it, use O_DIRECTORY for parents and never block on a FIFO.
+// Check the pinned identity again after opening to reject replacements.
+#[cfg(any(test, target_os = "macos"))]
+fn readable_pin(parent: &fs::File, name: &str, directory: bool) -> Result<fs::File, Error> {
+    use rustix::fs::{openat, statat, AtFlags, FileType};
+    let stale = || Error::new("ESTALE", "Incremental entry changed while pinning");
+    let before = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|e| io_error(e.into()))?;
+    let mut flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    match (directory, FileType::from_raw_mode(before.st_mode)) {
+        (true, FileType::Directory) => flags |= OFlags::DIRECTORY,
+        (false, FileType::RegularFile) if before.st_nlink == 1 => {}
+        _ => return Err(stale()),
+    }
+    let file =
+        fs::File::from(openat(parent, name, flags, Mode::empty()).map_err(|e| io_error(e.into()))?);
+    let after = rustix::fs::fstat(&file).map_err(|e| io_error(e.into()))?;
+    if before.st_dev != after.st_dev
+        || before.st_ino != after.st_ino
+        || before.st_mode != after.st_mode
+        || before.st_nlink != after.st_nlink
+    {
+        return Err(stale());
+    }
+    Ok(file)
+}
+
+#[cfg(target_os = "macos")]
+use readable_pin as pin;
+
 // Keep the original descriptors live so a replacement cannot reuse the
 // same inode. Never send an unrelated directory to stage cleanup on rollback.
+#[cfg(target_os = "linux")]
 fn pin(parent: &fs::File, name: &str, directory: bool) -> Result<fs::File, Error> {
     let descriptor =
         rustix::fs::openat(parent, name, OFlags::PATH | OFlags::NOFOLLOW, Mode::empty())
@@ -321,7 +353,7 @@ struct Scope {
     backup: fs::File,
 }
 
-// Bind each parent with O_PATH | O_NOFOLLOW. No rename, including a
+// Bind each parent without following links. No rename, including a
 // rollback, resolves an intermediate path component supplied by a package.
 fn pin_scopes<'a>(
     edits: &'a BTreeMap<String, Edit>,
@@ -350,6 +382,59 @@ fn pin_scopes<'a>(
         }
     }
     Ok(parents)
+}
+
+// Darwin exposes RENAME_EXCL and RENAME_SWAP per volume. Exercise the
+// actual operations inside the disposable stage before omitting any
+// retained package. Never probe against the live modules directory.
+#[cfg(any(test, target_os = "macos"))]
+fn probe_volume(stage: &Path) -> Option<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(stage)
+        .ok()?;
+    let parent = open(
+        scratch.path(),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let parent = fs::File::from(parent);
+    let side = |name: &str| {
+        rustix::fs::mkdirat(&parent, name, Mode::RWXU).ok()?;
+        let dir = readable_pin(&parent, name, true).ok()?;
+        rustix::fs::mkdirat(&dir, "package", Mode::RWXU).ok()?;
+        let _lock = rustix::fs::openat(
+            &dir,
+            LOCK,
+            OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::WRONLY | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .ok()?;
+        Some(dir)
+    };
+    let left = side("left")?;
+    let right = side("right")?;
+    let package = readable_pin(&left, "package", true).ok()?;
+    let existing = readable_pin(&right, "package", true).ok()?;
+    let prior = readable_pin(&left, LOCK, false).ok()?;
+    let next = readable_pin(&right, LOCK, false).ok()?;
+    let exclusive = RenameFlags::NOREPLACE;
+    if renameat_with(&left, "package", &right, "package", exclusive)
+        != Err(rustix::io::Errno::EXIST)
+        || !same_entry(&left, "package", &package)
+        || !same_entry(&right, "package", &existing)
+    {
+        return None;
+    }
+    renameat_with(&left, "package", &right, "added", exclusive).ok()?;
+    renameat_with(&left, LOCK, &left, "parked", exclusive).ok()?;
+    renameat_with(&left, "parked", &right, LOCK, RenameFlags::EXCHANGE).ok()?;
+    (same_entry(&right, "added", &package)
+        && same_entry(&left, "parked", &next)
+        && same_entry(&right, LOCK, &prior))
+    .then_some(())
 }
 
 pub(super) struct Plan {
@@ -477,6 +562,42 @@ impl Plan {
             edits,
             stamps,
         })
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn supported(&self, current: &Path, stage: &Path) -> bool {
+        let Some(project) = current.parent() else {
+            return false;
+        };
+        let Ok(metadata) = project.symlink_metadata() else {
+            return false;
+        };
+        let device = metadata.dev();
+        let local = |dir: &Path| {
+            dir.symlink_metadata()
+                .is_ok_and(|m| m.is_dir() && m.dev() == device)
+        };
+        if !metadata.is_dir()
+            || !local(stage)
+            || !local(current)
+            || self.stamps.values().any(|stamp| stamp.0 != device)
+        {
+            return false;
+        }
+        // A differently spelled existing name can still resolve on a
+        // case-insensitive or Unicode-normalizing filesystem.
+        let absent = |name: &str| {
+            current
+                .join(name)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        self.create.iter().all(|scope| absent(scope))
+            && self
+                .edits
+                .iter()
+                .all(|(name, edit)| *edit != Edit::Add || absent(name))
+            && probe_volume(stage).is_some()
     }
 
     pub(super) fn retains(&self, location: &str) -> bool {
@@ -781,6 +902,42 @@ mod tests {
             stamps: BTreeMap::from([(current.clone(), stamp(&current).unwrap())]),
         };
         (root, current, staged, plan)
+    }
+
+    #[test]
+    fn exclusive_and_swap_probe_is_private_and_rejects_stale_inputs() {
+        let (_root, current, stage, mut plan) = fixture(true);
+        let before = names(&stage).unwrap();
+        assert!(plan.supported(&current, &stage));
+        assert_eq!(names(&stage).unwrap(), before);
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+        assert_eq!(fs::read(stage.join(LOCK)).unwrap(), b"next");
+        assert!(!plan.supported(&current, &stage.join(LOCK)));
+        fs::create_dir(current.join("development")).unwrap();
+        assert!(!plan.supported(&current, &stage));
+        fs::remove_dir(current.join("development")).unwrap();
+        plan.stamps.get_mut(&current).unwrap().0 ^= 1;
+        assert!(!plan.supported(&current, &stage));
+    }
+
+    #[test]
+    fn readable_pins_reject_redirects_hardlinks_and_special_files() {
+        use std::os::unix::fs::symlink;
+        let (_root, current, _stage, _plan) = fixture(false);
+        let parent = fs::File::open(&current).unwrap();
+        for (name, dir) in [(LOCK, false), ("development", true)] {
+            let pinned = readable_pin(&parent, name, dir).unwrap();
+            assert!(same_entry(&parent, name, &pinned));
+            assert!(readable_pin(&parent, name, !dir).is_err());
+            let link = current.join("redirect");
+            symlink(current.join(name), &link).unwrap();
+            assert!(readable_pin(&parent, "redirect", dir).is_err());
+            fs::remove_file(link).unwrap();
+        }
+        fs::hard_link(current.join(LOCK), current.join("alias")).unwrap();
+        assert!(readable_pin(&parent, LOCK, false).is_err());
+        rustix::fs::mkfifoat(&parent, "pipe", Mode::RWXU).unwrap();
+        assert!(readable_pin(&parent, "pipe", false).is_err());
     }
 
     fn pair(adding: bool) -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {

@@ -293,15 +293,89 @@ fn parse(
     validate: bool,
     order: &mut Vec<String>,
 ) -> Result<(Config, Vec<String>), String> {
+    parse_with_loader(args, validate, order, |cli| {
+        Config::load_with_cli(Path::new("."), &cli)
+    })
+}
+
+/// Pack resolves local configuration before expanding workspace arguments.
+/// Preserve the invocation directory for relative specs and output paths.
+pub(super) fn parse_pack_options(
+    args: &[String],
+    workspaces: Option<bool>,
+    foreground: Option<bool>,
+    shell: Option<&str>,
+) -> Result<Config, String> {
+    parse_with_loader(args, true, &mut Vec::new(), |mut cli| {
+        if let Some(enabled) = foreground {
+            cli.insert("foreground-scripts".into(), enabled.to_string());
+        }
+        if let Some(shell) = shell {
+            cli.insert("script-shell".into(), shell.to_owned());
+        }
+        if let Some(enabled) = workspaces {
+            cli.insert("workspaces".into(), enabled.to_string());
+        }
+        if crate::utils::cmd_list::invocation_directory().is_some() {
+            Config::load_with_cli(Path::new("."), &cli)
+        } else {
+            Config::discover_with_cli(Path::new("."), &cli)
+        }
+    })
+    .map(|(config, _)| config)
+}
+
+fn parse_with_loader(
+    args: &[String],
+    validate: bool,
+    order: &mut Vec<String>,
+    load: impl FnOnce(BTreeMap<String, String>) -> std::io::Result<Config>,
+) -> Result<(Config, Vec<String>), String> {
     let mut unknown = vec![];
     let mut cli = BTreeMap::new();
     let mut fields = Vec::new();
+    let mut workspace = false;
     let mut iter = args.iter().peekable();
     while let Some(a) = iter.next() {
         let action = fields.first().map(String::as_str);
-        // nopt binds options before and after the action. Preserve literal
-        // operands once an editing command has been selected.
-        if !validate && matches!(action, None | Some("get" | "list" | "ls")) {
+        // Only inspect option positions. A value such as --package --workspace
+        // is consumed by the preceding option, and a later --no-workspaces
+        // can cancel --workspaces without cancelling an explicit filter.
+        if !validate && a.starts_with('-') {
+            let (flag, inline) = a
+                .split_once('=')
+                .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
+            match flag {
+                "-w" | "--workspace" => {
+                    workspace = true;
+                    if inline.is_none() {
+                        iter.next_if(|s| *s != "--");
+                    }
+                    continue;
+                }
+                "-ws" | "--workspaces" | "--no-workspaces" => {
+                    let enabled =
+                        boolean_operand(inline, &mut iter)? != (flag == "--no-workspaces");
+                    if !cli.contains_key("workspaces") {
+                        order.push("workspaces".into());
+                    }
+                    cli.insert("workspaces".into(), enabled.to_string());
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        // Expand shorthands at option positions only. In particular, the
+        // operand of --package may literally be -g or -l. Keep other edit
+        // operands on their existing literal parser.
+        if !validate
+            && (matches!(action, None | Some("get" | "list" | "ls"))
+                || matches!(a.as_str(), "-g" | "-g=false" | "-g=true" | "-l")
+                || matches!(
+                    modpkg_cli::npx::npm_shorthand(a.trim_start_matches('-')),
+                    ["--loglevel", _]
+                ))
+        {
             if action.is_some() && a == "--" {
                 fields.extend(iter.cloned());
                 break;
@@ -409,11 +483,21 @@ fn parse(
         };
         cli.insert(key.to_owned(), value.to_owned());
     }
-    let cfg = Config::load_with_cli(Path::new("."), &cli).map_err(|e| e.to_string())?;
+    let all_workspaces = cli.get("workspaces").is_some_and(|v| v == "true");
+    let cfg = load(cli).map_err(|e| e.to_string())?;
     if validate {
         crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
     } else {
         crate::base_cmd::validate_extension_source(&cfg)?;
+        if workspace && cfg.get("workspaces") == Some("false") {
+            return Err(super::workspaces::WORKSPACE_CONFLICT.into());
+        }
+        if workspace || all_workspaces {
+            if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
+                return Err("Workspaces not supported for global packages".into());
+            }
+            return Err("ENOWORKSPACES: This command does not support workspaces.".into());
+        }
     }
     Ok((cfg, fields))
 }
@@ -898,13 +982,31 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     }
     for key in order {
         let value = &changes[key];
-        let Some(choices) = modpkg_config::typed_field::npm_choices(key) else {
-            continue;
-        };
-        if value.is_empty() || choices.contains(&value.as_str()) {
+        if value.is_empty() {
             continue;
         }
-        // Invalid values are untrusted. Show only short, plain choice names.
+        let requirement = if let Some(choices) = modpkg_config::typed_field::npm_choices(key) {
+            if choices.contains(&value.as_str()) {
+                continue;
+            }
+            format!("one of: {}", choices.join(", "))
+        } else if modpkg_config::typed_field::npm_number(key) {
+            let nullable = modpkg_config::typed_field::nullable_number(key);
+            if (nullable && value == "null")
+                || matches!(value.as_str(), "Infinity" | "+Infinity" | "-Infinity")
+                || modpkg_config::typed_field::number(value).is_some()
+            {
+                continue;
+            }
+            if nullable {
+                "one of: null, numeric value".to_owned()
+            } else {
+                "numeric value".to_owned()
+            }
+        } else {
+            continue;
+        };
+        // Invalid values are untrusted. Show only short, plain words.
         let display = if value.len() <= 24 && value.bytes().all(|b| b.is_ascii_alphabetic()) {
             format!("{value:?}")
         } else {
@@ -914,42 +1016,14 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
             "mod warn invalid config {key}={display} set in {}",
             source_description(cfg, source)
         );
-        eprintln!(
-            "mod warn invalid config Must be one of: {}",
-            choices.join(", ")
-        );
+        eprintln!("mod warn invalid config Must be {requirement}");
         eprintln!("mod warn config omitting invalid config values");
     }
     Ok(())
 }
 pub fn config(args: &[String]) -> Result<(), String> {
-    // nopt leaves everything after -- in argv.remain. Workspace checks and
-    // short option expansion must not reinterpret a requested config key.
-    let end = args
-        .iter()
-        .position(|arg| arg == "--")
-        .unwrap_or(args.len());
-    if args[..end].iter().any(|arg| {
-        matches!(
-            arg.as_str(),
-            "-w" | "-ws" | "--workspace" | "--workspaces" | "--workspaces=true"
-        ) || arg.starts_with("--workspace=")
-    }) {
-        return Err("ENOWORKSPACES: This command does not support workspaces.".into());
-    }
-    let mut normalized = args[..end]
-        .iter()
-        .map(|a| match a.as_str() {
-            "-g" => "--global".into(),
-            "-g=false" => "--global=false".into(),
-            "-g=true" => "--global=true".into(),
-            "-l" => "--long".into(),
-            _ => a.clone(),
-        })
-        .collect::<Vec<_>>();
-    normalized.extend_from_slice(&args[end..]);
     let mut order = Vec::new();
-    let (cfg, fields) = parse(&normalized, false, &mut order)?;
+    let (cfg, fields) = parse(args, false, &mut order)?;
     report_deprecated(&cfg, &order);
     if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {

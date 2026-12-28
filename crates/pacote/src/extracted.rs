@@ -259,7 +259,7 @@ pub fn extract_verified(
 pub use modpkg_cacache::VerifiedContent;
 
 /// A partial install must also preserve extraction modes and isolation.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn matches_install(mut content: VerifiedContent, dest: &Path) -> io::Result<bool> {
     compare(&mut content, dest, true)
 }
@@ -282,7 +282,7 @@ fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Resu
     {
         super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
     } else {
-        let reader = super::ArchiveDecoder::new(reader);
+        let reader = super::ArchiveDecoder::new(reader)?;
         super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
     };
     let mut dirs = HashSet::new();

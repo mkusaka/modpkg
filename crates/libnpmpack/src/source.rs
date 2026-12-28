@@ -54,6 +54,29 @@ fn git_archive(config: &Config, resolved: &str) -> io::Result<Source> {
     })
 }
 
+// npm reports the failing open path, including package.json when the
+// requested directory itself does not exist.
+fn local_error(path: &Path, error: io::Error, manifest: bool) -> String {
+    if error.kind() != io::ErrorKind::NotFound {
+        return error.to_string();
+    }
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let path = if manifest {
+        path.join("package.json")
+    } else {
+        path
+    };
+    let message = format!(
+        "ENOENT: no such file or directory, open '{}'",
+        path.display()
+    );
+    if manifest {
+        format!("ENOENT: Could not read package.json: Error: {message}")
+    } else {
+        message
+    }
+}
+
 impl Source {
     pub fn load(
         root: &str,
@@ -63,27 +86,38 @@ impl Source {
     ) -> Result<Self, String> {
         let spec = npa(root, base).map_err(|e| e.to_string())?;
         let package = match spec.kind {
-            Kind::Directory => Source::Directory(
-                Package::load_directory(
-                    Path::new(&spec.fetch_spec.ok_or("EUSAGE: missing directory")?),
-                    true,
+            Kind::Directory => {
+                let path = Path::new(
+                    spec.fetch_spec
+                        .as_deref()
+                        .ok_or("EUSAGE: missing directory")?,
+                );
+                Source::Directory(
+                    Package::load_directory(path, true)
+                        .map_err(|error| local_error(path, error, true))?,
                 )
-                .map_err(|e| e.to_string())?,
-            ),
+            }
             Kind::File => {
                 match config.get("allow-file") {
                     Some("none") => return Err("EALLOWFILE: Fetching packages of type \"file\" have been disabled".into()),
                     Some("root") => return Err("EALLOWFILE: Fetching non-root packages of type \"file\" have been disabled".into()),
                     _ => {}
                 }
-                let path = spec.fetch_spec.ok_or("EUSAGE: missing tarball path")?;
-                if !std::fs::symlink_metadata(&path)
-                    .map_err(|e| e.to_string())?
+                let path = Path::new(
+                    spec.fetch_spec
+                        .as_deref()
+                        .ok_or("EUSAGE: missing tarball path")?,
+                );
+                if !std::fs::symlink_metadata(path)
+                    .map_err(|error| local_error(path, error, false))?
                     .is_file()
                 {
                     return Err("Expected regular tarball file".into());
                 }
-                tarball(std::fs::read(path).map_err(|e| e.to_string())?, None)?
+                tarball(
+                    std::fs::read(path).map_err(|error| local_error(path, error, false))?,
+                    None,
+                )?
             }
             Kind::Range | Kind::Version | Kind::Tag | Kind::Alias => {
                 // Both release policy and credentials follow the registry

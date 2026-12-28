@@ -30,7 +30,7 @@ pub(crate) fn check(
     let force = cfg.get("force") == Some("true");
     let silent = cfg.get("loglevel") == Some("silent");
     if project && pkg.get("devEngines").is_some() {
-        return super::check_dev_engines(pkg, force, silent);
+        return super::dev_engines::check(pkg, cfg);
     }
     if !pkg["engines"].is_object() {
         return Ok(());

@@ -334,3 +334,79 @@ fn invalid_destination_reports_the_tarball_path_unless_dry_run() {
         }
     }
 }
+
+#[test]
+fn missing_local_sources_fail_before_any_group_member_is_packed() {
+    for spec in ["./missing", "./empty", "./missing.tgz"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        let home = dir.path().join("home");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(root.join("empty")).unwrap();
+        fs::create_dir(root.join("one")).unwrap();
+        fs::write(
+            root.join("one/package.json"),
+            r#"{"name":"one","version":"1.0.0","scripts":{"prepack":"echo ran > marker"}}"#,
+        )
+        .unwrap();
+        let check = |mut cmd: Command, name: &str| {
+            isolate(&mut cmd, &root, &home);
+            let out = cmd
+                .args([
+                    "pack",
+                    "--offline",
+                    "--json",
+                    "--allow-file=all",
+                    "./one",
+                    spec,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(if cfg!(windows) { -4058 } else { 254 }),
+                "{out:?}"
+            );
+            assert!(!root.join("one/marker").exists());
+            assert!(!root.join("one-1.0.0.tgz").exists());
+            let mut target = root
+                .canonicalize()
+                .unwrap()
+                .join(spec.trim_start_matches("./"));
+            let context = if spec.ends_with(".tgz") {
+                ""
+            } else {
+                target.push("package.json");
+                "Could not read package.json: Error: "
+            };
+            let raw = target.to_string_lossy();
+            let path = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                report,
+                serde_json::json!({"error":{
+                    "code":"ENOENT",
+                    "summary":format!("{context}ENOENT: no such file or directory, open '{path}'"),
+                    "detail":format!("This is related to {name} not being able to find a file.")
+                }}),
+                "{spec}"
+            );
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                stderr.contains(&format!("{name} error syscall open")),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains(&format!("{name} error path {path}")),
+                "{stderr}"
+            );
+        };
+        check(Command::new(env!("CARGO_BIN_EXE_mod")), "mod");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(fs::canonicalize(oracle).unwrap());
+            check(npm, "npm");
+        }
+    }
+}

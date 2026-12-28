@@ -8,6 +8,8 @@ on:
       - 'tools/tree-parity.py'
       - 'tools/tarball-parity.py'
       - 'tools/config-paths.py'
+      - 'tools/bench-incremental.py'
+      - 'tools/measure-command.py'
       - 'crates/bin-links/src/**'
       - 'crates/pacote/src/**'
       - 'crates/cmd-shim/src/**'
@@ -62,6 +64,12 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           python3 tools/tarball-parity.py "$binary" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Verify macOS incremental edits, rollback and both lockfiles
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.archive.outcome == 'success' }}
+        shell: bash
+        run: |
+          cargo test --locked -p modpkg-arborist --lib 'reify::partial::'
+          python3 tools/bench-incremental.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --count 4 --runs 1 --bytes 4096
       - name: Compare native npm config paths and prefix defaults
         if: ${{ !cancelled() && steps.archive.outcome != 'skipped' }}
         shell: bash

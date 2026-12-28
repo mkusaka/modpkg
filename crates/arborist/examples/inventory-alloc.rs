@@ -388,7 +388,7 @@ fn actual_tree() {
             "resolved":format!("https://example.invalid/{name}.tgz")
         });
     }
-    let mut lock = json!({"lockfileVersion":3,"packages":packages});
+    let lock = json!({"lockfileVersion":3,"packages":packages});
     let bytes = serde_json::to_vec(&lock).unwrap();
     let path = root.join("package-lock.json");
     fs::write(&path, &bytes).unwrap();
@@ -414,13 +414,22 @@ fn actual_tree() {
     // validation of the public file after an equal-length edit.
     check("actual_fresh", false, &lock);
     check("actual_reuse", true, &lock);
-    let edited = &mut lock["packages"]["node_modules/pkg-1"];
-    edited["resolved"] = json!("https://example.invalid/pkg-x.tgz");
-    edited["integrity"] = json!(digest(b"modified"));
-    let changed = serde_json::to_vec(&lock).unwrap();
-    assert_eq!(changed.len(), bytes.len());
-    fs::write(&path, changed).unwrap();
-    check("actual_stale", true, &lock);
+    for (case, index) in [("actual_stale", 1), ("actual_late_stale", COUNT - 1)] {
+        let mut edited = lock.clone();
+        let package = &mut edited["packages"][format!("node_modules/pkg-{index}")];
+        let suffix = "x".repeat(index.to_string().len());
+        package["resolved"] = json!(format!("https://example.invalid/pkg-{suffix}.tgz"));
+        package["integrity"] = json!(digest(b"modified"));
+        let changed = serde_json::to_vec(&edited).unwrap();
+        assert_eq!(changed.len(), bytes.len());
+        if index == COUNT - 1 {
+            let prefix = bytes.len() * 9 / 10;
+            assert_eq!(changed[..prefix], bytes[..prefix]);
+        }
+        fs::write(&path, &changed).unwrap();
+        check(case, true, &edited);
+        assert_eq!(fs::read(&path).unwrap(), changed);
+    }
 }
 
 fn reload_hoisted_edges() {
@@ -557,6 +566,10 @@ fn extraction_paths() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--actual") {
+        actual_tree();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--extract") {
         extraction_paths();
         return;

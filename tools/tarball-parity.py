@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 
 CORRUPT_GZIP = b"\x1f\x8b\x08" + bytes(20)
 snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
@@ -283,8 +284,15 @@ def replay(mod, npm):
     # RFC 1952 FEXTRA, FNAME and FCOMMENT fields precede deflate data.
     optional = (valid[:3] + bytes([28]) + valid[4:10]
                 + b"\x04\x00abcdsample.tar\0comment\0" + valid[10:])
+    # Include FTEXT and FHCRC and cross the decoder's metadata buffer limit.
+    header = (valid[:3] + bytes([31]) + valid[4:10]
+              + b"\x04\x00abcd" + b"f" * 66000 + b"\0" + b"c" * 66000 + b"\0")
+    crc = zlib.crc32(header) & 0xffff
+    checked = header + crc.to_bytes(2, "little") + valid[10:]
+    bad_header = header + (crc ^ 1).to_bytes(2, "little") + valid[10:]
     for kind, payload in (("concatenated", members), ("zero-padded", members + bytes(32)),
-                          ("optional-header", optional)):
+                          ("optional-header", optional), ("large-checked-header", checked),
+                          ("padding-before-junk", valid + b"\0junk")):
         with tempfile.TemporaryDirectory() as tmp:
             expected = install(Path(tmp) / "npm", npm, payload, mask, "sample.tgz")
             actual = install(Path(tmp) / "mod", mod, payload, mask, "sample.tgz")
@@ -318,6 +326,9 @@ def replay(mod, npm):
                           ("end-blocks-only", gzip.compress(bytes(1024), mtime=0)),
                           ("reserved-gzip-flag", valid[:3] + bytes([32]) + valid[4:]),
                           ("invalid-gzip", CORRUPT_GZIP),
+                          ("bad-gzip-header-crc", bad_header),
+                          ("bad-gzip-method", valid[:2] + bytes([9]) + valid[3:]),
+                          ("bad-member-magic", valid + b"junk"),
                           ("bad-gzip-crc", bytes(corrupt)),
                           ("bad-gzip-size", bytes(size)),
                           ("bad-final-member-crc", bytes(damaged)),

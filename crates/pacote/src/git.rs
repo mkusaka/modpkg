@@ -252,7 +252,7 @@ fn fetch(
             // Hosted providers pass gzip streams through RemoteFetcher.
             // Preserve the gzip-only contract and validate every member
             // before checkout preparation or selection by npm-packlist.
-            let reader = super::ArchiveDecoder::new(*data);
+            let reader = super::ArchiveDecoder::new(*data)?;
             super::visit_archive(reader, dir.path(), super::ArchiveMode::HostedCheckout)?;
             (dir, Vec::new())
         } else {

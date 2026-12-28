@@ -739,7 +739,7 @@ pub(super) fn configured(
     Ok(enabled)
 }
 
-fn explicit_switch(args: &[String]) -> Option<bool> {
+pub(super) fn explicit_switch(args: &[String]) -> Option<bool> {
     let end = args
         .iter()
         .position(|arg| arg == "--")

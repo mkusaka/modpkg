@@ -1135,3 +1135,124 @@ fn long_listing_uses_one_blank_line_between_sections_only() {
     let empty = ok(root, &["list", "--long"]);
     assert!(empty.ends_with("publish-time.\n"));
 }
+
+// npm 12.2.3 dispatches config after nopt resolves the effective workspace flags.
+#[test]
+fn config_workspace_dispatch_uses_bound_options_and_preserves_error_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for flags in [
+        ["--workspaces", "--no-workspaces"],
+        ["--workspaces", "false"],
+        ["--package", "--workspace"],
+    ] {
+        assert_eq!(
+            ok(
+                root,
+                &["get", "tag", "--silent", "--json", flags[0], flags[1]]
+            ),
+            "latest\n"
+        );
+    }
+    let unsupported = "This command does not support workspaces.";
+    let conflict = "Cannot use --no-workspaces and --workspace at the same time";
+    let global = "Workspaces not supported for global packages";
+    for (flags, summary, code) in [
+        (vec!["--no-workspaces", "-w", "child"], conflict, None),
+        (vec!["-g", "--workspaces"], global, None),
+        (vec!["-w=child"], unsupported, Some("ENOWORKSPACES")),
+        (
+            vec!["--workspaces=true"],
+            unsupported,
+            Some("ENOWORKSPACES"),
+        ),
+    ] {
+        let mut args = vec!["get", "tag", "--silent", "--json"];
+        args.extend(flags);
+        let output = invoke(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?} {output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let mut error = serde_json::json!({"summary":summary, "detail":""});
+        if let Some(code) = code {
+            error["code"] = code.into();
+        }
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            serde_json::json!({"error":error}),
+            "{args:?}"
+        );
+    }
+    let blocked = invoke(root, &["set", "tag=unsafe", "--workspaces", "--silent"]);
+    assert!(!blocked.status.success());
+    assert!(!root.join(".npmrc").exists());
+}
+
+#[test]
+fn config_list_operands_keep_literal_short_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (key, flag, value) in [
+        ("package", "--package", "-g"),
+        ("package", "--package", "-l"),
+        ("noproxy", "--noproxy", "-g=false"),
+    ] {
+        let actual = ok(tmp.path(), &["get", key, flag, value]);
+        assert_eq!(actual, format!("{value}\n"));
+    }
+    assert_eq!(ok(tmp.path(), &["get", "global", "-g"]), "true\n");
+    assert_eq!(ok(tmp.path(), &["get", "long", "-l"]), "true\n");
+    assert_eq!(ok(tmp.path(), &["get", "global", "-g=false"]), "false\n");
+    ok(tmp.path(), &["set", "tag=local", "-g=false"]);
+    assert_eq!(ok(tmp.path(), &["get", "tag"]), "local\n");
+}
+
+#[test]
+fn config_set_warns_about_invalid_numbers_without_changing_saved_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(".npmrc");
+    for (field, warning) in [
+        ("fetch-retries=many", "numeric value"),
+        ("depth=many", "one of: null, numeric value"),
+    ] {
+        let output = invoke(tmp.path(), &["set", field]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), format!("{field}\n"));
+        let name = field.split_once('=').unwrap().0;
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            format!(
+                "mod warn invalid config {name}=\"many\" set in {}\n\
+                 mod warn invalid config Must be {warning}\n\
+                 mod warn config omitting invalid config values\n",
+                file.display()
+            )
+        );
+        fs::remove_file(&file).unwrap();
+    }
+    for field in [
+        "audit=maybe",
+        "progress=1",
+        "fetch-retries=0",
+        "fetch-retry-factor=1.5",
+        "depth=null",
+    ] {
+        let output = invoke(tmp.path(), &["set", field]);
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), format!("{field}\n"));
+        fs::remove_file(&file).unwrap();
+    }
+    let protected = invoke(tmp.path(), &["set", "fetch-timeout=private-value"]);
+    let log = String::from_utf8(protected.stderr).unwrap();
+    assert!(log.contains("fetch-timeout=(protected)") && !log.contains("private-value"));
+    fs::remove_file(&file).unwrap();
+    for flag in ["--silent", "-s"] {
+        let quiet = invoke(tmp.path(), &["set", "fetch-retries=many", flag]);
+        assert!(
+            quiet.status.success() && quiet.stderr.is_empty(),
+            "{quiet:?}"
+        );
+        fs::remove_file(&file).unwrap();
+    }
+}

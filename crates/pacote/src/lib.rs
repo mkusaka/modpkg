@@ -22,7 +22,7 @@ pub use remote::RemoteFetcher;
 
 // &[u8] already implements BufRead. Decode verified tarballs directly
 // without allocating another input buffer and copying the compressed bytes.
-use flate2::bufread::GzDecoder;
+mod gzip_header;
 use modpkg_ssri::Integrity;
 use std::{
     collections::HashSet,
@@ -227,16 +227,20 @@ pub fn archive_error_code(error: &io::Error) -> &'static str {
 }
 
 struct ArchiveDecoder<R> {
-    gzip: Option<GzDecoder<R>>,
+    gzip: Option<gzip_header::Member<R>>,
     failure: Option<ErrorKind>,
 }
 
 impl<R: io::BufRead> ArchiveDecoder<R> {
-    fn new(reader: R) -> Self {
-        Self {
-            gzip: Some(GzDecoder::new(reader)),
+    fn new(reader: R) -> io::Result<Self> {
+        let first = gzip_header::member(reader).map_err(|e| {
+            let kind = e.kind();
+            Error::new(kind, GzipError(e, kind))
+        })?;
+        Ok(Self {
+            gzip: Some(first),
             failure: None,
-        }
+        })
     }
 }
 
@@ -254,10 +258,12 @@ impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
             if count != 0 {
                 return Ok(count);
             }
-            let mut reader = self.gzip.take().unwrap().into_inner();
+            let (_, mut reader) = self.gzip.take().unwrap().into_inner().into_inner();
             // A zero after the last member starts gzip padding.
             if !matches!(reader.fill_buf()?.first(), None | Some(0)) {
-                self.gzip = Some(GzDecoder::new(reader));
+                self.gzip = Some(
+                    gzip_header::member(reader).inspect_err(|e| self.failure = Some(e.kind()))?,
+                );
             }
         }
         Ok(0)
@@ -277,7 +283,7 @@ fn unpack(
         }
         return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
     }
-    let mut decoder = ArchiveDecoder::new(reader);
+    let mut decoder = ArchiveDecoder::new(reader)?;
     // tar may wrap read errors in a header or entry error. Preserve that
     // context, but do not classify malformed tar headers as zlib failures.
     let result = visit_archive(&mut decoder, dest, mode);

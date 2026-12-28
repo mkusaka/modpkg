@@ -146,6 +146,36 @@ fn pack_explicit_remote_verifies_archive_and_refuses_unapproved_fetches() {
         (&["--allow-remote=none"], Some("EALLOWREMOTE")),
         (&["--allow-remote=root"], Some("EALLOWREMOTE")),
         (&["--allow-remote=all", "--offline"], Some("ENOTCACHED")),
+        (
+            &["--allow-remote=all", "--no-offline=false"],
+            Some("ENOTCACHED"),
+        ),
+        (
+            &["--allow-remote=all", "--no-offline", "false"],
+            Some("ENOTCACHED"),
+        ),
+        (
+            &["--allow-remote=all", "--no-offline", "--offline"],
+            Some("ENOTCACHED"),
+        ),
+        (
+            &[
+                "--allow-remote=all",
+                "--offline",
+                "--no-offline",
+                "--dry-run",
+            ],
+            None,
+        ),
+        (
+            &[
+                "--allow-remote=all",
+                "--no-prefer-offline",
+                "--no-prefer-online",
+                "--dry-run",
+            ],
+            None,
+        ),
     ] {
         check(
             Command::new(env!("CARGO_BIN_EXE_mod")),

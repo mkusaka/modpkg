@@ -127,3 +127,70 @@ fn local_scope_flags_apply_to_install_before_the_test_runs() {
     let log = fs::read_to_string(root.join("tested")).unwrap();
     assert_eq!(log.lines().count(), 4);
 }
+
+#[test]
+fn composite_test_uses_the_install_configuration_and_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pkg = serde_json::json!({
+        "name":"project", "version":"1.0.0", "scripts":{"test":"node probe.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        root.join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{"":{"name":"project","version":"1.0.0"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_command, e.npm_lifecycle_event,
+  e.npm_config_dry_run, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    for (alias, command) in [("it", "install-test"), ("cit", "install-ci-test")] {
+        let out = run(root, alias, &["--dry-run", "--silent", "--no-audit"]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!([command, "test", "true"])
+        );
+    }
+    fs::write(root.join("package.json"), r#"{"name":"project"}"#).unwrap();
+    for alias in ["it", "cit"] {
+        let out = run(root, alias, &["--dry-run", "--silent", "--if-present"]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn composite_test_does_not_execute_the_root_for_an_explicit_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["member"],"scripts":{"test":"echo wrong > marker"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"member","version":"1.0.0","scripts":{"test":"echo chosen > marker"}}"#,
+    )
+    .unwrap();
+    for alias in ["it", "cit"] {
+        let out = run(
+            root,
+            alias,
+            &["-w", "member", "--silent", "--no-audit", "--ignore-scripts"],
+        );
+        assert!(out.status.success(), "{alias}: {out:?}");
+        assert!(!root.join("marker").exists());
+        let marker = member.join("marker");
+        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "chosen");
+        fs::remove_file(marker).unwrap();
+    }
+}

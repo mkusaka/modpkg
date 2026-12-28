@@ -190,6 +190,13 @@ impl ExitHandler {
                 eprintln!("mod error {text}");
                 return;
             }
+            if let Some(message) = text.strip_prefix("EBADDEVENGINES: ") {
+                eprintln!("mod error code EBADDEVENGINES");
+                for line in message.lines() {
+                    eprintln!("mod error EBADDEVENGINES {line}");
+                }
+                return;
+            }
             let coded = text.split_once(": ").filter(|(code, summary)| {
                 error_message::separate_code(code)
                     || (*code == "EUSAGE" && summary.contains("\n\nUsage:\n"))

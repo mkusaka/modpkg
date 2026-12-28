@@ -82,6 +82,31 @@ fn load_with_scratch(
     }
 }
 
+// Compare the complete stream, including EOF. A hit needs no second
+// lock-sized buffer. On a miss only the verified prefix can be copied
+// from the reference. Finish the read on the same open file.
+fn changed_lock(mut input: impl io::Read, expected: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    let mut buffer = [0; 32 * 1024];
+    let mut matched = 0;
+    loop {
+        let read = match input.read(&mut buffer) {
+            Ok(0) => return Ok((matched != expected.len()).then(|| expected[..matched].to_vec())),
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if !expected[matched..].starts_with(&buffer[..read]) {
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(expected.len().max(matched + read))?;
+            bytes.extend_from_slice(&expected[..matched]);
+            bytes.extend_from_slice(&buffer[..read]);
+            input.read_to_end(&mut bytes)?;
+            return Ok(Some(bytes));
+        }
+        matched += read;
+    }
+}
+
 // Shrinkwrap.add in npm/cli decorates an existing filesystem node with
 // matching registry metadata. It never adds missing dependencies from disk.
 fn decorate_actual(
@@ -94,29 +119,35 @@ fn decorate_actual(
     if tree.inventory.iter().len() <= 1 {
         return;
     }
-    if !root
-        .join("package-lock.json")
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_file())
-    {
-        return;
-    }
-    let Ok(bytes) = fs::read(root.join("package-lock.json")) else {
+    let path = root.join("package-lock.json");
+    let Ok(metadata) = path.symlink_metadata() else {
         return;
     };
+    if !metadata.is_file() {
+        return;
+    }
     // File times and lengths alone cannot detect edits between phases.
     // V1 hydration also depends on the live manifest and link destinations.
-    let parsed;
-    let lock =
-        if let Some(source) = reference.filter(|s| s.original.version != 1 && bytes == s.bytes) {
-            source.original.as_ref()
-        } else {
-            let Ok((lock, _)) = crate::Shrinkwrap::parse_at(root, &bytes) else {
-                return;
-            };
-            parsed = lock;
-            &parsed
+    let bytes = if let Some(source) =
+        reference.filter(|s| s.original.version != 1 && s.bytes.len() as u64 == metadata.len())
+    {
+        match fs::File::open(&path).and_then(|file| changed_lock(file, source.bytes)) {
+            Ok(None) => return decorate_packages(root, tree, force_actual, &source.original),
+            Ok(Some(bytes)) => bytes,
+            Err(_) => return,
+        }
+    } else {
+        let Ok(bytes) = fs::read(&path) else {
+            return;
         };
+        bytes
+    };
+    if let Ok((lock, _)) = crate::Shrinkwrap::parse_at(root, &bytes) {
+        decorate_packages(root, tree, force_actual, &lock);
+    }
+}
+
+fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &crate::Shrinkwrap) {
     for (location, meta) in &lock.packages {
         let Some(node) = tree.inventory.nodes.get_mut(location) else {
             continue;
@@ -722,6 +753,64 @@ impl Tree {
 #[cfg(test)]
 mod manifest_reads {
     use super::*;
+
+    #[test]
+    fn lock_reuse_compares_every_byte_and_reconstructs_the_current_stream() {
+        let original: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
+        assert_eq!(changed_lock(&original[..], &original).unwrap(), None);
+        assert_eq!(changed_lock(&[][..], &[]).unwrap(), None);
+        for at in [0, 32_767, 32_768, 32_769, 98_304, original.len() - 1] {
+            let mut edited = original.clone();
+            edited[at] ^= 1;
+            assert_eq!(changed_lock(&edited[..], &original).unwrap(), Some(edited));
+            let shorter = &original[..at];
+            assert_eq!(
+                changed_lock(shorter, &original).unwrap().as_deref(),
+                Some(shorter)
+            );
+            assert_eq!(
+                changed_lock(&original[..], shorter).unwrap().as_deref(),
+                Some(&original[..])
+            );
+        }
+    }
+
+    #[test]
+    fn lock_reuse_retries_interrupts_but_never_accepts_a_failed_read() {
+        use io::Read;
+        struct Short<'a>(&'a [u8], bool);
+        impl Read for Short<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.1 = !self.1;
+                if self.1 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let size = buf.len().min(3);
+                self.0.read(&mut buf[..size])
+            }
+        }
+        struct Failure;
+        impl Read for Failure {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        let current = b"short reads";
+        let input = || Short(current, false);
+        assert_eq!(changed_lock(input(), current).unwrap(), None);
+        assert_eq!(
+            changed_lock(input(), b"short other").unwrap().as_deref(),
+            Some(&current[..])
+        );
+        for expected in [current, b"short other"] {
+            assert_eq!(
+                changed_lock(input().chain(Failure), expected)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

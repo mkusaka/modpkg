@@ -25,6 +25,22 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+Local checks for the changes following d2eb4417 used npm 12.2.3 as the
+oracle. [Composite command comparisons](tools/install-test-parity.py)
+check dry-run hooks and selected workspaces for both it and cit, including
+the child command name, public lock and hidden lock. The pack comparisons
+cover implicit members, explicit prefixes, layered config files, relative
+destinations and the lifecycle environment. Direct symbolic links used as
+manifest or tarball inputs are still rejected. This stricter policy is
+covered separately from npm parity.
+
+The [archive replay](tools/tarball-parity.py) accepts gzip names and comments
+of 66,000 bytes with a valid header CRC. The decoder discards these fields
+without buffering them. A corrupt header checksum, unsupported compression
+method and a short non-gzip suffix now produce exit 253 on both sides.
+A truncated trailer still produces 251. The in-memory and buffered tests
+cover member boundaries and distinguish corruption from truncation.
+
 On 46a1458a, [stable Rust](https://github.com/mkusaka/modpkg/actions/runs/52337618503)
 passed 4,857 Linux, 4,744 macOS and 4,602 Windows tests without skips.
 [The reconciled ledger](https://github.com/mkusaka/modpkg/actions/runs/52337618503/job/161883203760)
@@ -38,8 +54,10 @@ and 256 hidden lock digests and five paired absences. All four
 [real builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52337618616)
 passed. The [workspace lifecycle](https://github.com/mkusaka/modpkg/actions/runs/52337618514)
 and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52337618558)
-also passed. The following global repair and multi-source link changes
-postdate this evidence.
+also passed. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52337618523)
+added 18 comparisons on three repositories. All 165,546 entries, 18 public
+locks and 14 hidden locks matched, with four paired hidden lock absences.
+The following global repair and multi-source link changes postdate this evidence.
 
 On fa8eccfb, [Linux](https://github.com/mkusaka/modpkg/actions/runs/52335225151)
 and [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52335225308)
@@ -1257,7 +1275,7 @@ to locate the controls and platform limits.
 | PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation | [Measured](tools/optimization-bench.md#in-flight-registry-archives-perf-005). Sampled RSS covers two blocked transfers. Use the rollback probe for cancellation and retry. |
 | PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). Check the release probe for the two authenticated paths after a 401. |
 | PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation | [Measured](tools/optimization-bench.md#tls-and-scoped-registry-pools). Serial TLS uses one connection per origin. Repeat when changing client or trust settings. |
-| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. Nested dependency edits still require full staging. |
+| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. macOS requires a volume probe and native parity verification. Nested dependency edits still require full staging. |
 | PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts | [Measured](tools/optimization-bench.md#scoped-metadata-probes-perf-009). Keep syscall counts separate from untraced elapsed times. |
 | PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). Confirm the 257-package queue and its one-item final batch in release CI. |
 | PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees | [Measured](tools/optimization-bench.md#same-host-workspace-memory-perf-011). Six alternating pairs confirm lower RSS for the combined Arborist changes. |
@@ -1562,6 +1580,12 @@ checking the input. With 1,000 installed packages and no hidden lock,
 six alternating runs checked all provenance fields. Parsing the actual
 inventory used 45,230 allocations instead of 60,278 and requested
 6,267,644 bytes instead of 8,395,701. No persistent cache file was added.
+
+The [PERF-015 allocation probe](tools/optimization-bench.md#public-lock-validation-allocations)
+checks both early and last-package edits. Three Linux development runs
+per build reduced requested bytes on an exact match from 3,888,595 to
+3,686,576 for 1,000 installed packages. All four cases retained the
+same 2,188,635 bytes.
 
 For PERF-016, [config list on Linux](https://github.com/mkusaka/modpkg/actions/runs/52277535291/job/161671901072)
 took a median of 4.070 ms (p95 4.149 ms) when probing Node and 1.953 ms

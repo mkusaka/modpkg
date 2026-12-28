@@ -36,10 +36,12 @@ enum Output {
 }
 
 pub type PackWarning<'a> = &'a dyn Fn(&str, &str);
+pub type ScriptEnvironment<'a> = dyn Fn(&mut std::collections::BTreeMap<String, String>) + 'a;
 
-/// Command-local display callbacks, independent of hook execution.
+/// Command-scoped callbacks. Environment setup runs only for enabled hooks.
 #[derive(Default)]
 pub struct PackReporter<'a> {
+    pub script_env: Option<&'a ScriptEnvironment<'a>>,
     pub script_notice: Option<&'a dyn Fn(&str)>,
     pub warning: Option<PackWarning<'a>>,
 }
@@ -118,13 +120,18 @@ impl Package {
         pkg: &Value,
         options: &Options,
         integrity: Option<&str>,
-        notice: Option<&dyn Fn(&str)>,
+        reporter: &PackReporter<'_>,
     ) -> io::Result<()> {
         if options.ignore_scripts {
             return Ok(());
         }
         let mut opts = RunOptions::new(&self.root, event);
         opts.inherit = options.foreground;
+        if let Some(populate) = reporter.script_env
+            && pkg["scripts"][event].is_string()
+        {
+            populate(&mut opts.env);
+        }
         if let Some((command, shell)) = &self.script_context {
             opts.env.insert("npm_command".into(), (*command).into());
             opts.script_shell.clone_from(shell);
@@ -152,7 +159,9 @@ impl Package {
             opts.env
                 .insert("npm_package_integrity".into(), sri.to_owned());
         }
-        if let Some(notice) = notice
+        if let Some(notice) = reporter
+            .script_notice
+            .or_else(|| self.script_notice.as_ref().map(|f| f as &dyn Fn(&str)))
             && let Some(command) = modpkg_run_script::script_command(&opts, pkg)
         {
             notice(&format!("{}@{} {event}", self.name, self.version));
@@ -201,24 +210,28 @@ impl Package {
         output: Output,
         reporter: PackReporter<'_>,
     ) -> io::Result<Archive> {
-        let notice = reporter
-            .script_notice
-            .or_else(|| self.script_notice.as_ref().map(|f| f as &dyn Fn(&str)));
         modpkg_npm_packlist::check_bundle_overrides(&self.root, &self.manifest)?;
-        self.lifecycle("prepack", &self.manifest, options, None, notice)?;
+        self.lifecycle("prepack", &self.manifest, options, None, &reporter)?;
         self.lifecycle(
             "prepare",
             &read_manifest(&self.root)?.content,
             options,
             None,
-            notice,
+            &reporter,
         )?;
         let mut current = read_manifest(&self.root)?;
+        // A mixed pack request can add independent directory arguments
+        // after the workspace expansion. Only selected members inherit
+        // their workspace ancestors' ignore files.
+        let workspace_prefix = options
+            .workspace_prefix
+            .as_deref()
+            .filter(|_| workspaces.is_empty() || workspaces.contains(&self.root));
         let mut report = modpkg_npm_packlist::packlist_report(
             &self.root,
             &current.content,
             options.global_ignore_file.as_deref(),
-            options.workspace_prefix.as_deref(),
+            workspace_prefix,
             &[],
         )?;
         if let Some(warn) = reporter.warning {
@@ -299,7 +312,7 @@ impl Package {
             &self.manifest,
             options,
             Some(&integrity),
-            notice,
+            &reporter,
         )?;
         crate::order::sort(&mut files);
         Ok(Archive {

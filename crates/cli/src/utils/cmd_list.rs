@@ -1371,7 +1371,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         // Resolve grouped options before locating exec's first positional.
         // Never expand a group after that positional or a literal separator.
-        let local_config = matches!(command.as_str(), "root" | "prefix" | "pkg");
+        let local_config = matches!(command.as_str(), "root" | "prefix" | "pkg" | "pack");
         if command == "exec" || local_config || run {
             // Bind leading JSON or configuration operands as well. Recompute
             // prefix ranges after folding any separate values.

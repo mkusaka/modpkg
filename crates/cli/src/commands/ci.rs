@@ -131,6 +131,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
                     | "engine-strict"
                     | "force"
                     | "ignore-scripts"
+                    | "if-present"
                     | "offline"
                     | "prefer-dedupe"
                     | "prefer-offline"
