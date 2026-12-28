@@ -424,6 +424,23 @@ def offline_argv(root, command, registry):
     return outputs
 
 
+def funding_output(root, command):
+    """Ambiguous funding choices stay on stdout even when JSON is requested."""
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({
+        "name": "foo", "version": "1.0.0",
+        "funding": ["http://example.com/foo", {"type": "Lorem", "url": "http://example.com/bar"}],
+    }))
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    outputs = []
+    for flags in ([], ["--json"], ["--which=3", "--json"], ["--which=2", "--json"]):
+        result = subprocess.run(command + ["fund", ".", "--no-browser", *flags], cwd=root,
+                                env=env, timeout=30, capture_output=True, check=True)
+        outputs.append(result.stdout)
+    return outputs
+
+
 def pkg_edits(root, command, registry):
     """Exercise pkg with scoped members and preserve byte-for-byte manifest style."""
     root.mkdir()
@@ -1002,6 +1019,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = offline_argv(Path(d) / "mod-argv", [binary], registry)
     assert found == expected
     print("Matched offline run and exec command operands and forwarded arguments")
+    expected = funding_output(Path(d) / "npm-fund", oracle)
+    found = funding_output(Path(d) / "mod-fund", [binary])
+    assert found == expected, (found, expected)
+    print("Matched selected and ambiguous npm funding output")
     expected = pkg_edits(Path(d) / "npm-pkg", oracle, registry)
     found = pkg_edits(Path(d) / "mod-pkg", [binary], registry)
     for key, wanted in expected.items():

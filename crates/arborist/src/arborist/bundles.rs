@@ -396,11 +396,25 @@ impl Tree {
         let Ok(roots) = names(manifest) else {
             return;
         };
-        if roots.is_empty()
-            || owner.package.get("bundleDependencies").is_some()
-            || !self.legacy_registry_pin(owner)
-        {
+        if roots.is_empty() || !self.legacy_registry_pin(owner) {
             return;
+        }
+
+        // A v1 lock marks members, not entry points. A hoisted transitive
+        // member can also satisfy a direct request. Refine the inferred
+        // list only if the pinned manifest describes the very same archive.
+        let inferred = owner.package.get("bundleDependencies");
+        if let Some(list) = inferred {
+            let Some(previous) = list.as_array() else {
+                return;
+            };
+            if !crate::diff::same_source(manifest, &owner.package)
+                || roots
+                    .iter()
+                    .any(|name| !previous.iter().any(|v| v == name.as_str()))
+            {
+                return;
+            }
         }
         let prefix = format!("{location}/node_modules/");
         let mut queue = Vec::new();
@@ -420,7 +434,14 @@ impl Tree {
                 continue;
             }
             let child = &self.inventory.nodes[&key];
-            if child.target.is_some() || !self.legacy_registry_pin(child) {
+            if child.target.is_some() {
+                return;
+            }
+            if inferred.is_some() {
+                if child.package["inBundle"] != true {
+                    return;
+                }
+            } else if !self.legacy_registry_pin(child) {
                 return;
             }
             for edge in child.edges_out.values().filter(|edge| !edge.peer()) {
@@ -428,6 +449,17 @@ impl Tree {
                     queue.push(next.clone());
                 }
             }
+        }
+        if inferred.is_some() {
+            if self.inventory.iter().any(|(loc, node)| {
+                loc.starts_with(&prefix)
+                    && node.package["inBundle"] == true
+                    && !members.contains(loc)
+            }) {
+                return;
+            }
+            self.inventory.nodes[location].package["bundleDependencies"] = roots.into();
+            return;
         }
         self.inventory.nodes[location].package["bundleDependencies"] = roots.into();
         for member in members {
@@ -610,5 +642,52 @@ impl crate::Arborist {
         omit_registry_resolved: bool,
     ) -> Result<Value, Error> {
         tree.lockfile_for_strategy(requested, omit_registry_resolved, self.linked)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    #[test]
+    fn inferred_entry_points_can_shrink_without_losing_archive_members() {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion": 1,
+            "requires": true,
+            "dependencies": {"owner": {
+                "version": "1.0.0",
+                "resolved": "https://registry.npmjs.org/owner/-/owner-1.0.0.tgz",
+                "integrity": "sha1-hX/Kv8M5fSYluCKCYuhqp6ARsF0=",
+                "requires": {"a": "1", "b": "1", "z": "1"},
+                "dependencies": {
+                    "a": {"version": "1.0.0", "bundled": true},
+                    "b": {"version": "1.0.0", "bundled": true},
+                    "z": {"version": "1.0.0", "bundled": true, "requires": {"a": "1"}}
+                }
+            }}
+        }))
+        .unwrap();
+        let root = json!({"name": "root", "dependencies": {"owner": "1"}});
+        let mut tree = Arborist::load_from_shrinkwrap(lock, Some(root)).unwrap();
+        let owner = "node_modules/owner";
+        let mut manifest = tree.inventory.nodes[owner].package.clone();
+        let inferred = json!(["a", "b", "z"]);
+        assert_eq!(manifest["bundleDependencies"], inferred);
+        for rejected in [json!(["z"]), json!(["z", "b", "missing"])] {
+            manifest["bundleDependencies"] = rejected;
+            tree.restore_legacy_bundle(owner, &manifest);
+            let package = &tree.inventory.nodes[owner].package;
+            assert_eq!(package["bundleDependencies"], inferred);
+        }
+        manifest["bundleDependencies"] = json!(["z", "b"]);
+        tree.restore_legacy_bundle(owner, &manifest);
+        let package = &tree.inventory.nodes[owner].package;
+        assert_eq!(package["bundleDependencies"], json!(["z", "b"]));
+        for name in ["a", "b", "z"] {
+            let path = format!("{owner}/node_modules/{name}");
+            let member = tree.inventory.get(&path).unwrap();
+            assert_eq!(member.package["inBundle"], true);
+        }
     }
 }

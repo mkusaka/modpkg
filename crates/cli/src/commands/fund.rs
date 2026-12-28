@@ -77,54 +77,41 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
         let selected = which
             .or((sources.len() == 1).then_some(1))
             .filter(|n| *n <= sources.len());
+        // npm writes ambiguous choices to standard output even in JSON
+        // mode. Only a single selected URL goes through open-url's buffer.
         if selected.is_none()
             && let Some(index) = which
-            && !json
         {
             println!("--which={index} is not a valid index");
         }
-        let mut results = vec![];
         for (index, source) in sources.iter().enumerate() {
             if selected.is_some_and(|i| i != index + 1) {
                 continue;
             }
             let prefix = source["type"]
                 .as_str()
+                .filter(|t| !t.is_empty())
                 .map(|t| format!("{} funding", t.escape_default()))
                 .unwrap_or_else(|| "Funding".into());
             let title = format!("{prefix} available at the following URL");
             let url = source["url"].as_str().unwrap();
-            let url = if selected.is_some() {
-                let Some(encoded) = open_url::open(&cfg, url, false)? else {
-                    return Ok(());
-                };
-                encoded
-            } else {
-                url.to_owned()
-            };
-            if json {
-                results.push(json!({"title":title,"url":url}));
-            } else if selected.is_some() {
-                println!("{title}:\n{url}");
-            } else {
+            if selected.is_none() {
                 println!("{}: {title}: {url}", index + 1);
+                continue;
             }
-        }
-        if selected.is_none() && !json {
-            println!(
-                "Run `npm fund [<package-spec>] --which=1`, for example, to open the first funding URL listed in that package"
-            );
-        }
-        if json {
-            println!(
-                "{}",
-                if selected.is_some() {
-                    results.remove(0)
+            if let Some(url) = open_url::open(&cfg, url, false)? {
+                if json {
+                    let result = json!({"title": title, "url": url});
+                    println!("{}", serde_json::to_string_pretty(&result).unwrap());
                 } else {
-                    Value::Array(results)
+                    println!("{title}:\n{url}");
                 }
-            );
+            }
+            return Ok(());
         }
+        println!(
+            "Run `npm fund [<package-spec>] --which=1`, for example, to open the first funding URL listed in that package"
+        );
         return Ok(());
     }
     if !fields.is_empty() {

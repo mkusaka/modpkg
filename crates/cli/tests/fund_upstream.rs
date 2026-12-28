@@ -226,6 +226,33 @@ fn missing_version_and_typed_sources() {
     );
 }
 #[test]
+fn funding_json_only_buffers_a_selected_url() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    write(
+        d,
+        "",
+        "foo",
+        json!({"funding":["http://example.com/foo",{"type":"Lorem","url":"http://example.com/bar"}]}),
+    );
+    let choices = format!(
+        "1: Funding available at the following URL: http://example.com/foo\n2: Lorem funding available at the following URL: http://example.com/bar\n{PICK}"
+    );
+    assert_eq!(run(d, &[".", "--json", "--no-browser"], true), choices);
+    assert_eq!(
+        run(d, &[".", "--json", "--no-browser", "--which=3"], true),
+        format!("--which=3 is not a valid index\n{choices}")
+    );
+    assert_eq!(
+        run(d, &[".", "--json", "--no-browser", "--which=2"], true),
+        r#"{
+  "title": "Lorem funding available at the following URL",
+  "url": "http://example.com/bar"
+}"#
+    );
+}
+
+#[test]
 fn colors() {
     let t = tempfile::tempdir().unwrap();
     let d = t.path();
