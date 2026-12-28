@@ -52,7 +52,9 @@ jobs:
             '["ubuntu-latest"]'
           ) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Windows checkout can take several minutes per npm ci. Allow both
+    # cache conditions and warmups, including the seven-pair manual run.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && (inputs.repeats == '7' && 110 || 65) || 45 }}
     concurrency:
       group: release-profile-${{ github.ref }}-${{ matrix.os }}
       cancel-in-progress: false

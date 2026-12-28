@@ -2555,6 +2555,11 @@ fn explain_resolves_empty_inventory_keys_before_relative_paths() {
     let tmp = dependency_project();
     let nested = tmp.path().join("src/nested");
     fs::create_dir_all(&nested).unwrap();
+    // Windows preserves the lexical working directory (including 8.3
+    // names) in both CLIs. Unix getcwd resolves symlinks such as /var.
+    #[cfg(windows)]
+    let real = tmp.path();
+    #[cfg(unix)]
     let real = tmp.path().canonicalize().unwrap();
     let expected = real.to_str().unwrap().trim_start_matches(r"\\?\");
     for arg in ["", "/", r"\\"] {

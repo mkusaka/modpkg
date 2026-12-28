@@ -93,6 +93,39 @@ fn pin_local_specs(
     Ok(pinned)
 }
 
+// libnpmexec checks missingFromTree before the install prompt. Consult
+// only the offline metadata cache here, never the network or the npx tree.
+fn check_offline_specs(
+    cfg: &modpkg_config::Config,
+    root: &std::path::Path,
+    specs: &[String],
+) -> Result<(), String> {
+    use modpkg_npm_package_arg::{Kind, npa};
+
+    for raw in specs {
+        let Ok(spec) = npa(raw, root) else {
+            continue;
+        };
+        if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag)
+            || !modpkg_libnpmexec::needs_install(root, std::slice::from_ref(raw), &[])
+        {
+            continue;
+        }
+        let (Some(name), Some(escaped)) = (spec.name, spec.escaped_name) else {
+            continue;
+        };
+        let url = modpkg_npm_registry_fetch::endpoint(cfg.registry_for(&name), &escaped)?;
+        if modpkg_npm_registry_fetch::metadata::packument(url.as_str(), cfg)
+            .is_err_and(|error| error.starts_with("ENOTCACHED"))
+        {
+            return Err(format!(
+                "ENOTCACHED: request to {url} failed: cache mode is 'only-if-cached' but no cached response is available."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn exec(args: &[String]) -> Result<i32, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let index = crate::utils::cmd_list::exec_options_end(args);
@@ -258,7 +291,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         opts.env = env.clone();
         opts.script_shell = cfg.script_shell().map(Into::into);
         let (specs, count) = if packages.is_empty() {
-            (rest, 1)
+            (rest, rest.len().min(1))
         } else {
             (packages.as_slice(), packages.len())
         };
@@ -288,8 +321,13 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         } else {
             (&local_specs[..], rest)
         };
-        let missing =
-            yes.is_some() && modpkg_libnpmexec::needs_install(&path, local_packages, local_args);
+        let unresolved = (yes.is_some() || cfg.offline())
+            && modpkg_libnpmexec::needs_install(&path, local_packages, local_args);
+        if unresolved && cfg.offline() {
+            check_offline_specs(&cfg, &path, &local_specs[..count])?;
+        }
+        // Only an explicit CLI --yes can authorize cache installation.
+        let missing = unresolved && yes.is_some();
         if missing && yes == Some(false) {
             let wanted = if packages.is_empty() {
                 &rest[..1]

@@ -402,46 +402,37 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 place(dir, &local, false, bins, true)?;
             }
         }
-        let batch = !dry && requests.values().flatten().take(2).count() == 2;
-        if batch {
-            let missing =
-                plan.iter()
-                    .filter(|(_, _, is_path)| !is_path)
-                    .filter_map(|(name, _, _)| {
-                        requests
-                            .get(name)?
-                            .as_ref()
-                            .map(|request| request.raw.as_str())
-                    });
-            batch::install(&cfg, project, &prefix, missing)?;
-        }
-        let mut sources = Vec::new();
-        for (name, source, is_path) in plan {
-            if !is_path && let Some(Some(request)) = requests.get(&name) {
-                if !batch {
-                    super::global::install_for(&cfg, &base, &request.raw, dry, Some(project))?;
+        let missing = plan
+            .iter()
+            .filter(|(_, _, is_path)| !dry && !is_path)
+            .filter_map(|(name, _, _)| requests.get(name)?.as_ref())
+            .map(|request| request.raw.as_str())
+            .collect::<Vec<_>>();
+        batch::install(&cfg, project, &prefix, missing, |changes| {
+            let mut sources = Vec::new();
+            for (name, source, is_path) in plan {
+                if !is_path && let Some(Some(request)) = requests.get(&name) {
+                    if dry {
+                        super::global::install_for(&cfg, &base, &request.raw, true, Some(project))?;
+                        linked.push(name);
+                        continue;
+                    }
+                    review.check(&source, false)?;
+                    if place(&source, &local, false, bins, true)? != name {
+                        return Err("Package name mismatch".into());
+                    }
                 }
-                if dry {
-                    linked.push(name);
-                    continue;
+                for (dir, pkg) in &mut edits {
+                    super::install::save_dep(
+                        &mut pkg.content,
+                        &name,
+                        file_spec(dir, &source)?.into(),
+                        section,
+                        false,
+                    );
                 }
-                review.check(&source, false)?;
-                if place(&source, &local, false, bins, true)? != name {
-                    return Err("Package name mismatch".into());
-                }
+                sources.push((source, is_path));
             }
-            for (dir, pkg) in &mut edits {
-                super::install::save_dep(
-                    &mut pkg.content,
-                    &name,
-                    file_spec(dir, &source)?.into(),
-                    section,
-                    false,
-                );
-            }
-            sources.push((source, is_path));
-        }
-        batch::transaction(|changes| {
             for (_, dir) in &selected.targets {
                 if dir != project {
                     place_tracked(dir, &local, false, bins, dry, changes)?;

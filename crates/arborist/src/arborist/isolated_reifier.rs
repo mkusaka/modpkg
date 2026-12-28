@@ -577,6 +577,9 @@ impl Tree {
                     && edge.workspace()
                     && !root.declares_isolated_dependency(&edge.name, omit)
                 {
+                    // npm still counts this automatic edge in the legacy peer
+                    // fallback. It must not restore a suppressed root link.
+                    names.insert(edge.name.as_str());
                     continue;
                 }
                 if bundled.contains(&edge.name) {

@@ -46,11 +46,18 @@ def posix_counters():
                 block_inputs=usage.ru_inblock, block_outputs=usage.ru_oublock)
 
 
+command = sys.argv[1:]
+timeout = 180
+if command and command[0].startswith("--timeout="):
+    timeout = int(command.pop(0).split("=", 1)[1])
+    if not 1 <= timeout <= 300:
+        raise ValueError("Expected a command timeout of 1 to 300 seconds")
+
 start = time.perf_counter_ns()
 # A pipe lets communicate wait for EOF instead of polling waitpid with backoff.
-with subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE) as child:
+with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
     try:
-        child.communicate(timeout=180)
+        child.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         child.kill()
         child.wait()

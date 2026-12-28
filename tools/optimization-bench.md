@@ -1061,6 +1061,49 @@ These whole-process measurements include startup with scripts disabled.
 Three pairs per condition on shared runners provide limited evidence about
 variation. The comparison cannot attribute a difference to one optimization.
 
+#### Variation across individual install pairs
+
+[Run 52389394559 at d5076d81](https://github.com/mkusaka/modpkg/actions/runs/52389394559)
+completed 11 of 12 project and cache combinations across three hosts.
+Each complete row in the logs has three measured pairs after one warmup.
+Recomputing the paired differences from those samples reproduced all 22
+elapsed time and peak memory medians. The installed tree and both lock
+digests matched for all five host and project combinations with both
+cache conditions.
+
+Time ranges use the same mod minus npm convention as the medians above.
+The last column reports the smallest reduction in peak memory for each
+condition, seeded offline / empty cache.
+In all 33 reported pairs on the hosts below, mod took less time and used
+less peak memory.
+
+| Runner | Project | Offline change (ms) | Empty-cache change (ms) | Minimum peak memory reduction (KiB) |
+| --- | --- | ---: | ---: | ---: |
+| [Linux x64](https://github.com/mkusaka/modpkg/actions/runs/52389394559/job/162049824094) | lowdb | −425.57 to −411.28 | −693.79 to −654.49 | 191,460 / 154,576 |
+| Linux x64 | checkout | −2,236.69 to −2,202.91 | −1,943.43 to −1,532.58 | 429,324 / 337,104 |
+| [macOS arm64](https://github.com/mkusaka/modpkg/actions/runs/52389394559/job/162049823720) | lowdb | −620.10 to −562.44 | −1,262.40 to −756.59 | 187,504 / 154,032 |
+| macOS arm64 | checkout | −2,652.73 to −2,000.44 | −3,241.82 to −3,004.91 | 455,040 / 384,432 |
+| [Windows x64](https://github.com/mkusaka/modpkg/actions/runs/52389394559/job/162049824347) | lowdb | −13,610.59 to −9,132.09 | −15,917.31 to −9,316.07 | 166,484 / 118,756 |
+| Windows x64 | checkout | −155,612.45 to −148,507.81 | Unavailable | 324,928 / Unavailable |
+
+The Windows job failed during the first measured empty-cache npm install
+of actions/checkout. It exceeded the 180-second command limit after the
+offline warmup. The seeded npm median for that project was 162.87 s.
+No cold result or comparison of checkout digests between cache conditions
+is available on Windows. The revised harness allows 300 s per command for
+both clients on that Windows project and 15 s more for helper cleanup.
+These figures predate the timeout change.
+
+The separate 4,198,400-byte snapshot probe in these jobs again recorded
+514 reads and 513 writes with 8 KiB buffers versus 66 and 65 with 64 KiB
+buffers in every one of eight pairs per host. Linux kernel counts agreed
+with file counters. Median copy times (8 KiB / 64 KiB) were
+9.507 / 8.047 ms on Linux x64,
+14.468 / 11.133 ms on macOS arm64,
+11.263 / 8.921 ms on Windows x64.
+Copy timings exclude installation and cannot explain the project-level
+ranges. The latter include startup and, with an empty cache, network time.
+
 ### Queued registry identities (PERF-006)
 
 ```sh

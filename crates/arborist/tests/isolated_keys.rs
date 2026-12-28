@@ -366,3 +366,87 @@ fn omitted_transitive_workspace_cycle_preserves_the_consumer_key() {
         }
     }
 }
+
+// npm/cli 7acc3775 isolated-reifier.js #assignCommonProperties uses
+// edgeNames before filtering undeclared workspace links at the root.
+#[test]
+fn legacy_peer_replay_respects_omitted_root_workspace_links() {
+    use modpkg_arborist::{InstallStrategy, ReifyOptions};
+    use std::fs;
+
+    for optional in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut project = json!({
+            "name":"proj","version":"1.0.0","workspaces":["ws/*"],
+            "dependencies":{"app":"*"},"peerDependencies":{"kit":"*"}
+        });
+        let mut app = json!({"version":"1.0.0","peerDependencies":{"kit":"*"}});
+        if optional {
+            let meta = json!({"kit":{"optional":true}});
+            project["peerDependenciesMeta"] = meta.clone();
+            app["peerDependenciesMeta"] = meta;
+        }
+        let lock = json!({
+            "name":"proj","version":"1.0.0","lockfileVersion":3,"requires":true,
+            "packages":{
+                "":project,
+                "node_modules/app":{"link":true,"resolved":"ws/app"},
+                "node_modules/kit":{"link":true,"resolved":"ws/kit"},
+                "ws/app":app,
+                "ws/kit":{"version":"1.0.0"}
+            }
+        });
+        let public = serde_json::to_vec(&lock).unwrap();
+        let path = root.join("package-lock.json");
+        fs::write(&path, &public).unwrap();
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        for name in ["app", "kit"] {
+            let dir = root.join("ws").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let mut manifest = lock["packages"][format!("ws/{name}")].clone();
+            manifest["name"] = name.into();
+            fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        }
+
+        let kit = root.join("ws/kit").canonicalize().unwrap();
+        let cases = [(true, true), (true, false), (false, false), (false, true)];
+        for (legacy, omitted) in cases {
+            let options = ReifyOptions {
+                ignore_scripts: true,
+                omit: Flags {
+                    peer: omitted,
+                    optional: omitted,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            Arborist::new(root)
+                .with_install_strategy(InstallStrategy::Linked)
+                .with_legacy_peer_deps(legacy)
+                .reify_with_options(options, |_, _| panic!("unexpected extraction"))
+                .unwrap();
+            assert_eq!(fs::read(&path).unwrap(), public);
+            let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+            let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+            for (slot, wanted) in [
+                ("node_modules/kit", !omitted),
+                ("ws/app/node_modules/kit", legacy || (!optional && !omitted)),
+            ] {
+                let link = root.join(slot);
+                let entry = hidden["packages"].get(slot);
+                if wanted {
+                    assert!(link.is_symlink(), "{slot} legacy={legacy}");
+                    assert_eq!(link.canonicalize().unwrap(), kit);
+                    assert_eq!(entry.unwrap(), &json!({"resolved":"ws/kit","link":true}));
+                } else {
+                    let kind = link.symlink_metadata().unwrap_err().kind();
+                    assert_eq!(kind, std::io::ErrorKind::NotFound);
+                    assert!(entry.is_none());
+                }
+            }
+        }
+        // ci clears the previous member link while retaining the module directory.
+        assert!(root.join("ws/app/node_modules").is_dir());
+    }
+}

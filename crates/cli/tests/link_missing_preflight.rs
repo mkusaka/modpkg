@@ -1,4 +1,6 @@
 //! Local validation must precede an install for a missing global link.
+#[path = "support/isolated_registry.rs"]
+mod isolated_registry;
 use std::{fs, path::Path, process::Command};
 
 fn manifest(dir: &Path, text: &str) {
@@ -318,4 +320,69 @@ fn late_bin_collision_retires_global_and_local_links() {
     }
     let saved = fs::read_to_string(app.join("package.json")).unwrap();
     assert_eq!(saved, original);
+}
+
+#[test]
+fn missing_registry_links_roll_back_on_a_local_bin_conflict_then_retry() {
+    let graph = serde_json::json!({"registry":[
+        {"name":"first","version":"1.0.0","bin":{"first":"bin.js"}},
+        {"name":"tool","version":"1.0.0","bin":{"probe":"bin.js"}}
+    ]});
+    for specs in [&["tool"][..], &["first", "tool"]] {
+        let server = isolated_registry::Registry::start(&graph, false);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = root.join("app");
+        let prefix = root.join("global");
+        let modules = app.join("node_modules");
+        let original = r#"{"name":"app","version":"1.0.0"}"#;
+        manifest(&app, original);
+        let (global, bins) = if cfg!(windows) {
+            (prefix.join("node_modules"), prefix.clone())
+        } else {
+            (prefix.join("lib/node_modules"), prefix.join("bin"))
+        };
+        let local = modules.join(".bin");
+        fs::create_dir_all(&local).unwrap();
+        let foreign = local.join("probe");
+        fs::write(&foreign, "existing").unwrap();
+        let run = || {
+            Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(&app)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("NO_PROXY", "*")
+                .args(["link", "--save", "--ignore-scripts", "--prefix"])
+                .arg(&prefix)
+                .args(["--fetch-retries=0", "--registry", &server.url, "--cache"])
+                .arg(root.join("cache"))
+                .args(specs)
+                .output()
+                .unwrap()
+        };
+        let failed = run();
+        let err = String::from_utf8_lossy(&failed.stderr);
+        assert!(!failed.status.success() && err.contains("EEXIST"), "{err}");
+        assert_eq!(fs::read_to_string(&foreign).unwrap(), "existing");
+        let saved = fs::read_to_string(app.join("package.json")).unwrap();
+        assert_eq!(saved, original);
+        for name in specs {
+            absent(&global.join(name));
+            absent(&modules.join(name));
+        }
+        for name in ["first", "probe"] {
+            for ext in ["", ".cmd", ".ps1"] {
+                absent(&bins.join(format!("{name}{ext}")));
+            }
+        }
+        fs::remove_file(foreign).unwrap();
+        let retry = run();
+        assert!(retry.status.success(), "{retry:?}");
+        for name in specs {
+            let linked = modules.join(name).canonicalize().unwrap();
+            assert_eq!(linked, global.join(name).canonicalize().unwrap());
+        }
+        assert!(bins.join("probe").is_file());
+        assert!(local.join("probe").is_file());
+    }
 }

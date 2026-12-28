@@ -215,6 +215,23 @@ class Replay(unittest.TestCase):
                 self.replay()
             measure.assert_not_called()
 
+    def test_checkout_timeout_is_scoped_and_preserves_helper_cleanup(self):
+        for platform in ("linux", "darwin", "win32"):
+            with patch.object(sys, "platform", platform):
+                self.assertEqual(bench["install_timeout"]("typicode/lowdb"), 180)
+                self.assertEqual(bench["install_timeout"]("actions/checkout"),
+                                 300 if platform == "win32" else 180)
+        state = bench["isolated"](self.root / "sample", self.seed.parent)
+        project = self.root / "trial"
+        project.mkdir()
+        failure = subprocess.TimeoutExpired("npm", 300)
+        with patch("subprocess.check_output", side_effect=failure) as measure:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                bench["trial"](["node", self.npm], self.inputs, state, project, timeout=300)
+        measure.assert_called_once()
+        self.assertEqual(measure.call_args.args[0][2:5], ["--timeout=300", "node", self.npm])
+        self.assertEqual(measure.call_args.kwargs["timeout"], 315)
+
     def test_real_measurement_helper_with_synthetic_installer(self):
         # Exercise the actual bounded subprocess and resource-counter path.
         state = bench["isolated"](self.root / "sample", self.seed.parent)
@@ -228,7 +245,7 @@ assert '--ignore-scripts' in sys.argv and '--offline' in sys.argv
 Path('node_modules').mkdir()
 Path('node_modules/.package-lock.json').write_bytes(b'{}')
 """
-        sample, tree = bench["trial"]([sys.executable, "-c", stub], self.inputs, state, project)
+        sample, tree = bench["trial"]([sys.executable, "-c", stub], self.inputs, state, project, timeout=300)
         self.assertIn("elapsed_ms", sample)
         self.assertIn("max_rss_bytes", sample)
         self.assertIn("node_modules/.package-lock.json", tree)

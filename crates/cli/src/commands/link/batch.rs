@@ -151,41 +151,86 @@ fn destination(prefix: &Path, relative: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn publish(prefix: &Path, staging: &Path, paths: &[PathBuf]) -> Result<(), String> {
+// Keep staging alive until local links and saves succeed. A bin entry can
+// itself be a symlink, so inspect the entry without following it.
+struct Published {
+    original: PathBuf,
+    target: PathBuf,
+    parent: PathBuf,
+    meta: fs::Metadata,
+}
+
+impl Published {
+    fn undo(self) -> io::Result<()> {
+        let current = self.target.symlink_metadata()?;
+        #[cfg(unix)]
+        let same = {
+            use std::os::unix::fs::MetadataExt;
+            current.dev() == self.meta.dev() && current.ino() == self.meta.ino()
+        };
+        #[cfg(windows)]
+        let same = current.created()? == self.meta.created()?;
+        if !same
+            || current.file_type() != self.meta.file_type()
+            || current.len() != self.meta.len()
+            || current.modified()? != self.meta.modified()?
+            || self.target.parent().unwrap().canonicalize()? != self.parent
+        {
+            return Err(io::Error::other("published entry changed"));
+        }
+        fs::rename(self.target, self.original)
+    }
+}
+
+fn publish(
+    prefix: &Path,
+    staging: &Path,
+    paths: &[PathBuf],
+    finish: impl FnOnce(&mut Changes) -> Result<(), String>,
+) -> Result<(), String> {
     let mut moved = Vec::new();
-    for source in paths {
-        let place = || {
+    let mut place = || {
+        for source in paths {
             let relative = source
                 .strip_prefix(staging)
                 .map_err(|_| "EINVALIDLOCATION: outside staging prefix")?;
             let target = destination(prefix, relative)?;
+            let parent = target.parent().unwrap().canonicalize().map_err(error)?;
+            let meta = source.symlink_metadata().map_err(error)?;
             fs::rename(source, &target).map_err(error)?;
-            Ok::<_, String>(target)
-        };
-        match place() {
-            Ok(target) => moved.push((source, target)),
-            Err(err) => {
-                for (original, target) in moved.into_iter().rev() {
-                    if let Err(rollback) = fs::rename(&target, original) {
-                        return Err(format!(
-                            "{err}. Could not roll back {}: {rollback}",
-                            target.display()
-                        ));
-                    }
-                }
-                return Err(err);
+            moved.push(Published {
+                original: source.clone(),
+                target,
+                parent,
+                meta,
+            });
+        }
+        Ok::<_, String>(())
+    };
+    // Remove local links first while their symlink targets still exist.
+    let result = place().and_then(|()| transaction(finish));
+    result.map_err(|mut err| {
+        for entry in moved.into_iter().rev() {
+            let path = entry.target.clone();
+            if let Err(rollback) = entry.undo() {
+                let path = path.display();
+                err.push_str(&format!(". Could not roll back {path}: {rollback}"));
             }
         }
-    }
-    Ok(())
+        err
+    })
 }
 
-pub(super) fn install<'a>(
+pub(super) fn install(
     config: &Config,
     project: &Path,
     prefix: &Path,
-    requests: impl Iterator<Item = &'a str>,
+    requests: Vec<&str>,
+    finish: impl FnOnce(&mut Changes) -> Result<(), String>,
 ) -> Result<(), String> {
+    if requests.is_empty() {
+        return transaction(finish);
+    }
     let base = global_base(prefix);
     directory(&base)?;
     let staging = tempfile::tempdir_in(&base).map_err(error)?;
@@ -194,12 +239,26 @@ pub(super) fn install<'a>(
     for spec in requests {
         let (name, _) =
             super::super::global::install_for(config, &stage, spec, false, Some(project))?;
-        let package = stage.join("node_modules").join(name);
-        let manifest = PackageJson::load(&package)?.content;
-        entries.extend(modpkg_bin_links::owned_paths(&package, &manifest).map_err(error)?);
+        let package = stage.join("node_modules").join(&name);
+        if config.get("bin-links") != Some("false") {
+            use modpkg_bin_links::{bin_target, get_paths, owned_paths};
+
+            // Keep the global install checks for declared but absent bins.
+            let target = base.join("node_modules").join(name);
+            let manifest = PackageJson::load(&package)?.content;
+            if bin_target(&target, true).map_err(error)?.is_symlink() {
+                return Err("EINVALIDLOCATION: global bin symlink".into());
+            }
+            for bin in get_paths(&target, &manifest, true, true).map_err(error)? {
+                if bin.symlink_metadata().is_ok() {
+                    return Err(format!("EEXIST: {}", bin.display()));
+                }
+            }
+            entries.extend(owned_paths(&package, &manifest).map_err(error)?);
+        }
         entries.push(package);
     }
-    publish(prefix, staging.path(), &entries)
+    publish(prefix, staging.path(), &entries, finish)
 }
 
 #[test]
@@ -215,7 +274,7 @@ fn late_conflict_keeps_existing_entries_and_retires_only_new_ones() {
     fs::write(stage.join("bin/b"), "staged").unwrap();
     let paths = ["bin/a", "lib/node_modules/a", "bin/b"].map(|p| stage.join(p));
     assert!(
-        publish(&prefix, &stage, &paths)
+        publish(&prefix, &stage, &paths, |_| panic!("unexpected commit"))
             .unwrap_err()
             .contains("EEXIST")
     );
@@ -249,4 +308,60 @@ fn late_error_restores_original_bytes_unless_manifest_changed_again() {
         let expected = if replaced { foreign } else { before };
         assert_eq!(fs::read_to_string(path).unwrap(), expected);
     }
+}
+
+#[test]
+fn local_failure_retires_registry_package_after_its_link_and_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stage = tmp.path().join("stage");
+    let prefix = tmp.path().join("prefix");
+    let local = tmp.path().join("node_modules");
+    let package = stage.join("node_modules/a");
+    let manifest = tmp.path().join("package.json");
+    let before = r#"{"name":"app"}"#;
+    fs::write(&manifest, before).unwrap();
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), r#"{"name":"a"}"#).unwrap();
+    let staged = stage.join("bin/a");
+    fs::create_dir_all(stage.join("bin")).unwrap();
+    fs::write(&staged, "owned").unwrap();
+    let paths = [staged, package];
+    let source = prefix.join("node_modules/a");
+    let err = publish(&prefix, &stage, &paths, |changes| {
+        super::place_tracked(&source, &local, false, false, false, changes)?;
+        assert!(local.join("a/package.json").is_file());
+        let mut pkg = PackageJson::load(tmp.path())?;
+        pkg.content["dependencies"] = serde_json::json!({"a":"file:prefix/node_modules/a"});
+        changes.save(pkg)?;
+        Err("late conflict".into())
+    })
+    .unwrap_err();
+    assert_eq!(err, "late conflict");
+    assert!(!local.join("a").is_symlink());
+    assert!(!source.exists());
+    assert!(!prefix.join("bin/a").exists());
+    assert!(paths.iter().all(|p| p.exists()));
+    assert_eq!(fs::read_to_string(manifest).unwrap(), before);
+}
+
+#[test]
+fn rollback_preserves_replaced_commands_and_continues_with_other_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stage = tmp.path().join("stage");
+    let prefix = tmp.path().join("prefix");
+    fs::create_dir_all(stage.join("bin")).unwrap();
+    let paths = ["a", "b"].map(|name| stage.join("bin").join(name));
+    for path in &paths {
+        fs::write(path, "owned").unwrap();
+    }
+    let changed = prefix.join("bin/b");
+    let err = publish(&prefix, &stage, &paths, |_| {
+        fs::write(&changed, "foreign").unwrap();
+        Err("late conflict".into())
+    })
+    .unwrap_err();
+    assert!(err.contains("published entry changed"));
+    assert_eq!(fs::read_to_string(changed).unwrap(), "foreign");
+    assert!(paths[0].is_file());
+    assert!(!prefix.join("bin/a").exists());
 }

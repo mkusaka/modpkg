@@ -82,16 +82,25 @@ def isolated(base, seed):
     return cache, env
 
 
-def trial(command, files, state, project):
+def install_timeout(project):
+    # Release job 162049824347 took 163 s for a median seeded npm ci
+    # and exceeded 180 s cold. Give both clients the same bounded window.
+    return 300 if sys.platform == "win32" and project == "actions/checkout" else 180
+
+
+def trial(command, files, state, project, *, timeout=180):
     cache, env = state
     for name, data in files.items():
         (project / name).write_bytes(data)
     args = [*command, "ci", "--cache", str(cache), "--ignore-scripts", "--no-audit", "--no-fund"]
     if env["npm_config_offline"] == "true":
         args.append("--offline")
+    helper = [sys.executable, HERE / "measure-command.py"]
+    if timeout != 180:
+        helper.append(f"--timeout={timeout}")
+    # Let the helper kill and reap its child before timing out the helper.
     sample = json.loads(subprocess.check_output(
-        [sys.executable, HERE / "measure-command.py", *args],
-        cwd=project, env=env, timeout=195))
+        [*helper, *args], cwd=project, env=env, timeout=timeout + 15))
     if not isinstance(sample, dict):
         raise ValueError("Expected a project measurement object")
     elapsed = sample.get("elapsed_ms")
@@ -136,6 +145,7 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         if baseline.samefile(mod):
             raise ValueError("Expected a separate baseline executable")
         commands["baseline"] = [baseline]
+    timeout = install_timeout(project)
     expected = None
     samples = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -153,7 +163,7 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     # Establish the same offline reference in both modes. For
                     # measured cold pairs do not reuse any home, cache or install.
                     state = isolated(root / f"{name}-{pair}", None) if cold and pair else states[name]
-                    sample, entries = trial(commands[name], files, state, Path(directory))
+                    sample, entries = trial(commands[name], files, state, Path(directory), timeout=timeout)
                 if expected is None:
                     expected = entries
                 if entries != expected:
@@ -172,6 +182,7 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                   cache_state="empty" if cold else "seeded", validation_offline=True,
                   npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
                   tree=TREE["summary"](expected), median_ms=medians, samples=samples,
+                  command_timeout_seconds=timeout,
                   median_mod_minus_npm=paired_changes(samples, runs, "npm"))
     if baseline is not None:
         with baseline.open("rb") as stream:

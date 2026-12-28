@@ -35,6 +35,8 @@ matched nine installations per host, with 82,974 Windows entries and
 82,572 macOS entries. Seven installations on each host had hidden locks.
 [Windows Rust](https://github.com/mkusaka/modpkg/actions/runs/52390592726/job/162053825907)
 passed 5,296 Nextest cases, 20 stress iterations and 97 oracle tests.
+[Linux Rust](https://github.com/mkusaka/modpkg/actions/runs/52390592726/job/162053826243)
+passed 5,581 Nextest cases, followed by 209 tests with the pinned CLI.
 The macOS Rust job was cancelled.
 
 Linux stable Nextest passed 669 selected cases on 7c84e21 (231 filtered
@@ -54,8 +56,10 @@ Piped input to argument-free exec matched npm's output and status 17
 for the default command, a separator, an explicit shell, a workspace and
 an empty call. The terminal comparison matched the default prompt and
 the CI warning. Workspace prompt text and forced colors need a separate
-replay. An unavailable offline executable can still produce a local
-ENOENT diagnostic where npm reports ENOTCACHED.
+replay. Offline exec now checks for missing registry metadata before the install
+prompt. Regression cases cover bare names, scopes, ranges and explicit
+packages. Warm-cache execution without installation consent and missing
+local executables need separate verification.
 
 [Nested restarts on a5e4a29d](https://github.com/mkusaka/modpkg/actions/runs/52392263881/job/162059521846)
 matched npm 12.2.3 on hook order, start-only suppression and forwarding
@@ -2885,11 +2889,12 @@ over version and range requests. Otherwise the last non-wildcard request
 wins. Conflicting distinct tags are rejected before installation since
 upstream order depends on asynchronous resolution. Multiple missing registry names are staged together. An unavailable
 second package leaves neither the first package nor its binaries installed.
-A late conflict rolls back the staged entries already published. As of dbac5aa7,
-directory registrations, local links and manifest saves share a rollback
-boundary. It excludes registry packages already published to the global
-prefix before a later local failure. Source executable changes and empty
-parent directories can also remain. The Emacs viewer uses an
+The staging directory now survives through local linking and manifest
+saves, even for one missing package. A late conflict rolls back manifest
+edits and new links before retiring newly published registry entries.
+The rollback checks top-level metadata, not concurrent edits inside
+package subtrees. Source executable changes and empty parent directories
+can remain. The Emacs viewer uses an
 escaped Lisp string and the upstream literal spelling remains unmapped.
 
 The inventory workflow separately validates 26 CycloneDX and 16 SPDX

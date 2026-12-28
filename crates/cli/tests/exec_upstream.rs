@@ -94,11 +94,9 @@ fn invalid_call_and_missing_package() {
     let tmp = tempfile::tempdir().unwrap();
     let out = run(tmp.path(), &["exec", "--call", "foo", "bar"], false);
     assert!(String::from_utf8(out.stderr).unwrap().contains("EUSAGE"));
-    let out = run(
-        tmp.path(),
-        &["exec", "--no-install", "@npmcli/npx-test"],
-        false,
-    );
+    // Cancellation follows manifest lookup. A cold cache fails earlier.
+    let tmp = fixture("demo");
+    let out = run(tmp.path(), &["exec", "--no-install", "demo"], false);
     assert!(
         String::from_utf8(out.stderr)
             .unwrap()
@@ -106,6 +104,40 @@ fn invalid_call_and_missing_package() {
     );
     assert!(!tmp.path().join("node_modules").exists());
 }
+
+// npm/cli@7acc3775 workspaces/libnpmexec/lib/index.js missingFromTree.
+#[test]
+fn offline_exec_reports_missing_registry_metadata_before_install_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (options, path) in [
+        (&["--", "missing-tool"][..], "missing-tool"),
+        (&["--no-install", "@npmcli/npx-test"], "@npmcli%2fnpx-test"),
+        (&["--yes", "--", "missing-tool@^1"], "missing-tool"),
+        (
+            &["--package=@org/cli", "--call", "echo invoked > marker"],
+            "@org%2fcli",
+        ),
+    ] {
+        let mut args = vec!["exec", "--offline", "--silent", "--json"];
+        args.extend_from_slice(options);
+        let out = run(root, &args, false);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let summary = format!(
+            "request to https://registry.invalid/{path} failed: cache mode is 'only-if-cached' but no cached response is available."
+        );
+        assert_eq!(
+            report,
+            json!({"error":{"code":"ENOTCACHED","summary":summary,"detail":""}})
+        );
+    }
+    for entry in ["marker", "node_modules", "cache/_npx", "package-lock.json"] {
+        assert!(!root.join(entry).exists(), "{entry}");
+    }
+}
+
 #[test]
 fn registry_dry_run_prefix_workspace() {
     let t = fixture("demo");
