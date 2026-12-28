@@ -1,4 +1,4 @@
-"""Check the npm reference portion of each native command's --usage output."""
+"""Compare offline process diagnostics and usage pages against the pinned npm CLI."""
 import difflib
 import json
 import os
@@ -32,6 +32,22 @@ def check(binary, oracle, root):
 
     def run(args):
         return subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30, text=True)
+
+    # Missing scripts must not run a lifecycle or create project metadata.
+    def missing(command, args):
+        result = run([*command, *args, "--logs-max=0"])
+        return result.returncode, result.stdout, result.stderr
+
+    for alias in ("run", "run-script", "rum"):
+        for flags in ([], ["--json"], ["--json", "--silent"], ["--if-present"]):
+            args = [alias, "not-a-script", *flags]
+            code, out, err = missing(["node", oracle], args)
+            expected = (code, out.replace("  npm run", "  mod run"),
+                        err.replace("npm error", "mod error").replace("  npm run", "  mod run"))
+            actual = missing([binary], args)
+            if actual != expected or code != int("--if-present" not in flags):
+                raise AssertionError((args, expected, actual))
+    print("Matched missing script diagnostics and exit status for 12 forms")
 
     failed = []
     names = [[name] for name in commands + aliases] + nested

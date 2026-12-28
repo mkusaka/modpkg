@@ -144,7 +144,7 @@ impl<'a> AuditReport<'a> {
                 ..Default::default()
             };
             if !selected(location)
-                || flags.should_omit(omit)
+                || tree.is_some_and(|graph| graph.should_omit_at(location, flags, omit))
                 || (!filter.is_empty() && !filter.contains(location))
                 || location.is_empty()
                 || node.target.is_some()

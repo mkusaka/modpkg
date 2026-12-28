@@ -80,3 +80,40 @@ fn omitted_owner_edges_do_not_retain_an_exclusively_dev_package() {
     assert!(plan.packages.is_empty());
     assert!(plan.links.is_empty());
 }
+
+#[test]
+fn optional_packages_under_local_file_targets_do_not_share_the_project_omit_policy() {
+    use modpkg_arborist::audit_report::AuditReport;
+
+    let tree = tree(json!({
+        "":{"name":"app","workspaces":["packages/*"],
+            "dependencies":{"local":"file:local"},"optionalDependencies":{"project-tool":"1"}},
+        "node_modules/project-tool":{"version":"1.0.0","optional":true},
+        "node_modules/local":{"link":true,"resolved":"local"},
+        "local":{"name":"local","version":"1.0.0","optionalDependencies":{"local-tool":"1"}},
+        "local/node_modules/local-tool":{"version":"1.0.0","optional":true},
+        "node_modules/member":{"link":true,"resolved":"packages/member"},
+        "packages/member":{"name":"member","version":"1.0.0","optionalDependencies":{"member-tool":"1"}},
+        "packages/member/node_modules/member-tool":{"version":"1.0.0","optional":true}
+    }));
+    let omit = Flags { optional: true, ..Default::default() };
+    let inert = tree.inert(ReifyOptions { omit, ..Default::default() }).unwrap();
+    let local = "local/node_modules/local-tool";
+    assert!(!inert.contains(local));
+    assert!(inert.contains("node_modules/project-tool"));
+    assert!(inert.contains("packages/member/node_modules/member-tool"));
+    let plan = tree.isolated_tree(omit, &inert).unwrap();
+    let preview = tree.isolated_tree(omit, &Default::default()).unwrap();
+    assert_eq!(preview.packages, plan.packages);
+    assert_eq!(preview.links, plan.links);
+    assert_eq!(plan.packages.len(), 1);
+    assert_eq!(plan.packages[&plan.links[local]], local);
+
+    // AuditReport.shouldAudit uses the same node-level omission policy.
+    let omitted = ["optional".to_string()];
+    let report = AuditReport::new(&tree, &omitted);
+    assert_eq!(
+        serde_json::to_value(report.prepare_bulk_data()).unwrap(),
+        json!({"local-tool":["1.0.0"]})
+    );
+}

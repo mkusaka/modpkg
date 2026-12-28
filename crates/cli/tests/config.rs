@@ -538,3 +538,36 @@ fn query_numeric_and_nullable_values() {
         assert_eq!(result.trim(), expected, "{key}");
     }
 }
+
+#[test]
+fn nullable_string_queries_do_not_read_protected_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    for key in [
+        "cpu",
+        "libc",
+        "name",
+        "os",
+        "script-shell",
+        "to",
+        "node-options",
+    ] {
+        let flag = format!("--{key}");
+        let value = ok(tmp.path(), &["get", key, &flag, "false"]);
+        assert_eq!(value.trim(), "null", "{key}");
+    }
+    for key in [
+        "_auth",
+        "key",
+        "cert",
+        "otp",
+        "password",
+        "token-description",
+    ] {
+        let flag = format!("--{key}");
+        let out = invoke(tmp.path(), &["get", key, &flag, "synthetic-private-value"]);
+        assert!(!out.status.success(), "{key}");
+        for stream in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("synthetic-private-value"));
+        }
+    }
+}

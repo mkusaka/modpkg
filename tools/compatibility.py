@@ -894,6 +894,15 @@ def config_switches(root):
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
+        const nullableStrings = Object.keys(types).filter(k => Array.isArray(types[k]) &&
+          types[k].length === 2 && types[k].includes(null) && types[k].includes(String)).sort()
+        for (const key of nullableStrings) {
+          for (const [text, expected] of [['demo', 'demo'], ['null', null], ['false', null]]) {
+            const parsed = nopt(types, shorthands, ['--' + key, text, 'get'], 0)
+            assert.equal(parsed[key], expected, key)
+            assert.deepEqual(parsed.argv.remain, ['get'])
+          }
+        }
         const numbers = Object.keys(types).filter(k => [].concat(types[k]).includes(Number)).sort()
         for (const key of numbers) {
           for (const [text, expected] of [['0x11', 17], ['1e2', 100], ['-2', -2]]) {
@@ -936,7 +945,8 @@ def config_switches(root):
         for (const prefix of [...prefixes].sort()) {
           nopt(types, shorthands, ['--' + prefix], 0)
         }
-        console.log(JSON.stringify({booleans, numbers, strings, shorthands, abbreviations, count: prefixes.size, combinations}))
+        console.log(JSON.stringify({booleans, nullableStrings, numbers, strings, shorthands,
+                                    abbreviations, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
                                                 text=True, timeout=20))
@@ -986,6 +996,13 @@ def config_switches(root):
                 proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                       text=True, capture_output=True)
                 assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
+    for key, value in (("cpu", "x64"), ("libc", "glibc"), ("name", "demo"), ("os", "linux"),
+                       ("script-shell", "sh"), ("to", "demo"), ("node-options", "--no-warnings")):
+        for text, result in [(value, value), ("false", "null")]:
+            for command in (oracle, [binary]):
+                proc = subprocess.run([*command, "config", "get", key, "--" + key, text],
+                                      cwd=root, env=env, timeout=15, text=True, capture_output=True)
+                assert (proc.returncode, proc.stdout, proc.stderr) == (0, result + "\n", ""), proc
     for key in actual["numbers"]:
         if key in ("cache-max", "cache-min"):
             continue  # Deprecated keys also emit a separate configuration warning.

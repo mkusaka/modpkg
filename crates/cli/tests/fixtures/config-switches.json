@@ -82,6 +82,21 @@
     "workspaces-update",
     "yes"
   ],
+  "nullableStrings": [
+    "_auth",
+    "cert",
+    "cpu",
+    "key",
+    "libc",
+    "name",
+    "node-options",
+    "os",
+    "otp",
+    "password",
+    "script-shell",
+    "to",
+    "token-description"
+  ],
   "numbers": [
     "cache-max",
     "cache-min",

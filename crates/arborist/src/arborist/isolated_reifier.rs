@@ -239,7 +239,7 @@ impl Tree {
             flags
                 .as_ref()
                 .and_then(|all| all.get(to))
-                .is_some_and(|flag| flag.should_omit(omit))
+                .is_some_and(|flag| self.should_omit_at(to, *flag, omit))
         };
         for (loc, node) in self.inventory.iter() {
             if node.is_top()

@@ -140,7 +140,20 @@ impl ExitHandler {
             println!("{}", serde_json::to_string_pretty(&error).unwrap());
         }
         if !self.silent {
-            eprintln!("mod error {}", error_message::terminal(message));
+            let text = error_message::terminal(message);
+            if message.starts_with("Missing script: ") {
+                // npm logs each line of the suggestion, including the empty
+                // separator. JSON retains one multiline summary.
+                for line in text.split('\n') {
+                    if line.is_empty() {
+                        eprintln!("mod error");
+                    } else {
+                        eprintln!("mod error {line}");
+                    }
+                }
+            } else {
+                eprintln!("mod error {text}");
+            }
         }
     }
 }

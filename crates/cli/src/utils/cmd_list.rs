@@ -825,9 +825,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             && value != "--"
             && (modpkg_cli::npx::boolean_operand(&args[i], value)
                 || (modpkg_cli::npx::string_flag(&args[i]) && !value.starts_with('-'))
-                || args[i]
-                    .strip_prefix("--")
-                    .is_some_and(modpkg_cli::npx::npm_number))
+                || args[i].strip_prefix("--").is_some_and(|key| {
+                    modpkg_cli::npx::npm_number(key) || modpkg_cli::npx::nullable_string(key)
+                }))
             && matches!(
                 args.get(i + 2).and_then(|name| deref(name)),
                 Some("config" | "get")

@@ -632,3 +632,33 @@ fn lifecycle_prompt_options_are_not_script_names_or_child_flags() {
         assert_eq!(row, json!([expected, "--yes", "false"]), "{args:?}");
     }
 }
+
+#[test]
+fn missing_root_script_has_one_json_summary_and_prefixed_terminal_lines() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(root, json!({"name":"demo","version":"1.0.0"}));
+    let summary = "Missing script: \"not-a-script\"\n\nTo see a list of scripts, run:\n  mod run";
+    for alias in ["run", "run-script", "rum"] {
+        let out = command(root)
+            .args([alias, "not-a-script", "--json", "--logs-max=0"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            json!({"error":{"summary":summary,"detail":""}})
+        );
+        let stderr = String::from_utf8(out.stderr).unwrap().replace("\r\n", "\n");
+        assert_eq!(
+            stderr,
+            concat!(
+                "mod error Missing script: \"not-a-script\"\n",
+                "mod error\n",
+                "mod error To see a list of scripts, run:\n",
+                "mod error   mod run\n",
+                "mod error Log files were not written due to the config logs-max=0\n"
+            )
+        );
+    }
+}

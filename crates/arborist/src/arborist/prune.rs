@@ -144,9 +144,11 @@ impl Arborist {
     ) -> Result<(Vec<String>, Tree), Error> {
         let mut tree = self.load_actual()?;
         let root = self.path.canonicalize().map_err(io_error)?;
-        if enabled && tree.root().is_some_and(|node| {
-            !super::workspace_modules::workspace_paths(node).is_empty()
-        }) {
+        if enabled
+            && tree
+                .root()
+                .is_some_and(|node| !super::workspace_modules::workspace_paths(node).is_empty())
+        {
             selected::check_modules(&root)?;
             let (removals, cache) =
                 selected::prepare(&root, &mut tree, None, true, options.omit, dry_run)?;
@@ -192,8 +194,14 @@ impl Arborist {
         let root = self.path.canonicalize().map_err(io_error)?;
         selected::check_modules(&root)?;
         let mut tree = self.load_actual_force()?;
-        let (removals, cache) =
-            selected::prepare(&root, &mut tree, Some(names), include_root, options.omit, dry_run)?;
+        let (removals, cache) = selected::prepare(
+            &root,
+            &mut tree,
+            Some(names),
+            include_root,
+            options.omit,
+            dry_run,
+        )?;
         self.finish_prune(tree, root, removals, dry_run, CachePolicy::Selected(cache))
     }
 

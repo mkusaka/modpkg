@@ -38,14 +38,14 @@ pub(super) fn prepare(
         .ok_or_else(|| Error::new("ENOENT", "package.json"))?;
     let workspaces = workspace_modules::workspace_paths(project);
     let requested = names.map(|list| list.iter().map(String::as_str).collect::<HashSet<_>>());
-    if requested.as_ref().is_some_and(|set| set.is_empty()
-        || set.iter().any(|name| {
-            !project
-                .edges_out
-                .get(*name)
-                .is_some_and(|edge| edge.kind == EdgeType::Workspace && edge.raw_spec != "file:")
-        }))
-    {
+    if requested.as_ref().is_some_and(|set| {
+        set.is_empty()
+            || set.iter().any(|name| {
+                !project.edges_out.get(*name).is_some_and(|edge| {
+                    edge.kind == EdgeType::Workspace && edge.raw_spec != "file:"
+                })
+            })
+    }) {
         return Err(Error::new(
             "EWORKSPACES",
             "Unknown or empty workspace selection",
@@ -90,15 +90,22 @@ pub(super) fn prepare(
     for (name, path) in &missing {
         tree.inventory.nodes[""].edges_out[name].to = Some(path.clone());
     }
-    let result =
-        plan(root, tree, &workspaces, requested.as_ref(), include_root, omit).and_then(|removals| {
-            let cache = if dry_run {
-                None
-            } else {
-                hidden(root, tree, &removals)?
-            };
-            Ok((removals, cache))
-        });
+    let result = plan(
+        root,
+        tree,
+        &workspaces,
+        requested.as_ref(),
+        include_root,
+        omit,
+    )
+    .and_then(|removals| {
+        let cache = if dry_run {
+            None
+        } else {
+            hidden(root, tree, &removals)?
+        };
+        Ok((removals, cache))
+    });
     for (name, _) in missing {
         tree.inventory.nodes[""].edges_out[&name].to = None;
     }
@@ -137,10 +144,15 @@ fn plan(
     } else {
         // With no workspace filter, npm also visits extraneous top-level
         // packages and the physical children of every declared member.
-        let all = tree.inventory.iter().filter_map(|(loc, _)| {
-            (loc.starts_with("node_modules/") || workspace_modules::split(loc, workspaces).is_some())
+        let all = tree
+            .inventory
+            .iter()
+            .filter_map(|(loc, _)| {
+                (loc.starts_with("node_modules/")
+                    || workspace_modules::split(loc, workspaces).is_some())
                 .then_some(loc)
-        }).collect::<HashSet<_>>();
+            })
+            .collect::<HashSet<_>>();
         (all, HashSet::new())
     };
     let flags = tree.calc_dep_flags(Flags::default());
@@ -156,7 +168,9 @@ fn plan(
         if workspaces.contains(loc) {
             continue;
         }
-        if requested.is_none() && node.target.is_some() && !flags[loc].extraneous
+        if requested.is_none()
+            && node.target.is_some()
+            && !flags[loc].extraneous
             && !tree.should_omit_at(loc, flags[loc], omit)
         {
             // A retained local link does not grant ownership of its target.

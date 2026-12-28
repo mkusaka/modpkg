@@ -94,6 +94,26 @@ const SWITCHES: &[&str] = &[
     "yes",
 ];
 
+/// Nullable string keys use the array-type lookahead, not the plain String rule.
+pub fn nullable_string(name: &str) -> bool {
+    matches!(
+        name,
+        "_auth"
+            | "cert"
+            | "cpu"
+            | "key"
+            | "libc"
+            | "name"
+            | "node-options"
+            | "os"
+            | "otp"
+            | "password"
+            | "script-shell"
+            | "to"
+            | "token-description"
+    )
+}
+
 /// Number and [null, Number] definitions in the pinned npm CLI.
 pub fn npm_number(name: &str) -> bool {
     nullable_number(name)

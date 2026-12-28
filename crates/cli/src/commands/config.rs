@@ -96,6 +96,14 @@ fn read_flag(
         _ => return Ok(false),
     };
     let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+    if modpkg_cli::npx::nullable_string(flag) && !is_private(flag, "") {
+        let value = inline
+            .or_else(|| iter.next_if(|s| *s != "--").map(String::as_str))
+            .unwrap_or("true");
+        let value = if value == "false" { "null" } else { value };
+        cli.insert(flag.into(), value.into());
+        return Ok(true);
+    }
     if modpkg_cli::npx::npm_number(flag) {
         let value = inline
             .or_else(|| iter.next_if(|s| *s != "--").map(String::as_str))
@@ -731,6 +739,27 @@ mod option_tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
+        let mut nullable: Vec<_> = Config::definition_names()
+            .filter(|key| modpkg_cli::npx::nullable_string(key))
+            .collect();
+        nullable.sort_unstable();
+        assert_eq!(serde_json::json!(nullable), fixture["nullableStrings"]);
+        for key in nullable {
+            for (value, expected) in [("demo", "demo"), ("null", "null"), ("false", "null")] {
+                let mut cli = BTreeMap::new();
+                let args = [value.to_owned(), "get".to_owned()];
+                let mut iter = args.iter().peekable();
+                let accepted = read_flag(&format!("--{key}"), &mut iter, &mut cli).unwrap();
+                if is_private(key, "") {
+                    assert!(!accepted && cli.is_empty(), "{key}");
+                    assert_eq!(iter.next().unwrap(), value);
+                } else {
+                    assert!(accepted, "{key}");
+                    assert_eq!(cli[key], expected, "{key}");
+                    assert_eq!(iter.next().unwrap(), "get");
+                }
+            }
+        }
         let mut numbers: Vec<_> = Config::definition_names()
             .filter(|key| modpkg_cli::npx::npm_number(key))
             .collect();

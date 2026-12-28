@@ -691,12 +691,14 @@ runner variation limits timing comparisons across jobs. The consistent
 change is the elimination of retained-file rewrites.
 
 Partial publication currently covers Linux offline installs with
-`--ignore-scripts` and a single dev package transition among flat,
-registry dependencies with SHA-512 pins. Supported direct declarations
-include exact versions and satisfying semver ranges. Every existing package must pass
+`--ignore-scripts` and up to 16 same-direction unscoped dev edits in a
+flat registry graph with SHA-512 pins. The limit bounds open descriptors
+during publication. Direct declarations may use exact versions or
+satisfying semver ranges. Every existing package must pass
 registry checks, archive integrity, file comparison and mode checks.
 Unsupported inputs continue through normal staging. The transaction
-uses exclusive directory moves and a hidden lock exchange. The
+pins the old and new lock files and each changed package before performing
+exclusive directory moves and a hidden lock exchange. The
 [rollback tests](../crates/arborist/src/arborist/reify/partial.rs) cover
 interrupted additions and removals, stale plans and conflicting changes
 to the package or lock during recovery.
@@ -728,3 +730,22 @@ an executable bit, a hardlink, a symlink, restricted directory permissions
 and a redirected parent directory. The repaired project matched npm and
 the external directory stayed intact. The dependency graph remained
 flat. Nested node_modules still require ordinary staging.
+
+[Corrupt-cache checks](https://github.com/mkusaka/modpkg/actions/runs/52262534160/job/161619683494)
+changed one required archive while leaving its installed files intact.
+The default and serial clients returned `EINTEGRITY` without changing
+either lock, any installed file, or the retained file identities. After
+restoring the verified bytes both clients completed the edit offline and
+matched npm. [Scoped sibling coverage](https://github.com/mkusaka/modpkg/actions/runs/52262968324/job/161621110418)
+adds a retained package under a real scope directory. A redirected scope
+or a change to the scope itself requires ordinary staging.
+
+[The two-edit replay](https://github.com/mkusaka/modpkg/actions/runs/52263582837/job/161623136239)
+removed and restored two dev packages together on ext4 and XFS. The
+nested fixture included a scoped production package and checked its
+retained file identities after each edit. [Eight transaction and inventory
+tests](https://github.com/mkusaka/modpkg/actions/runs/52263582949/job/161623137580)
+also passed. A collision on the second move reversed the first move
+without replacing the conflicting directory. A collision during rollback
+still allowed earlier packages to be restored. The unrecovered prior
+contents remained in the recovery directory reported by the command.

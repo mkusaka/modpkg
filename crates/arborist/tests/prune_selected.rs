@@ -379,17 +379,37 @@ fn full_prune_omits_workspace_dev_dependencies_and_retires_root_extras() {
     let mut options = ReifyOptions::default();
     options.omit.dev = true;
     let preview = arb.prune(options, true).unwrap();
-    assert_eq!(preview, ["node_modules/only-a", DIRECT, ROOT, "node_modules/shared-dev", A, nested, B]);
+    assert_eq!(
+        preview,
+        [
+            "node_modules/only-a",
+            DIRECT,
+            ROOT,
+            "node_modules/shared-dev",
+            A,
+            nested,
+            B
+        ]
+    );
     for loc in &preview {
         assert!(root.join(loc).is_dir(), "{loc}");
     }
-    assert_eq!(fs::read(root.join(CACHE)).unwrap(), cache.to_string().as_bytes());
+    assert_eq!(
+        fs::read(root.join(CACHE)).unwrap(),
+        cache.to_string().as_bytes()
+    );
     assert_eq!(arb.prune(options, false).unwrap(), preview);
     for loc in &preview {
         assert!(!root.join(loc).exists(), "{loc}");
         cache["packages"].as_object_mut().unwrap().remove(loc);
     }
-    for loc in [kept, "node_modules/root-dep", "node_modules/shared", "packages/a", "packages/b"] {
+    for loc in [
+        kept,
+        "node_modules/root-dep",
+        "node_modules/shared",
+        "packages/a",
+        "packages/b",
+    ] {
         assert!(root.join(loc).join("package.json").is_file(), "{loc}");
     }
     let actual: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
