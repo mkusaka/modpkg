@@ -729,7 +729,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         family,
         Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
     );
+    let dedupe = matches!(family, Some("dedupe" | "find-dupes"));
     let path_command = install
+        || dedupe
         || matches!(
             family,
             Some("root" | "prefix" | "outdated" | "query" | "explain" | "diff" | "rebuild")
@@ -838,6 +840,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
         }
         if install
+            || dedupe
             || pkg
             || matches!(
                 command.as_str(),

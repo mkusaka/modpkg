@@ -1,6 +1,8 @@
 //! The bulk-advisory subset of @npmcli/arborist/lib/audit-report.js.
 //! The bulk endpoint reports package advisories, not remediation or metavulnerabilities.
+mod projection;
 mod update;
+pub use projection::{AuditSummary, PackageDetail, Repair};
 pub use update::{ReleaseWindow, RootFix};
 
 use crate::{Error, Flags, Node, Tree};
@@ -204,10 +206,22 @@ impl<'a> AuditReport<'a> {
             .collect()
     }
     pub fn report(&self, bulk: &Value, level: usize) -> Result<(Value, bool), Error> {
+        let summary = self.report_with_details(bulk, level, &[])?;
+        Ok((summary.json, summary.failed))
+    }
+
+    /// Include known relationships and repair plans provided by the caller.
+    /// The bulk endpoint alone supplies neither of these.
+    pub fn report_with_details(
+        &self,
+        bulk: &Value,
+        level: usize,
+        details: &[PackageDetail<'_>],
+    ) -> Result<AuditSummary, Error> {
         let invalid = || Error::new("EAUDIT", "Invalid registry advisory response");
         let data = bulk.as_object().ok_or_else(invalid)?;
         let mut counts = json!({"info":0,"low":0,"moderate":0,"high":0,"critical":0,"total":0});
-        let mut vulnerabilities = Vec::new();
+        let mut entries = BTreeMap::new();
         let english = icu_collator::Collator::try_new(
             icu_locale_core::locale!("en").into(),
             Default::default(),
@@ -268,11 +282,7 @@ impl<'a> AuditReport<'a> {
                 continue;
             }
             let key = LEVELS[severity];
-            counts[key] = json!(counts[key].as_u64().unwrap() + 1);
-            fail |= severity >= level;
             let range = ranges.into_iter().collect::<Vec<_>>().join(" || ");
-            let mut nodes: Vec<_> = nodes.into_iter().collect();
-            nodes.sort_by(|a, b| english.compare(a, b));
             let source = |v: &Value| {
                 v["source"]
                     .as_str()
@@ -280,21 +290,35 @@ impl<'a> AuditReport<'a> {
                     .unwrap_or_else(|| v["source"].to_string())
             };
             via.sort_by_cached_key(source);
-            vulnerabilities.push((
+            entries.insert(
                 name.clone(),
                 json!({
                     "name":name, "severity":key, "isDirect":direct, "via":via,
                     "effects":[], "range":range, "nodes":nodes, "fixAvailable":null
                 }),
-            ));
+            );
+        }
+        let top_vulns = self.project(&mut entries, details)?;
+        let mut vulnerabilities: Vec<_> = entries.into_iter().collect();
+        for (_, entry) in &mut vulnerabilities {
+            let key = entry["severity"].as_str().ok_or_else(invalid)?;
+            let severity = LEVELS.iter().position(|s| *s == key).ok_or_else(invalid)?;
+            counts[key] = json!(counts[key].as_u64().unwrap() + 1);
+            fail |= severity >= level;
+            for field in ["nodes", "effects"] {
+                let values = entry[field].as_array_mut().ok_or_else(invalid)?;
+                let string = Value::as_str;
+                values.sort_by(|a, b| english.compare(string(a).unwrap(), string(b).unwrap()));
+            }
         }
         vulnerabilities.sort_by(|(a, _), (b, _)| english.compare(a, b));
         let vulnerabilities: serde_json::Map<_, _> = vulnerabilities.into_iter().collect();
         counts["total"] = json!(vulnerabilities.len());
-        Ok((
-            json!({"auditReportVersion":2,"vulnerabilities":vulnerabilities,"metadata":{"vulnerabilities":counts,"dependencies":self.dependencies}}),
-            fail,
-        ))
+        Ok(AuditSummary {
+            json: json!({"auditReportVersion":2,"vulnerabilities":vulnerabilities,"metadata":{"vulnerabilities":counts,"dependencies":self.dependencies}}),
+            failed: fail,
+            top_vulns,
+        })
     }
 }
 

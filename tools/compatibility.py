@@ -1038,6 +1038,19 @@ def workspace_dedupe(home, command, registry):
     snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
     before = snapshot(root)
     results = {}
+    for args in (("--global", "true", "ddp"), ("find-dupes", "--location", "global"),
+                 ("-L", "global", "dedupe"), ("dedupe", "--no-global", "false"),
+                 ("find-dupes", "--local", "--global")):
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home), PREFIX=str(home),
+                   npm_config_offline="true", npm_config_update_notifier="false")
+        out = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 1 and b"EDEDUPEGLOBAL" in out.stderr, (args, out)
+        assert snapshot(root) == before, "global rejection changed installation"
+    for args in (("--global", "false", "find-dupes"), ("-L", "project", "ddp"),
+                 ("find-dupes", "--global", "--local")):
+        report = json.loads(run(*args, "-w", "a", "--json", "--dry-run"))
+        assert report["removed"] == len(report["remove"]) == 1, report
+        assert snapshot(root) == before, "preview changed installation"
     for action in ("find-dupes", "ddp", "dedupe"):
         opts = ["--offline", "--dry-run", "true", "--json", "true"] if action == "ddp" else ["--json"]
         report = json.loads(run(action, "-w", "a", *opts))

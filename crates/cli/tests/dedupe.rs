@@ -165,3 +165,49 @@ fn preview_reports_paths_without_modifying_disk() {
         assert!(!root.join("package-lock.json").exists());
     }
 }
+
+#[test]
+fn global_scope_fails_before_loading_the_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let lock = root.path().join("package-lock.json");
+    fs::write(&lock, "not a lockfile").unwrap();
+    for args in [
+        ["--global", "true", "ddp"],
+        ["find-dupes", "--location", "global"],
+        ["-L", "global", "dedupe"],
+        ["dedupe", "--no-global", "false"],
+        ["find-dupes", "--local", "--global"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root.path())
+            .env("PREFIX", root.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("EDEDUPEGLOBAL"));
+        assert_eq!(fs::read_to_string(&lock).unwrap(), "not a lockfile");
+    }
+}
+
+// npm/cli test/lib/commands/dedupe.js: should throw in global mode.
+#[test]
+fn should_throw_in_global_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    for (key, value) in [
+        ("npm_config_global", "true"),
+        ("npm_config_location", "global"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env("HOME", dir.path())
+            .env("USERPROFILE", dir.path())
+            .env("PREFIX", dir.path())
+            .env(key, value)
+            .arg("dedupe")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("EDEDUPEGLOBAL"));
+    }
+}

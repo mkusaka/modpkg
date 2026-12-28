@@ -1,0 +1,157 @@
+{
+  "alias": {
+    "auditReportVersion": 2,
+    "vulnerabilities": {
+      "fixture-child": {
+        "name": "fixture-child",
+        "severity": "low",
+        "isDirect": false,
+        "via": [
+          {
+            "source": 1179,
+            "name": "fixture-child",
+            "dependency": "fixture-child",
+            "title": "Prototype Pollution",
+            "url": "https://npmjs.com/advisories/1179",
+            "severity": "low",
+            "range": "<0.2.1 || >=1.0.0 <1.2.3"
+          }
+        ],
+        "effects": [
+          "fixture-target"
+        ],
+        "range": "<0.2.1 || >=1.0.0 <1.2.3",
+        "nodes": [
+          "node_modules/fixture-child"
+        ],
+        "fixAvailable": {
+          "name": "fixture-target",
+          "version": "0.5.5",
+          "isSemVerMajor": false
+        }
+      },
+      "fixture-target": {
+        "name": "fixture-target",
+        "severity": "low",
+        "isDirect": true,
+        "via": [
+          "fixture-child"
+        ],
+        "effects": [],
+        "range": "0.4.1 - 0.5.1",
+        "nodes": [
+          "node_modules/fixture-target",
+          "node_modules/fixture-virtual"
+        ],
+        "fixAvailable": {
+          "name": "fixture-target",
+          "version": "0.5.5",
+          "isSemVerMajor": false
+        }
+      }
+    },
+    "metadata": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 2,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0,
+        "total": 2
+      },
+      "dependencies": {
+        "prod": 0,
+        "dev": 4,
+        "optional": 4,
+        "peer": 4,
+        "peerOptional": 0,
+        "total": 3
+      }
+    }
+  },
+  "filter": {
+    "auditReportVersion": 2,
+    "vulnerabilities": {
+      "fixture-child": {
+        "name": "fixture-child",
+        "severity": "low",
+        "isDirect": false,
+        "via": [
+          {
+            "source": 1179,
+            "name": "fixture-child",
+            "dependency": "fixture-child",
+            "title": "Prototype Pollution",
+            "url": "https://npmjs.com/advisories/1179",
+            "severity": "low",
+            "range": "<0.2.1 || >=1.0.0 <1.2.3"
+          }
+        ],
+        "effects": [
+          "fixture-target"
+        ],
+        "range": "<0.2.1 || >=1.0.0 <1.2.3",
+        "nodes": [
+          "node_modules/fixture-child"
+        ],
+        "fixAvailable": true
+      },
+      "fixture-target": {
+        "name": "fixture-target",
+        "severity": "low",
+        "isDirect": true,
+        "via": [
+          "fixture-child"
+        ],
+        "effects": [],
+        "range": "0.4.1 - 0.5.1",
+        "nodes": [
+          "node_modules/fixture-target"
+        ],
+        "fixAvailable": true
+      }
+    },
+    "metadata": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 2,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0,
+        "total": 2
+      },
+      "dependencies": {
+        "prod": 318,
+        "dev": 0,
+        "optional": 12,
+        "peer": 0,
+        "peerOptional": 0,
+        "total": 329
+      }
+    }
+  },
+  "inventory": {
+    "parents": [0,0,0,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,27,27,27,27,27,27,3,3,35,3,3,38,3,3,3,3,3,44,44,3,47,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,63,63,63,63,63,3,3,3,3,3,73,3,75,75,3,78,3,80,80,80,80,80,80,3,87,3,3,3,3,3,3,3,3,3,3,3,3,3,101,3,3,3,105,3,107,108,107,3,3,3,3,3,3,3,3,3,3,3,3,122,3,3,3,3,3,128,3,130,3,3,3,3,3,3,3,3,3,3,141,3,143,3,3,3,3,3,3,3,3,152,3,3,3,3,3,3,3,3,3,3,163,3,165,3,3,3,3,170,3,3,3,174,174,174,3,3,3,3,3,182,3,184,3,186,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,206,3,3,3,3,211,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,228,3,3,3,3,3,234,234,3,237,237,237,237,237,237,3,3,3,3,3,3,3,3,3,3,3,254,3,256,256,3,3,3,3,3,263,263,263,266,263,268,268,268,271,268,273,268,268,263,277,277,263,280,263,263,263,263,285,263,263,263,3,3,3,3,293,3,3,296,3,3,299,299,3,302,303,302,302,3,3,308,3,3,3,3,3,3,315,315,3,3,3,3,3,322,322,322,322,322,3,328],
+    "optional": [
+      4,
+      41,
+      42,
+      47,
+      48,
+      149,
+      155,
+      223,
+      296,
+      297,
+      298,
+      313
+    ],
+    "names": {
+      "1": "fixture-child",
+      "2": "fixture-target",
+      "3": "fixture-top",
+      "169": "fixture-child",
+      "172": "fixture-target"
+    }
+  }
+}

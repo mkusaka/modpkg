@@ -8,13 +8,8 @@ use std::collections::BTreeMap;
 use std::{fs, path::Path};
 pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
-    if args.iter().any(|a| {
-        matches!(
-            a.as_str(),
-            "-g" | "--global" | "--global=true" | "--location=global"
-        )
-    }) {
-        return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
+    if crate::utils::cmd_list::global_requested(args) {
+        return Err("EDEDUPEGLOBAL: `mod dedupe` does not work in global mode.".into());
     }
     let mut selection = super::workspaces::select_implicit(args)?;
     let scope = if let Some(root) = &selection.workspace_prefix {
@@ -40,8 +35,8 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let json = json || cfg.get("json") == Some("true");
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let dry = find || cfg.get("dry-run") == Some("true");
-    if cfg.get("global") == Some("true") {
-        return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
+    if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
+        return Err("EDEDUPEGLOBAL: `mod dedupe` does not work in global mode.".into());
     }
     let arb = project(&cfg, Path::new("."))?;
     let path = Path::new("package-lock.json");
