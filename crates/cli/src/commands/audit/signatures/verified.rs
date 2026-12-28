@@ -122,9 +122,7 @@ impl SigstoreVerifier for Verifier {
         if value["dsseEnvelope"]["payloadType"] != "application/vnd.in-toto+json"
             || !value["verificationMaterial"]["tlogEntries"]
                 .as_array()
-                .is_some_and(|entries| {
-                    entries.len() == 1 && entries[0]["inclusionProof"].is_object()
-                })
+                .is_some_and(|entries| entries.len() == 1 && entries[0]["inclusionProof"].is_object())
         {
             return Err(INVALID.into());
         }
@@ -165,7 +163,8 @@ mod tests {
     const IDENTITY: &str =
         "https://github.com/sigstore/sigstore-js/.github/workflows/release.yml@refs/heads/main";
     const ISSUER: &str = "https://token.actions.githubusercontent.com";
-    const DIGEST: &str = "sha512-RtTi90xIdzFmQAAKb9+Ki1nx4IR2Z5c+mFn3dN0xuPHgk3gTt3f7ZqKsZ9UFQP40ZAlm7un8LMyjhwgrTIXNPA==";
+    const DIGEST: &str =
+        "sha512-RtTi90xIdzFmQAAKb9+Ki1nx4IR2Z5c+mFn3dN0xuPHgk3gTt3f7ZqKsZ9UFQP40ZAlm7un8LMyjhwgrTIXNPA==";
 
     fn policy(identity: &str, issuer: &str) -> Policy {
         let args = [
@@ -189,13 +188,49 @@ mod tests {
         assert!(missing.root.get().is_none());
     }
 
-    #[test]
-    fn published_bundle_requires_digest_certificate_identity_issuer_and_log_proof() {
-        let bundle: Value = serde_json::from_str(include_str!(concat!(
+    fn signed_bundle() -> Value {
+        serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../libnpmpublish/tests/fixtures/sigstore-js-2.0.0.json"
         )))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn cli_verifies_published_bundle_only_for_explicit_signer() {
+        use super::super::upstream::signed_project;
+        let predicate = "https://slsa.dev/provenance/v1";
+        let body = json!({"attestations":[{"predicateType":predicate,"bundle":signed_bundle()}]});
+        let manifest = json!({
+            "name":"sigstore",
+            "version":"2.0.0",
+            "dist":{
+                "integrity":DIGEST,
+                "attestations":{
+                    "url":"https://registry.npmjs.org/-/npm/v1/attestations/sigstore@2.0.0",
+                    "provenance":{"predicateType":predicate}
+                }
+            }
+        });
+        let report = signed_project(policy(IDENTITY, ISSUER), manifest.clone(), body.clone())
+            .unwrap();
+        assert_eq!(report["invalid"], json!([]));
+        assert_eq!(report["missing"], json!([]));
+        assert_eq!(report["verified"][0]["name"], "sigstore");
+        assert_eq!(report["verified"][0]["version"], "2.0.0");
+        assert_eq!(
+            report["verified"][0]["attestationBundles"],
+            body["attestations"]
+        );
+        let wrong = policy("alice@example.invalid", ISSUER);
+        // npm reports unsupported when no keys and no verified attestations remain.
+        let error = signed_project(wrong, manifest, body).unwrap_err();
+        assert_eq!(error, super::super::UNSUPPORTED);
+    }
+
+    #[test]
+    fn published_bundle_requires_digest_certificate_identity_issuer_and_log_proof() {
+        let bundle = signed_bundle();
         let manifest = json!({"dist":{"integrity":DIGEST}});
         let policy_ok = policy(IDENTITY, ISSUER);
         let verifier = policy_ok.attestations(&manifest, false).unwrap();

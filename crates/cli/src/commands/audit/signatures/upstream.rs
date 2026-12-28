@@ -6,8 +6,11 @@ use std::{cell::Cell, collections::BTreeMap, fs, net::TcpListener, sync::Arc};
 
 mod attestations;
 
+type VerificationFactory =
+    Box<dyn Fn(&Value, bool) -> Result<Arc<dyn super::SigstoreVerifier>, String>>;
+
 struct Provider {
-    verifier: Option<Arc<dyn super::SigstoreVerifier>>,
+    verifier: Option<VerificationFactory>,
     expected: String,
     calls: Cell<usize>,
     target: Result<Option<Vec<u8>>, String>,
@@ -16,11 +19,11 @@ struct Provider {
 impl TrustProvider for Provider {
     fn attestations(
         &self,
-        _manifest: &Value,
+        manifest: &Value,
         trusted_keys: bool,
     ) -> Result<Arc<dyn super::SigstoreVerifier>, String> {
         assert_eq!(trusted_keys, matches!(self.target, Ok(Some(_))));
-        Ok(self.verifier.clone().unwrap())
+        self.verifier.as_ref().unwrap()(manifest, trusted_keys)
     }
 
     fn target(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
@@ -40,7 +43,7 @@ fn fixture() -> Value {
 
 #[derive(Default)]
 struct Run {
-    verifier: Option<Arc<dyn super::SigstoreVerifier>>,
+    verifier: Option<VerificationFactory>,
     json: bool,
     include: bool,
     requests: Vec<String>,
@@ -79,7 +82,7 @@ impl Run {
         let addr = listener.local_addr().unwrap();
         let server = registry::serve(listener, replies);
         let provider = Provider {
-            verifier: self.verifier.clone(),
+            verifier: self.verifier.take(),
             expected: format!("{addr}/keys.json"),
             calls: Cell::new(0),
             target,
@@ -198,4 +201,51 @@ fn target_keys() -> Vec<u8> {
                      "validFor":{"start":"1999-01-01T00:00:00.000Z"}}
     }]});
     serde_json::to_vec(&target).unwrap()
+}
+
+#[cfg(feature = "sigstore-tuf")]
+pub(super) fn signed_project(
+    policy: super::verified::Policy,
+    manifest: Value,
+    body: Value,
+) -> Result<Value, String> {
+    let project = json!({
+        "package.json": {"name":"consumer","dependencies":{"sigstore":"2.0.0"}},
+        "node_modules":{"sigstore":{"package.json":{"name":"sigstore","version":"2.0.0"}}},
+        "package-lock.json": {
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"consumer","dependencies":{"sigstore":"2.0.0"}},
+                "node_modules/sigstore":{"version":"2.0.0"}
+            }
+        }
+    });
+    let pack = json!({"name":"sigstore","versions":{"2.0.0":manifest}});
+    let mut run = Run {
+        verifier: Some(Box::new(move |package, trusted| {
+            assert!(!trusted);
+            policy.attestations(package, trusted)
+        })),
+        json: true,
+        include: true,
+        ..Run::default()
+    };
+    let replies = vec![
+        ("404 Not Found", json!({})),
+        ("200 OK", pack),
+        ("200 OK", body),
+    ];
+    let result = run.project(&project, Ok(None), replies);
+    assert_eq!(
+        run.requests,
+        [
+            "GET /-/npm/v1/keys",
+            "GET /sigstore",
+            "GET /-/npm/v1/attestations/sigstore@2.0.0"
+        ]
+    );
+    run.check_warning();
+    let (status, report) = result?;
+    assert_eq!(status, 0, "{report}");
+    Ok(serde_json::from_str(&report).unwrap())
 }

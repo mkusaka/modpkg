@@ -930,6 +930,9 @@ fn inspection_reports_the_listed_identity_without_authorizing_resolution() {
     assert_eq!(source.resolve().unwrap_err(), "EMANIFESTMISMATCH: victim");
     assert_eq!(source.tarball().unwrap_err(), "EMANIFESTMISMATCH: victim");
     let mut pinned = cache.fetcher("victim", "1.0.0", Some(&f.sri)).unwrap();
-    assert_eq!(pinned.inspect_manifest().unwrap_err(), "EMANIFESTMISMATCH: victim");
+    assert_eq!(
+        pinned.inspect_manifest().unwrap_err(),
+        "EMANIFESTMISMATCH: victim"
+    );
     f.server.join().unwrap();
 }

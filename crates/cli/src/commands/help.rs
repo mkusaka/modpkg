@@ -144,7 +144,7 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "exec",
         "[--yes] [--package=name] -- <command> [args...]\n  mod exec -c <script>",
-        "Run a local executable or shell command. No automatic package downloads by default. Explicit --yes allows missing registry packages in a temporary project with install scripts disabled.",
+        "Run a local executable or shell command. Use -- before the command to pass flags through. With --yes, missing registry packages are installed in the exec cache under the configured script policy.",
     ),
     (
         "init",

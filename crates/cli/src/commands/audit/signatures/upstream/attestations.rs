@@ -81,8 +81,9 @@ fn exercise(site: u16) -> Value {
         bundles: Mutex::new(bundles),
         reject,
     });
+    let provider = verifier.clone();
     let mut run = Run {
-        verifier: Some(verifier.clone()),
+        verifier: Some(Box::new(move |_, _| Ok(provider.clone()))),
         json: matches!(site, 1992 | 2025 | 2156),
         include: matches!(site, 1964 | 1992),
         ..Run::default()
@@ -146,6 +147,7 @@ fn with_valid_attestations_json_without_include_attestations() {
 #[test]
 fn with_keyless_attestations_and_no_registry_keys() {
     let output = exercise(2053);
+    assert!(output.as_str().unwrap().starts_with("audited 0 package in xxx\n"));
     assert!(
         output
             .as_str()

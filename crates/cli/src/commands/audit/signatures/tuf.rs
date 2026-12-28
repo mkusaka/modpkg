@@ -215,7 +215,11 @@ mod tests {
         let session = Session::load(&root, metadata, targets, &cache).unwrap();
         let provider = Provider::new(false);
         assert!(provider.session.set(Ok(session)).is_ok());
-        assert!(provider.attestations().is_none());
+        assert!(
+            provider
+                .attestations(&serde_json::Value::Null, false)
+                .is_err()
+        );
         assert_eq!(provider.target("absent.json").unwrap(), None);
         // Only authenticated absence may select registry keys.
         let registry = "https://registry.example/";

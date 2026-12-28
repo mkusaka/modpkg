@@ -40,16 +40,16 @@ fn local_bins_and_packages() {
     fs::create_dir(&sub).unwrap();
     for args in [
         vec!["--", "tool", "--json", "one two"],
-        vec!["--loglevel", "silent", "tool", "--json", "one two"],
+        vec!["--loglevel", "silent", "tool", "--", "--json", "one two"],
         vec!["--silent", "--", "tool", "--json", "one two"],
         vec!["-q", "--yes", "false", "--", "tool", "--json", "one two"],
         vec!["-c=tool --json \"one two\""],
         vec!["-n", "false", "--", "tool", "--json", "one two"],
-        vec!["-p", "--offline=true", "tool", "--json", "one two"],
-        vec!["--offline", "false", "tool", "--json", "one two"],
+        vec!["-p", "--offline=true", "--", "tool", "--json", "one two"],
+        vec!["--offline", "false", "--", "tool", "--json", "one two"],
         vec!["--no-save", "false", "--", "tool", "--json", "one two"],
         vec!["--json", "false", "--", "tool", "--json", "one two"],
-        vec!["@npmcli/foo@^1", "--json", "one two"],
+        vec!["@npmcli/foo@^1", "--", "--json", "one two"],
         vec!["--package=@npmcli/foo", "--", "tool", "--json", "one two"],
         vec![
             "--package",
@@ -63,6 +63,23 @@ fn local_bins_and_packages() {
         assert_eq!(
             String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
             "app npx\n--json\none two\n"
+        );
+    }
+}
+
+#[test]
+fn exec_consumes_interleaved_options_only_before_the_separator() {
+    let tmp = fixture();
+    for args in [
+        vec!["tool", "arg", "--json", "false", "--", "--offline"],
+        vec!["tool", "-p", "arg", "--offline=true", "--", "--offline"],
+        vec!["tool", "arg", "--loglevel", "silent", "--", "--offline"],
+    ] {
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+            "app npx\narg\n--offline\n"
         );
     }
 }
@@ -696,7 +713,7 @@ fn local_exec_notices_use_the_logical_bin_and_respect_loglevel() {
     for args in [
         vec!["--", "tool", "--json", "one two"],
         vec!["--package=@npmcli/foo", "--", "tool", "--json", "one two"],
-        vec!["@npmcli/foo@^1", "--json", "one two"],
+        vec!["@npmcli/foo@^1", "--", "--json", "one two"],
     ] {
         let out = run(tmp.path(), &args);
         assert_eq!(out.status.code(), Some(7), "{args:?}");

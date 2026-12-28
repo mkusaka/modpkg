@@ -582,6 +582,26 @@ def offline_argv(root, command, registry):
                 assert result.returncode == 0 and json.loads(result.stdout) == expected, result
             boundaries[tuple(args)] = (result.returncode, result.stdout,
                                        result.stderr.replace("npm notice run ", "mod notice run "))
+    # Help must not execute a local command unless the option is forwarded.
+    description = ("Run a local executable or shell command. Use -- before the command "
+                   "to pass flags through. With --yes, missing registry packages are "
+                   "installed in the exec cache under the configured script policy.")
+    footer = ("\nnpm reference options are shown above. Native support is partial.\n\n"
+              + description + "\nUsage: mod exec [--yes] [--package=name] -- <command> [args...]"
+              "\n  mod exec -c <script>\n")
+    for flag in ("--help", "--usage", "-?"):
+        args = ["x", "argv-probe", flag]
+        result = subprocess.run(command + args, cwd=root, env=env,
+                                timeout=20, text=True, capture_output=True)
+        assert result.returncode == 0, result
+        output = result.stdout
+        if command == oracle:
+            assert "npm exec" in output, result
+            output = output.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
+        else:
+            assert output.endswith(footer), result
+            output = output.removesuffix(footer)
+        boundaries[tuple(args)] = (output, result.stderr)
     # Restrict the probe to known options. Never print unrelated config.
     (root / "show.cjs").write_text("""
         const keys = ['yes', 'dry_run', 'save', 'package_lock_only', 'offline',

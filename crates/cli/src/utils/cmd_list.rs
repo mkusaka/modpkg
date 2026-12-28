@@ -205,8 +205,7 @@ fn exec_takes_value(arg: &str) -> bool {
     )
 }
 
-// npm exec accepts either an explicit separator or a positional executable.
-// All tokens after either belong to the child, including npm option names.
+// After normalization, the executable and its arguments are contiguous.
 pub fn exec_options_end(args: &[String]) -> usize {
     let mut index = 0;
     while let Some(width) = exec_option_width(&args[index..]) {
@@ -273,6 +272,45 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
         _ if arg.starts_with('-') => Some(1),
         _ => None,
     }
+}
+
+// npm x parses display and offline settings up to --, even after the
+// executable. The npx adapter already inserts -- before that executable.
+// Never infer install consent or redirect a workspace from a child flag.
+fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
+    if !args[start + 1..].iter().any(|arg| arg.starts_with('-')) {
+        return start;
+    }
+    let mut tail = args.split_off(start).into_iter();
+    let mut child = Vec::with_capacity(tail.len());
+    while let Some(arg) = tail.as_slice().first() {
+        if arg == "--" {
+            child.extend(tail.skip(1));
+            break;
+        }
+        if help_flag(arg) && tail.as_slice().get(1).is_none_or(|next| next != "false") {
+            args.extend(tail.by_ref().take(1));
+            continue;
+        }
+        if let Some((key, enabled, width)) = exec_switch(tail.as_slice())
+            && matches!(key, "json" | "parseable" | "offline" | "prefer-offline")
+        {
+            args.push(format!("--{key}={enabled}"));
+            let _ = tail.nth(width - 1);
+            continue;
+        }
+        let width = exec_option_width(tail.as_slice()).unwrap_or(1);
+        if (arg == "--loglevel" && width == 2 && !tail.as_slice()[1].starts_with('-'))
+            || arg.starts_with("--loglevel=")
+        {
+            args.extend(tail.by_ref().take(width));
+        } else {
+            child.extend(tail.by_ref().take(width));
+        }
+    }
+    let end = args.len();
+    args.extend(child);
+    end
 }
 
 // Workspace selection precedes command-specific flag parsing. Normalize
@@ -1006,6 +1044,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     args.remove(end + 1);
                 }
                 let Some(width) = exec_option_width(&args[end..]) else {
+                    end = collect_exec_options(args, end);
                     break;
                 };
                 end += width;
@@ -1323,11 +1362,11 @@ mod tests {
             assert_eq!(exec_switch(&args), Some((key, value, 2)));
             assert_eq!(exec_options_end(&args), 2);
         }
-        let mut args = ["--json", "false", "x", "tool", "--json", "false"]
+        let mut args = ["--json", "false", "x", "--", "tool", "--json", "false"]
             .map(String::from)
             .to_vec();
         normalize(&mut args).unwrap();
-        assert_eq!(args, ["exec", "--json=false", "tool", "--json", "false"]);
+        assert_eq!(args, ["exec", "--json=false", "--", "tool", "--json", "false"]);
     }
     #[test]
     fn only_move_command() {
@@ -1357,8 +1396,10 @@ mod tests {
         assert!(scan(&["install-cl", "--offline", "-H"]));
         assert!(scan(&["i", "--workspace", "app", "-?"]));
         assert!(!scan(&["i", "--workspace", "--help"]));
-        assert!(!scan(&["x", "tool", "--help"]));
-        assert!(!scan(&["x", "tool", "-?"]));
+        assert!(scan(&["x", "tool", "--help"]));
+        assert!(scan(&["x", "tool", "-?"]));
+        assert!(!scan(&["x", "--", "tool", "--help"]));
+        assert!(!scan(&["x", "tool", "--", "-?"]));
         assert!(!scan(&["i", "-w", "-H"]));
         assert!(!scan(&["run", "build", "--", "-h"]));
         assert!(!scan(&["x", "--call", "--help"]));
@@ -1373,7 +1414,7 @@ mod tests {
             "--",
             "--usage"
         ]));
-        assert!(!scan(&["--json", "false", "x", "tool", "--usage"]));
+        assert!(scan(&["--json", "false", "x", "tool", "--usage"]));
         assert!(!scan(&["--usage", "true", "list", "--no-usage"]));
     }
 }
@@ -1417,7 +1458,11 @@ fn project_flags_respect_values_aliases_and_child_boundaries() {
     );
     assert_eq!(
         parse(&["x", "tool", "--json", "false", "-p", "true"]),
-        ["exec", "tool", "--json", "false", "-p", "true"]
+        ["exec", "--json=false", "--parseable=true", "tool"]
+    );
+    assert_eq!(
+        parse(&["x", "--", "tool", "--json", "false", "-p", "true"]),
+        ["exec", "--", "tool", "--json", "false", "-p", "true"]
     );
 }
 

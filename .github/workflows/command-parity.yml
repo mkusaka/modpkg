@@ -45,27 +45,6 @@ on:
 permissions:
   contents: read
 jobs:
-  resolve-signer:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Resolve the optional signing client without invoking it
-        run: |
-          sed -i 's/"dep:sigstore-verify"/"dep:sigstore-verify", "dep:sigstore-sign"/' crates/libnpmpublish/Cargo.toml
-          cat >> crates/libnpmpublish/Cargo.toml <<'TOML'
-
-          [dependencies.sigstore-sign]
-          version = "=0.18.0"
-          default-features = false
-          features = ["rustls", "aws-lc-rs"]
-          optional = true
-          TOML
-          cargo metadata --format-version 1 --features modpkg-cli/sigstore-tuf > /dev/null
-          git diff --stat Cargo.lock
-          sed 's/^/LOCK:/' Cargo.lock
   authenticated-keys:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -114,6 +93,9 @@ jobs:
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile commands::audit::signatures commands::publish::exchange_tests
+      - name: Check exec argument preparation
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-cli --bin mod commands::exec::tests -- --nocapture
       - name: Compare option handling with npm
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only

@@ -137,7 +137,7 @@ impl Results {
         lines.push(format!(
             "audited {} package{} in {}s",
             self.audited,
-            if self.audited == 1 { "" } else { "s" },
+            if self.audited > 1 { "s" } else { "" },
             start.elapsed().as_secs()
         ));
         if self.valid > 0 {

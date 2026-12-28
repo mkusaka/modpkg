@@ -2,6 +2,8 @@
 //! These checks cannot establish authenticity. Publishing still requires a trusted verifier.
 #[cfg(feature = "sigstore-tuf")]
 mod verified;
+mod statement;
+pub use statement::{Build, statement};
 use super::*;
 use std::{fmt::Write, io::Read};
 #[cfg(feature = "sigstore-tuf")]
@@ -44,7 +46,7 @@ pub(super) fn read_bundle(path: &Path) -> Result<(Value, Value), String> {
     Ok((bundle, subjects.remove(0)))
 }
 
-pub(super) fn check_subject(subject: &Value, contents: &Value) -> Result<(), String> {
+fn package_purl(contents: &Value) -> Result<String, String> {
     let name = contents["name"].as_str().ok_or("Missing package name")?;
     let version = contents["version"]
         .as_str()
@@ -52,9 +54,10 @@ pub(super) fn check_subject(subject: &Value, contents: &Value) -> Result<(), Str
     let purl = resolve(Some(name), version, Path::new("."))
         .and_then(|spec| modpkg_npm_package_arg::to_purl(&spec, None))
         .map_err(|_| "Invalid package identity")?;
-    if subject["name"] != purl {
-        return Err("Provenance subject does not match the package".into());
-    }
+    Ok(purl)
+}
+
+fn package_digest(contents: &Value) -> Result<String, String> {
     let digest = contents["integrity"]
         .as_str()
         .and_then(|s| s.strip_prefix("sha512-"))
@@ -65,7 +68,14 @@ pub(super) fn check_subject(subject: &Value, contents: &Value) -> Result<(), Str
     for byte in digest {
         write!(&mut hex, "{byte:02x}").unwrap();
     }
-    if subject["digest"]["sha512"] != hex {
+    Ok(hex)
+}
+
+pub(super) fn check_subject(subject: &Value, contents: &Value) -> Result<(), String> {
+    if subject["name"] != package_purl(contents)? {
+        return Err("Provenance subject does not match the package".into());
+    }
+    if subject["digest"]["sha512"] != package_digest(contents)? {
         return Err("Provenance subject digest does not match the package".into());
     }
     Ok(())

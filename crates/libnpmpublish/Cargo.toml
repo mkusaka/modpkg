@@ -27,8 +27,19 @@ url = "2"
 tempfile = "3"
 
 [features]
-sigstore-tuf = ["dep:sigstore-verify"]
+sigstore-tuf = ["dep:sigstore-verify", "dep:sigstore-sign", "dep:tokio"]
 
 [dependencies.sigstore-verify]
 version = "=0.18.0"
+optional = true
+
+[dependencies.sigstore-sign]
+version = "=0.18.0"
+default-features = false
+features = ["rustls", "aws-lc-rs"]
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt", "time", "net"]
 optional = true
