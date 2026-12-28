@@ -389,6 +389,35 @@ fn named_global_update_normalizes_a_scoped_dangling_absolute_link() {
 
 #[cfg(unix)]
 fn dangling_link_update(named: bool, name: &str, relative: &str, absolute: bool) {
+    dangling_link_spelling(named, name, relative, relative, absolute);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_update_normalizes_a_dangling_link_to_a_missing_sibling() {
+    dangling_link_spelling(true, "outer", "./missing", "missing", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_all_normalizes_a_dangling_link_with_a_dot_before_the_parent() {
+    dangling_link_spelling(false, "outer", "./../missing", "../missing", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_update_normalizes_a_dangling_link_with_a_dot_after_the_parent() {
+    dangling_link_spelling(true, "outer", ".././missing", "../missing", false);
+}
+
+#[cfg(unix)]
+fn dangling_link_spelling(
+    named: bool,
+    name: &str,
+    relative: &str,
+    expected_target: &str,
+    absolute: bool,
+) {
     let tmp = tempfile::tempdir().unwrap();
     let root = &tmp.path().canonicalize().unwrap();
     let prefix = root.join("prefix");
@@ -421,11 +450,11 @@ fn dangling_link_update(named: bool, name: &str, relative: &str, absolute: bool)
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(report, expected);
             assert_eq!(
-                fs::read_link(&link).unwrap(),
+                fs::read_link(&link).unwrap().as_os_str(),
                 if dry {
-                    target.as_path()
+                    target.as_os_str()
                 } else {
-                    Path::new(relative)
+                    Path::new(expected_target).as_os_str()
                 }
             );
             assert!(!link.try_exists().unwrap());
@@ -633,7 +662,7 @@ fn dangling_siblings(update: Update, absolute: bool, sibling: LinkSibling) {
 
 #[cfg(unix)]
 #[test]
-fn dangling_absolute_link_rewrite_requires_an_absent_direct_entry() {
+fn dangling_link_rewrite_requires_an_absent_direct_entry() {
     let tmp = tempfile::tempdir().unwrap();
     let root = &tmp.path().canonicalize().unwrap();
     let dir = modules(root);
@@ -641,7 +670,16 @@ fn dangling_absolute_link_rewrite_requires_an_absent_direct_entry() {
     let link = dir.join("outer");
     let target = dir.join("indirect");
     std::os::unix::fs::symlink("../missing", &target).unwrap();
-    for raw in [target.clone(), dir.join("../missing"), root.join("missing")] {
+    for raw in [
+        target.clone(),
+        dir.join("../missing"),
+        root.join("missing"),
+        PathBuf::from("./indirect"),
+        PathBuf::from("./../../missing"),
+        PathBuf::from("./missing/"),
+        PathBuf::from("./missing/."),
+        PathBuf::from("indirect/../missing"),
+    ] {
         std::os::unix::fs::symlink(&raw, &link).unwrap();
         let out = run(
             root,
@@ -2646,6 +2684,11 @@ fn named_update_repairs_two_private_requests_below_a_scoped_private_owner() {
 }
 
 #[test]
+fn update_all_repairs_two_private_requests_below_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingPair, Offer::Current, Update::All);
+}
+
+#[test]
 fn named_update_preserves_an_edited_sibling_below_a_scoped_private_owner() {
     scoped_conflict_update(Layout::Sibling, Offer::Current, Update::Named);
 }
@@ -2865,6 +2908,44 @@ fn named_update_checks_the_replacement_archive_beside_another_scoped_private_chi
         Layout::InvalidDirect,
         Offer::Current,
         Update::RejectNamed(Hook::Direct),
+    );
+}
+
+#[test]
+fn named_update_preserves_older_private_offers_while_replacing_an_invalid_direct_slot() {
+    nested_conflict_update(Layout::InvalidDirect, Offer::Both, Update::Named);
+}
+
+#[test]
+fn update_all_refreshes_private_offers_while_replacing_an_invalid_direct_slot() {
+    nested_conflict_update(Layout::InvalidDirect, Offer::Both, Update::All);
+}
+
+#[test]
+fn named_update_checks_private_offers_before_replacing_an_invalid_direct_slot() {
+    nested_conflict_update(
+        Layout::InvalidDirect,
+        Offer::Both,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_preserves_scoped_private_offers_beside_an_invalid_direct_slot() {
+    separate_scope_update(Layout::InvalidDirect, Offer::Both, Update::Named);
+}
+
+#[test]
+fn update_all_refreshes_scoped_private_offers_beside_an_invalid_direct_slot() {
+    separate_scope_update(Layout::InvalidDirect, Offer::Both, Update::All);
+}
+
+#[test]
+fn update_all_checks_scoped_private_offers_beside_an_invalid_direct_slot() {
+    separate_scope_update(
+        Layout::InvalidDirect,
+        Offer::Both,
+        Update::RejectAll(Hook::Owner),
     );
 }
 

@@ -114,12 +114,14 @@ fn local_manifest(
         .get("name")
         .map_or(dependency, Value::as_str)
         .ok_or("missing tarball package name")?;
-    let versionless = global
-        && pkg.get("version").is_none()
-        && pkg["bundleDependencies"]
-            .as_array()
-            .is_some_and(|deps| !deps.is_empty());
-    if !versionless {
+    let bundled = pkg["bundleDependencies"]
+        .as_array()
+        .is_some_and(|deps| !deps.is_empty());
+    if dependency.is_some() && !bundled && pkg.get("version").is_none() {
+        // A named file dependency is pinned by path and integrity. Validate
+        // its name even though there is no published version to parse.
+        resolve(Some(name), "*", root).map_err(|e| e.to_string())?;
+    } else if !(global && bundled && pkg.get("version").is_none()) {
         let version = pkg["version"]
             .as_str()
             .ok_or("missing tarball package version")?;

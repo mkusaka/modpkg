@@ -33,8 +33,13 @@ pub(super) fn escaped_char(
 }
 
 pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, Error> {
+    scan(text, chars, false)
+}
+
+fn scan(text: &str, chars: &str, selector: bool) -> Result<Vec<(usize, char)>, Error> {
     let mut result = Vec::new();
     let mut pending = Vec::new();
+    let mut syntax = None;
     let mut quote = None;
     let mut input = text.char_indices().peekable();
     let invalid = |message: &str| Error::new("EQUERYNOSELECTOR", message);
@@ -52,6 +57,19 @@ pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, 
         if matches!(ch, '\'' | '"') {
             quote = Some(ch);
             continue;
+        }
+        // postcss-selector-parser validates punctuation before evaluating
+        // any branch, even inside :path. Escaped and quoted bytes have
+        // already been consumed. Prefer delimiter errors for unclosed input.
+        if selector && syntax.is_none() {
+            syntax = match (pending.last(), ch) {
+                (Some(']'), '!' | ';' | '[') => Some(format!(r#"Unexpected "{ch}" found."#)),
+                (_, '!') => {
+                    Some(r"Unexpected '!'. Escaping special characters with \ may help.".to_owned())
+                }
+                (_, ';') => Some("Expected a backslash preceding the semicolon.".to_owned()),
+                _ => None,
+            };
         }
         if pending.is_empty() && chars.contains(ch) {
             result.push((i, ch));
@@ -81,13 +99,16 @@ pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, 
             "Expected a closing parenthesis."
         }));
     }
+    if let Some(message) = syntax {
+        return Err(invalid(&message));
+    }
     Ok(result)
 }
 
 pub(super) fn split(text: &str) -> Result<Vec<&str>, Error> {
     let mut result = Vec::new();
     let mut start = 0;
-    for (end, _) in boundaries(text, ",")? {
+    for (end, _) in scan(text, ",", true)? {
         result.push(text[start..end].trim());
         start = end + 1;
     }

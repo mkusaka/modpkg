@@ -303,13 +303,13 @@ pub fn request_packument(url: &str, c: &Config, full: bool) -> std::io::Result<(
 
 pub fn packument(url: &str, c: &Config) -> Result<Value, String> {
     let shared = super::public_metadata(url, c).map_err(|e| e.to_string())?;
-    fetch(url, c, shared, false)
+    fetch(url, c, shared, false, Document::Packument)
 }
 /// Commands such as view and outdated request the current version listing
 /// even within max-age. An explicit offline preference still takes priority.
 pub fn latest_packument(url: &str, c: &Config) -> Result<Value, String> {
     let shared = super::public_metadata(url, c).map_err(|e| e.to_string())?;
-    fetch(url, c, shared, true)
+    fetch(url, c, shared, true, Document::Packument)
 }
 /// Only cache the fixed libnpmsearch query. The cache pointer contains a
 /// digest, never the raw search text or a credential-bearing URL.
@@ -330,9 +330,20 @@ pub fn search(url: &Url, c: &Config) -> Result<Value, String> {
         return Err("Invalid registry search URL".into());
     }
     let shared = super::public_metadata(base.as_str(), c).map_err(|e| e.to_string())?;
-    fetch(url.as_str(), c, shared, false)
+    fetch(url.as_str(), c, shared, false, Document::Search)
 }
-fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, String> {
+enum Document {
+    Packument,
+    Search,
+}
+
+fn fetch(
+    url: &str,
+    c: &Config,
+    shared: bool,
+    refresh: bool,
+    document: Document,
+) -> Result<Value, String> {
     let path = index_path(url, c).map_err(|e| e.to_string())?;
     if shared && (c.offline() || c.prefer_offline()) {
         match read_packument(&path, url, c) {
@@ -367,7 +378,11 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
         let tag = entity_tag(options.split('?').next()?)?;
         Some((Integrity::parse(digest).ok()?, tag))
     });
-    let get = |extra| {
+    let get = |tag| {
+        let extra = match document {
+            Document::Packument => super::ExtraHeaders::Json(tag),
+            Document::Search => super::ExtraHeaders::Search(tag),
+        };
         super::request_with_headers(
             url,
             c,
@@ -379,9 +394,9 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
         )
         .map_err(|e| e.to_string())
     };
-    let unconditional = || get(super::ExtraHeaders::Json(None));
+    let unconditional = || get(None);
     let (bytes, policy) = if let Some((key, tag)) = cached {
-        let (body, policy) = get(super::ExtraHeaders::Json(Some(tag)))?;
+        let (body, policy) = get(Some(tag))?;
         if !policy.unchanged {
             (body, policy)
         } else if let Ok(bytes) = modpkg_cacache::read(&c.cache(), &key) {

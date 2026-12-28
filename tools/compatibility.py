@@ -316,6 +316,51 @@ def offline_cache_interop(base, registry):
     assert (inventory(npm_cache), inventory(mod_cache)) == before, "seed cache modified"
 
 
+def registry_read_headers():
+    """Compare canonical commands and package identity without session details."""
+    fields = ("user-agent", "npm-command", "pacote-version", "pacote-pkg-id",
+              "pacote-req-type", "accept")
+    seen = []
+
+    class Endpoint(Registry):
+        requests = []
+
+        def do_GET(self):
+            seen.append({k: self.headers.get_all(k, []) for k in fields})
+            if self.path.startswith("/-/ping"):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            else:
+                super().do_GET()
+
+    with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), Endpoint) as srv:
+        registry = f"http://127.0.0.1:{srv.server_port}/"
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            for args in (["info", "demo", "version"], ["ping"], ["search", "demo", "--json"]):
+                results = []
+                for label, command in (("npm", oracle), ("mod", [binary])):
+                    seen.clear()
+                    home = Path(d) / label
+                    home.mkdir(exist_ok=True)
+                    env = {k: v for k, v in os.environ.items()
+                           if not k.lower().startswith("npm_config_")}
+                    env.update(HOME=str(home), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1",
+                               npm_config_update_notifier="false", npm_config_cache=str(home / ".npm"))
+                    run = subprocess.run(command + args + ["--user-agent=fixture/1.0",
+                                         "--registry=" + registry, "--fetch-retries=0"],
+                                         cwd=home, env=env, capture_output=True, timeout=30)
+                    assert run.returncode == 0, (args, label, run.stderr)
+                    assert len(seen) == 1, (args, label, seen)
+                    results.append(seen[0])
+                assert results[0] == results[1], (args, results)
+        finally:
+            srv.shutdown()
+    print("Registry read headers matched npm for info, ping and search")
+
+
 def exercise(root, command, url):
     root.mkdir()
     manifest = {"name": "fixture", "version": "1.0.0", "dependencies": {"demo": "^1.0.0"}}
@@ -4486,6 +4531,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     print(f"Resolved local help for {len(names)} npm commands")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_port}/demo.tgz"
+    registry_read_headers()
     expected = exercise(Path(d) / "npm", oracle, url)
     found = exercise(Path(d) / "mod", [binary], url)
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):

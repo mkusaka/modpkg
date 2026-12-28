@@ -1285,9 +1285,38 @@ fn refresh_children(
     result.map(|()| true)
 }
 
+// Accept an absolute direct entry, or a relative spelling with dot
+// components and at most one parent step. Never collapse a directory
+// followed by ".." since that directory might itself be a link.
+#[cfg(unix)]
+fn dangling_destination(dir: &Path, raw: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let file = raw.file_name()?;
+    if raw.is_absolute() {
+        return (dir.join(file).as_os_str() == raw.as_os_str()
+            || dir
+                .parent()
+                .is_some_and(|parent| parent.join(file).as_os_str() == raw.as_os_str()))
+        .then(|| raw.to_owned());
+    }
+    // A trailing slash or "/." requires a directory, not a file.
+    if !raw.to_str()?.ends_with(file.to_str()?) {
+        return None;
+    }
+    let mut base = dir;
+    for part in raw.parent()?.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if base == dir => base = dir.parent()?,
+            _ => return None,
+        }
+    }
+    Some(base.join(file))
+}
+
 // npm reports a versionless change for a dangling package link. Never
-// read a linked manifest. Rewrite only an absolute spelling whose absent
-// destination is directly in the physical directory or its parent.
+// read a linked manifest. Require an absent direct destination before
+// changing the original spelling.
 fn report_dangling_link(
     path: &Path,
     name: &str,
@@ -1299,22 +1328,18 @@ fn report_dangling_link(
         && let Ok(raw) = fs::read_link(path)
         && let Ok(normalized) = modpkg_npm_package_arg::node_relative(dir, &dir.join(&raw))
     {
-        if raw.is_relative() {
-            if normalized.as_os_str() == raw.as_os_str() && matches!(path.try_exists(), Ok(false)) {
+        if raw.is_relative() && normalized.as_os_str() == raw.as_os_str() {
+            if matches!(path.try_exists(), Ok(false)) {
                 report.repair(path, name, None);
             }
             return Ok(());
         }
         #[cfg(unix)]
-        if let Some(file) = raw.file_name()
-            && (dir.join(file).as_os_str() == raw.as_os_str()
-                || dir
-                    .parent()
-                    .is_some_and(|parent| parent.join(file).as_os_str() == raw.as_os_str()))
+        if let Some(destination) = dangling_destination(dir, &raw)
             && dir
                 .canonicalize()
                 .is_ok_and(|real| real.as_os_str() == dir.as_os_str())
-            && raw
+            && destination
                 .symlink_metadata()
                 .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
         {
@@ -1324,7 +1349,7 @@ fn report_dangling_link(
                         .map_err(io_error)?
                         .as_os_str()
                         != raw.as_os_str()
-                        || !raw
+                        || !destination
                             .symlink_metadata()
                             .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
                     {

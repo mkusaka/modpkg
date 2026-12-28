@@ -448,3 +448,87 @@ fn directory_bin_does_not_follow_a_symlink_into_a_sibling() {
         assert!(!project.join("package-lock.json").exists());
     }
 }
+
+#[test]
+fn project_and_workspace_binary_directories_are_recorded_on_their_owners() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("member");
+    let project_json = r#"{"name":"project","version":"1.0.0","workspaces":["member"],"directories":{"bin":"cmd"}}"#;
+    let member_json = r#"{"name":"@group/demo","version":"2.0.0","directories":{"bin":"cmd"}}"#;
+    for (path, manifest, name) in [
+        (root, project_json, "root-tool"),
+        (&member, member_json, "member-tool"),
+    ] {
+        fs::create_dir_all(path.join("cmd")).unwrap();
+        fs::write(path.join("package.json"), manifest).unwrap();
+        fs::write(path.join("cmd").join(name), "#!/usr/bin/env node\n").unwrap();
+    }
+    for action in ["install", "ci"] {
+        run(root, &[action], false);
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            project_json
+        );
+        assert_eq!(
+            fs::read_to_string(member.join("package.json")).unwrap(),
+            member_json
+        );
+        let public = json_file(&root.join("package-lock.json"));
+        let hidden = json_file(&root.join("node_modules/.package-lock.json"));
+        assert_eq!(
+            public["packages"][""]["bin"],
+            json!({"root-tool":"cmd/root-tool"})
+        );
+        assert!(hidden["packages"].get("").is_none());
+        for lock in [public, hidden] {
+            assert_eq!(
+                lock["packages"]["member"]["bin"],
+                json!({"member-tool":"cmd/member-tool"})
+            );
+        }
+        assert!(root.join("node_modules/.bin/member-tool").exists());
+        assert!(!root.join("node_modules/.bin/root-tool").exists());
+    }
+}
+
+#[test]
+fn directory_copies_do_not_require_or_invent_a_release_version() {
+    use modpkg_libnpmpack::Package;
+    for package in [r#"{"name":"demo"}"#, "{}"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let lib = project.join("lib");
+        fixture(&project, &lib);
+        fs::write(lib.join("package.json"), package).unwrap();
+        assert!(Package::load(&lib).is_err());
+        assert!(Package::archive_for_install(&lib, None).is_err());
+        for args in [&["install", "alias@file:./lib"][..], &["ci"][..]] {
+            run(&project, args, true);
+            let installed = project.join("node_modules/alias");
+            assert!(installed.symlink_metadata().unwrap().is_dir());
+            assert_eq!(
+                fs::read_to_string(installed.join("package.json")).unwrap(),
+                package
+            );
+            for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+                let lock = json_file(&project.join(path));
+                let entry = &lock["packages"]["node_modules/alias"];
+                assert_eq!(entry["resolved"], "file:lib");
+                assert!(entry.get("version").is_none());
+                assert_eq!(
+                    entry.get("name"),
+                    json_file(&lib.join("package.json")).get("name")
+                );
+            }
+        }
+        for invalid in [json!(null), json!(""), json!("not-a-release")] {
+            fs::write(
+                lib.join("package.json"),
+                json!({"name":"demo","version":invalid}).to_string(),
+            )
+            .unwrap();
+            assert!(Package::archive_for_install(&lib, Some("alias")).is_err());
+        }
+    }
+}

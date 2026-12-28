@@ -45,6 +45,7 @@ fn compile(pattern: &str) -> Result<GlobMatcher, Error> {
 enum Segment {
     Literal(Box<str>),
     Repeated(Box<[Box<str>]>),
+    Excluded(Box<[Segment]>),
     Star,
     Globstar,
     Pattern {
@@ -86,6 +87,9 @@ impl Segment {
     fn matches(&self, name: &str) -> bool {
         match self {
             Self::Literal(text) => text.as_ref() == name,
+            Self::Excluded(choices) => {
+                !name.starts_with('.') && !choices.iter().any(|choice| choice.matches(name))
+            }
             Self::Repeated(choices) => {
                 // Track all possible word boundaries instead of committing
                 // to the first arm or backtracking through overlapping arms.
@@ -251,6 +255,21 @@ pub struct PathPattern {
 
 impl PathPattern {
     pub fn new(pattern: &str) -> Result<Self, Error> {
+        // minimatch collapses separator runs. They can also arise when
+        // npm converts a backslash before a glob operator into a slash.
+        let collapsed;
+        let pattern = if pattern.contains("//") {
+            let mut value = String::with_capacity(pattern.len());
+            for ch in pattern.chars() {
+                if ch != '/' || !value.ends_with('/') {
+                    value.push(ch);
+                }
+            }
+            collapsed = value;
+            &collapsed
+        } else {
+            pattern
+        };
         let mut compiled = Pattern::new(pattern).or_else(|err| {
             // minimatch leaves unmatched braces literal. A selector parser
             // may have consumed the comma and everything following it.
@@ -265,15 +284,27 @@ impl PathPattern {
         let mut extended = false;
         for (part, source) in compiled.parts.iter_mut().zip(pattern.split('/')) {
             let Some(body) = source
-                .strip_prefix(['+', '*', '?'])
+                .strip_prefix(['+', '*', '?', '!'])
                 .and_then(|s| s.strip_prefix('('))
                 .and_then(|s| s.strip_suffix(')'))
             else {
                 continue;
             };
-            if body.contains(['*', '?', '(', ')', '[', ']', '{', '}', ',', '\\'])
+            if body.contains(['(', ')', '[', ']', '{', '}', ',', '\\'])
                 || body.split('|').any(str::is_empty)
             {
+                continue;
+            }
+            if source.starts_with('!') {
+                let choices = body
+                    .split('|')
+                    .map(Segment::new)
+                    .collect::<Result<_, _>>()?;
+                *part = Segment::Excluded(choices);
+                extended = true;
+                continue;
+            }
+            if body.contains(['*', '?']) {
                 continue;
             }
             // A path component cannot be empty. ?() accepts one arm, and
@@ -842,6 +873,11 @@ mod tests {
         }
         for path in ["ac", ".hidden/abc", "x/ab/extra", "x/", "abcb"] {
             assert!(!pattern.is_match(path), "{path}");
+        }
+        let negative = super::PathPattern::new("x//!(opt|d*)").unwrap();
+        assert!(negative.is_match("x/prod"));
+        for path in ["x/opt", "x/dev", "x/.hidden", "x/pkg/prod"] {
+            assert!(!negative.is_match(path), "{path}");
         }
         let descendants = super::PathPattern::new("+(a|b)/**").unwrap();
         assert!(!descendants.is_match("a"));

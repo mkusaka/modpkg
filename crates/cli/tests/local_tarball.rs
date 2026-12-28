@@ -375,3 +375,66 @@ fn missing_bin_is_a_change_despite_matching_locks_and_manifests() {
     assert!(!bin.exists());
     assert_eq!(locks(), original);
 }
+
+#[test]
+fn named_unversioned_tarballs_require_matching_locked_bytes() {
+    for package in [r#"{"name":"demo"}"#, "{}"] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"project","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let source = root.join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("package.json"), package).unwrap();
+        let archive =
+            modpkg_libnpmpack::Package::archive_for_install(&source, Some("alias")).unwrap();
+        fs::write(root.join("source.tgz"), &archive).unwrap();
+        assert!(modpkg_pacote::file::manifest(root, "file:source.tgz").is_err());
+        for args in [
+            &[
+                "install",
+                "@group/alias@file:./source.tgz",
+                "--offline",
+                "--ignore-scripts",
+                "--no-audit",
+            ][..],
+            &["ci", "--offline", "--ignore-scripts", "--no-audit"][..],
+        ] {
+            run(root, args, true);
+            let installed = root.join("node_modules/@group/alias/package.json");
+            assert_eq!(fs::read_to_string(installed).unwrap(), package);
+            for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+                let lock: Value =
+                    serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap();
+                let entry = &lock["packages"]["node_modules/@group/alias"];
+                assert_eq!(entry["resolved"], "file:source.tgz");
+                assert!(entry.get("version").is_none());
+                assert!(entry["integrity"].as_str().unwrap().starts_with("sha512-"));
+            }
+        }
+        let public = root.join("package-lock.json");
+        let before = fs::read(&public).unwrap();
+        fs::write(root.join("source.tgz"), b"changed").unwrap();
+        run(
+            root,
+            &["ci", "--offline", "--ignore-scripts", "--no-audit"],
+            false,
+        );
+        assert_eq!(fs::read(&public).unwrap(), before);
+        fs::write(root.join("source.tgz"), &archive).unwrap();
+        let mut lock: Value = serde_json::from_slice(&before).unwrap();
+        lock["packages"]["node_modules/@group/alias"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("integrity");
+        fs::write(&public, lock.to_string()).unwrap();
+        run(
+            root,
+            &["ci", "--offline", "--ignore-scripts", "--no-audit"],
+            false,
+        );
+    }
+}

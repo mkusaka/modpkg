@@ -29,6 +29,31 @@ pub struct InstallReference<'a> {
 }
 
 impl Shrinkwrap {
+    // A local copy or tarball can be identified by its direct file
+    // request without a release version. The installer verifies the actual
+    // edge, local path and (for archives) integrity before extraction.
+    fn direct_file_record(&self, location: &str, meta: &Value) -> bool {
+        let Some(name) = location.strip_prefix("node_modules/") else {
+            return false;
+        };
+        let Some(spec) = meta["resolved"].as_str() else {
+            return false;
+        };
+        meta["inBundle"] != true
+            && spec.starts_with("file:")
+            && spec.len() > 5
+            && self.packages.get("").is_some_and(|root| {
+                [
+                    "dependencies",
+                    "devDependencies",
+                    "optionalDependencies",
+                    "peerDependencies",
+                ]
+                .iter()
+                .any(|section| root[*section][name] == spec)
+            })
+    }
+
     pub(crate) fn validate_install_format(&self) -> Result<(), Error> {
         self.validate_install_locations(|_| false)
     }
@@ -151,7 +176,8 @@ impl Shrinkwrap {
             if (location.starts_with("node_modules/") || location.contains("/node_modules/"))
                 && meta["link"] != true
                 && !(meta.get("version").is_none()
-                    && crate::arborist::archive_links::record(&self.packages, location))
+                    && (crate::arborist::archive_links::record(&self.packages, location)
+                        || self.direct_file_record(location, meta)))
             {
                 let version = meta["version"].as_str().ok_or_else(|| invalid("version"))?;
                 if modpkg_node_semver::SemVer::parse_with(
@@ -789,6 +815,40 @@ mod projection {
                 .map(String::as_str)
                 .collect();
             assert_eq!(keys, expected, "mask {mask}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod file_records {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_unversioned_file_must_match_the_direct_declaration() {
+        let mut lock = Shrinkwrap {
+            version: 3,
+            ancient: false,
+            extra: Map::new(),
+            header: [None, None],
+            packages: Map::from_iter([
+                ("".into(), json!({"devDependencies":{"alias":"file:local"}})),
+                (
+                    "node_modules/alias".into(),
+                    json!({"resolved":"file:local"}),
+                ),
+            ]),
+        };
+        lock.validate_install_format().unwrap();
+        for invalid in [
+            json!({"resolved":"file:local","version":""}),
+            json!({"resolved":"file:local","version":null}),
+            json!({"resolved":"file:local","inBundle":true}),
+            json!({"resolved":"file:other"}),
+            json!({"resolved":"https://registry.npmjs.org/alias/-/alias-1.0.0.tgz"}),
+        ] {
+            lock.packages.insert("node_modules/alias".into(), invalid);
+            assert!(lock.validate_install_format().is_err());
         }
     }
 }

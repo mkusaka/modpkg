@@ -708,6 +708,37 @@ fn malformed_query_delimiters_report_uncoded_parser_errors() {
 }
 
 #[test]
+fn query_rejects_unescaped_css_punctuation_before_matching_inventory() {
+    let project = dependency_project();
+    let root = project.path();
+    for selector in ["#prod!", "#absent:is(!#dev)", ":path(node_modules/!(prod))"] {
+        compare(
+            root,
+            &["query", selector],
+            Some(r"Unexpected '!'. Escaping special characters with \ may help."),
+        );
+    }
+    compare(
+        root,
+        &["query", "#dev, #opt;"],
+        Some("Expected a backslash preceding the semicolon."),
+    );
+    compare(
+        root,
+        &["query", ":path(node_modules/[!d]*)"],
+        Some(r#"Unexpected "!" found."#),
+    );
+    compare(
+        root,
+        &["query", ":path(**/node_modules/[[:alpha:]]*)"],
+        Some(r#"Unexpected "[" found."#),
+    );
+    for selector in [r"#prod\!", r"#prod\;", r#"[name="prod!;"]"#] {
+        assert_eq!(checked(root, &["query", selector], 0), b"[]\n");
+    }
+}
+
+#[test]
 fn query_distinguishes_falsy_values_from_missing_attribute_parents() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -2454,6 +2485,10 @@ fn query_path_uses_one_of_extglobs_and_the_first_selector_argument() {
         (":path(node_modules/?(dev|opt))", vec!["dev", "opt"]),
         (":path(node_modules/*(dev|opt))", vec!["dev", "opt"]),
         (":path(**/+(dev|opt))", vec!["dev", "opt"]),
+        (r":path(node_modules/\!(opt|d*))", vec!["prod"]),
+        (r":path(node_modules/\!(opt))", vec!["dev", "prod"]),
+        (r":path(node_modules/\?ev)", vec!["dev"]),
+        (r":path(node_modules\\dev)", vec!["dev"]),
         (":path(node_modules/dev,node_modules/prod)", vec!["dev"]),
         (":path(node_modules/{dev,prod})", vec![]),
         (":path(**/opt)", vec!["opt"]),
@@ -3976,4 +4011,104 @@ fn query_global_directory_links_follow_their_installed_target() {
         query(":empty"),
         ["vendor/demo", "vendor/demo/node_modules/child"]
     );
+}
+
+// workspaces/arborist/lib/calc-dep-flags.js propagates each combination
+// past the shared package. Use both the hoisted node and its child so a
+// late path that clears flags must also enqueue the child again.
+#[test]
+fn explain_propagates_all_pairs_of_dependency_flags_to_hoisted_descendants() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let kinds = ["prod", "dev", "optional", "peer", "peer-opt"];
+    let mut providers = kinds.map(|name| json!({"name":name,"version":"1.0.0","dependencies":{}}));
+    let mut names = Vec::new();
+    let mut flags = Vec::new();
+    let write = |pkg: &serde_json::Value| {
+        let dir = root
+            .join("node_modules")
+            .join(pkg["name"].as_str().unwrap());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    };
+    for (i, left) in kinds.iter().enumerate() {
+        for (j, right) in kinds.iter().enumerate().skip(i) {
+            let flag = match (*left, *right) {
+                ("dev", "dev") => "dev",
+                ("dev", "optional" | "peer-opt") => "devOptional",
+                ("optional", "optional" | "peer-opt") => "optional",
+                ("peer", "peer" | "peer-opt") => "peer",
+                ("peer-opt", "peer-opt") => "extraneous",
+                _ => "prod",
+            };
+            let shared = format!("shared-{left}-{right}");
+            let child = format!("{shared}-child");
+            providers[i]["dependencies"][&shared] = json!("1");
+            providers[j]["dependencies"][&shared] = json!("1");
+            write(&json!({"name":shared,"version":"1.0.0","dependencies":{(child.clone()):"1"}}));
+            write(&json!({"name":child,"version":"1.0.0"}));
+            names.extend([shared, child]);
+            flags.extend([flag, flag]);
+        }
+    }
+    for provider in &providers {
+        write(provider);
+    }
+    fs::write(
+        root.join("package.json"),
+        json!({
+            "name":"app","version":"1.0.0",
+            "dependencies":{"prod":"1"},"devDependencies":{"dev":"1"},
+            "optionalDependencies":{"optional":"1"},
+            "peerDependencies":{"peer":"1","peer-opt":"1"},
+            "peerDependenciesMeta":{"peer-opt":{"optional":true}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // loadActual attaches incoming edges as concurrent reads complete.
+    // Compare the complete explanations without imposing a read order.
+    fn order_incoming(row: &mut serde_json::Value) {
+        if let Some(edges) = row
+            .get_mut("dependents")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            edges.sort_by(|a, b| {
+                a["from"]["location"]
+                    .as_str()
+                    .cmp(&b["from"]["location"].as_str())
+            });
+            for edge in edges {
+                order_incoming(&mut edge["from"]);
+            }
+        }
+    }
+    let mut args = vec!["why", "--json"];
+    args.extend(names.iter().map(String::as_str));
+    let explain = |cmd: Command| {
+        let bytes = run(cmd, root, &args, 0, true);
+        let mut rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(rows.len(), 30);
+        for ((row, name), flag) in rows.iter_mut().zip(&names).zip(&flags) {
+            assert_eq!(row["name"], name.as_str());
+            if *flag == "extraneous" {
+                assert_eq!(row["extraneous"], true, "{name}");
+                assert!(row.get("dev").is_none());
+            } else {
+                assert!(row.get("extraneous").is_none());
+                for key in ["dev", "optional", "devOptional", "peer"] {
+                    assert_eq!(row[key], key == *flag, "{name} {key}");
+                }
+            }
+            order_incoming(row);
+        }
+        rows
+    };
+    let actual = explain(Command::new(env!("CARGO_BIN_EXE_mod")));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        assert_eq!(actual, explain(npm));
+    }
 }

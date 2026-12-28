@@ -94,6 +94,16 @@ not establish parity for this failure after a prior install.
 A further 53 focused Ohm tests passed for file policies, scoped global
 repairs, global query roots and pacote remote tarball requests.
 
+On the Linux working tree based on 011f0226, stable formatting and
+workspace Clippy passed with warnings denied. The first version of the
+unversioned directory copy test failed on ci. After limiting the version
+exception to matching direct file requests, all 31 focused Ohm tests
+passed. Eight pinned install and ci comparisons for unversioned folders
+and tarballs matched the manifests, both locks and installed payloads.
+The local HTTP comparison matched all six selected headers for info,
+ping and search with a fixed user agent. In particular, only package
+metadata requests received pacote identifiers and search sent */*.
+
 On 6d384a80, Linux stable passed 5,838 of 5,839 Nextest cases and all
 13 doctests. The lone failure expected a redundant target name in a
 replayed v1 alias. Running npm 12.2.3 and mod with a fresh project and
@@ -3173,13 +3183,12 @@ edits installed files, copies the same prefix for each engine, then
 checks named and update-all previews and writes. The loopback
 registry serves the same version offers for raw and encoded names.
 
-On Linux with Node 24.24.0 and npm 12.2.3, two successive builds
-covered all 160 local comparisons (96 for the first three layouts
-of package names, 64 for both packages scoped). Half ran with
-scripts enabled and half with `--ignore-scripts`. Every preview
+One Linux debug build passed all 160 comparisons with Node 24.24.0
+and npm 12.2.3. Half ran with scripts enabled and half with
+`--ignore-scripts`. Every preview
 preserved the prefix, and every write matched npm on paths, file
 bytes, modes and symlink targets. Both reports matched exactly
-in 124 comparisons. In 36, npm visited the direct siblings in
+in 125 comparisons. In 35, npm visited the direct siblings in
 another order for at least one report. The runner checks complete
 records in either observed npm order and requires one deterministic
 native order. These fixtures contain no install hooks. Archive-only
@@ -3188,8 +3197,10 @@ hook rejection is tested separately in Rust.
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons
 also matched npm's relative rewrite of an absolute link to a missing
-entry in the physical directory or its parent. Dry runs never change
-the link. The write rechecks both the old link and target absence.
+entry in the physical directory or its parent. Eight more comparisons
+covered relative paths with redundant dot components in these two
+directories. Dry runs never change the link. The write rechecks both
+the old link and target absence.
 A sole unscoped child link to an absent file in the same physical
 package now produces a change from an unversioned entry to a registry
 version. Four npm-installed prefixes matched both reports and the

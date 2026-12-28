@@ -113,8 +113,12 @@ impl Package {
         // separators. Publication and downloaded manifests remain strict.
         let valid = |s: &str| modpkg_validate_npm_package_name::validate(s).valid_for_old_packages;
         let local_name = explicit_pack && name.contains(['/', '\\']) && valid(&flat_name(name));
+        // A file: directory dependency is selected by its validated path.
+        // It needs no release version for in-memory extraction. Explicit
+        // packs still require one, and invalid declared versions never pass.
+        let unversioned = dependency.is_some() && manifest.get("version").is_none();
         if !(valid(name) || local_name)
-            || modpkg_node_semver::valid(version).is_none()
+            || (!unversioned && modpkg_node_semver::valid(version).is_none())
             || version.contains(['/', '\\', ':'])
         {
             return Err(io::Error::other(

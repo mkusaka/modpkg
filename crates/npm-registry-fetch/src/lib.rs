@@ -542,6 +542,7 @@ enum ExtraHeaders<'a> {
     Forced(ForceAuth<'a>),
     Remote(&'a [(&'a str, &'a str)]),
     Json(Option<&'a str>),
+    Search(Option<&'a str>),
 }
 
 fn request_with_headers<T>(
@@ -556,6 +557,7 @@ fn request_with_headers<T>(
     let metadata_request = matches!(extra, ExtraHeaders::Json(_));
     let (headers, validator, full_json, identity, forced) = match extra {
         ExtraHeaders::Remote(headers) => (headers, None, false, None, None),
+        ExtraHeaders::Search(tag) => (&[][..], tag, false, None, None),
         ExtraHeaders::Json(tag) => (&[][..], tag, !options.install_metadata, None, None),
         ExtraHeaders::Forced(value) => (&[][..], None, false, None, Some(value)),
         ExtraHeaders::Identity(pair) => (&[][..], None, false, Some(pair), None),

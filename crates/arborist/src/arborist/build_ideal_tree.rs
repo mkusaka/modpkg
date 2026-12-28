@@ -183,6 +183,7 @@ impl Arborist {
             && lock.is_none();
         let mut inventory = Inventory::default();
         let mut root_node = Node::new("", root)?;
+        super::rebuild::expand_bin_directory(&self.path, &mut root_node.package)?;
         // npm uses the project folder name only in the outer lock header.
         // A caller replaying an in-memory lock without a local project
         // should not acquire the process working directory as its name.

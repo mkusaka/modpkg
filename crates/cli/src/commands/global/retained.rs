@@ -2128,6 +2128,18 @@ pub(super) fn plan_conflict(
         }
         let mut children = missing_conflicts(&prefix, actual, ideal, old, next, repairs)?;
         let dir = modules.join(&name);
+        // A direct version outside its range can coexist with a
+        // satisfying private copy. When this is the only repair, the
+        // owner and private offers have the same checked requests and
+        // placements as in a complete tree. Keep their versions separate.
+        let transfer = children.needs_transfer();
+        let owner_offer = transfer
+            || (!children.staged.is_empty()
+                && (repairs.is_empty()
+                    || (repairs.len() == 1
+                        && repairs.first().is_some_and(|(from, key)| {
+                            from == top && children.installed.contains_key(key)
+                        }))));
         let scoped_replacement = replace && name.starts_with('@');
         if scoped_replacement {
             // The replacement is a script-free leaf. Its sibling's
@@ -2142,13 +2154,12 @@ pub(super) fn plan_conflict(
                 return None;
             }
         } else if name.starts_with('@')
-            && !children.needs_transfer()
-            && (children.staged.is_empty() || !repairs.is_empty())
+            && !owner_offer
             && (old.version != next.version || children.installed != children.staged)
         {
             return None;
         }
-        if children.installed.is_empty() && children.needs_transfer() {
+        if children.installed.is_empty() && transfer {
             if !dir.symlink_metadata().ok()?.is_dir() {
                 return None;
             }
@@ -2158,9 +2169,7 @@ pub(super) fn plan_conflict(
                 _ => return None,
             };
         }
-        if old.version != next.version
-            && (children.needs_transfer() || (repairs.is_empty() && !children.staged.is_empty()))
-        {
+        if old.version != next.version && owner_offer {
             children.staged_owner = Some(next.version.clone()?);
         }
         count += children.missing().count();

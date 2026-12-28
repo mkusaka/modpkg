@@ -50,6 +50,10 @@ def exercise(root, command):
         ("alias", "local", [], unnamed),
         ("@group/alias", "demo.tgz", [], unnamed),
         ("alias", "local", ["--install-links"], unnamed),
+        ("alias", "local", ["--install-links"], b'{"name":"demo"}'),
+        ("alias", "local", ["--install-links"], b'{}'),
+        ("@group/alias", "demo.tgz", [], b'{"name":"demo"}'),
+        ("@group/alias", "demo.tgz", [], b'{}'),
     )):
         archive = io.BytesIO()
         with tarfile.open(mode="w", fileobj=archive) as tar:
@@ -224,6 +228,23 @@ def exercise(root, command):
             assert not (case / "node_modules/.bin/.skip").exists()
             results.append(tuple((case / path).read_bytes() for path in
                                  ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
+    owners = root / "workspace-bins"
+    for folder, name, tool in [("", "project", "root-tool"), ("member", "@group/demo", "member-tool")]:
+        dest = owners / folder
+        (dest / "cmd").mkdir(parents=True)
+        pkg = dict(manifest, name=name, directories={"bin": "cmd"})
+        if not folder:
+            pkg["workspaces"] = ["member"]
+        (dest / "package.json").write_bytes(json.dumps(pkg).encode())
+        (dest / "cmd" / tool).write_bytes(b"#!/usr/bin/env node\n")
+    for action in ["install", "ci"]:
+        invoke(owners, action, "--no-install-links", "--ignore-scripts")
+        assert (owners / "node_modules/.bin/member-tool").exists()
+        assert not (owners / "node_modules/.bin/root-tool").exists()
+        results.append(tuple((owners / path).read_bytes() for path in
+                             ("package.json", "member/package.json", "package-lock.json",
+                              "node_modules/.package-lock.json")))
 
     reports = root / "reify-output"
     local = reports / "local"

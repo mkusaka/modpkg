@@ -823,17 +823,22 @@ impl Arborist {
             if let Some(spec) = local_tarball {
                 self.validate_tarball(spec)?;
             }
-            let global_bundle = self.global_install
-                && self.install_strategy == crate::InstallStrategy::Shallow
-                && !frozen
-                && meta.get("version").is_none()
-                && !super::bundles::names(meta)?.is_empty()
+            // Only a direct project file request can lack a release
+            // version. Keep the separate global bundled-archive exception.
+            let unversioned_file = meta.get("version").is_none()
                 && local_tarball.is_some_and(|spec| {
                     location
                         .strip_prefix("node_modules/")
                         .and_then(|name| root.edges_out.get(name))
                         .is_some_and(|edge| edge.raw_spec == spec && edge.spec == spec)
-                });
+                })
+                && if self.global_install {
+                    self.install_strategy == crate::InstallStrategy::Shallow
+                        && !frozen
+                        && !super::bundles::names(meta)?.is_empty()
+                } else {
+                    meta["inBundle"] != true && super::bundles::names(meta)?.is_empty()
+                };
             if local_tarball.is_none()
                 && !meta["resolved"]
                     .as_str()
@@ -843,7 +848,7 @@ impl Arborist {
                     // As in a preview, allow an absent digest only there.
                     || (preview || !frozen && self.outside_selection(location))
                         && local_tarball.is_none() && meta.get("integrity").is_none())
-                || (meta["version"].as_str().is_none() && !global_bundle)
+                || (meta["version"].as_str().is_none() && !unversioned_file)
             {
                 if meta["inBundle"] == true {
                     return Err(Error::new("EINVALIDBUNDLE", location));

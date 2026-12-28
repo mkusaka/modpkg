@@ -457,8 +457,8 @@ impl Arborist {
             }
             // Normalize the source manifest before Node::new supplies a name
             // from the install location. That fallback is not a bin name.
-            if !edge.workspace()
-                && (pkg.get("bin").is_some() || pkg["directories"]["bin"].is_string())
+            if (!edge.workspace() && pkg.get("bin").is_some())
+                || (pkg["bin"].is_null() && pkg["directories"]["bin"].is_string())
             {
                 let mut manifest =
                     modpkg_package_json::PackageJson::create(&self.path.join(&target));
