@@ -939,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,698 of 4,730, leaving 32 unmapped.
+The reviewed literal count is 4,699 of 4,730, leaving 31 unmapped.
 302 dynamic sites have 3,248 reviewed cases tracked separately.
 Of 310 dynamic sites, 8 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 7 test
@@ -1366,3 +1366,9 @@ supplied bundle bytes, requests, output and status with the same mock
 boundary. The keys endpoint error diagnostic failed on this revision.
 [All twenty npm x switch checks](https://github.com/mkusaka/modpkg/actions/runs/52254238484/job/161592428209)
 passed before extending coverage to interleaved switches.
+
+[The follow-up verification job](https://github.com/mkusaka/modpkg/actions/runs/52254486837/job/161593238719)
+passed the keys endpoint error check, 25 CLI signature tests, the supplied
+bundle tests and Clippy with the optional feature. The attachment fixture
+uses a signed npm bundle with its expected certificate issuer, workflow
+identity and artifact digest. This does not establish automatic signing.

@@ -17,6 +17,11 @@ use url::Url;
 /// A failure or unavailable trust data must return Err.
 pub trait SigstoreVerifier: Send + Sync {
     fn verify(&self, bundle: &Value, registry_pem: Option<&str>) -> Result<(), String>;
+
+    /// Apply caller constraints across all individually verified records.
+    fn check_verified_set(&self, _records: &[Value]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Untrusted response and provider diagnostics for programmatic inspection.
@@ -248,6 +253,12 @@ impl Verification<'_> {
                 failure
             })?;
         }
+        self.provider.check_verified_set(entries).map_err(|reason| {
+            Failure::new(
+                "EATTESTATIONVERIFY",
+                format!("{id} failed to verify attestation: {reason}"),
+            )
+        })?;
         Ok(records)
     }
 }

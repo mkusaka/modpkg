@@ -15,6 +15,8 @@ const UNSUPPORTED: &str =
 mod key_source;
 #[cfg(feature = "sigstore-tuf")]
 mod tuf;
+#[cfg(feature = "sigstore-tuf")]
+mod verified;
 use key_source::{TrustProvider, signing_keys};
 
 #[cfg(feature = "sigstore-tuf")]
@@ -214,7 +216,7 @@ pub(super) fn audit(
     json: bool,
 ) -> Result<i32, String> {
     #[cfg(feature = "sigstore-tuf")]
-    let provider = tuf::Provider::new(cfg.offline());
+    let provider = verified::Policy::new(cfg.offline(), &selection.args)?;
     #[cfg(feature = "sigstore-tuf")]
     let source = Some(&provider as &dyn TrustProvider);
     #[cfg(not(feature = "sigstore-tuf"))]
@@ -297,15 +299,19 @@ fn audit_with_provider(
             }
             let registry = cfg.registry_for(name);
             let url = super::super::ping::endpoint(registry, escaped)?;
-            let keys = match keys_by_registry.entry(registry) {
+            let (keys, trusted_keys) = match keys_by_registry.entry(registry) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
+                    let mut authenticated = provider.is_some();
                     let public_keys = signing_keys(
                         registry,
                         provider,
-                        || registry_keys(cfg, registry),
+                        || {
+                            authenticated = false;
+                            registry_keys(cfg, registry)
+                        },
                         &mut warn,
                     )?;
-                    slot.insert(public_keys)
+                    slot.insert((public_keys, authenticated))
                 }
                 std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
             };
@@ -354,9 +360,12 @@ fn audit_with_provider(
             }
             if verification.is_ok() && !dist["attestations"].is_null() {
                 let provider = provider
-                    .and_then(TrustProvider::attestations)
-                    .ok_or("ENOTSUP: Sigstore attestation verification unavailable")?;
-                let policy = Verification { keys, provider };
+                    .ok_or("ENOTSUP: Sigstore attestation verification unavailable")?
+                    .attestations(package, *trusted_keys)?;
+                let policy = Verification {
+                    keys,
+                    provider: provider.as_ref(),
+                };
                 match policy.bundles(cfg, package, version) {
                     Ok(bundles) => {
                         let mut verified = json!({

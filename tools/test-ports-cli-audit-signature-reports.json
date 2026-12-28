@@ -9,5 +9,6 @@
   ["cli", "test/lib/commands/audit.js", 2094, "with multiple valid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_multiple_valid_attestations"],
   ["cli", "test/lib/commands/audit.js", 2124, "with invalid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_invalid_attestations"],
   ["cli", "test/lib/commands/audit.js", 2156, "json output with invalid attestations", "src/commands/audit/signatures/upstream/attestations.rs::json_output_with_invalid_attestations"],
-  ["cli", "test/lib/commands/audit.js", 2188, "with multiple invalid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_multiple_invalid_attestations"]
+  ["cli", "test/lib/commands/audit.js", 2188, "with multiple invalid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_multiple_invalid_attestations"],
+  ["cli", "test/lib/commands/audit.js", 1785, "errors when the keys endpoint errors", "src/commands/audit/signatures/upstream.rs::errors_when_the_keys_endpoint_errors"]
 ]

@@ -2,20 +2,25 @@
 //! All package data and registry responses come from the local fixture.
 use super::{Config, TrustProvider, Value, audit_with_provider, json, registry};
 use crate::commands::workspaces::Selection;
-use std::{cell::Cell, collections::BTreeMap, fs, net::TcpListener};
+use std::{cell::Cell, collections::BTreeMap, fs, net::TcpListener, sync::Arc};
 
 mod attestations;
 
-struct Provider<'a> {
-    verifier: Option<&'a dyn super::SigstoreVerifier>,
+struct Provider {
+    verifier: Option<Arc<dyn super::SigstoreVerifier>>,
     expected: String,
     calls: Cell<usize>,
     target: Result<Option<Vec<u8>>, String>,
 }
 
-impl TrustProvider for Provider<'_> {
-    fn attestations(&self) -> Option<&dyn super::SigstoreVerifier> {
-        self.verifier
+impl TrustProvider for Provider {
+    fn attestations(
+        &self,
+        _manifest: &Value,
+        trusted_keys: bool,
+    ) -> Result<Arc<dyn super::SigstoreVerifier>, String> {
+        assert_eq!(trusted_keys, matches!(self.target, Ok(Some(_))));
+        Ok(self.verifier.clone().unwrap())
     }
 
     fn target(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
@@ -34,8 +39,8 @@ fn fixture() -> Value {
 }
 
 #[derive(Default)]
-struct Run<'a> {
-    verifier: Option<&'a dyn super::SigstoreVerifier>,
+struct Run {
+    verifier: Option<Arc<dyn super::SigstoreVerifier>>,
     json: bool,
     include: bool,
     requests: Vec<String>,
@@ -43,7 +48,7 @@ struct Run<'a> {
     registry: String,
 }
 
-impl Run<'_> {
+impl Run {
     fn execute(
         &mut self,
         case: &str,
@@ -74,7 +79,7 @@ impl Run<'_> {
         let addr = listener.local_addr().unwrap();
         let server = registry::serve(listener, replies);
         let provider = Provider {
-            verifier: self.verifier,
+            verifier: self.verifier.clone(),
             expected: format!("{addr}/keys.json"),
             calls: Cell::new(0),
             target,

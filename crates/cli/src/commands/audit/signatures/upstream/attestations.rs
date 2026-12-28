@@ -2,7 +2,10 @@
 //! Restrict that mock to the exact upstream bundles in their original order.
 use super::{Run, Value, json, target_keys};
 use modpkg_pacote::registry::attestations::SigstoreVerifier;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 
 macro_rules! fixture {
     ($file:literal) => {
@@ -74,12 +77,12 @@ fn exercise(site: u16) -> Value {
         replies.push(("200 OK", pack));
         replies.push(("200 OK", body));
     }
-    let verifier = Expected {
+    let verifier = Arc::new(Expected {
         bundles: Mutex::new(bundles),
         reject,
-    };
+    });
     let mut run = Run {
-        verifier: Some(&verifier),
+        verifier: Some(verifier.clone()),
         json: matches!(site, 1992 | 2025 | 2156),
         include: matches!(site, 1964 | 1992),
         ..Run::default()

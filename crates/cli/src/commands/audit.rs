@@ -31,6 +31,12 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                 lock = Some(true);
                 None
             }
+            #[cfg(feature = "sigstore-tuf")]
+            arg if arg.starts_with("--provenance-identity=")
+                || arg.starts_with("--provenance-issuer=") =>
+            {
+                None
+            }
             "-g" => Some("--global".to_string()),
             _ => Some(s.clone()),
         })
@@ -38,6 +44,12 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let (cfg, rest) = super::config::parse_options(&options)?;
     if rest == ["signatures"] {
         return signatures::audit(&cfg, &selection, args, json);
+    }
+    #[cfg(feature = "sigstore-tuf")]
+    if selection.args.iter().any(|arg| {
+        arg.starts_with("--provenance-identity=") || arg.starts_with("--provenance-issuer=")
+    }) {
+        return Err("EUSAGE: expected audit signatures with a provenance policy".into());
     }
     if rest == ["fix"]
         && let Some(root) = &selection.workspace_prefix

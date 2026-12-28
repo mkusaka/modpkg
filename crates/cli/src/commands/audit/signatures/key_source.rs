@@ -5,8 +5,12 @@ use url::Position;
 
 pub(super) trait TrustProvider {
     /// Registry key lookup alone cannot establish trust in attestations.
-    fn attestations(&self) -> Option<&dyn SigstoreVerifier> {
-        None
+    fn attestations(
+        &self,
+        _manifest: &Value,
+        _trusted_keys: bool,
+    ) -> Result<std::sync::Arc<dyn SigstoreVerifier>, String> {
+        Err("ENOTSUP: Sigstore attestation verification unavailable".into())
     }
 
     /// Return only authenticated target bytes. Only a missing target is None.
