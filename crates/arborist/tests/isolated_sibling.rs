@@ -166,6 +166,52 @@ fn external_link_does_not_build_ignored_or_unrelated_scripts() {
     }
 }
 
+// npm/cli 7acc3775 workspaces/arborist/test/isolated-mode.js and
+// lib/arborist/rebuild.js: binLinks controls executable creation separately
+// from the package link. External builds remain unsupported by default.
+#[test]
+fn workspace_sibling_executables_require_disabled_bin_links() {
+    for bins in [
+        json!({"bin":{"probe":"bin/probe.js"}}),
+        json!({"directories":{"bin":"bin"}}),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mono");
+        let ext = tmp.path().join("ext-pkg");
+        workspace(&root, "file:../../../ext-pkg");
+        let mut pkg = bins;
+        pkg["name"] = "ext-pkg".into();
+        pkg["version"] = "1.0.0".into();
+        package(&ext, &pkg);
+        fs::create_dir(ext.join("bin")).unwrap();
+        let executable = ext.join("bin/probe.js");
+        let body = b"#!/usr/bin/env node\r\n";
+        fs::write(&executable, body).unwrap();
+        let permissions = fs::metadata(&executable).unwrap().permissions();
+        let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+        arb.authorize_directory("file:../ext-pkg").unwrap();
+        let modules = root.join("packages/ws-a/node_modules");
+        assert_eq!(install(&arb, &[]).unwrap_err().code, "ENOTSUP");
+        assert!(!modules.exists());
+        let options = ReifyOptions {
+            no_bin_links: true,
+            ..Default::default()
+        };
+        install_with(&arb, &[], options).unwrap();
+        check_link(&modules.join("ext-pkg"), &ext);
+        for dir in [modules, root.join("node_modules")] {
+            assert!(dir.join(".bin").symlink_metadata().is_err());
+        }
+        assert_eq!(fs::read(&executable).unwrap(), body);
+        let after = fs::metadata(&executable).unwrap().permissions();
+        assert_eq!(after, permissions);
+        assert_eq!(fs::read_dir(&ext).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(ext.join("bin")).unwrap().count(), 1);
+        let manifest = fs::read_to_string(ext.join("package.json")).unwrap();
+        assert_eq!(manifest, pkg.to_string());
+    }
+}
+
 #[test]
 fn installed_sibling_requires_a_fresh_grant_and_rejects_retargeting() {
     let tmp = tempfile::tempdir().unwrap();

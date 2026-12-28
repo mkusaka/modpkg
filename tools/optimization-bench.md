@@ -1017,6 +1017,34 @@ layout and host filesystem. Empty-cache trials include network latency.
 The long Windows checkout times are observations on that runner. These
 trials do not isolate the cause.
 
+#### Paired install time and peak memory (PERF-021)
+
+The following comparison reuses the per-round samples from
+[run 52355831210 at c23b68e9](https://github.com/mkusaka/modpkg/actions/runs/52355831210).
+For each measured pair, `bench-project.py` subtracts npm 12.2.3 from mod
+before computing the median. The `median_mod_minus_npm` fields are
+`elapsed_ms` and `max_rss_bytes`. The table converts peak memory to KiB.
+Negative values indicate lower time or memory for mod.
+
+Each cell lists seeded offline / empty-cache results for three measured
+pairs per condition. The separately seeded warmup pair is excluded.
+Installation order alternated by pair. All six project and host combinations
+had identical tree and public and hidden lock digests across the two cache
+conditions. The empty-cache trials include registry requests.
+
+| Runner | Project | Paired elapsed change (ms) | Paired peak memory change (KiB) |
+| --- | --- | ---: | ---: |
+| [Linux x64](https://github.com/mkusaka/modpkg/actions/runs/52355831210/job/161934935445) | lowdb | −616.94 / −912.81 | −192,504 / −155,760 |
+| Linux x64 | checkout | −3,371.22 / −3,380.47 | −438,660 / −349,420 |
+| [macOS arm64](https://github.com/mkusaka/modpkg/actions/runs/52355831210/job/161934935365) | lowdb | −490.89 / −1,046.93 | −189,456 / −154,528 |
+| macOS arm64 | checkout | −1,483.89 / −1,556.30 | −457,984 / −375,248 |
+| [Windows x64](https://github.com/mkusaka/modpkg/actions/runs/52355831210/job/161934934889) | lowdb | −6,433.92 / −7,840.75 | −166,192 / −123,604 |
+| Windows x64 | checkout | −87,728.14 / −95,090.62 | −336,988 / −300,316 |
+
+These whole-process measurements include startup with scripts disabled.
+Three pairs per condition on shared runners provide limited evidence about
+variation. The comparison cannot attribute a difference to one optimization.
+
 ### Queued registry identities (PERF-006)
 
 ```sh

@@ -124,7 +124,7 @@ fn install_tree(
                 return Err("EALLOWDIRECTORY".into());
             }
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
-            let package = modpkg_package_json::PackageJson::load(source)?;
+            let package = super::pkg::load_manifest(source, false)?;
             super::run_script::engines::check(&package.content, cfg, false, false)?;
             let bins = cfg.get("bin-links") != Some("false");
             let modules = base.join("node_modules");
@@ -162,7 +162,15 @@ fn install_tree(
                 return Err("EALLOWFILE".into());
             }
             let (source, bytes) = Arborist::resolve_global_archive(Path::new("."), &arg.raw_spec)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    // Arborist wraps this local tar error in EFETCH. Keep the
+                    // same CLI diagnostic as preflight and direct extraction.
+                    if e.code == "EFETCH" && e.message == "ETAR: unrecognized archive" {
+                        e.message
+                    } else {
+                        e.to_string()
+                    }
+                })?;
             versionless = source.version.is_none();
             (source.name, "file:source.tgz".to_string(), Some(bytes))
         }
@@ -1385,7 +1393,12 @@ pub(super) fn installed_names(
 // npm/cli build-ideal-tree.js #add resolves local manifests before reify
 // publishes any request. Recheck at installation instead of retaining all
 // archive payloads or trusting that a local source has not changed.
-fn preflight_local(cfg: &Config, base: &Path, arg: &PackageSpec) -> Result<(), String> {
+fn preflight_local(
+    cfg: &Config,
+    base: &Path,
+    arg: &PackageSpec,
+    engine_error: &mut Option<String>,
+) -> Result<(), String> {
     let manifest = match arg.kind {
         Kind::Directory => {
             if cfg.get("allow-directory") == Some("none") {
@@ -1409,9 +1422,15 @@ fn preflight_local(cfg: &Config, base: &Path, arg: &PackageSpec) -> Result<(), S
         Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => return Ok(()),
         _ => return Err("ENOTSUP: expected a registry package or a local tarball".into()),
     };
-    // Emit non-fatal engine warnings only once, during installation.
-    if cfg.get("engine-strict") == Some("true") && cfg.get("force") != Some("true") {
-        super::run_script::engines::check(&manifest, cfg, false, false)?;
+    // #add must finish before #checkEngineAndPlatform. Keep the first
+    // strict failure while checking the rest of the local manifests.
+    // Previews can defer the check to install_tree without any publication.
+    if engine_error.is_none()
+        && cfg.get("dry-run") != Some("true")
+        && cfg.get("engine-strict") == Some("true")
+        && cfg.get("force") != Some("true")
+    {
+        *engine_error = super::run_script::engines::check(&manifest, cfg, false, false).err();
     }
     Ok(())
 }
@@ -1429,14 +1448,16 @@ fn install_requests<'a>(
     }
     let mut requests = Vec::with_capacity(specs.len());
     let mut slots = std::collections::HashMap::<String, (usize, bool)>::new();
+    let mut engine_error = None;
     for raw in specs {
         if raw.is_empty() {
             return Err("EUSAGE: Usage: mod install -g <package>".into());
         }
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
-        // The first request already validates itself before any writes.
-        if !requests.is_empty() && cfg.get("dry-run") != Some("true") {
-            preflight_local(cfg, base, &arg)?;
+        // Include the first source in strict batches so that its manifest
+        // error cannot be masked by a later engine mismatch.
+        if !requests.is_empty() || cfg.get("engine-strict") == Some("true") {
+            preflight_local(cfg, base, &arg, &mut engine_error)?;
         }
         if let Some(name) = arg.name
             && matches!(
@@ -1456,6 +1477,9 @@ fn install_requests<'a>(
             slots.insert(name, (requests.len(), tag));
         }
         requests.push(raw);
+    }
+    if let Some(error) = engine_error {
+        return Err(error);
     }
     Ok(requests)
 }
@@ -1625,8 +1649,9 @@ pub(super) fn run_with_config(
         }
     } else {
         let dry = cfg.get("dry-run") == Some("true");
+        let mut engine_error = None;
         for spec in install_requests(specs, &cfg, &base)? {
-            install_tree(
+            if let Err(error) = install_tree(
                 &cfg,
                 &base,
                 spec,
@@ -1634,7 +1659,17 @@ pub(super) fn run_with_config(
                 None,
                 Refresh::None,
                 Some(&mut report),
-            )?;
+            ) {
+                // A preview can finish resolving requests before reporting
+                // an incompatible engine, just like Arborist's #buildDeps.
+                if !dry || !error.starts_with("EBADENGINE: ") {
+                    return Err(error);
+                }
+                engine_error.get_or_insert(error);
+            }
+        }
+        if let Some(error) = engine_error {
+            return Err(error);
         }
     }
     report.print(&cfg);

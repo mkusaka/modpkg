@@ -13,6 +13,7 @@ registry requests after an offline parity check. Times include command startup a
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -91,6 +92,14 @@ def trial(command, files, state, project):
     sample = json.loads(subprocess.check_output(
         [sys.executable, HERE / "measure-command.py", *args],
         cwd=project, env=env, timeout=195))
+    if not isinstance(sample, dict):
+        raise ValueError("Expected a project measurement object")
+    elapsed = sample.get("elapsed_ms")
+    if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed <= 0:
+        raise ValueError("Invalid project elapsed time")
+    peak = sample.get("max_rss_bytes")
+    if type(peak) is not int or peak <= 0:
+        raise ValueError("Invalid project peak memory")
     entries = TREE["snapshot"](project)
     for name, data in files.items():
         if (project / name).read_bytes() != data:
@@ -98,6 +107,16 @@ def trial(command, files, state, project):
     if TREE["HIDDEN"] not in entries:
         raise ValueError("Missing hidden lock")
     return sample, entries
+
+
+def paired_changes(samples, runs, reference):
+    """Subtract the reference in each round before taking the median."""
+    by_pair = {(row["pair"], row["runner"]): row for row in samples}
+    return {
+        key: statistics.median(by_pair[i, "mod"][key] - by_pair[i, reference][key]
+                               for i in range(1, runs + 1))
+        for key in ("elapsed_ms", "max_rss_bytes")
+    }
 
 
 def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None):
@@ -148,19 +167,16 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
     with mod.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     result = dict(project=project, revision=PINS[project][0], platform=sys.platform,
-                  arch=platform.machine(), command="ci", offline=not cold, ignore_scripts=True,
+                  arch=platform.machine(), kernel=platform.release(), logical_cpus=os.cpu_count(),
+                  python=platform.python_version(), command="ci", offline=not cold, ignore_scripts=True,
                   cache_state="empty" if cold else "seeded", validation_offline=True,
                   npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
-                  tree=TREE["summary"](expected), median_ms=medians, samples=samples)
+                  tree=TREE["summary"](expected), median_ms=medians, samples=samples,
+                  median_mod_minus_npm=paired_changes(samples, runs, "npm"))
     if baseline is not None:
         with baseline.open("rb") as stream:
             result["baseline_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
-        by_pair = {(row["pair"], row["runner"]): row for row in samples}
-        result["median_mod_minus_baseline"] = {
-            key: statistics.median(by_pair[i, "mod"][key] - by_pair[i, "baseline"][key]
-                                   for i in range(1, runs + 1))
-            for key in ("elapsed_ms", "max_rss_bytes")
-        }
+        result["median_mod_minus_baseline"] = paired_changes(samples, runs, "baseline")
     return result
 
 

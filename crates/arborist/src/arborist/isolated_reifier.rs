@@ -289,7 +289,11 @@ impl Tree {
         omit: Flags,
         inert: &IndexSet<String>,
     ) -> Result<IsolatedTree, Error> {
-        self.isolated_layout(base, omit, inert, false, None, None)
+        let options = ReifyOptions {
+            omit,
+            ..Default::default()
+        };
+        self.isolated_layout(base, options, inert, None, None)
     }
 
     /// Use the same script policy for the diff, reuse check and publication.
@@ -299,14 +303,7 @@ impl Tree {
         options: ReifyOptions,
         inert: &IndexSet<String>,
     ) -> Result<IsolatedTree, Error> {
-        self.isolated_layout(
-            base,
-            options.omit,
-            inert,
-            options.ignore_scripts,
-            None,
-            None,
-        )
+        self.isolated_layout(base, options, inert, None, None)
     }
 
     /// Inspect normalized linked paths and any original name errors.
@@ -318,8 +315,11 @@ impl Tree {
         inert: &IndexSet<String>,
     ) -> Result<IsolatedPreview, Error> {
         let mut diagnostics = Vec::new();
-        let layout =
-            self.isolated_layout(base, omit, inert, false, Some(&mut diagnostics), None)?;
+        let options = ReifyOptions {
+            omit,
+            ..Default::default()
+        };
+        let layout = self.isolated_layout(base, options, inert, Some(&mut diagnostics), None)?;
         Ok(IsolatedPreview {
             layout,
             diagnostics,
@@ -335,14 +335,7 @@ impl Tree {
         inert: &IndexSet<String>,
         include_keys: bool,
     ) -> Result<(IsolatedTree, HashMap<String, String>), Error> {
-        let (mut plan, graph) = self.project_isolated(
-            base,
-            options.omit,
-            inert,
-            options.ignore_scripts,
-            None,
-            None,
-        )?;
+        let (mut plan, graph) = self.project_isolated(base, options, inert, None, None)?;
         plan.order_packages(&graph);
         let mut keys = HashMap::new();
         if !include_keys {
@@ -359,35 +352,27 @@ impl Tree {
     pub(super) fn isolated_layout(
         &self,
         base: &Path,
-        omit: Flags,
+        options: ReifyOptions,
         inert: &IndexSet<String>,
-        ignore_scripts: bool,
         diagnostics: Option<&mut Vec<Error>>,
         omitted_links: Option<&mut Vec<OmittedLink>>,
     ) -> Result<IsolatedTree, Error> {
-        self.project_isolated(
-            base,
-            omit,
-            inert,
-            ignore_scripts,
-            diagnostics,
-            omitted_links,
-        )
-        .map(|(plan, _)| plan)
+        self.project_isolated(base, options, inert, diagnostics, omitted_links)
+            .map(|(plan, _)| plan)
     }
 
     fn project_isolated(
         &self,
         base: &Path,
-        omit: Flags,
+        options: ReifyOptions,
         inert: &IndexSet<String>,
-        ignore_scripts: bool,
         mut diagnostics: Option<&mut Vec<Error>>,
         mut omitted_links: Option<&mut Vec<OmittedLink>>,
     ) -> Result<(IsolatedTree, Graph<'_>), Error> {
         let root = self
             .root()
             .ok_or_else(|| Error::new("EUSAGE", "Missing project root"))?;
+        let omit = options.omit;
         let mut plan = IsolatedTree::default();
         let mut graph = Graph::new();
         let mut queue = VecDeque::from([root]);
@@ -452,9 +437,10 @@ impl Tree {
                     .and_then(|edge| self.inventory.get(edge.to.as_deref()?))
                     .is_some_and(|link| link.target.as_deref() == Some(loc));
                 if !node.edges_out.is_empty()
-                    || !node.package["bin"].is_null()
-                    || !node.package["directories"]["bin"].is_null()
-                    || (!ignore_scripts
+                    || (!options.no_bin_links
+                        && (!node.package["bin"].is_null()
+                            || !node.package["directories"]["bin"].is_null()))
+                    || (!options.ignore_scripts
                         && (node.package["gypfile"] == true
                             || node.package["hasInstallScript"] == true
                             || (!direct

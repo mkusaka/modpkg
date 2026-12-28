@@ -31,6 +31,21 @@ class LifecycleOutputTests(unittest.TestCase):
         self.assertNotEqual(expected, groups(b, a, hosts="two", other="one"))
         self.assertNotEqual(expected, groups(b, a, mode="0o100644"))
 
+    def test_checkout_compares_temporary_home_and_config_together(self):
+        base = "__test__/_temp/git-auth-helper/configureGlobalAuth/runner-temp/"
+
+        def snapshot(n, data="same", mode="0o40700"):
+            home = base + f"00000000-0000-4000-8000-{n:012}"
+            entries = {home: (mode, None), home + "/.gitconfig": ("0o100600", data),
+                       home + "/other": ("0o100600", "unexpected")}
+            result = parity["checkout_scratch"](entries, {})
+            self.assertEqual(list(entries), [home + "/other"])
+            return result
+
+        self.assertEqual(snapshot(1), snapshot(2))
+        self.assertNotEqual(snapshot(1), snapshot(2, "changed"))
+        self.assertNotEqual(snapshot(1), snapshot(2, mode="0o40755"))
+
     def test_lowdb_requires_distinct_passing_names_and_complete_totals(self):
         parse = parity["lowdb_results"]
         cases = [f"✔ case ({i}) (1.23ms)" for i in range(27)]

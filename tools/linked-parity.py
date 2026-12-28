@@ -241,6 +241,42 @@ def approved_hooks(base, commands):
     print("Matched initial and repeated source-approved sibling lifecycles")
 
 
+def external_no_bins(base, commands):
+    # Extend npm/cli isolated-mode.js with an external bin and disabled links.
+    samples = []
+    for index, command in enumerate(commands):
+        home = base / "no-bins" / str(index)
+        root, sibling = home / "app", home / "member"
+        root.mkdir(parents=True)
+        sibling.mkdir()
+        manifest = {"name": "member", "version": VERSION, "bin": {"probe": "cli.js"}}
+        (root / "package.json").write_text(json.dumps({"name": "app", "version": VERSION}) + "\n")
+        (sibling / "package.json").write_text(json.dumps(manifest) + "\n")
+        (sibling / "cli.js").write_bytes(b"#!/usr/bin/env node\r\n")
+
+        def source():
+            return {p.name: (p.lstat().st_mode, p.read_bytes()) for p in sibling.iterdir()}
+
+        before = source()
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
+                   npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
+        history = []
+        for _ in range(2):
+            subprocess.run([*command, "install", "--install-strategy=linked", "--offline", "--no-bin-links",
+                            "--ignore-scripts", "--no-fund", "--no-audit", "file:../member"],
+                           env=env, cwd=root, check=True, timeout=60)
+            link = root / "node_modules/member"
+            if not link.is_symlink() or link.resolve(strict=True) != sibling:
+                raise AssertionError("Missing external member link")
+            if (root / "node_modules/.bin").exists() or before != source():
+                raise AssertionError("Unexpected bin directory or modified external source")
+            history.append(tree["snapshot"](root))
+        samples.append(history)
+    if samples[0] != samples[1]:
+        raise AssertionError(("external --no-bin-links", samples))
+    print("Matched initial and repeated external installs with bin links disabled")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -254,6 +290,7 @@ def main():
             commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
             blocked_hooks(Path(tmp), commands)
             approved_hooks(Path(tmp), commands)
+            external_no_bins(Path(tmp), commands)
         finally:
             server.shutdown()
 

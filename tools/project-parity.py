@@ -55,7 +55,7 @@ def project_files(project):
     return files
 
 
-# actions/checkout f548e57 uses crypto.randomUUID() for three runner-temp names.
+# actions/checkout f548e57 uses crypto.randomUUID() for runner-temp entries.
 UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 CHECKOUT_TEMP = re.compile(
     rf"(__test__/_temp/git-auth-helper/[^/]+/runner-temp/)"
@@ -66,6 +66,21 @@ CHECKOUT_TEMP = re.compile(
 def checkout_scratch(files, before):
     """Compare random filenames as multisets, preserving key/known_hosts pairs."""
     bundles = {}
+    # configureGlobalAuth creates a private HOME per invocation. Compare the
+    # directory mode and exact .gitconfig bytes together. Keep links,
+    # pre-existing files and all other children in the ordinary path diff.
+    for path, (mode, _) in list(files.items()):
+        match = CHECKOUT_TEMP.fullmatch(path)
+        if not match or not match[3] or match[4] or not stat.S_ISDIR(int(mode, 8)):
+            continue
+        child = path + "/.gitconfig"
+        if path in before or child in before or child not in files:
+            continue
+        child_mode, digest = files[child]
+        if not stat.S_ISREG(int(child_mode, 8)):
+            continue
+        bundles[(match[1], match[3])] = [("home", mode, None), ("gitconfig", child_mode, digest)]
+        del files[path], files[child]
     for path, (mode, digest) in list(files.items()):
         match = CHECKOUT_TEMP.fullmatch(path)
         if not match or path in before or not stat.S_ISREG(int(mode, 8)):
@@ -88,7 +103,7 @@ def compare_projects(reference, native, stage, before=None, *, checkout_test=Fal
         right = checkout_scratch(actual, before)
         if left != right:
             raise SystemExit("Checkout test temporary file counts, pairs, modes or bytes differ")
-        print(json.dumps({"stage": "checkout-scratch", "temporary_files": sum(
+        print(json.dumps({"stage": "checkout-scratch", "temporary_entries": sum(
             len(entries) * count for (_, entries), count in left.items())}))
     if expected != actual:
         diff = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))

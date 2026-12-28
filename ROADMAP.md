@@ -25,6 +25,25 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The [Linux comparison on fb0f1f28](https://github.com/mkusaka/modpkg/actions/runs/52380620074)
+matched 261 installations across 87 projects and 2,880,906 entries,
+including all public locks. There were 256 identical hidden locks and
+five matching absences. [Workspace lifecycle tests on the same commit](https://github.com/mkusaka/modpkg/actions/runs/52380619876/job/162019897751)
+passed both strict local review regressions. These runs predate the
+change to the ordering of optional failures and omission. The expanded
+offline comparison now exercises 96 shared-cycle cases on top of the
+110 workspace checks. It also checks that ci preserves the public lock
+with either traversal order. The full pinned replay is pending.
+
+The [second checkout comparison](https://github.com/mkusaka/modpkg/actions/runs/52381165927/job/162026961847)
+matched all 128 assertions and 48 temporary files. It still failed on
+12 paths from three temporary home directories and their .gitconfig
+files across both checkouts. The comparison now groups those new
+directories with their regular configuration files and compares the
+modes and file bytes. Unexpected children retain their literal paths.
+The lowdb check also requires all 27 named tests, zero skips and
+matching post-test project files. Both changes await a fresh CI run.
+
 The [checkout test comparison on 7c9b42b](https://github.com/mkusaka/modpkg/actions/runs/52379842850/job/162018044313)
 matched all 128 named Jest assertions in ten suites. Its post-test file
 comparison failed with 108 differences. Checkout creates UUID filenames

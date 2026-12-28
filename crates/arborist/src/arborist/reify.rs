@@ -1851,24 +1851,10 @@ impl Arborist {
             if let Some(omissions) = &linked_omissions {
                 // This layout supplies metadata only. Never stage packages,
                 // create links or run scripts outside the requested scope.
-                let ideal = tree.isolated_layout(
-                    &base,
-                    options.omit,
-                    omissions,
-                    options.ignore_scripts,
-                    None,
-                    None,
-                )?;
+                let ideal = tree.isolated_layout(&base, options, omissions, None, None)?;
                 hidden = linked::Layout::hidden_for(&tree, &ideal, &hidden)?;
             }
-            let mut plan = tree.isolated_layout(
-                &base,
-                options.omit,
-                &inert,
-                options.ignore_scripts,
-                None,
-                prior,
-            )?;
+            let mut plan = tree.isolated_layout(&base, options, &inert, None, prior)?;
             // A shared store package can be in the member closure while its
             // root symlink is outside the filtered diff. Keep workspace links
             // and links owned by store packages or workspace directories.

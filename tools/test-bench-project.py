@@ -81,6 +81,26 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.seed.read_bytes(), b"original")
         self.assertFalse((self.checkout / "node_modules").exists())
 
+    def test_invalid_project_measurements_cannot_enter_paired_results(self):
+        for field, values in [("elapsed_ms", [None, "1", True, 0, -1, float("nan"), float("inf")]),
+                              ("max_rss_bytes", [None, "1", True, 0, -1, 1.5])]:
+            for value in values:
+                self.calls.clear()
+
+                def malformed(command, **options):
+                    data = json.loads(self.measure(command, **options))
+                    if len(self.calls) == 4:
+                        if value is None:
+                            del data[field]
+                        else:
+                            data[field] = value
+                    return json.dumps(data)
+
+                with self.subTest(field=field, value=value), patch("subprocess.check_output", malformed):
+                    with self.assertRaisesRegex(ValueError, "Invalid project"):
+                        self.replay()
+                    self.assertEqual(len(self.calls), 4)
+
     def test_native_pairs_share_an_oracle_and_alternate_order_with_independent_caches(self):
         with patch("subprocess.check_output", self.measure):
             result = self.replay(baseline=self.base)
@@ -96,7 +116,7 @@ class Replay(unittest.TestCase):
     def test_paired_deltas_use_within_round_differences(self):
         # The difference of the medians here is -8 ms. The median of
         # the three paired differences is 1 ms.
-        times = iter([0, 0, 0, 0, 1, 2, 0, 110, 100, 0, 10, 1])
+        times = iter([1, 1, 1, 1, 1, 2, 1, 110, 100, 1, 10, 1])
 
         def measure(command, **options):
             self.measure(command, **options)
@@ -105,6 +125,20 @@ class Replay(unittest.TestCase):
         with patch("subprocess.check_output", measure):
             result = self.replay(3, baseline=self.base)
         self.assertEqual(result["median_mod_minus_baseline"], {"elapsed_ms": 1, "max_rss_bytes": -1024})
+
+    def test_paired_npm_time_and_peak_memory_exclude_warmup_and_follow_runner_order(self):
+        # npm/mod, mod/npm, npm/mod. Subtracting independent medians
+        # would yield -8 ms and +8 KiB instead of +1 ms and -1 KiB.
+        times = iter([900, 1, 1, 2, 110, 100, 10, 1])
+
+        def measure(command, **options):
+            self.measure(command, **options)
+            elapsed = next(times)
+            return json.dumps({"elapsed_ms": elapsed, "max_rss_bytes": (1000 - elapsed) * 1024})
+
+        with patch("subprocess.check_output", measure):
+            result = self.replay(3)
+        self.assertEqual(result["median_mod_minus_npm"], {"elapsed_ms": 1, "max_rss_bytes": -1024})
 
     def test_paired_baseline_drift_and_unsafe_modes_are_rejected(self):
         def drift(command, **options):
@@ -141,7 +175,7 @@ class Replay(unittest.TestCase):
             (cwd / "node_modules/dep").mkdir(parents=True)
             (cwd / "node_modules/dep/index.js").write_bytes(b"fixture")
             (cwd / bench["TREE"]["HIDDEN"]).write_bytes(b"hidden")
-            return b'{"elapsed_ms":1}'
+            return b'{"elapsed_ms":1,"max_rss_bytes":1024}'
 
         with patch("subprocess.check_output", measure):
             result = self.replay(cold=True)
@@ -149,6 +183,7 @@ class Replay(unittest.TestCase):
         self.assertTrue(result["validation_offline"])
         self.assertEqual(result["cache_state"], "empty")
         self.assertEqual(len(caches), 4)
+        self.assertEqual(result["median_mod_minus_npm"], {"elapsed_ms": 0, "max_rss_bytes": 0})
         self.assertEqual(self.seed.read_bytes(), b"original")
 
     def test_refuses_input_and_tree_drift_even_after_warmup(self):

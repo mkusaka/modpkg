@@ -62,10 +62,10 @@ NESTED = "packages/beta/node_modules/dual"
 
 def registry(origin):
     files = {}
-    for name in EXPECTED:
+    for name in (*EXPECTED, *CYCLE):
         versions = {}
         for version in ([VERSION, "2.0.0"] if name == "dual" else [VERSION]):
-            package = {"name": name, "version": version, **EXTRA.get(name, {})}
+            package = {"name": name, "version": version, **EXTRA.get(name, CYCLE.get(name, {}))}
             path = f"/{name}/-/{name}-{version}.tgz"
             stream = io.BytesIO()
             with tarfile.open(fileobj=stream, mode="w:gz") as archive:
@@ -136,6 +136,89 @@ def check_omission(expected, options, lock):
     assert observed == wanted, (options, observed, wanted)
 
 
+# npm/cli 7acc3775: build-ideal-tree.js #checkEngineAndPlatform runs
+# optional-set.js before diff.js applies omit. Reproduce the graph in
+# crates/arborist/tests/ideal_engines.rs using the actual npm CLI.
+CYCLE = {
+    "anchor": {},  # Ensure a hidden lock even when all other packages are omitted.
+    "left": {"dependencies": deps("shared")},
+    "broken-os": {"os": ["unsupported-test-os"], "dependencies": deps("shared", "private")},
+    "broken-engine": {"engines": {"node": "4.0.0"}, "dependencies": deps("shared", "private")},
+    "shared": {"dependencies": deps("tail")},
+    "tail": {"dependencies": deps("shared")},
+    "private": {},
+}
+
+
+def seed_cycles(root, npm, seed, common, env):
+    fixtures = []
+    for section, broken in itertools.product(
+            ("dependencies", "devDependencies", "peerDependencies"), ("broken-os", "broken-engine")):
+        manifest = {"name": "cycle-root", "version": VERSION, "dependencies": deps("anchor"),
+                    "optionalDependencies": deps(broken)}
+        manifest.setdefault(section, {}).update(deps("left"))
+        source = root / f"{section}-{broken}"
+        source.mkdir()
+        (source / "package.json").write_text(json.dumps(manifest))
+        subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
+                       env=env, check=True, timeout=45)
+        lock = json.loads((source / "package-lock.json").read_bytes())
+        expected = {
+            "node_modules/anchor": (),
+            "node_modules/left": {"dependencies": (), "devDependencies": ("dev",),
+                                  "peerDependencies": ("peer",)}[section],
+            "node_modules/" + broken: ("optional",),
+            "node_modules/private": ("optional",),
+        }
+        for name in ("shared", "tail"):
+            expected["node_modules/" + name] = ("devOptional",) if section == "devDependencies" else ()
+        assert flags(lock) == expected, (source.name, flags(lock), expected)
+        expected.pop("node_modules/" + broken)
+        expected.pop("node_modules/private")
+        fixtures.append((source, lock, expected))
+    return fixtures
+
+
+def compare_cycles(root, npm, binary, seed, common, env, fixtures):
+    comparisons = 0
+    for source, lock, expected in fixtures:
+        entries = lock["packages"]
+        for reverse, mask in itertools.product((False, True), range(8)):
+            # Keep the root first and change only the dependency traversal order.
+            packages = {"": entries[""]}
+            packages.update((key, entries[key]) for key in sorted(entries, reverse=reverse) if key)
+            public = (json.dumps(dict(lock, packages=packages), indent=2) + "\n").encode()
+            options = ["--omit=" + flag for bit, flag in enumerate(FLAGS[:3]) if mask & (1 << bit)]
+            case = (source.name, reverse, options)
+            with tempfile.TemporaryDirectory(dir=root) as trial:
+                results = []
+                for label, command in [("npm", npm), ("mod", [binary])]:
+                    project = Path(trial) / label
+                    project.mkdir()
+                    shutil.copyfile(source / "package.json", project / "package.json")
+                    (project / "package-lock.json").write_bytes(public)
+                    cache = Path(trial) / (label + "-cache")
+                    shutil.copytree(seed / "_cacache", cache / "_cacache")
+                    args = [*command, "ci", "--offline", "--cache", cache, *common, *options]
+                    proc = subprocess.run(args, cwd=project, env=env, capture_output=True, timeout=30)
+                    if proc.returncode:
+                        raise RuntimeError(f"{label} {case}: {proc.stderr[:1000]!r}")
+                    assert (project / "package-lock.json").read_bytes() == public, (label, case)
+                    hidden = json.loads((project / TREE["HIDDEN"]).read_bytes())
+                    try:
+                        check_omission(expected, options, hidden)
+                    except AssertionError as error:
+                        raise AssertionError((label, case, error.args)) from error
+                    results.append(TREE["snapshot"](project))
+                want, got = results
+                changes = sorted(key for key in want.keys() | got.keys() if want.get(key) != got.get(key))
+                assert not changes, (case, changes[:20])
+                comparisons += 1
+        print(f"Matched 16 shared-cycle installs for {source.name}", flush=True)
+    assert comparisons == 96
+    return comparisons
+
+
 def main():
     binary, oracle = (Path(s).resolve(strict=True) for s in sys.argv[1:])
     npm = ["node", oracle]
@@ -163,6 +246,7 @@ def main():
             try:
                 subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
                                env=env, check=True, timeout=45)
+                fixtures = seed_cycles(root, npm, root / "cycle-seed", common, env)
             finally:
                 server.shutdown()
                 thread.join()
@@ -390,6 +474,7 @@ def main():
                     if not compare("install", [linked, "--omit=dev"], pair, phase, edits):
                         break
 
+        comparisons += compare_cycles(root, npm, binary, root / "cycle-seed", common, env, fixtures)
         if failures:
             raise SystemExit(f"Workspace flag comparison failed in {len(failures)} cases: {failures}")
         print(f"Matched {comparisons} complete offline trees and public and hidden locks")

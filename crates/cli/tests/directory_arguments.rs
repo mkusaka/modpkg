@@ -140,3 +140,61 @@ fn an_explicit_argument_cannot_authorize_an_unrelated_lock_record() {
     assert_eq!(json_file(&lockfile), lock);
     assert!(project.join("node_modules/lib").is_symlink());
 }
+
+// npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a
+// workspaces/arborist/test/isolated-mode.js and lib/arborist/rebuild.js.
+// An explicit sibling is a link even when its executable must not be linked.
+#[test]
+fn linked_sibling_keeps_bin_metadata_without_modifying_the_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let lib = tmp.path().join("lib");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        project.join("package.json"),
+        r#"{"name":"project","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let manifest = r#"{"name":"lib","version":"1.0.0","bin":{"probe":"cli.js"}}"#;
+    fs::write(lib.join("package.json"), manifest).unwrap();
+    let script = lib.join("cli.js");
+    let bytes = b"#!/usr/bin/env node\r\n";
+    fs::write(&script, bytes).unwrap();
+    let permissions = fs::metadata(&script).unwrap().permissions();
+    let modules = project.join("node_modules");
+    let target = modules.join("lib");
+    let public = project.join("package-lock.json");
+    let hidden = modules.join(".package-lock.json");
+    let strategy = "--install-strategy=linked";
+    let check = || {
+        assert!(target.is_symlink());
+        assert_eq!(target.canonicalize().unwrap(), lib.canonicalize().unwrap());
+        assert!(modules.join(".bin").symlink_metadata().is_err());
+        assert_eq!(fs::read_dir(&lib).unwrap().count(), 2);
+        assert_eq!(
+            fs::read_to_string(lib.join("package.json")).unwrap(),
+            manifest
+        );
+        assert_eq!(fs::read(&script).unwrap(), bytes);
+        assert_eq!(fs::metadata(&script).unwrap().permissions(), permissions);
+        for file in [&public, &hidden] {
+            let lock = json_file(file);
+            let packages = &lock["packages"];
+            assert_eq!(packages["../lib"]["bin"], json!({"probe":"cli.js"}));
+            assert_eq!(
+                packages["node_modules/lib"],
+                json!({"resolved":"../lib","link":true})
+            );
+        }
+    };
+    for _ in 0..2 {
+        let args = ["install", strategy, "--no-bin-links", "file:../lib"];
+        run(&project, &args, false);
+        check();
+    }
+    // The flag controls executable creation only. It does not authorize
+    // the sibling from a lockfile on a subsequent invocation.
+    denied(&project, &["install", strategy, "--no-bin-links"], false);
+    check();
+}

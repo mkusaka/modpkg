@@ -42,6 +42,11 @@ on:
       - 'tools/tree-parity.py'
 permissions:
   contents: read
+# Keep running measurements intact. Coalesce queued main pushes while
+# leaving manually requested comparisons independent.
+concurrency:
+  group: materialization-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: false
 jobs:
   filesystems:
     runs-on: ubuntu-latest
