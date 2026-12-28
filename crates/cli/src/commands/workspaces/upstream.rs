@@ -111,3 +111,18 @@ fn missing() {
     .unwrap();
     assert_eq!(message("--workspaces"), "No workspaces found!");
 }
+
+#[test]
+fn parent_from_a_member_matches_siblings_and_not_the_invoking_member() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let cwd = root.join("packages/a");
+    check(root, &cwd, &["."], false, &["a"]);
+    check(root, &cwd, &[".."], false, &MEMBERS[1..]);
+    check(root, &cwd, &["../c"], false, &["c"]);
+    for selector in ["packages", "packages/c"] {
+        let args = [format!("--workspace={selector}")];
+        let error = select_at(&args, false, root.to_owned(), &cwd).err().unwrap();
+        assert!(error.starts_with("No workspaces found"), "{error}");
+    }
+}

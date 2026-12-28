@@ -2,12 +2,12 @@
 //! Stage a complete isolated project before moving a package into the prefix.
 mod builtin;
 mod report;
-use report::Report;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_bin_links::{BinLinks, bin_target, get_paths};
 use modpkg_config::{Config, Source};
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
+use report::Report;
 use serde_json::json;
 use std::{
     fs, io,
@@ -94,7 +94,7 @@ pub(super) fn install_for(
 enum Refresh {
     None,
     All,
-    Named(std::collections::BTreeSet<String>),
+    Named(std::collections::BTreeSet<(String, String)>),
 }
 
 fn install_tree(
@@ -103,7 +103,7 @@ fn install_tree(
     spec: &str,
     dry: bool,
     link_project: Option<&Path>,
-    refresh: Refresh,
+    mut refresh: Refresh,
     report: Option<&mut Report>,
 ) -> Result<(String, bool), String> {
     if spec.is_empty() {
@@ -287,12 +287,29 @@ fn install_tree(
                                 && next.package["bin"].is_null()
                         }))
             });
+        // A nested request may have moved due to hoisting. Compare its
+        // source and specification before following the new destination.
+        if let Refresh::Named(repairs) = &mut refresh {
+            repairs.retain(|(from, key)| {
+                let Some(parent) = actual.inventory.get(from) else {
+                    return false;
+                };
+                let Some(next) = ideal.inventory.get(from) else {
+                    return false;
+                };
+                let old = parent.edges_out.get(key);
+                let new = next.edges_out.get(key);
+                parent.version == next.version
+                    && old.zip(new).is_some_and(|(a, b)| a.spec == b.spec)
+            });
+        }
         for (location, node) in ideal.inventory.iter() {
             let Some(child) = location.strip_prefix(&prefix) else {
                 continue;
             };
             if let Refresh::Named(repairs) = &refresh
-                && (!repairs.contains(child) || !node.edges_out.is_empty())
+                && (!node.edges_out.is_empty()
+                    || !node.edges_in.iter().any(|edge| repairs.contains(edge)))
             {
                 continue;
             }
@@ -740,11 +757,34 @@ fn update_one(
                 .and_then(|arb| arb.load_global_actual(|candidate| candidate == name))
                 .map_err(|e| e.to_string())?;
             let top = format!("node_modules/{name}");
-            let node = tree.inventory.get(&top).ok_or("Missing global package")?;
             let mut repairs = std::collections::BTreeSet::new();
-            for edge in node.edges_out.values() {
-                if edge.prod() && matches!(tree.edge_error(edge), Some("MISSING" | "INVALID")) {
-                    repairs.insert(edge.name.clone());
+            let mut seen = std::collections::HashSet::new();
+            let prefix = format!("{top}/node_modules/");
+            let mut pending = vec![top.as_str()];
+            while let Some(location) = pending.pop() {
+                if !seen.insert(location) {
+                    continue;
+                }
+                let Some(node) = tree.inventory.get(location) else {
+                    continue;
+                };
+                if node.target.is_some() || !node.errors.is_empty() {
+                    continue;
+                }
+                for edge in node.edges_out.values().filter(|edge| edge.prod()) {
+                    match tree.edge_error(edge) {
+                        Some("MISSING" | "INVALID") => {
+                            repairs.insert((location.to_owned(), edge.name.clone()));
+                        }
+                        None => {
+                            if let Some(to) = edge.to.as_deref()
+                                && to.starts_with(&prefix)
+                            {
+                                pending.push(to);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
             if repairs.is_empty() {

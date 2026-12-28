@@ -1520,10 +1520,11 @@ current package. Only replacement paths are selected for rebuild. For a complete
 tree with scripts disabled, update-all may replace the whole package when
 the fresh ideal parent has integrity and the installed parent lacks it.
 [The original comparison](https://github.com/mkusaka/modpkg/actions/runs/52274551722/job/161660015600)
-found that npm discarded local edits in this situation. Both complete prefixes including conflicting nested versions passed on d6e7c2e2. Named updates now inspect the actual parent's production edges for missing
-and invalid direct leaves. The new oracle fixture checks dry-run, repair
-and retention of an older satisfying sibling. Deeper named repairs, nested
-links, binary links and non-leaf graph changes remain open. Link preflight covers existing sources
+found that npm discarded local edits in this situation. Both complete prefixes including conflicting nested versions passed on d6e7c2e2. [Named updates at eaa0a703](https://github.com/mkusaka/modpkg/actions/runs/52288430020/job/161706731771)
+matched npm on dry-run, missing and invalid direct leaf repairs and
+retention of an older satisfying sibling. The nested case now checks
+incoming edges by source and request after hoisting. Nested links,
+binary links and non-leaf graph changes remain open. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global

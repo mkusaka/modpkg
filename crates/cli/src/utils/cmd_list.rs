@@ -618,6 +618,37 @@ fn project_boolean(flag: &str) -> bool {
         )
 }
 
+fn install_preference(flag: &str) -> bool {
+    matches!(
+        flag.strip_prefix("--no-")
+            .or_else(|| flag.strip_prefix("--")),
+        Some("offline" | "prefer-offline" | "prefer-online" | "ignore-scripts" | "audit" | "fund")
+    )
+}
+
+// npm accepts these shared preferences even when the command has no
+// fetch, script or install report to configure. Leave operands untouched.
+fn consume_install_preferences(args: &mut Vec<String>) {
+    let mut literal = false;
+    let mut operand = false;
+    let mut boolean = false;
+    args.retain(|arg| {
+        literal |= arg == "--";
+        if literal || std::mem::take(&mut operand) {
+            return true;
+        }
+        if std::mem::take(&mut boolean) && matches!(arg.as_str(), "true" | "false") {
+            return false;
+        }
+        operand = takes_value(arg) || matches!(arg.as_str(), "--prefix" | "-C");
+        if let Some((flag, value)) = arg.split_once('=') {
+            return !install_preference(flag) || !matches!(value, "true" | "false");
+        }
+        boolean = install_preference(arg);
+        !boolean
+    });
+}
+
 fn inspection_boolean(flag: &str) -> bool {
     matches!(
         flag.strip_prefix("--no-")
@@ -940,6 +971,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     .strip_prefix("--no-")
                     .or_else(|| flag.strip_prefix("--"));
                 selectors_only &= inspection_boolean(flag)
+                    || install_preference(flag)
                     || matches!(selector, Some("production" | "optional" | "dev"));
                 i += 1;
             }
@@ -1362,6 +1394,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 args.drain(range);
             }
         }
+        if matches!(
+            command.as_str(),
+            "root" | "prefix" | "pkg" | "ls" | "ll" | "explain"
+        ) {
+            consume_install_preferences(args);
+        }
         if run || search || install || pkg || inspect || package {
             project_options(args, run || search, inspect);
         }
@@ -1543,6 +1581,49 @@ mod tests {
             let mut args = vec![input.to_owned()];
             normalize(&mut args).unwrap();
             assert_eq!(args, [expected]);
+        }
+    }
+
+    #[test]
+    fn local_commands_bind_only_unconsumed_install_preferences() {
+        for name in ["root", "prefix", "list", "ll", "why"] {
+            let mut args = [
+                "--offline",
+                "false",
+                name,
+                "--no-ignore-scripts=false",
+                "--no-audit",
+                "--no-fund",
+                "--workspace",
+                "--offline",
+                "--",
+                "--prefer-online",
+            ]
+            .map(String::from)
+            .to_vec();
+            normalize(&mut args).unwrap();
+            assert_eq!(
+                args,
+                [
+                    deref(name).unwrap(),
+                    "--workspace",
+                    "--offline",
+                    "--",
+                    "--prefer-online",
+                ]
+            );
+        }
+        let mut args = ["pkg", "--ignore-scripts", "false", "get", "name"]
+            .map(String::from)
+            .to_vec();
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["pkg", "get", "name"]);
+        for name in ["query", "install", "run", "exec"] {
+            let mut args = [name, "--offline", "--ignore-scripts", "demo"]
+                .map(String::from)
+                .to_vec();
+            normalize(&mut args).unwrap();
+            assert_eq!(args, [name, "--offline", "--ignore-scripts", "demo"]);
         }
     }
 

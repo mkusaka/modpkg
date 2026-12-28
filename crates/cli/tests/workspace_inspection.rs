@@ -648,3 +648,61 @@ require('node:fs').appendFileSync('events.ndjson', JSON.stringify(entry) + '\n')
         }
     }
 }
+
+#[test]
+fn member_relative_selectors_do_not_silently_expand_to_root_paths() {
+    let temp = fixture();
+    let root = temp.path();
+    let cwd = root.join("packages").join("b");
+    let read = |mut command: Command, selector: &str, expected: Option<&str>| {
+        let output = command
+            .current_dir(&cwd)
+            .args(["pkg", "get", "name", "--json"])
+            .arg(format!("--workspace={selector}"))
+            .env("npm_config_offline", "true")
+            .env("npm_config_update_notifier", "false")
+            .output()
+            .unwrap();
+        if let Some(name) = expected {
+            assert!(output.status.success(), "{selector}: {output:?}");
+            let map: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(map, json!({(name):{"name":name}}), "{selector}");
+        } else {
+            assert!(!output.status.success(), "{selector}: {output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                error.contains("No workspaces found"),
+                "{selector}: {output:?}"
+            );
+        }
+    };
+    for (selector, expected) in [
+        (".", Some("b")),
+        ("../a", Some("a")),
+        ("..", Some("a")),
+        ("packages/a", None),
+        ("packages", None),
+    ] {
+        read(Command::new(env!("CARGO_BIN_EXE_mod")), selector, expected);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            read(npm, selector, expected);
+        }
+    }
+
+    let paths = [
+        root.join("package.json"),
+        root.join("packages/a/package.json"),
+        cwd.join("package.json"),
+    ];
+    let manifests = || paths.each_ref().map(|path| fs::read(path).unwrap());
+    let before = manifests();
+    let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&cwd)
+        .args(["pkg", "set", "description=changed", "--workspace=packages"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    assert_eq!(manifests(), before);
+}

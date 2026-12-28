@@ -720,3 +720,35 @@ fn current_global_parent_refreshes_install_and_update_reports() {
         assert_eq!(actual, sequence(Some(Path::new(&oracle))));
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_missing_nested_leaf_by_name() {
+    let check = |oracle: Option<&Path>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let once = nested.join("once");
+        let leaf = once.join("node_modules/wrappy");
+        let shared = nested.join("wrappy");
+        let outer = json!({
+            "name":"outer","version":"1.0.0","dependencies":{"once":"1","wrappy":"2"}
+        });
+        let current = json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}});
+        let pinned = json!({"name":"wrappy","version":"2.0.0"});
+        write_package(&parent, &outer);
+        write_package(&once, &current);
+        write_package(&shared, &pinned);
+        fs::write(once.join("local"), "keep").unwrap();
+        let registry = json!([outer, current, {"name":"wrappy","version":"1.0.2"}, pinned]);
+        let out = invoke(root, &registry, &["update", "outer"], true, oracle);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(version(&leaf), "1.0.2");
+        assert_eq!(version(&shared), "2.0.0");
+        assert_eq!(fs::read_to_string(once.join("local")).unwrap(), "keep");
+    };
+    check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        check(Some(Path::new(&oracle)));
+    }
+}

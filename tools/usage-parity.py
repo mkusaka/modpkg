@@ -32,6 +32,20 @@ def check(binary, oracle, root):
     def run(args):
         return subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30, text=True)
 
+    for parts in (["root"], ["prefix"], ["pkg", "get", "name"], ["list", "--json"]):
+        for args in (
+            ["--offline", *parts, "--ignore-scripts", "--no-audit", "--no-fund"],
+            ["--offline", "false", *parts, "--prefer-offline=false", "--no-ignore-scripts", "false"],
+            [*parts, "--no-prefer-online=false", "--ignore-scripts", "false", "--fund", "true"],
+        ):
+            npm = run(["node", oracle, *args])
+            native = run([binary, *args])
+            expected = npm.returncode, npm.stdout, npm.stderr
+            actual = native.returncode, native.stdout, native.stderr
+            if expected != actual or npm.returncode or not npm.stdout:
+                raise AssertionError((args, expected, actual))
+    print("Matched 12 local commands with shared offline, script and report options")
+
     for version in ("1.0.0", "2.0.0"):
         package = root / version
         package.mkdir()

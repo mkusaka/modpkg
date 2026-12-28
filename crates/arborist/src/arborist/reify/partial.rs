@@ -162,9 +162,17 @@ fn pin(parent: &fs::File, name: &str, directory: bool) -> Result<fs::File, Error
 }
 
 fn same_entry(parent: &fs::File, name: &str, original: &fs::File) -> bool {
-    let id = |f: &fs::File| f.metadata().ok().map(|m| (m.dev(), m.ino()));
-    original.metadata().is_ok_and(|m| {
-        pin(parent, name, m.is_dir()).is_ok_and(|current| id(&current) == Some((m.dev(), m.ino())))
+    // The original descriptor already prevents inode reuse. Probe the
+    // single leaf relative to its pinned parent without opening a second
+    // descriptor, even if the leaf has become a link to the original.
+    use rustix::fs::{fstat, statat, AtFlags};
+    let Ok(pinned) = fstat(original) else {
+        return false;
+    };
+    statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|entry| {
+        entry.st_dev == pinned.st_dev
+            && entry.st_ino == pinned.st_ino
+            && entry.st_mode == pinned.st_mode
     })
 }
 
@@ -266,7 +274,7 @@ impl Plan {
         if !metadata.is_file() || metadata.nlink() != 1 {
             return None;
         }
-        stamps.insert(hidden.clone(), stamp(&hidden)?);
+        stamps.insert(hidden.clone(), metadata_stamp(&metadata));
         let mut entries = installed_packages(&current, Some(&mut stamps))?;
         let mut previous = IndexSet::new();
         let mut retained = Vec::new();
@@ -300,10 +308,11 @@ impl Plan {
                 previous.insert(loc.to_owned());
             } else {
                 let path = current.join(name);
-                if !path.symlink_metadata().ok()?.is_dir() {
+                let metadata = path.symlink_metadata().ok()?;
+                if !metadata.is_dir() {
                     return None;
                 }
-                stamps.insert(path.clone(), stamp(&path)?);
+                stamps.insert(path.clone(), metadata_stamp(&metadata));
                 retained.push((node, path));
             }
             if present == omitted {
@@ -674,6 +683,26 @@ mod tests {
         assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
         assert_eq!(fs::read_to_string(staged.join(LOCK)).unwrap(), "next");
         assert_eq!(names(root.path()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn identity_probes_reject_links_back_to_the_original_inode() {
+        use std::os::unix::fs::symlink;
+        let (_root, current, _staged, _plan) = scoped();
+        let parent = fs::File::open(&current).unwrap();
+        for (name, directory) in [(LOCK, false), ("@fixture", true)] {
+            let pinned = pin(&parent, name, directory).unwrap();
+            let leaf = current.join(name);
+            let moved = current.join("moved");
+            assert!(same_entry(&parent, name, &pinned));
+            fs::rename(&leaf, &moved).unwrap();
+            assert!(!same_entry(&parent, name, &pinned));
+            symlink(&moved, &leaf).unwrap();
+            assert!(!same_entry(&parent, name, &pinned));
+            fs::remove_file(&leaf).unwrap();
+            fs::rename(&moved, &leaf).unwrap();
+            assert!(same_entry(&parent, name, &pinned));
+        }
     }
 
     #[test]

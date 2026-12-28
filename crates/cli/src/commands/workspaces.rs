@@ -3,7 +3,7 @@ mod dispatch;
 use globset::GlobBuilder;
 use modpkg_map_workspaces::{Workspaces, map_workspaces};
 use modpkg_package_json::PackageJson;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct Selection {
     pub workspace_prefix: Option<PathBuf>,
@@ -113,6 +113,45 @@ pub(super) fn global_args(args: &[String]) -> Result<Vec<String>, String> {
     Ok(options(args, true)?.rest)
 }
 
+// Resolve lexically, without requiring a path or a symlink target to exist.
+fn resolved_filter(base: &Path, filter: &str) -> PathBuf {
+    let mut target = PathBuf::new();
+    for part in base.join(filter).components() {
+        if part == std::path::Component::ParentDir {
+            target.pop();
+        } else {
+            target.push(part);
+        }
+    }
+    target
+}
+
+fn relative_path<'a>(base: &Path, path: &'a Path) -> std::borrow::Cow<'a, Path> {
+    if let Ok(relative) = path.strip_prefix(base) {
+        return relative.into();
+    }
+    let mut prefix = PathBuf::new();
+    for parent in base.ancestors().skip(1) {
+        prefix.push("..");
+        if let Ok(relative) = path.strip_prefix(parent) {
+            return prefix.join(relative).into();
+        }
+    }
+    path.into()
+}
+
+fn parent_pattern(filter: &str) -> Option<globset::GlobMatcher> {
+    let normalized = filter
+        .trim_end_matches(['/', '\\'])
+        .trim_start_matches("./")
+        .replace('\\', "/");
+    GlobBuilder::new(&format!("{normalized}/*"))
+        .literal_separator(true)
+        .build()
+        .ok()
+        .map(|g| g.compile_matcher())
+}
+
 pub(super) fn select_at(
     args: &[String],
     implicit: bool,
@@ -178,36 +217,27 @@ pub(super) fn select_at(
     if filters.is_empty() {
         selected.extend(members);
     } else {
+        // get-workspaces.js resolves explicit paths from the invocation
+        // directory, or from the prefix for callers outside the project.
+        let relative_from = if cwd.starts_with(&root) { cwd } else { &root };
         for filter in &filters {
             if filter.is_empty() || filter.starts_with('-') {
                 return Err("EUSAGE: missing workspace".into());
             }
-            let normalized = filter
-                .trim_end_matches(['/', '\\'])
-                .trim_start_matches("./")
-                .replace('\\', "/");
-            let parent = GlobBuilder::new(&format!("{normalized}/*"))
-                .literal_separator(true)
-                .build()
-                .ok()
-                .map(|g| g.compile_matcher());
-            // node:path.resolve collapses parent segments before matching.
-            // Avoid canonicalization since selection uses the declared paths.
-            let mut target = PathBuf::new();
-            for part in cwd.join(filter).components() {
-                if part == std::path::Component::ParentDir {
-                    target.pop();
-                } else {
-                    target.push(part);
-                }
-            }
+            let target = resolved_filter(relative_from, filter);
+            let absolute = (cwd != relative_from).then(|| resolved_filter(cwd, filter));
+            let relative_filter = relative_path(&root, absolute.as_deref().unwrap_or(&target));
+            let relative_filter = relative_filter.to_string_lossy();
+            let raw = parent_pattern(filter);
+            let relative = (relative_filter != *filter)
+                .then(|| parent_pattern(&relative_filter))
+                .flatten();
             for (name, path) in &members {
-                let relative = path.strip_prefix(&root).unwrap_or(path);
+                let candidate = relative_path(relative_from, path);
                 if name == filter
                     || path == &target
-                    || path.parent() == Some(&target)
-                    || relative == std::path::Path::new(filter)
-                    || parent.as_ref().is_some_and(|g| g.is_match(relative))
+                    || raw.as_ref().is_some_and(|glob| glob.is_match(&candidate))
+                    || relative.as_ref().is_some_and(|glob| glob.is_match(&candidate))
                 {
                     selected.insert(name.clone(), path.clone());
                 }
