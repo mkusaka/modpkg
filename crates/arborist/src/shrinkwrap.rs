@@ -534,6 +534,18 @@ impl crate::Tree {
         self.package_table_with_flags(PackageTable::Public, flags.len(), |loc| Some(flags[loc]))
     }
 
+    // build-ideal-tree.js queues the targets of direct local links inside
+    // the project even when they are absent from the workspace list.
+    fn direct_local_owner(&self, location: &str) -> bool {
+        if location == ".." || location.starts_with("../") {
+            return false;
+        }
+        let mut links = self.inventory.query("realpath", Some(location));
+        links.any(|link| {
+            link.target.is_some() && link.edges_in.iter().any(|(src, _)| src.is_empty())
+        })
+    }
+
     // npm/cli 7acc3775 build-ideal-tree.js visits the project and then
     // workspaces in path order. Only requests from the same owner compete
     // by dependency name. A later alias reuses the existing target.
@@ -543,10 +555,10 @@ impl crate::Tree {
             .map(|(from, _)| from.as_str())
             .filter(|from| {
                 from.is_empty()
-                    || self
-                        .inventory
-                        .get(from)
-                        .is_some_and(|owner| owner.is_top() && self.is_workspace(owner))
+                    || self.inventory.get(from).is_some_and(|owner| {
+                        owner.is_top()
+                            && (self.is_workspace(owner) || self.direct_local_owner(from))
+                    })
             })
             .min_by(|a, b| crate::printable::compare_english(a, b))
     }
@@ -901,6 +913,37 @@ mod projection {
             assert_eq!(packages["foo"], json!({"name":"foo","version":"1.0.0"}));
             assert_eq!(packages["bar"], json!({"version":"1.0.0"}));
             assert_eq!(packages["kit"], json!({"version":"1.0.0"}));
+        }
+    }
+
+    #[test]
+    fn direct_local_owner_orders_aliases_by_request_name() {
+        use serde_json::json;
+
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"proj","dependencies":{"owner":"file:owner"}},
+                "node_modules/owner":{"link":true,"resolved":"owner"},
+                "owner":{"version":"1.0.0","dependencies":{
+                    "zz":"file:../kit","kit":"file:../kit",
+                    "core":"file:../core","aa":"file:../core"
+                }},
+                "node_modules/zz":{"link":true,"resolved":"kit"},
+                "node_modules/kit":{"link":true,"resolved":"kit"},
+                "node_modules/core":{"link":true,"resolved":"core"},
+                "node_modules/aa":{"link":true,"resolved":"core"},
+                "kit":{"name":"kit","version":"1.0.0"},
+                "core":{"name":"core","version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        tree.original = None;
+        for data in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+            let packages = &data["packages"];
+            assert_eq!(packages["kit"], json!({"version":"1.0.0"}));
+            assert_eq!(packages["core"], json!({"name":"core","version":"1.0.0"}));
         }
     }
 

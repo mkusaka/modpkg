@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -68,6 +69,28 @@ class PlatformCorpus(unittest.TestCase):
             self.assertIn("node_modules/.bin/tool.cmd", install["error"])
             self.assertEqual(production["omit"], ["dev"])
             self.assertIn("node_modules/.package-lock.json", production["error"])
+
+    def test_two_workers_isolate_caches_and_keep_errors_in_pin_order(self):
+        ready = threading.Barrier(2, timeout=15)
+
+        def compare(args, project):
+            if project in projects[:2] and not args.install and not args.production:
+                ready.wait()
+            if project == projects[1] and args.install:
+                raise ValueError("simulated difference")
+            return {"cache": args.cache, "archive_dir": args.archives}
+
+        run = corpus["parallel_replay"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(run.__globals__, compare=compare):
+            rows = list(run(Path("mod"), Path("npm-cli.js"), projects, Path(tmp)))
+        self.assertEqual([row["project"] for row in rows], [p for p in projects for _ in range(3)])
+        self.assertEqual([i for i, row in enumerate(rows) if "error" in row], [4])
+        self.assertEqual(rows[4]["error"], "simulated difference")
+        for index, row in enumerate(rows):
+            if "error" not in row:
+                root = Path(tmp) / str(index // 3)
+                self.assertEqual(row["cache"], root / "cache")
+                self.assertEqual(row["archive_dir"], root / "archives")
 
     def test_error_in_summary_fails_job(self):
         with tempfile.TemporaryDirectory() as tmp:

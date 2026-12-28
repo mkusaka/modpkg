@@ -93,4 +93,4 @@ jobs:
         run: |
           binary=target/debug/mod
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
-          python3 tools/platform-corpus.py "$binary" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          python3 tools/platform-corpus.py --jobs 2 "$binary" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

@@ -63,7 +63,11 @@ impl PackageSpec {
     /// npm-package-arg accepts previously parsed requests. A changed working
     /// directory can affect file specs, so resolve again against the new base.
     pub fn reparse(&self, base: Option<&Path>) -> Result<std::borrow::Cow<'_, Self>, Error> {
-        let Some(base) = base.filter(|p| Some(*p) != self.base.as_deref()) else {
+        let previous = self.base.as_deref().map(Path::as_os_str);
+        let Some(base) = base.filter(|p| {
+            let raw = p.as_os_str();
+            !raw.is_empty() && Some(raw) != previous
+        }) else {
             return Ok(std::borrow::Cow::Borrowed(self));
         };
         let spec = match self.name.as_deref() {
@@ -371,6 +375,13 @@ fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
     } else {
         Kind::Directory
     };
+    let cwd;
+    let base = if base.as_os_str().is_empty() {
+        cwd = std::env::current_dir().map_err(|e| error("EINVALIDFILE", e.to_string()))?;
+        cwd.as_path()
+    } else {
+        base
+    };
     res.base = Some(base.to_owned());
     let base = normalize(&std::path::absolute(base).map_err(|_| {
         error(
@@ -467,6 +478,28 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/npm-package-arg e63b9418 test/basic.js:694-698 and lib/npa.js:27,91.
+    #[test]
+    fn result_reuse_compares_the_original_directory_spelling() {
+        use std::borrow::Cow;
+
+        let parsed = npa("./foo", Path::new("./here")).unwrap();
+        for base in [None, Some(Path::new("")), Some(Path::new("./here"))] {
+            assert!(matches!(parsed.reparse(base).unwrap(), Cow::Borrowed(_)));
+        }
+        for dir in ["./there", "./here/"] {
+            let base = Path::new(dir);
+            let result = parsed.reparse(Some(base)).unwrap();
+            assert!(matches!(result, Cow::Owned(_)));
+            assert_eq!(result.as_ref(), &npa("./foo", base).unwrap());
+            let saved = result.base.as_deref().unwrap();
+            assert_eq!(saved.as_os_str(), base.as_os_str());
+        }
+        let cwd = std::env::current_dir().unwrap();
+        let implicit = npa("./foo", Path::new("")).unwrap();
+        assert_eq!(implicit, npa("./foo", &cwd).unwrap());
+    }
 
     #[test]
     fn resolve_treats_only_the_empty_name_as_absent() {

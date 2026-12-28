@@ -2465,6 +2465,11 @@ Run the command above with output redirected to `hidden.jsonl` and use
 `python3 tools/check-perf-probes.py hidden hidden.jsonl` to check the
 samples and compute release medians separately.
 
+[Linux release replay on 96b9b478](https://github.com/mkusaka/modpkg/actions/runs/52409731172/job/162120226545)
+used the same paired procedure. Median membership time fell from
+100,888 ns to 37,849 ns per 1,000 packages (62.5%). Both cache freshness
+controls passed. This comparison measures only the lookup loop.
+
 Parsed public locks remain invocation-local. A digest of the public
 bytes stored alongside a second writable representation would not
 establish that this representation decodes to the same metadata.

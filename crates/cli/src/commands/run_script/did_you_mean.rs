@@ -78,7 +78,7 @@ pub fn suggest(pkg: &Value, event: &str) -> String {
                         .filter(|&number| number != u32::MAX)
                 };
                 if (index.is_none() && names.len() == 3)
-                    || name.chars().any(char::is_control)
+                    || name.chars().any(|c| c.is_control() && c != '\t')
                     || !close(&input, name, &mut distances)
                 {
                     continue;

@@ -83,11 +83,16 @@ fn missing_script_suggestions() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("package.json"),
-        r#"{"name":"project","scripts":{"hello":"echo hi"},"bin":{"goodnight":"moon"}}"#,
+        r#"{"name":"project","scripts":{"hello":"echo hi","tab\tbuild":"x"},
+            "bin":{"goodnight":"moon"}}"#,
     )
     .unwrap();
     for (name, hint) in [
+        // npm/cli 7acc3775 test/lib/commands/run.js and utils/did-you-mean.js.
         ("helloo", "mod run hello"),
+        ("helo", "mod run hello"),
+        ("tab-build", "mod run tab\tbuild"),
+        ("notevenclose", ""),
         ("goodneght", "mod exec goodnight"),
         ("stat", "mod start"),
         ("goodbye", ""),

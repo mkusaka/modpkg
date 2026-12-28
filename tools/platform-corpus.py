@@ -1,5 +1,6 @@
 """Replay a registry-only subset of the Linux corpus with the same strict comparator."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import re
 import runpy
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 
 
@@ -49,10 +51,25 @@ def replay(mod, npm, projects, base):
             yield row
 
 
+def parallel_replay(mod, npm, projects, base):
+    # Keep the three modes for each pin serial so they reuse the same
+    # archive and cache. Each worker owns a separate project directory.
+    def check(item):
+        index, project = item
+        root = base / str(index)
+        root.mkdir()
+        return list(replay(mod, npm, [project], root))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for rows in pool.map(check, enumerate(projects)):
+            yield from rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path)
     parser.add_argument("npm", type=Path, help="Path to npm 12.2.3 bin/npm-cli.js")
+    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
     mod = args.mod.resolve(strict=True)
     npm = args.npm.resolve(strict=True)
@@ -61,10 +78,14 @@ def main():
         parser.error("Expected npm 12.2.3 bin/npm-cli.js")
     projects = selected((HERE / "projects.txt").read_text(encoding="utf-8").splitlines())
     records = []
+    started = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
-        for row in replay(mod, npm, projects, Path(tmp)):
+        run = parallel_replay if args.jobs == 2 else replay
+        for row in run(mod, npm, projects, Path(tmp)):
             records.append(row)
             print(json.dumps(row, sort_keys=True), flush=True)
+    elapsed = time.monotonic() - started
+    print(f"Platform replay: {len(records)} rows, {args.jobs} worker(s), {elapsed:.1f}s", file=sys.stderr)
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as output:
             print("### Platform installation comparison\n\n```jsonl", file=output)

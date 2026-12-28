@@ -16,8 +16,10 @@ and have no workspace link records. This replay does not cover junctions,
 workspace links or lifecycle hooks.
 
 The runner uses Node 24.24.0 and npm 12.2.3. It downloads pinned source
-archives and registry packages. Each job shares its temporary archive and
-package cache across comparisons. Both clients use `--prefer-offline`,
+archives and registry packages. CI uses `--jobs 2` to compare up to two projects at once.
+Each project shares its own archive and package cache across three
+sequential modes. Rows remain in pin order. Local runs default to one
+worker and a shared cache. Both clients use `--prefer-offline`,
 `--no-fund`, `--no-audit` and `--ignore-scripts`. Do not interpret this as a
 fully offline cache test. Each project runs in fresh directories for:
 

@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The legacy link regression passed in three separate Rust jobs.
+[Linux on e33c7e3b](https://github.com/mkusaka/modpkg/actions/runs/52409060039/job/162116251721)
+passed 5,924 workspace tests,
+[macOS on 116ebbd3](https://github.com/mkusaka/modpkg/actions/runs/52408547251/job/162114563106)
+passed 5,796 and
+[Windows on 011f0226](https://github.com/mkusaka/modpkg/actions/runs/52408621930/job/162114816758)
+passed 5,606. Same-revision evidence is still required.
+[Platform comparisons on 9421f17c](https://github.com/mkusaka/modpkg/actions/runs/52407657274)
+matched all nine installations per OS on macOS and Windows.
+[Arborist on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682251/job/162121693309)
+passed the shared alias tests for workspace path ordering and root precedence.
+[Git URL tests](https://github.com/mkusaka/modpkg/actions/runs/52410682262/job/162121692723)
+passed the drive, port and backslash cases on that revision.
+
 [Linux on 116ebbd3](https://github.com/mkusaka/modpkg/actions/runs/52408547257/job/162114562427)
 passed the hidden cache tests for dangling links with an unrelated extra
 record, changed scope and parent timestamps, and invalid provenance.
@@ -1602,6 +1616,22 @@ name to change. It checked routing for 503 spellings including
 for every command and option.
 
 ## Real projects
+
+[Linux on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682285)
+matched npm 12.2.3 for all 87 projects under ci, install and ci --omit=dev.
+All 261 rows, including tree and lock digests, were identical to
+[9421f17c](https://github.com/mkusaka/modpkg/actions/runs/52407657324).
+All public locks matched. Of the 261 hidden locks, 256 matched and five
+were absent on both sides under omission.
+[All four builds and test suites](https://github.com/mkusaka/modpkg/actions/runs/52410682263)
+and [workspace flags](https://github.com/mkusaka/modpkg/actions/runs/52410682319)
+also passed on ce944c19.
+
+With 24, 24, 15 and 24 pins, the four comparison intervals took 219,
+223, 282 and 237 seconds. The longest interval on 9421f17c was 392 s.
+Each interval runs from the first ci marker to the last production
+result and excludes the build and queue. Network and host variation
+affect these observations. Both runs used two workers per shard.
 
 [Linux projects on bcfa5f32](https://github.com/mkusaka/modpkg/actions/runs/52386628205)
 matched 62,452 installation entries, public locks and hidden locks with
