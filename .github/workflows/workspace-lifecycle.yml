@@ -12,6 +12,9 @@ on:
       - 'crates/npm-registry-fetch/src/deflate.rs'
       - 'crates/npm-registry-fetch/src/lib.rs'
       - 'crates/pacote/src/extracted.rs'
+      - 'crates/arborist/src/arborist/deps_queue.rs'
+      - 'crates/arborist/src/arborist/rebuild.rs'
+      - 'crates/cli/tests/foreground_lifecycle.rs'
       - 'crates/cli/tests/workspace_bin_lifecycle.rs'
       - 'crates/cli/tests/fixtures/workspace-bin.cjs'
   workflow_dispatch:
@@ -32,6 +35,10 @@ jobs:
           node-version: '24.24.0'
       - run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - run: cargo test --locked -p modpkg-cli --no-fail-fast --test workspace_bin_lifecycle --test ci_archives
+      - name: Compare approved foreground hook queues and shared bin ownership
+        run: |
+          MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            cargo test --locked -p modpkg-cli --test foreground_lifecycle
       - run: cargo test --locked -p modpkg-pacote --lib gzip_trailer_errors_are_distinct_from_tar_errors
         if: ${{ !cancelled() }}
       - name: Verify streamed and buffered remote archives

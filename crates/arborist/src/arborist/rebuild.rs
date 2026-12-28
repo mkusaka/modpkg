@@ -605,17 +605,14 @@ impl Tree {
         let policy = arb.script_policy.as_ref().unwrap_or(policy);
         let mut report = RebuildReport::default();
         let mut bins = modpkg_bin_links::BinLinks::default();
+        // npm sorts dependencies and links separately, then by depth and
+        // English path. The first provider of a shared bin wins.
         tasks.sort_by(|a, b| {
-            (
-                a.link,
-                a.location.matches("node_modules/").count(),
-                &a.location,
-            )
-                .cmp(&(
-                    b.link,
-                    b.location.matches("node_modules/").count(),
-                    &b.location,
-                ))
+            let depth = |task: &Task| task.location.matches("node_modules/").count();
+            a.link
+                .cmp(&b.link)
+                .then_with(|| depth(a).cmp(&depth(b)))
+                .then_with(|| super::deps_queue::compare_paths(&a.location, &b.location))
         });
         // Native rebuild reviews dependencies and links in one queue before
         // executing either group. Report that shared review only once.

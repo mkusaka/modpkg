@@ -19,11 +19,15 @@ impl indexmap::Equivalent<Option<Arc<str>>> for Lookup<'_> {
     }
 }
 
-// Most names and real paths have exactly one entry. Allocate a full ordered
-// set only for shared keys, and release it when a removal leaves one member.
+// Most names and real paths have one entry. Small groups share a compact
+// list of interned locations. Bound linear scans before upgrading to an
+// ordered hash set, and avoid repeated upgrades around the cutoff.
+const SMALL_GROUP: usize = 16;
+
 #[derive(Debug)]
 enum Locations {
     One(Arc<str>),
+    Few(Vec<Arc<str>>),
     Many(Box<IndexSet<Arc<str>>>),
 }
 
@@ -31,7 +35,22 @@ impl Locations {
     fn insert(&mut self, location: &Arc<str>) {
         match self {
             Self::One(old) if old != location => {
-                *self = Self::Many(Box::new(IndexSet::from([old.clone(), location.clone()])));
+                let mut entries = Vec::with_capacity(4);
+                entries.extend([old.clone(), location.clone()]);
+                *self = Self::Few(entries);
+            }
+            Self::Few(entries) => {
+                if entries.contains(location) {
+                    return;
+                }
+                if entries.len() < SMALL_GROUP {
+                    entries.push(location.clone());
+                } else {
+                    let mut indexed = IndexSet::with_capacity(entries.len() + 1);
+                    indexed.extend(std::mem::take(entries));
+                    indexed.insert(location.clone());
+                    *self = Self::Many(Box::new(indexed));
+                }
             }
             Self::Many(entries) => {
                 entries.insert(location.clone());
@@ -43,6 +62,15 @@ impl Locations {
     fn remove_last(&mut self, location: &str) -> bool {
         match self {
             Self::One(old) => old.as_ref() == location,
+            Self::Few(entries) => {
+                if let Some(index) = entries.iter().position(|entry| entry.as_ref() == location) {
+                    entries.remove(index);
+                    if entries.len() == 1 {
+                        *self = Self::One(entries.pop().unwrap());
+                    }
+                }
+                false
+            }
             Self::Many(entries) => {
                 if entries.shift_remove(location) && entries.len() == 1 {
                     *self = Self::One(entries.pop().unwrap());
@@ -53,11 +81,12 @@ impl Locations {
     }
 
     fn iter(&self) -> impl Iterator<Item = &Arc<str>> {
-        let (one, many) = match self {
-            Self::One(location) => (Some(location), None),
-            Self::Many(entries) => (None, Some(entries.as_ref())),
+        let (small, many) = match self {
+            Self::One(location) => (std::slice::from_ref(location), None),
+            Self::Few(entries) => (entries.as_slice(), None),
+            Self::Many(entries) => (&[][..], Some(entries.as_ref())),
         };
-        one.into_iter().chain(many.into_iter().flatten())
+        small.iter().chain(many.into_iter().flatten())
     }
 }
 

@@ -22,18 +22,24 @@ impl Entry {
     }
 }
 
+/// npm uses the same English path collation for ideal-tree placement
+/// and the lifecycle and bin queues in rebuild.js.
+pub(super) fn compare_paths(a: &str, b: &str) -> Ordering {
+    static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
+        icu_collator::Collator::try_new(
+            icu_locale_core::locale!("en").into(),
+            Default::default(),
+        )
+        .expect("compiled English collation data")
+    });
+    ENGLISH.compare(a, b)
+}
+
 impl Ord for Entry {
     fn cmp(&self, other: &Self) -> Ordering {
-        static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
-            icu_collator::Collator::try_new(
-                icu_locale_core::locale!("en").into(),
-                Default::default(),
-            )
-            .expect("compiled English collation data")
-        });
         self.depth
             .cmp(&other.depth)
-            .then_with(|| ENGLISH.compare(&self.location, &other.location))
+            .then_with(|| compare_paths(&self.location, &other.location))
             // Distinct Unicode paths may sort equally.
             .then_with(|| self.location.cmp(&other.location))
     }

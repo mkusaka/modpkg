@@ -197,3 +197,51 @@ fn virtual_links_share_their_target_realpath_bucket() {
     let links = inventory.query("realpath", Some("node_modules/target"));
     assert_eq!(links.count(), 65);
 }
+
+#[test]
+fn repeated_locations_keep_order_across_growth_replacement_and_removal() {
+    fn check(inventory: &Inventory, expected: &[String]) {
+        let names: Vec<_> = inventory
+            .query("name", Some("shared"))
+            .map(|node| node.location.as_str())
+            .collect();
+        assert_eq!(names, expected);
+        for value in ["first", "replacement"] {
+            let expected = inventory
+                .iter()
+                .filter(|(_, node)| node.package_name() == value)
+                .map(|(location, _)| location);
+            let observed = inventory
+                .query("packageName", Some(value))
+                .map(|node| node.location.as_str());
+            assert!(observed.eq(expected));
+        }
+        assert_eq!(inventory.query("license", None).count(), names.len());
+    }
+
+    for count in [2, 3, 8, 16, 17, 40] {
+        let mut inventory = Inventory::default();
+        let mut expected = Vec::new();
+        for index in 0..count {
+            let path = format!("node_modules/group-{index}/node_modules/shared");
+            let node = Node::new(&path, json!({"name":"first"})).unwrap();
+            inventory.add(node.clone());
+            inventory.add(node);
+            expected.push(path);
+            check(&inventory, &expected);
+        }
+        let path = expected.remove(count / 2);
+        let prior = inventory.get(&path).unwrap().clone();
+        inventory.add(Node::new(&path, json!({"name":"replacement"})).unwrap());
+        assert!(inventory.delete_node(&prior).is_none());
+        expected.push(path);
+        check(&inventory, &expected);
+        while !expected.is_empty() {
+            let path = expected.remove(expected.len() / 2);
+            inventory.delete(&path).unwrap();
+            check(&inventory, &expected);
+        }
+        assert_eq!(inventory.values("name").count(), 0);
+        assert_eq!(inventory.values("packageName").count(), 0);
+    }
+}
